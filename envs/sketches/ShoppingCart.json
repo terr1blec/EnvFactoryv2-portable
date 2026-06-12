@@ -1,0 +1,481 @@
+{
+  "name": "ShoppingCart",
+  "description": "A full-featured e-commerce shopping cart environment. Customers can create carts, browse pre-loaded products, add/remove items with quantity control, apply coupon discounts, set billing and shipping addresses, and complete checkout — which transitions the cart to an immutable order and decrements product inventory. Models the real-world lifecycle from WooCommerce Store API (cart endpoints), Shopify (product/order resources), Stripe (checkout session states), and Square (draft/order state).",
+  "domain": "ecommerce",
+  "entities": [
+    {
+      "name": "Product",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Unique product identifier"
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Product display name"
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "Product description"
+        },
+        {
+          "name": "price",
+          "type": "integer",
+          "description": "Unit price in cents (e.g. 1999 = $19.99)"
+        },
+        {
+          "name": "sku",
+          "type": "string",
+          "description": "Stock keeping unit code"
+        },
+        {
+          "name": "stock_quantity",
+          "type": "integer",
+          "description": "Available inventory count"
+        },
+        {
+          "name": "requires_shipping",
+          "type": "boolean",
+          "description": "Whether the item needs shipping"
+        }
+      ]
+    },
+    {
+      "name": "Cart",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Unique cart identifier"
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Cart lifecycle state: active, checked_out"
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "ISO 4217 currency code (e.g. USD)"
+        },
+        {
+          "name": "total_items_price",
+          "type": "integer",
+          "description": "Sum of all line item totals before discounts/shipping/tax, in cents"
+        },
+        {
+          "name": "total_discount",
+          "type": "integer",
+          "description": "Total discount amount applied via coupons, in cents"
+        },
+        {
+          "name": "total_shipping",
+          "type": "integer",
+          "description": "Calculated shipping cost, in cents"
+        },
+        {
+          "name": "total_tax",
+          "type": "integer",
+          "description": "Calculated tax amount, in cents"
+        },
+        {
+          "name": "total_price",
+          "type": "integer",
+          "description": "Grand total (items - discount + shipping + tax), in cents"
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "ISO 8601 creation timestamp"
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "ISO 8601 last-updated timestamp"
+        }
+      ]
+    },
+    {
+      "name": "CartItem",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Unique line item identifier within the cart"
+        },
+        {
+          "name": "cart_id",
+          "type": "string",
+          "description": "ID of the parent cart"
+        },
+        {
+          "name": "product_id",
+          "type": "string",
+          "description": "ID of the product"
+        },
+        {
+          "name": "product_name",
+          "type": "string",
+          "description": "Snapshot of product name at time of addition"
+        },
+        {
+          "name": "sku",
+          "type": "string",
+          "description": "Snapshot of product SKU"
+        },
+        {
+          "name": "unit_price",
+          "type": "integer",
+          "description": "Price per unit in cents"
+        },
+        {
+          "name": "quantity",
+          "type": "integer",
+          "description": "Number of units in the cart"
+        },
+        {
+          "name": "total_price",
+          "type": "integer",
+          "description": "unit_price * quantity, in cents"
+        }
+      ]
+    },
+    {
+      "name": "Coupon",
+      "fields": [
+        {
+          "name": "code",
+          "type": "string",
+          "description": "Unique coupon code string"
+        },
+        {
+          "name": "discount_type",
+          "type": "string",
+          "description": "Type of discount: percentage or fixed_amount"
+        },
+        {
+          "name": "discount_value",
+          "type": "integer",
+          "description": "Percentage value (e.g. 10 = 10%) or amount in cents"
+        },
+        {
+          "name": "minimum_order_amount",
+          "type": "integer",
+          "description": "Minimum total_items_price required to apply, in cents; 0 means no minimum"
+        },
+        {
+          "name": "is_active",
+          "type": "boolean",
+          "description": "Whether the coupon is currently valid"
+        }
+      ]
+    },
+    {
+      "name": "Customer",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Unique customer identifier"
+        },
+        {
+          "name": "email",
+          "type": "string",
+          "description": "Customer email address"
+        },
+        {
+          "name": "first_name",
+          "type": "string",
+          "description": "Customer first name"
+        },
+        {
+          "name": "last_name",
+          "type": "string",
+          "description": "Customer last name"
+        },
+        {
+          "name": "billing_address",
+          "type": "dict",
+          "description": "Billing address object with keys: address_1, address_2, city, state, postcode, country"
+        },
+        {
+          "name": "shipping_address",
+          "type": "dict",
+          "description": "Shipping address object with keys: address_1, address_2, city, state, postcode, country"
+        },
+        {
+          "name": "phone",
+          "type": "string",
+          "description": "Customer phone number"
+        }
+      ]
+    },
+    {
+      "name": "Order",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Unique order identifier, derived from the original cart ID"
+        },
+        {
+          "name": "cart_id",
+          "type": "string",
+          "description": "ID of the cart that was checked out"
+        },
+        {
+          "name": "customer_id",
+          "type": "string",
+          "description": "ID of the associated customer"
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "ISO 4217 currency code"
+        },
+        {
+          "name": "total_items_price",
+          "type": "integer",
+          "description": "Snapshot of total items price at checkout, in cents"
+        },
+        {
+          "name": "total_discount",
+          "type": "integer",
+          "description": "Snapshot of total discount applied, in cents"
+        },
+        {
+          "name": "total_shipping",
+          "type": "integer",
+          "description": "Snapshot of shipping cost, in cents"
+        },
+        {
+          "name": "total_tax",
+          "type": "integer",
+          "description": "Snapshot of tax amount, in cents"
+        },
+        {
+          "name": "total_price",
+          "type": "integer",
+          "description": "Grand total paid, in cents"
+        },
+        {
+          "name": "line_items",
+          "type": "list",
+          "description": "List of line item dicts, each a snapshot of CartItem at checkout"
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "ISO 8601 order creation timestamp"
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Order status: confirmed, fulfilled, cancelled"
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "create_cart",
+      "description": "Creates a new empty cart with status 'active' and returns the cart object. Also creates a linked Customer with the provided info. Any existing cart for the same customer_id is abandoned. Side effect: initializes a new Customer in state, sets cart totals to zero.",
+      "parameters": [
+        {
+          "name": "customer_id",
+          "type": "string",
+          "description": "Identifier for the customer",
+          "default": null
+        },
+        {
+          "name": "email",
+          "type": "string",
+          "description": "Customer email address",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "get_cart",
+      "description": "Retrieves the full cart object for a given cart_id, including all line items, applied coupons, customer info, and computed totals. Returns null if cart not found.",
+      "parameters": [
+        {
+          "name": "cart_id",
+          "type": "string",
+          "description": "ID of the cart to retrieve",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "list_products",
+      "description": "Returns a list of all available Product entities that have been loaded into the environment via scenario. Products are immutable — they can only be introduced through scenario loading.",
+      "parameters": []
+    },
+    {
+      "name": "add_cart_item",
+      "description": "Adds a product to the specified cart. If the product is already in the cart, increases the quantity by the given amount (does not duplicate the line item). Validates that the product exists and has sufficient stock. Automatically recalculates cart totals after addition. Returns the updated cart. Raises error if cart is not active or product is out of stock.",
+      "parameters": [
+        {
+          "name": "cart_id",
+          "type": "string",
+          "description": "ID of the cart",
+          "default": null
+        },
+        {
+          "name": "product_id",
+          "type": "string",
+          "description": "ID of the product to add",
+          "default": null
+        },
+        {
+          "name": "quantity",
+          "type": "integer",
+          "description": "Number of units to add (must be >= 1)",
+          "default": 1
+        }
+      ]
+    },
+    {
+      "name": "update_cart_item_quantity",
+      "description": "Updates the quantity of an existing cart line item to an absolute new value. Recalculates cart totals. Validates against product stock. If quantity is set to 0, removes the item entirely (same as remove_cart_item). Returns the updated cart.",
+      "parameters": [
+        {
+          "name": "cart_id",
+          "type": "string",
+          "description": "ID of the cart",
+          "default": null
+        },
+        {
+          "name": "item_id",
+          "type": "string",
+          "description": "ID of the line item to update",
+          "default": null
+        },
+        {
+          "name": "quantity",
+          "type": "integer",
+          "description": "New absolute quantity (>= 0)",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "remove_cart_item",
+      "description": "Removes a line item from the cart entirely by its item_id. Recalculates cart totals. Returns the updated cart.",
+      "parameters": [
+        {
+          "name": "cart_id",
+          "type": "string",
+          "description": "ID of the cart",
+          "default": null
+        },
+        {
+          "name": "item_id",
+          "type": "string",
+          "description": "ID of the line item to remove",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "apply_coupon",
+      "description": "Applies a coupon code to the cart. Validates that: the coupon exists and is_active is true, the cart's total_items_price meets or exceeds minimum_order_amount, and no coupon is already applied. Calculates the discount (percentage of total_items_price, or fixed_amount) and stores it in total_discount. Recomputes total_price. Returns the updated cart.",
+      "parameters": [
+        {
+          "name": "cart_id",
+          "type": "string",
+          "description": "ID of the cart",
+          "default": null
+        },
+        {
+          "name": "coupon_code",
+          "type": "string",
+          "description": "Coupon code to apply",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "remove_coupon",
+      "description": "Removes the currently applied coupon from the cart. Resets total_discount to zero and recalculates total_price. Returns the updated cart.",
+      "parameters": [
+        {
+          "name": "cart_id",
+          "type": "string",
+          "description": "ID of the cart",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "update_customer_info",
+      "description": "Updates the billing and/or shipping address on the Customer entity associated with the cart. Also updates the customer's name and phone. Recalculates shipping cost based on whether shipping_address is provided and items require_shipping; uses a simple flat rate ($5.99 = 599 cents) if shipping is needed. Returns the updated cart with recalculated totals.",
+      "parameters": [
+        {
+          "name": "cart_id",
+          "type": "string",
+          "description": "ID of the cart",
+          "default": null
+        },
+        {
+          "name": "first_name",
+          "type": "string",
+          "description": "Customer first name",
+          "default": null
+        },
+        {
+          "name": "last_name",
+          "type": "string",
+          "description": "Customer last name",
+          "default": null
+        },
+        {
+          "name": "phone",
+          "type": "string",
+          "description": "Customer phone number",
+          "default": null
+        },
+        {
+          "name": "billing_address",
+          "type": "dict",
+          "description": "Billing address with keys: address_1, city, state, postcode, country",
+          "default": null
+        },
+        {
+          "name": "shipping_address",
+          "type": "dict",
+          "description": "Shipping address with keys: address_1, city, state, postcode, country",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "checkout",
+      "description": "Completes the purchase. Validates that: the cart is active, has at least one item, has customer info with email. Decrements stock_quantity for each product by the line item quantity (fails if insufficient stock). Calculates tax as 8% of (total_items_price - total_discount). Creates an immutable Order entity with status 'confirmed' containing snapshots of all line items and totals. Sets the cart status to 'checked_out'. Returns the new Order object.",
+      "parameters": [
+        {
+          "name": "cart_id",
+          "type": "string",
+          "description": "ID of the cart to check out",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "get_order",
+      "description": "Retrieves an immutable Order entity by its order ID. Returns null if not found.",
+      "parameters": [
+        {
+          "name": "order_id",
+          "type": "string",
+          "description": "ID of the order to retrieve",
+          "default": null
+        }
+      ]
+    }
+  ]
+}

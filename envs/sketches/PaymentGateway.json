@@ -1,0 +1,529 @@
+{
+  "name": "PaymentGateway",
+  "description": "A full-featured payment processing gateway environment that simulates the complete payment lifecycle: creating payment intents, attaching payment methods, confirming and capturing payments, issuing full or partial refunds, handling disputes with evidence submission, and viewing the merchant balance. It includes pre-loaded test payment methods (e.g., cards that succeed, decline, or require 3D Secure) and realistic state-machine transitions with strict validation.",
+  "domain": "finance",
+  "entities": [
+    {
+      "name": "PaymentIntent",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Unique identifier (e.g., pi_abc123)."
+        },
+        {
+          "name": "amount",
+          "type": "integer",
+          "description": "Amount in smallest currency unit (cents)."
+        },
+        {
+          "name": "amount_received",
+          "type": "integer",
+          "description": "Amount captured so far."
+        },
+        {
+          "name": "amount_refunded",
+          "type": "integer",
+          "description": "Amount refunded so far."
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "ISO 4217 three-letter currency code (e.g., usd)."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Current status: requires_payment_method, requires_confirmation, requires_action, processing, requires_capture, succeeded, canceled, failed."
+        },
+        {
+          "name": "customer_id",
+          "type": "string",
+          "description": "Optional customer identifier. Nullable."
+        },
+        {
+          "name": "payment_method_id",
+          "type": "string",
+          "description": "ID of the payment method used. Nullable."
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "Arbitrary description. Nullable."
+        },
+        {
+          "name": "metadata",
+          "type": "dict",
+          "description": "Key-value store for additional info."
+        },
+        {
+          "name": "capture_method",
+          "type": "string",
+          "description": "automatic or manual."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "ISO 8601 timestamp of creation."
+        },
+        {
+          "name": "latest_charge_id",
+          "type": "string",
+          "description": "ID of the most recent charge attempt. Nullable."
+        }
+      ]
+    },
+    {
+      "name": "Charge",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Unique identifier (e.g., ch_xyz789)."
+        },
+        {
+          "name": "payment_intent_id",
+          "type": "string",
+          "description": "Parent PaymentIntent ID."
+        },
+        {
+          "name": "amount",
+          "type": "integer",
+          "description": "Amount in smallest currency unit."
+        },
+        {
+          "name": "amount_captured",
+          "type": "integer",
+          "description": "How much was actually captured."
+        },
+        {
+          "name": "amount_refunded",
+          "type": "integer",
+          "description": "How much has been refunded."
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "ISO 4217 currency code."
+        },
+        {
+          "name": "captured",
+          "type": "boolean",
+          "description": "Whether this charge was fully captured."
+        },
+        {
+          "name": "paid",
+          "type": "boolean",
+          "description": "Whether payment succeeded."
+        },
+        {
+          "name": "refunded",
+          "type": "boolean",
+          "description": "Whether fully refunded."
+        },
+        {
+          "name": "disputed",
+          "type": "boolean",
+          "description": "Whether a dispute has been opened against this charge."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "succeeded, pending, or failed."
+        },
+        {
+          "name": "payment_method_details",
+          "type": "dict",
+          "description": "Masked card info: brand, last4, exp_month, exp_year."
+        },
+        {
+          "name": "billing_details",
+          "type": "dict",
+          "description": "Billing address information."
+        },
+        {
+          "name": "failure_code",
+          "type": "string",
+          "description": "Machine-readable error code. Nullable."
+        },
+        {
+          "name": "failure_message",
+          "type": "string",
+          "description": "Human-readable error message. Nullable."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "ISO 8601 timestamp."
+        }
+      ]
+    },
+    {
+      "name": "Refund",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Unique identifier (e.g., re_def456)."
+        },
+        {
+          "name": "charge_id",
+          "type": "string",
+          "description": "The charge being refunded."
+        },
+        {
+          "name": "payment_intent_id",
+          "type": "string",
+          "description": "Convenience reference to PaymentIntent. Nullable."
+        },
+        {
+          "name": "amount",
+          "type": "integer",
+          "description": "Refund amount in smallest currency unit."
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "ISO 4217 currency code."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "pending, requires_action, succeeded, failed, canceled."
+        },
+        {
+          "name": "reason",
+          "type": "string",
+          "description": "Reason code: duplicate, fraudulent, requested_by_customer, expired_uncaptured_charge. Nullable."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "ISO 8601 timestamp."
+        }
+      ]
+    },
+    {
+      "name": "Dispute",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Unique identifier (e.g., du_ghi012)."
+        },
+        {
+          "name": "charge_id",
+          "type": "string",
+          "description": "The disputed charge."
+        },
+        {
+          "name": "payment_intent_id",
+          "type": "string",
+          "description": "Parent PaymentIntent ID. Nullable."
+        },
+        {
+          "name": "amount",
+          "type": "integer",
+          "description": "Disputed amount in smallest currency unit."
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "ISO 4217 currency code."
+        },
+        {
+          "name": "reason",
+          "type": "string",
+          "description": "Dispute reason: fraudulent, product_not_received, product_unacceptable, duplicate, general."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "needs_response, under_review, won, lost, warning_needs_response, warning_closed, prevented."
+        },
+        {
+          "name": "evidence",
+          "type": "dict",
+          "description": "Structured evidence fields (product_description, customer_communication, shipping_documentation, etc.)."
+        },
+        {
+          "name": "evidence_due_by",
+          "type": "string",
+          "description": "Deadline for evidence submission (ISO 8601). Nullable."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "ISO 8601 timestamp."
+        }
+      ]
+    },
+    {
+      "name": "PaymentMethod",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Unique identifier (e.g., pm_jkl345)."
+        },
+        {
+          "name": "type",
+          "type": "string",
+          "description": "card, paypal, bank_account."
+        },
+        {
+          "name": "card_brand",
+          "type": "string",
+          "description": "visa, mastercard, etc. Nullable."
+        },
+        {
+          "name": "card_last4",
+          "type": "string",
+          "description": "Last 4 digits of card number. Nullable."
+        },
+        {
+          "name": "card_exp_month",
+          "type": "integer",
+          "description": "Expiry month. Nullable."
+        },
+        {
+          "name": "card_exp_year",
+          "type": "integer",
+          "description": "Expiry year. Nullable."
+        },
+        {
+          "name": "billing_details",
+          "type": "dict",
+          "description": "Billing address information."
+        },
+        {
+          "name": "customer_id",
+          "type": "string",
+          "description": "Customer who owns this. Nullable."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "ISO 8601 timestamp."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "create_payment_intent",
+      "description": "Create a new payment intent to begin a payment flow. Returns the created PaymentIntent object. The intent starts in status 'requires_payment_method'. If capture_method is 'manual', eventual confirmation will put it in 'requires_capture'; if 'automatic', confirmation will transition it to 'succeeded'.",
+      "parameters": [
+        {
+          "name": "amount",
+          "type": "integer",
+          "description": "Amount in smallest currency unit (e.g., 2000 = $20.00).",
+          "default": null
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "ISO 4217 code (e.g., usd, eur).",
+          "default": null
+        },
+        {
+          "name": "capture_method",
+          "type": "string",
+          "description": "automatic (default) or manual.",
+          "default": "automatic"
+        },
+        {
+          "name": "customer_id",
+          "type": "string",
+          "description": "Optional customer reference.",
+          "default": null
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "Free-text description.",
+          "default": null
+        },
+        {
+          "name": "metadata",
+          "type": "dict",
+          "description": "Key-value metadata.",
+          "default": {}
+        }
+      ]
+    },
+    {
+      "name": "confirm_payment_intent",
+      "description": "Confirm the PaymentIntent with a payment method, triggering the actual payment processing. Returns the updated PaymentIntent. If capture_method=automatic, it creates a Charge with captured=true and transitions to 'succeeded'. If manual, transitions to 'requires_capture'. If the card is declined, transitions to 'requires_payment_method' (retry allowed). If 3D Secure is required, transitions to 'requires_action'.",
+      "parameters": [
+        {
+          "name": "payment_intent_id",
+          "type": "string",
+          "description": "ID of the intent to confirm.",
+          "default": null
+        },
+        {
+          "name": "payment_method_id",
+          "type": "string",
+          "description": "Payment method to charge.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "capture_payment_intent",
+      "description": "Capture funds on a confirmed PaymentIntent in 'requires_capture' status (auth-and-capture model). Returns the updated PaymentIntent. Creates a Charge with captured=true. If amount_to_capture is omitted, captures the full amount; partial capture is supported. Fails if the intent is not in 'requires_capture' or if the amount exceeds the remaining uncaptured amount.",
+      "parameters": [
+        {
+          "name": "payment_intent_id",
+          "type": "string",
+          "description": "ID of the intent.",
+          "default": null
+        },
+        {
+          "name": "amount_to_capture",
+          "type": "integer",
+          "description": "Amount to capture in cents. If omitted, captures full amount.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "cancel_payment_intent",
+      "description": "Cancel a PaymentIntent that hasn't succeeded yet. Returns the updated PaymentIntent with status 'canceled'. Allowed only when status is requires_payment_method, requires_confirmation, requires_action, or requires_capture. Releases any pending holds.",
+      "parameters": [
+        {
+          "name": "payment_intent_id",
+          "type": "string",
+          "description": "ID of the intent to cancel.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "create_refund",
+      "description": "Issue a refund against a captured charge. Returns the created Refund object. Creates a Refund with status 'succeeded' (after pending). Updates Charge.amount_refunded and PaymentIntent.amount_refunded. If full refund, sets Charge.refunded=true. Partial refund allowed as long as the sum of refunds does not exceed Charge.amount_captured. Cannot refund a charge that is fully refunded or that failed. Provide either charge_id or payment_intent_id (if payment_intent_id is given without charge_id, the latest succeeded charge is used).",
+      "parameters": [
+        {
+          "name": "charge_id",
+          "type": "string",
+          "description": "The charge to refund. Required if payment_intent_id not provided.",
+          "default": null
+        },
+        {
+          "name": "payment_intent_id",
+          "type": "string",
+          "description": "Alternative to charge_id. If both given, charge_id takes precedence.",
+          "default": null
+        },
+        {
+          "name": "amount",
+          "type": "integer",
+          "description": "Refund amount in cents. If omitted, full refund.",
+          "default": null
+        },
+        {
+          "name": "reason",
+          "type": "string",
+          "description": "Reason: duplicate, fraudulent, requested_by_customer.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "create_dispute",
+      "description": "Simulate a customer opening a dispute against a charge. Returns the created Dispute object. Creates a Dispute with status 'needs_response'. Sets Charge.disputed=true. Starts a timer for evidence submission (evidence_due_by set to 7 days from now).",
+      "parameters": [
+        {
+          "name": "charge_id",
+          "type": "string",
+          "description": "The charge to dispute.",
+          "default": null
+        },
+        {
+          "name": "reason",
+          "type": "string",
+          "description": "Dispute reason: fraudulent, product_not_received, product_unacceptable, duplicate, general.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "submit_dispute_evidence",
+      "description": "Submit evidence to contest a dispute. Returns the updated Dispute object. Transitions dispute to 'under_review'. After internal review (simulated), it resolves to 'won' or 'lost' based on evidence quality and dispute reason. Evidence fields can include: product_description, customer_communication, shipping_documentation, shipping_tracking_number, receipt, refund_policy.",
+      "parameters": [
+        {
+          "name": "dispute_id",
+          "type": "string",
+          "description": "ID of the dispute.",
+          "default": null
+        },
+        {
+          "name": "evidence",
+          "type": "dict",
+          "description": "Structured evidence fields.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "accept_dispute",
+      "description": "Accept liability for a dispute, forgoing evidence submission. Returns the updated Dispute with status 'lost'. Automatically creates a full refund for the disputed amount and closes the dispute.",
+      "parameters": [
+        {
+          "name": "dispute_id",
+          "type": "string",
+          "description": "ID of the dispute to accept.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "create_payment_method",
+      "description": "Create a payment method (card) for testing. Returns the created PaymentMethod object with masked card data. Some test card numbers trigger specific behaviors: '4242424242424242' always succeeds, '4000000000000002' declines, '4000002500003155' requires 3D Secure.",
+      "parameters": [
+        {
+          "name": "type",
+          "type": "string",
+          "description": "Currently only 'card' supported.",
+          "default": "card"
+        },
+        {
+          "name": "card_number",
+          "type": "string",
+          "description": "Test card number.",
+          "default": null
+        },
+        {
+          "name": "exp_month",
+          "type": "integer",
+          "description": "Expiry month (1-12).",
+          "default": null
+        },
+        {
+          "name": "exp_year",
+          "type": "integer",
+          "description": "Expiry year (e.g., 2028).",
+          "default": null
+        },
+        {
+          "name": "cvc",
+          "type": "string",
+          "description": "CVC code (optional).",
+          "default": null
+        },
+        {
+          "name": "billing_details",
+          "type": "dict",
+          "description": "Billing address info.",
+          "default": {}
+        }
+      ]
+    },
+    {
+      "name": "get_balance",
+      "description": "Show the current merchant balance and recent transaction summary. Returns an object with available_balance (int), pending_balance (int), total_volume (int), total_fees (int), and recent_transactions (list of summaries of the last 10 charges/refunds/disputes).",
+      "parameters": []
+    }
+  ]
+}

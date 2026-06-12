@@ -1,0 +1,38 @@
+# Role Mapping
+QWEN3_ROLE_MAPPING = {
+    "user": "user",
+    "assistant": "assistant",
+    "tool_call": "assistant",
+    "tool_response": "user",
+}
+
+QWEN35_ROLE_MAPPING = {
+    "user": "user",
+    "assistant": "assistant",
+    "tool_call": "assistant",
+    "tool_response": "user",
+}
+
+# Provider Mapping
+PROVIDER_MAPPING = {
+    "claude": ("CLAUDE_MODEL", "CLAUDE_API_KEY", "CLAUDE_BASE_URL"),
+    "deepseek": ("DEEPSEEK_MODEL", "DEEPSEEK_API_KEY", "DEEPSEEK_BASE_URL"),
+    "deepseek-pro": ("DEEPSEEK_PRO_MODEL", "DEEPSEEK_API_KEY", "DEEPSEEK_BASE_URL"),
+    "gemini": ("GEMINI_MODEL", "GEMINI_API_KEY", "GEMINI_BASE_URL"),
+    "glm": ("GLM_MODEL", "GLM_API_KEY", "GLM_BASE_URL"),
+    "kimi": ("KIMI_MODEL", "KIMI_API_KEY", "KIMI_BASE_URL"),
+    "mimo": ("MIMO_MODEL", "MIMO_API_KEY", "MIMO_BASE_URL"),
+    "minimax": ("MINIMAX_MODEL", "MINIMAX_API_KEY", "MINIMAX_BASE_URL"),
+    "openai": ("OPENAI_MODEL", "OPENAI_API_KEY", "OPENAI_BASE_URL"),
+    "qwen": ("QWEN_MODEL", "QWEN_API_KEY", "QWEN_BASE_URL"),
+    "vllm": ("VLLM_MODEL", "VLLM_API_KEY", "VLLM_BASE_URL"),
+    "sglang": ("SGLANG_MODEL", "SGLANG_API_KEY", "SGLANG_BASE_URL"),
+}
+
+# Domain Mapping
+AVAILABLE_DOMAINS = [
+    "general", "code", "tech", "fashion", "travel", "home",
+    "ecommerce", "gaming", "film", "music", "finance", "academic",
+    "legal", "business", "ip", "security", "education", "health",
+    "religion", "geo", "environment", "energy",
+]
