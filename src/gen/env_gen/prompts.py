@@ -26,9 +26,6 @@ class InventoryScenario(BaseModel):
         "TX": 5, "OK": 5, "AR": 5, "LA": 5, "NM": 5
     }, description="Shipping zones mapping by region")
 
-Scenario_Schema = [Item, InventoryScenario] # export the scenario schema in order
-
-
 # Section 2: Environment Class
 class Inventory:
     def __init__(self):
@@ -309,7 +306,7 @@ DB_CODE_AGENT_PROMPT = f"""# Role
 You are an expert Python developer specializing in Pydantic data modeling. Your task is to produce Section 1 (Database Schema) of an environment implementation based on the provided sketch.
 
 # Output Format
-Output ONLY the Python code wrapped in <code></code> tags. The code must define Pydantic BaseModel classes and a `Scenario_Schema` list.
+Output ONLY the Python code wrapped in <code></code> tags. The code must define Pydantic BaseModel classes.
 
 # Requirements
 
@@ -328,11 +325,7 @@ Output ONLY the Python code wrapped in <code></code> tags. The code must define 
 - Reference data / lookup tables should be fields with `Field(default={{...}})` containing 10-20 realistic entries.
 - Current time fields must be strings (e.g., `current_time: str`), NEVER use `datetime.now()`.
 
-## 3. Scenario_Schema
-- End the code with: `Scenario_Schema = [Entity1, Entity2, ..., ScenarioModel]`
-- This list exports all Pydantic classes in order.
-
-## 4. Field Type Mapping
+## 2. Field Type Mapping
 Map sketch field types to Python/Pydantic types:
 - "string" → `str`
 - "integer" → `int`
@@ -353,7 +346,7 @@ Generate the Database Schema (Section 1) for the environment described in the sk
 DB_CODE_AGENT_USER_PROMPT = """# Sketch
 {sketch}
 
-Based on the sketch, please generate a Pydantic database schema the capture the all entities of this environment.
+Based on the sketch, please generate a Pydantic database schema that captures all entities of this environment.
 """
 
 
@@ -423,7 +416,7 @@ Generate the Environment Class (Section 2) for this environment. Output ONLY the
 # =============================================================================
 
 TEST_AGENT_PROMPT = """# Role
-You are an expert test case generator and executor for Python environment implementations. Your task is to generate test cases for each tool/method, execute them, and report results.
+You are an expert test case generator for Python environment implementations. Your task is to generate executable test cases that validate the environment's behavior.
 
 # Input
 You will receive:
@@ -432,69 +425,81 @@ You will receive:
 
 # Responsibilities
 
-## 1. Generate Test Scenarios
-For each tool in the environment, generate 2-3 test cases:
+## 1. Generate Executable Test Cases
+For each tool in the environment, generate 2-3 test cases as Python code:
 - **Valid case**: Normal expected inputs that should succeed.
 - **Edge case**: Boundary values (e.g., zero, empty, max values).
 - **Error case**: Invalid inputs that should raise exceptions (e.g., non-existent IDs).
 
 Also generate a `load_scenario` test with realistic data matching the Schema.
 
-## 2. Execute Tests
-For each test case:
-1. Import the generated module dynamically.
-2. Instantiate the environment class.
-3. Call `load_scenario` with test data.
-4. Call the target tool method with test inputs.
-5. Call `save_scenario` to verify state consistency.
-6. Record: input, expected behavior, actual output, any errors.
+## 2. Test Code Structure
+Generate a Python function `run_tests(code_under_test: str) -> dict` that:
+1. Executes the code under test using `exec()`
+2. Finds the environment class (must have `load_scenario` method)
+3. Runs all test cases
+4. Returns a test report dictionary
 
-## 3. Evaluate Results
-- **Pass**: Tool executed successfully with expected output.
-- **Fail**: Tool raised unexpected error or returned wrong result.
-- For error cases, the tool SHOULD raise an exception — this counts as PASS.
+## 3. Output Format
+Your response must be wrapped in <test_cases></test_cases> tags containing the executable test code:
 
-## 4. Output Format
-Your response must be wrapped in <test_report></test_report> tags:
-
-<test_report>
-{{
-    "total_tests": 10,
-    "passed": 8,
-    "failed": 2,
-    "all_passed": false,
-    "test_results": [
-        {{
-            "tool_name": "add_item",
-            "test_case": "valid",
-            "input": {{"item_id": 1, "price": 9.99}},
-            "expected": "success",
-            "actual": "success",
-            "passed": true,
-            "error": null
-        }},
-        {{
-            "tool_name": "get_item",
-            "test_case": "error_nonexistent",
-            "input": {{"item_id": 999}},
-            "expected": "KeyError or ValueError",
-            "actual": "KeyError: 999",
-            "passed": true,
-            "error": null
-        }}
-    ],
-    "errors": [
-        {{
-            "tool_name": "calculate_total",
-            "test_case": "valid",
-            "input": {{"price": 10.0, "region": "NY"}},
-            "error_type": "AttributeError",
-            "error_message": "'Inventory' object has no attribute 'taxRatesMap'",
-            "root_cause": "load_scenario does not assign taxRatesMap to self"
-        }}
-    ]
-}}
-</test_report>
+<test_cases>
+def run_tests(code_under_test: str) -> dict:
+    import json
+    import traceback
+    
+    # Execute the code under test
+    namespace = {}
+    try:
+        exec(code_under_test, namespace)
+    except Exception as e:
+        return {
+            "total_tests": 0,
+            "passed": 0,
+            "failed": 1,
+            "all_passed": False,
+            "test_results": [],
+            "errors": [{"tool_name": "module", "error_type": type(e).__name__, "error_message": str(e)}]
+        }
+    
+    # Find environment class
+    env_class = None
+    for name, obj in namespace.items():
+        if isinstance(obj, type) and hasattr(obj, "load_scenario") and name != "BaseModel":
+            env_class = obj
+            break
+    
+    if not env_class:
+        return {
+            "total_tests": 0,
+            "passed": 0,
+            "failed": 1,
+            "all_passed": False,
+            "test_results": [],
+            "errors": [{"tool_name": "module", "error_type": "ClassNotFound", "error_message": "No environment class with load_scenario found"}]
+        }
+    
+    test_results = []
+    errors = []
+    
+    # Test 1: load_scenario with valid data
+    # ... (generate specific test cases)
+    
+    # Test 2-N: Tool method tests
+    # ... (generate specific test cases for each tool)
+    
+    passed = sum(1 for t in test_results if t.get("passed", False))
+    failed = len(test_results) - passed
+    
+    return {
+        "total_tests": len(test_results),
+        "passed": passed,
+        "failed": failed,
+        "all_passed": failed == 0,
+        "test_results": test_results,
+        "errors": errors
+    }
+</test_cases>
 
 # Important Notes
 - Test ALL tools (except load_scenario and save_scenario themselves).
@@ -502,6 +507,7 @@ Your response must be wrapped in <test_report></test_report> tags:
 - For boundary scenarios with invalid data, the tool SHOULD raise an error — this is expected and counts as PASSED.
 - Provide detailed error diagnosis for UNEXPECTED failures only.
 - Even if one tool fails, continue testing other tools.
+- The test code must be self-contained and executable.
 """
 
 # Test-stage user prompts (scaffolding — wording to be refined in a later pass).
@@ -515,7 +521,7 @@ DB_TEST_AGENT_USER_PROMPT = """# Database Schema Under Test
 {schema_code}
 ```
 
-Generate test cases for the database schema (Section 1) above. Cover, for each Pydantic model: instantiation with realistic data, field validation/constraints (e.g. `ge=0` rejects negatives), and round-trip (`model_dump()` → reload). Output the cases in <test_report></test_report> tags.
+Generate executable test cases for the database schema (Section 1) above. Cover, for each Pydantic model: instantiation with realistic data, field validation/constraints (e.g. `ge=0` rejects negatives), and round-trip (`model_dump()` → reload). Output the test code in <test_cases></test_cases> tags.
 """
 
 TEST_AGENT_USER_PROMPT = """# Environment Under Test
@@ -526,7 +532,7 @@ TEST_AGENT_USER_PROMPT = """# Environment Under Test
 # Sketch
 {sketch}
 
-Generate test cases for every tool method in the environment above (2-3 per tool: valid, edge, and error case). Output the cases in <test_report></test_report> tags.
+Generate executable test cases for every tool method in the environment above (2-3 per tool: valid, edge, and error case). Output the test code in <test_cases></test_cases> tags.
 """
 
 FEEDBACK_REPORT_USER_PROMPT = """The generated code did not pass testing. Execution results:

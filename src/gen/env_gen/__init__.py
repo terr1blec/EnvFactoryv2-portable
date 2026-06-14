@@ -2,7 +2,7 @@ import json
 from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
-from typing import Any, Dict, Optional
+from typing import Any, Dict
 from uuid import uuid4
 
 from dotenv import load_dotenv
@@ -24,9 +24,8 @@ from src.gen.env_gen.prompts import (
 from src.gen.env_gen.instructions import (
     get_research_agent_instructions, get_draft_agent_instructions,
 )
-from src.utils.code import validate_syntax as check_python_syntax
+from src.utils.code import validate_syntax as check_python_syntax, execute_test_cases_from_code
 from src.utils.sketch import load_sketches_by_domain, load_sketch
-from src.utils.test import execute_test_cases, execute_schema_tests, parse_test_report
 
 load_dotenv()
 set_tracing_disabled(True)
@@ -132,13 +131,13 @@ class EnvGen(Gen):
             instructions=get_draft_agent_instructions,
         )
         self.db_code_agent = Agent(
-            name="DatabaseCodeAgent",
+            name="DBCodeAgent",
             model=self.code_model,
             model_settings=self.model_settings,
             instructions=DB_CODE_AGENT_PROMPT,
         )
         self.db_test_agent = Agent(
-            name="DatabaseTestAgent",
+            name="DBTestAgent",
             model=self.test_model,
             model_settings=self.model_settings,
             instructions=TEST_AGENT_PROMPT,
@@ -199,6 +198,7 @@ class EnvGen(Gen):
     @retry('research_agent')
     async def research(self, context: EnvGenContext) -> EnvGenState:
         """Analyze current environments, research a direction, and produce a comprehensive report."""
+        # Prepare session and prompt
         agent = self.research_agent
         session = self.context_manager.get_session(agent=agent.name, id=context.id)
         prompt = self.context_manager.get_prompt(agent=agent.name, id=context.id)
@@ -212,11 +212,13 @@ class EnvGen(Gen):
             else:
                 prompt = RESEARCH_AGENT_USER_PROMPT.format(current_sketches=current_sketches)
 
+        # Run the agent
         output = await Runner.run(
             agent, input=prompt, session=session, context=context, max_turns=self.config.max_turns,
         )
         output_json = await self.log(id=context.id, sub_id="research", agent=agent, output=output)
 
+        # Validate the agent output
         assert "research_report" in output_json, "Your output must include the XML tag <research_report></research_report>."
         research_report = output_json["research_report"]
         assert isinstance(research_report, str), "The <research_report></research_report> content must be a string."
@@ -228,6 +230,7 @@ class EnvGen(Gen):
     @retry('draft_agent')
     async def draft(self, context: EnvGenContext) -> EnvGenState:
         """Generate a sketch from the research report."""
+        # Prepare session and prompt
         agent = self.draft_agent
         session = self.context_manager.get_session(agent=agent.name, id=context.id)
         prompt = self.context_manager.get_prompt(agent=agent.name, id=context.id)
@@ -238,11 +241,13 @@ class EnvGen(Gen):
             mode = self.config.mode.value
             prompt = DRAFT_AGENT_USER_PROMPT.format(research_report=research_report, mode=mode)
 
+        # Run the agent
         output = await Runner.run(
             agent, input=prompt, session=session, context=context, max_turns=self.config.max_turns,
         )
         output_json = await self.log(id=context.id, sub_id="draft", agent=agent, output=output)
 
+        # Validate the agent output
         assert "sketch" in output_json, "Your output must include the XML tag <sketch></sketch>."
         sketch = output_json["sketch"]
         assert isinstance(sketch, dict), "The <sketch></sketch> content must be a single valid JSON object."
@@ -261,7 +266,7 @@ class EnvGen(Gen):
     @retry('db_code_agent')
     async def db_code(self, context: EnvGenContext) -> EnvGenState:
         """Generate Pydantic database schema from the sketch."""
-        # Prepare the session and prompt
+        # Prepare session and prompt
         agent = self.db_code_agent
         session = self.context_manager.get_session(agent=agent.name, id=context.id)
         prompt = self.context_manager.get_prompt(agent=agent.name, id=context.id)
@@ -276,12 +281,11 @@ class EnvGen(Gen):
         )
         output_json = await self.log(id=context.id, sub_id="db_schema", agent=agent, output=output)
 
-        # Validate output structure
+        # Validate the agent output
         assert "code" in output_json, "Your output must include the XML tag <code></code>."
         code = output_json["code"]
-        check_python_syntax(output_json["code"])
+        check_python_syntax(code)
 
-        # Save
         context.extra_info["schema_code"] = code
 
         return EnvGenState.DBTesting
@@ -289,29 +293,31 @@ class EnvGen(Gen):
     @retry('db_test_agent')
     async def db_test(self, context: EnvGenContext) -> EnvGenState:
         """Generate and execute schema-level tests; on failure route an improvement report to db_code."""
-        # Prepare the session and prompt
+        # Prepare session and prompt
         agent = self.db_test_agent
         session = self.context_manager.get_session(agent=agent.name, id=context.id)
-        prompt = self.context_manager.get_prompt(agent=agent.name, id=context.id)
         schema_code = context.extra_info.get("schema_code")
         if not schema_code:
-            raise ValueError("No schema code found. Run db_code first.")
+            return EnvGenState.DBCoding
+        prompt = self.context_manager.get_prompt(agent=agent.name, id=context.id)
         if prompt is None:
             prompt = DB_TEST_AGENT_USER_PROMPT.format(schema_code=schema_code)
 
-        # Run the agent to generate test cases
+        # Run the agent
         output = await Runner.run(
             agent, input=prompt, session=session, context=context, max_turns=self.config.max_turns,
         )
-        await self.log(id=context.id, sub_id="db_test", agent=agent, output=output)
+        output_json = await self.log(id=context.id, sub_id="db_test", agent=agent, output=output)
 
-        # Validate by executing deterministic schema checks
-        report = execute_schema_tests(schema_code)
+        # Validate the agent output
+        assert "test_cases" in output_json, "Your output must include the XML tag <test_cases></test_cases>."
+        test_code = output_json["test_cases"]
+        report = execute_test_cases_from_code(test_code, schema_code)
+
         if report.get("all_passed", False):
             self.context_manager.clear_prompt(self.db_code_agent.name, context.id)
             return EnvGenState.Coding
 
-        # Not passed: run the agent again to produce an improvement report for db_code
         await self._route_improvement_report(
             context, agent, self.db_code_agent, report, sub_id="db_test_feedback"
         )
@@ -320,6 +326,7 @@ class EnvGen(Gen):
     @retry('code_agent')
     async def code(self, context: EnvGenContext) -> EnvGenState:
         """Generate the environment class (Section 2) from the sketch and validated schema."""
+        # Prepare session and prompt
         agent = self.code_agent
         session = self.context_manager.get_session(agent=agent.name, id=context.id)
         prompt = self.context_manager.get_prompt(agent=agent.name, id=context.id)
@@ -329,40 +336,47 @@ class EnvGen(Gen):
             sketch_text = json.dumps(sketch, ensure_ascii=False, indent=2)
             prompt = CODE_AGENT_USER_PROMPT.format(sketch=sketch_text, schema_code=schema_code)
 
+        # Run the agent
         output = await Runner.run(
             agent, input=prompt, session=session, context=context, max_turns=self.config.max_turns,
         )
         output_json = await self.log(id=context.id, sub_id="code", agent=agent, output=output)
 
+        # Validate the agent output
         assert "code" in output_json, "Your output must include the XML tag <code></code>."
-        section2_code = output_json["code"]
-        check_python_syntax(section2_code)
+        code = output_json["code"]
+        check_python_syntax(code)
 
-        full_code = f"{schema_code}\n\n{section2_code}"
-        context.extra_info["tool_code"] = full_code
+        full_code = f"{schema_code}\n\n{code}"
+        context.extra_info["full_code"] = full_code
 
         return EnvGenState.Testing
 
     @retry('test_agent')
     async def test(self, context: EnvGenContext) -> EnvGenState:
         """Generate and execute tool tests; on failure route an improvement report to code."""
+        # Prepare session and prompt
         agent = self.test_agent
         session = self.context_manager.get_session(agent=agent.name, id=context.id)
-        prompt = self.context_manager.get_prompt(agent=agent.name, id=context.id)
-        full_code = context.extra_info.get("tool_code")
+        full_code = context.extra_info.get("full_code")
         if not full_code:
-            raise ValueError("No tool code found. Run code first.")
+            return EnvGenState.Coding
+        prompt = self.context_manager.get_prompt(agent=agent.name, id=context.id)
         if prompt is None:
             sketch_text = json.dumps(self._load_sketch(context), ensure_ascii=False, indent=2)
             prompt = TEST_AGENT_USER_PROMPT.format(full_code=full_code, sketch=sketch_text)
 
+        # Run the agent
         output = await Runner.run(
             agent, input=prompt, session=session, context=context, max_turns=self.config.max_turns,
         )
         output_json = await self.log(id=context.id, sub_id="test", agent=agent, output=output)
 
-        test_report = parse_test_report(output_json)
-        report = execute_test_cases(full_code, test_report.get("test_results", []), test_report)
+        # Validate the agent output
+        assert "test_cases" in output_json, "Your output must include the XML tag <test_cases></test_cases>."
+        test_code = output_json["test_cases"]
+        report = execute_test_cases_from_code(test_code, full_code)
+
         if report.get("all_passed", False):
             self.context_manager.clear_prompt(self.code_agent.name, context.id)
 
@@ -396,11 +410,9 @@ class EnvGen(Gen):
             id = uuid4().hex,
         )
 
-        state = EnvGenState.Starting
+        state = EnvGenState.Researching
         for _ in range(self.config.max_iterations):
-            if state == EnvGenState.Starting:
-                state = await self.start(context)
-            elif state == EnvGenState.Researching:
+            if state == EnvGenState.Researching:
                 state = await self.research(context)
             elif state == EnvGenState.Drafting:
                 state = await self.draft(context)
