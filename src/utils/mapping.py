@@ -22,6 +22,7 @@ PROVIDER_MAPPING = {
     "glm": ("GLM_MODEL", "GLM_API_KEY", "GLM_BASE_URL"),
     "kimi": ("KIMI_MODEL", "KIMI_API_KEY", "KIMI_BASE_URL"),
     "mimo": ("MIMO_MODEL", "MIMO_API_KEY", "MIMO_BASE_URL"),
+    "mimo-pro": ("MIMO_PRO_MODEL", "MIMO_API_KEY", "MIMO_BASE_URL"),
     "minimax": ("MINIMAX_MODEL", "MINIMAX_API_KEY", "MINIMAX_BASE_URL"),
     "openai": ("OPENAI_MODEL", "OPENAI_API_KEY", "OPENAI_BASE_URL"),
     "qwen": ("QWEN_MODEL", "QWEN_API_KEY", "QWEN_BASE_URL"),

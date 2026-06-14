@@ -1,9 +1,8 @@
 import json
-import logging
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
-from typing import Dict, Optional
+from typing import Any, Dict, Optional
 from uuid import uuid4
 
 from dotenv import load_dotenv
@@ -15,21 +14,22 @@ from src.gen.utils import retry
 from src.utils.agent_tools import search, batch_search, extract, get_sub_domains, read_files
 from src.gen.env_gen.prompts import (
     RESEARCH_AGENT_USER_PROMPT,
+    RESEARCH_AGENT_USER_PROMPT_MANUAL,
     DRAFT_AGENT_USER_PROMPT,
     DB_CODE_AGENT_PROMPT, DB_CODE_AGENT_USER_PROMPT,
     CODE_AGENT_PROMPT, CODE_AGENT_USER_PROMPT,
     TEST_AGENT_PROMPT, DB_TEST_AGENT_USER_PROMPT,
     TEST_AGENT_USER_PROMPT, FEEDBACK_REPORT_USER_PROMPT,
-    _build_research_agent_prompt, _build_draft_agent_prompt,
 )
-from src.utils.code import (
-    exec_module, validate_schema, validate_syntax as check_python_syntax
+from src.gen.env_gen.instructions import (
+    get_research_agent_instructions, get_draft_agent_instructions,
 )
+from src.utils.code import validate_syntax as check_python_syntax
+from src.utils.sketch import load_sketches_by_domain, load_sketch
+from src.utils.test import execute_test_cases, execute_schema_tests, parse_test_report
 
 load_dotenv()
 set_tracing_disabled(True)
-
-logger = logging.getLogger(__name__)
 
 
 class EnvGenState(Enum):
@@ -53,21 +53,28 @@ class EnvGenMode(Enum):
     Complex: Produce environments with additional rules, constraints, and
              edge cases. Research still grounds the design, but draft adds
              deliberate complexity beyond what the real API exposes.
+
+    Manual: Accept user-provided information (API docs, specifications, etc.)
+            to guide the research and generation process. The research agent
+            uses the provided information as primary context instead of
+            searching for a gap in the existing catalogue.
     """
     General = "general"
     Complex = "complex"
+    Manual = "manual"
 
 
 @dataclass
 class EnvGenConfig(GenConfig):
     # Model Configuration
     research_model: str = "deepseek"
-    code_model: str = "deepseek"
-    test_model: str = "deepseek"
+    code_model: str = "mimo-pro"
+    test_model: str = "mimo"
 
     # Pipeline Configuration
     max_retries: int = 3
     max_iterations: int = 20
+    max_turns: int = 15
     mode: EnvGenMode = EnvGenMode.General
 
     # File Management
@@ -76,19 +83,25 @@ class EnvGenConfig(GenConfig):
     database_folder: str = "envs/schemas"
     tool_folder: str = "envs/tools"
 
+    # Extra Info
+    research_direction: str = None
+
     def __post_init__(self):
         super().__post_init__()
+
         self.research_folder = Path(self.research_folder)
-        self.research_folder.mkdir(parents=True, exist_ok=True)
-
         self.sketch_folder = Path(self.sketch_folder)
-        self.sketch_folder.mkdir(parents=True, exist_ok=True)
-
         self.database_folder = Path(self.database_folder)
-        self.database_folder.mkdir(parents=True, exist_ok=True)
-
         self.tool_folder = Path(self.tool_folder)
+
+        self.research_folder.mkdir(parents=True, exist_ok=True)
+        self.sketch_folder.mkdir(parents=True, exist_ok=True)
+        self.database_folder.mkdir(parents=True, exist_ok=True)
         self.tool_folder.mkdir(parents=True, exist_ok=True)
+
+        self.mode = EnvGenMode(self.mode) if isinstance(self.mode, str) else self.mode
+        if self.mode == EnvGenMode.Manual and not self.research_direction:
+            raise ValueError("Please provide research_direction for manual mode.")
 
 
 @dataclass
@@ -96,33 +109,27 @@ class EnvGenContext:
     """Context during environment generation."""
     config: EnvGenConfig
     id: str
-    env_name: Optional[str] = None  # Name of the environment being generated; set by the draft agent.
-    research_report: Optional[str] = None  # Research report from the research agent.
+    extra_info: Dict[str, Any] = field(default_factory=dict)
 
 
 class EnvGen(Gen):
     def __init__(self, config: EnvGenConfig):
-        # Store intermediate code per request id
-        self._schema_code: Dict[str, str] = {}
-        self._tool_code: Dict[str, str] = {}
         super().__init__(config)
 
     def load_agents(self):
         """Load and initialize agents using OpenAI Agent SDK."""
-        mode = self.config.mode.value
-
         self.research_agent = Agent(
             name="ResearchAgent",
             model=self.research_model,
             model_settings=self.model_settings,
-            instructions=_build_research_agent_prompt(mode),
+            instructions=get_research_agent_instructions,
             tools=[search, batch_search, extract, get_sub_domains, read_files],
         )
         self.draft_agent = Agent(
             name="DraftAgent",
             model=self.code_model,
             model_settings=self.model_settings,
-            instructions=_build_draft_agent_prompt(mode),
+            instructions=get_draft_agent_instructions,
         )
         self.db_code_agent = Agent(
             name="DatabaseCodeAgent",
@@ -158,223 +165,11 @@ class EnvGen(Gen):
 
     def _load_sketches_by_domain(self) -> str:
         """Render existing environment sketches as a domain-grouped summary."""
-        by_domain: dict[str, list[tuple[str, str]]] = {}
-
-        for sketch_file in sorted(self.config.sketch_folder.glob("*.json")):
-            try:
-                sketch = json.loads(sketch_file.read_text(encoding="utf-8"))
-            except (json.JSONDecodeError, OSError) as e:
-                logger.warning("Skipping unreadable sketch %s: %s", sketch_file, e)
-                continue
-
-            name = sketch.get("name") or sketch_file.stem
-            description = (sketch.get("description") or "").strip()
-            domain = sketch.get("domain") or "uncategorized"
-            by_domain.setdefault(domain, []).append((name, description))
-
-        if not by_domain:
-            return "(No existing environments yet. This is the first environment to be generated.)"
-
-        sections = []
-        for domain in sorted(by_domain):
-            lines = [f"## Domain: {domain}"]
-            for name, description in sorted(by_domain[domain]):
-                lines.append(f"- **{name}**: {description}" if description else f"- **{name}**")
-            sections.append("\n".join(lines))
-
-        return "\n\n".join(sections)
+        return load_sketches_by_domain(self.config.sketch_folder)
 
     def _load_sketch(self, context: EnvGenContext) -> dict:
         """Load the sketch JSON for this request."""
-        sketch_path = self.config.sketch_folder / f"{context.env_name}.json"
-        return json.loads(sketch_path.read_text(encoding="utf-8"))
-
-    @staticmethod
-    def _parse_test_report(output_json: dict) -> dict:
-        """Parse the test report from agent output.
-
-        Expected format: dict with 'all_passed', 'errors', etc.
-        """
-        if "test_report" in output_json:
-            return output_json["test_report"]
-        # If the agent output the report directly
-        if "all_passed" in output_json:
-            return output_json
-        # Default: assume pass if no report found
-        return {"all_passed": True, "errors": [], "test_results": []}
-
-    async def _execute_test_cases(
-        self, context: EnvGenContext, code: str, report: dict
-    ) -> dict:
-        """Execute test cases from the test report against the generated code.
-
-        Returns an updated report with execution results.
-        """
-        test_results = report.get("test_results", [])
-        errors = list(report.get("errors", []))
-        passed = 0
-        failed = 0
-
-        # First, try to execute the code and load a scenario
-        # Use the first test case's scenario data, or generate minimal data
-        try:
-            namespace = exec_module(code)
-        except (SyntaxError, Exception) as e:
-            return {
-                "all_passed": False,
-                "total_tests": 0,
-                "passed": 0,
-                "failed": 1,
-                "errors": [{"tool_name": "module", "error_type": type(e).__name__,
-                           "error_message": str(e), "root_cause": "Code execution failed"}],
-            }
-
-        # Find environment class
-        env_class = None
-        for name, obj in namespace.items():
-            if isinstance(obj, type) and hasattr(obj, "load_scenario") and name != "BaseModel":
-                env_class = obj
-                break
-
-        if not env_class:
-            return {
-                "all_passed": False,
-                "total_tests": 0,
-                "passed": 0,
-                "failed": 1,
-                "errors": [{"tool_name": "module", "error_type": "ClassNotFound",
-                           "error_message": "No environment class with load_scenario found"}],
-            }
-
-        # Build scenario data from test results or use empty
-        scenario_data = {}
-        for tr in test_results:
-            if tr.get("tool_name") == "load_scenario" and "input" in tr:
-                scenario_data = tr["input"].get("scenario", {})
-                break
-
-        # If no scenario data from test cases, try to build from Scenario_Schema
-        if not scenario_data:
-            schema = namespace.get("Scenario_Schema", [])
-            if schema:
-                try:
-                    scenario_data = schema[-1]().model_dump()
-                except Exception:
-                    scenario_data = {}
-
-        # Execute each test case
-        for tr in test_results:
-            tool_name = tr.get("tool_name", "")
-            if tool_name in ("load_scenario", "save_scenario"):
-                continue  # Skip — we handle these separately
-
-            test_input = tr.get("input", {})
-
-            try:
-                env = env_class()
-                env.load_scenario(scenario_data)
-
-                method = getattr(env, tool_name, None)
-                if method is None:
-                    tr["passed"] = False
-                    tr["error"] = f"Method {tool_name} not found"
-                    failed += 1
-                    errors.append({
-                        "tool_name": tool_name,
-                        "error_type": "MethodNotFound",
-                        "error_message": f"Method {tool_name} not found on {env_class.__name__}",
-                    })
-                    continue
-
-                result = method(**test_input)
-                tr["passed"] = True
-                tr["actual"] = result
-                passed += 1
-
-            except Exception as e:
-                # Check if this was expected to fail
-                expected = tr.get("expected", "")
-                if "error" in expected.lower() or "exception" in expected.lower():
-                    tr["passed"] = True
-                    tr["actual"] = f"{type(e).__name__}: {e}"
-                    passed += 1
-                else:
-                    tr["passed"] = False
-                    tr["actual"] = f"{type(e).__name__}: {e}"
-                    tr["error"] = str(e)
-                    failed += 1
-                    errors.append({
-                        "tool_name": tool_name,
-                        "error_type": type(e).__name__,
-                        "error_message": str(e),
-                        "test_case": tr.get("test_case", ""),
-                    })
-
-        # Verify save_scenario round-trip
-        try:
-            env = env_class()
-            env.load_scenario(scenario_data)
-            saved = env.save_scenario()
-            env2 = env_class()
-            env2.load_scenario(saved)
-            saved2 = env2.save_scenario()
-            if saved != saved2:
-                failed += 1
-                errors.append({
-                    "tool_name": "save_scenario",
-                    "error_type": "RoundTripError",
-                    "error_message": "save_scenario → load_scenario → save_scenario produced different results",
-                })
-            else:
-                passed += 1
-        except Exception as e:
-            failed += 1
-            errors.append({
-                "tool_name": "save_scenario",
-                "error_type": type(e).__name__,
-                "error_message": str(e),
-            })
-
-        total = passed + failed
-        return {
-            "all_passed": failed == 0,
-            "total_tests": total,
-            "passed": passed,
-            "failed": failed,
-            "test_results": test_results,
-            "errors": errors,
-        }
-
-    def _execute_schema_tests(self, schema_code: str) -> dict:
-        """Run deterministic schema checks: module exec, Scenario_Schema validation, round-trip.
-
-        Returns a report dict with 'all_passed' and 'errors'.
-        """
-        errors: list[dict] = []
-
-        try:
-            namespace = exec_module(schema_code)
-        except Exception as e:
-            errors.append({"tool_name": "module", "error_type": type(e).__name__,
-                           "error_message": str(e), "root_cause": "Schema code execution failed"})
-            return {"all_passed": False, "errors": errors}
-
-        for msg in validate_schema(namespace):
-            errors.append({"tool_name": "Scenario_Schema", "error_type": "ValidationError",
-                           "error_message": msg})
-        if errors:
-            return {"all_passed": False, "errors": errors}
-
-        scenario_model = namespace["Scenario_Schema"][-1]
-        try:
-            dumped = scenario_model().model_dump()
-            reloaded = scenario_model(**dumped)
-            assert reloaded.model_dump() == dumped, "Round-trip failed: dump → reload produced different data"
-        except Exception as e:
-            errors.append({"tool_name": scenario_model.__name__, "error_type": type(e).__name__,
-                           "error_message": str(e), "root_cause": "Scenario model round-trip failed"})
-
-        return {"all_passed": len(errors) == 0, "errors": errors}
+        return load_sketch(self.config.sketch_folder, context.extra_info['env_name'])
 
     async def _route_improvement_report(
         self, context: EnvGenContext, agent: Agent, producer: Agent, report: dict, sub_id: str
@@ -385,7 +180,9 @@ class EnvGen(Gen):
         report_text = json.dumps(report, ensure_ascii=False, indent=2, default=str)
         prompt = FEEDBACK_REPORT_USER_PROMPT.format(report=report_text)
 
-        output = await Runner.run(agent, input=prompt, session=session)
+        output = await Runner.run(
+            agent, input=prompt, session=session, context=context, max_turns=self.config.max_turns,
+        )
         output_json = await self.log(id=context.id, sub_id=sub_id, agent=agent, output=output)
 
         feedback = output_json.get("error_report") if isinstance(output_json, dict) else None
@@ -407,10 +204,17 @@ class EnvGen(Gen):
         prompt = self.context_manager.get_prompt(agent=agent.name, id=context.id)
         if prompt is None:
             current_sketches = self._load_sketches_by_domain()
-            mode = self.config.mode.value
-            prompt = RESEARCH_AGENT_USER_PROMPT.format(current_sketches=current_sketches, mode=mode)
+            if context.config.mode == EnvGenMode.Manual:
+                prompt = RESEARCH_AGENT_USER_PROMPT_MANUAL.format(
+                    current_sketches=current_sketches,
+                    research_direction=context.config.research_direction,
+                )
+            else:
+                prompt = RESEARCH_AGENT_USER_PROMPT.format(current_sketches=current_sketches)
 
-        output = await Runner.run(agent, input=prompt, session=session)
+        output = await Runner.run(
+            agent, input=prompt, session=session, context=context, max_turns=self.config.max_turns,
+        )
         output_json = await self.log(id=context.id, sub_id="research", agent=agent, output=output)
 
         assert "research_report" in output_json, "Your output must include the XML tag <research_report></research_report>."
@@ -418,7 +222,7 @@ class EnvGen(Gen):
         assert isinstance(research_report, str), "The <research_report></research_report> content must be a string."
         assert len(research_report) > 100, "The research report must be comprehensive (at least 100 characters)."
 
-        context.research_report = research_report
+        context.extra_info["research_report"] = research_report
         return EnvGenState.Drafting
 
     @retry('draft_agent')
@@ -428,13 +232,15 @@ class EnvGen(Gen):
         session = self.context_manager.get_session(agent=agent.name, id=context.id)
         prompt = self.context_manager.get_prompt(agent=agent.name, id=context.id)
         if prompt is None:
-            research_report = context.research_report
+            research_report = context.extra_info.get("research_report")
             if not research_report:
                 raise ValueError("No research report found. Run research first.")
             mode = self.config.mode.value
             prompt = DRAFT_AGENT_USER_PROMPT.format(research_report=research_report, mode=mode)
 
-        output = await Runner.run(agent, input=prompt, session=session)
+        output = await Runner.run(
+            agent, input=prompt, session=session, context=context, max_turns=self.config.max_turns,
+        )
         output_json = await self.log(id=context.id, sub_id="draft", agent=agent, output=output)
 
         assert "sketch" in output_json, "Your output must include the XML tag <sketch></sketch>."
@@ -442,12 +248,12 @@ class EnvGen(Gen):
         assert isinstance(sketch, dict), "The <sketch></sketch> content must be a single valid JSON object."
         assert sketch.get("name"), "The sketch must include a non-empty `name` field."
 
-        context.env_name = sketch["name"]
+        context.extra_info["env_name"] = sketch["name"]
 
-        report_path = self.config.research_folder / f"{context.env_name}.md"
-        report_path.write_text(context.research_report, encoding="utf-8")
+        report_path = self.config.research_folder / f"{context.extra_info['env_name']}.md"
+        report_path.write_text(context.extra_info["research_report"], encoding="utf-8")
 
-        sketch_path = self.config.sketch_folder / f"{context.env_name}.json"
+        sketch_path = self.config.sketch_folder / f"{context.extra_info['env_name']}.json"
         sketch_path.write_text(json.dumps(sketch, ensure_ascii=False, indent=2), encoding="utf-8")
 
         return EnvGenState.DBCoding
@@ -465,7 +271,9 @@ class EnvGen(Gen):
             prompt = DB_CODE_AGENT_USER_PROMPT.format(sketch=sketch_text)
 
         # Run the agent
-        output = await Runner.run(agent, input=prompt, session=session)
+        output = await Runner.run(
+            agent, input=prompt, session=session, context=context, max_turns=self.config.max_turns,
+        )
         output_json = await self.log(id=context.id, sub_id="db_schema", agent=agent, output=output)
 
         # Validate output structure
@@ -474,7 +282,7 @@ class EnvGen(Gen):
         check_python_syntax(output_json["code"])
 
         # Save
-        self._schema_code[context.id] = code
+        context.extra_info["schema_code"] = code
 
         return EnvGenState.DBTesting
 
@@ -485,18 +293,20 @@ class EnvGen(Gen):
         agent = self.db_test_agent
         session = self.context_manager.get_session(agent=agent.name, id=context.id)
         prompt = self.context_manager.get_prompt(agent=agent.name, id=context.id)
-        schema_code = self._schema_code.get(context.id)
+        schema_code = context.extra_info.get("schema_code")
         if not schema_code:
             raise ValueError("No schema code found. Run db_code first.")
         if prompt is None:
             prompt = DB_TEST_AGENT_USER_PROMPT.format(schema_code=schema_code)
 
         # Run the agent to generate test cases
-        output = await Runner.run(agent, input=prompt, session=session)
+        output = await Runner.run(
+            agent, input=prompt, session=session, context=context, max_turns=self.config.max_turns,
+        )
         await self.log(id=context.id, sub_id="db_test", agent=agent, output=output)
 
         # Validate by executing deterministic schema checks
-        report = self._execute_schema_tests(schema_code)
+        report = execute_schema_tests(schema_code)
         if report.get("all_passed", False):
             self.context_manager.clear_prompt(self.db_code_agent.name, context.id)
             return EnvGenState.Coding
@@ -514,12 +324,14 @@ class EnvGen(Gen):
         session = self.context_manager.get_session(agent=agent.name, id=context.id)
         prompt = self.context_manager.get_prompt(agent=agent.name, id=context.id)
         sketch = self._load_sketch(context)
-        schema_code = self._schema_code.get(context.id, "")
+        schema_code = context.extra_info.get("schema_code", "")
         if prompt is None:
             sketch_text = json.dumps(sketch, ensure_ascii=False, indent=2)
             prompt = CODE_AGENT_USER_PROMPT.format(sketch=sketch_text, schema_code=schema_code)
 
-        output = await Runner.run(agent, input=prompt, session=session)
+        output = await Runner.run(
+            agent, input=prompt, session=session, context=context, max_turns=self.config.max_turns,
+        )
         output_json = await self.log(id=context.id, sub_id="code", agent=agent, output=output)
 
         assert "code" in output_json, "Your output must include the XML tag <code></code>."
@@ -527,7 +339,7 @@ class EnvGen(Gen):
         check_python_syntax(section2_code)
 
         full_code = f"{schema_code}\n\n{section2_code}"
-        self._tool_code[context.id] = full_code
+        context.extra_info["tool_code"] = full_code
 
         return EnvGenState.Testing
 
@@ -537,25 +349,28 @@ class EnvGen(Gen):
         agent = self.test_agent
         session = self.context_manager.get_session(agent=agent.name, id=context.id)
         prompt = self.context_manager.get_prompt(agent=agent.name, id=context.id)
-        full_code = self._tool_code.get(context.id)
+        full_code = context.extra_info.get("tool_code")
         if not full_code:
             raise ValueError("No tool code found. Run code first.")
         if prompt is None:
             sketch_text = json.dumps(self._load_sketch(context), ensure_ascii=False, indent=2)
             prompt = TEST_AGENT_USER_PROMPT.format(full_code=full_code, sketch=sketch_text)
 
-        output = await Runner.run(agent, input=prompt, session=session)
+        output = await Runner.run(
+            agent, input=prompt, session=session, context=context, max_turns=self.config.max_turns,
+        )
         output_json = await self.log(id=context.id, sub_id="test", agent=agent, output=output)
 
-        report = await self._execute_test_cases(context, full_code, self._parse_test_report(output_json))
+        test_report = parse_test_report(output_json)
+        report = execute_test_cases(full_code, test_report.get("test_results", []), test_report)
         if report.get("all_passed", False):
             self.context_manager.clear_prompt(self.code_agent.name, context.id)
 
-            schema_code = self._schema_code.get(context.id, "")
-            schema_path = self.config.database_folder / f"{context.env_name}.py"
+            schema_code = context.extra_info.get("schema_code", "")
+            schema_path = self.config.database_folder / f"{context.extra_info['env_name']}.py"
             schema_path.write_text(schema_code, encoding="utf-8")
 
-            tool_path = self.config.tool_folder / f"{context.env_name}.py"
+            tool_path = self.config.tool_folder / f"{context.extra_info['env_name']}.py"
             tool_path.write_text(full_code, encoding="utf-8")
 
             return EnvGenState.Terminated
@@ -567,8 +382,12 @@ class EnvGen(Gen):
 
     async def terminate(self, context: EnvGenContext):
         """Save, dump, and close sessions."""
-        self._schema_code.pop(context.id, None)
-        self._tool_code.pop(context.id, None)
+        # Dump logged data to file
+        env_name = context.extra_info.get("env_name", "unknown")
+        log_filename = f"{env_name}_{context.id}.json"
+        await self.logger.dump_log(context.id, log_filename)
+        self._logger.info("Logs dumped to %s", log_filename)
+
         self.context_manager.close_session(context.id)
 
     async def gen(self):

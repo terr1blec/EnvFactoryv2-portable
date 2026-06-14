@@ -1,4 +1,5 @@
 import json
+import logging
 import os
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
@@ -14,7 +15,6 @@ from agents.extensions.models.litellm_model import LitellmModel
 from agents.items import (
     MessageOutputItem, ReasoningItem, ToolCallItem, ToolCallOutputItem
 )
-from agents.model_settings import Reasoning
 from agents.result import RunResult
 
 from src.tools.tool_parser import get_tool_parser
@@ -24,12 +24,28 @@ from src.utils.parser import parse_structured_output
 load_dotenv()
 set_tracing_disabled(True)
 
+# Configure logging from environment
+LOGGING_LEVEL = os.getenv("LOGGING_LEVEL", "INFO").upper()
+logging.getLogger("LiteLLM").setLevel(logging.WARNING)
+logging.basicConfig(
+    level=getattr(logging, LOGGING_LEVEL, logging.INFO),
+    format="%(asctime)s | %(levelname)s | %(message)s",
+    datefmt="%Y-%m-%d %H:%M:%S",
+)
+
 
 class GenLogger:
-    def __init__(self, log_folder: str | Path):
+    def __init__(self, log_folder: str | Path, enable_dump_token_usage: bool = False):
         self.log_folder = Path(log_folder)
         self.log_folder.mkdir(parents=True, exist_ok=True)
         self.logs: Dict[str, Dict[str, list]] = {}
+        
+        # Token usage configuration - automatically under log_folder
+        self.usage_dump_path = self.log_folder / "token_usage.jsonl"
+        self.enable_dump_token_usage = enable_dump_token_usage
+        
+        # Logger for terminal output
+        self.logger = logging.getLogger(__name__)
 
     def add_log(self, id: str, sub_id: str, log: dict) -> None:
         if id not in self.logs:
@@ -50,22 +66,54 @@ class GenLogger:
         async with aiofiles.open(log_path, 'w', encoding='utf-8') as f:
             await f.write(json.dumps(log, ensure_ascii=True, indent=2))
 
+    async def log_token_usage(self, output: RunResult, agent: Agent):
+        """Log token usage - always logs summary to terminal, optionally dumps detailed usage to file."""
+        # Aggregate usage from all raw responses
+        total_input = sum(r.usage.input_tokens for r in output.raw_responses)
+        total_output = sum(r.usage.output_tokens for r in output.raw_responses)
+        total_tokens = sum(r.usage.total_tokens for r in output.raw_responses)
+        reasoning_tokens = sum(
+            r.usage.output_tokens_details.reasoning_tokens 
+            for r in output.raw_responses
+            if r.usage.output_tokens_details
+        )
+        
+        # Always log summary to terminal
+        self.logger.info(
+            "%s | Prompt: %d | Completion: %d | Reasoning: %d",
+            agent.name, total_input, total_output, reasoning_tokens,
+        )
+
+        # Only dump detailed usage to file if enabled
+        if self.enable_dump_token_usage and self.usage_dump_path:
+            usage = {
+                "timestamp": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+                "model": output.last_agent.model.model,
+                "prompt_tokens": total_input,
+                "completion_tokens": total_output,
+                "reasoning_tokens": reasoning_tokens,
+                "total_tokens": total_tokens,
+                "num_requests": len(output.raw_responses),
+                "agent_name": agent.name,
+            }
+
+            async with aiofiles.open(self.usage_dump_path, 'a', encoding='utf-8') as f:
+                await f.write(json.dumps(usage, ensure_ascii=False) + '\n')
+
 
 @dataclass
 class GenConfig:
     """Base configuration for generation pipeline."""
 
     # Model configuration
-    model_name: str
+    model_name: str = "deepseek"
     temperature: float = 1.0
     top_p: float = 0.95
     presence_penalty: float = 1.5
-    reasoning_effort: str = "high"  # "none", "low", "medium", "high", "xhigh"
+    enable_thinking: bool = False
 
     # Log configuration
     log_folder: str = "log"
-    enable_log_thinking_content: bool = True # If disable, contents from <think>...</think> will not be logged.
-    usage_dump_path: str = "log/token_usage.jsonl"
     enable_dump_token_usage: bool = False # If disable, token usage statistics will not be logged.
 
     # Tool configuration
@@ -74,9 +122,6 @@ class GenConfig:
     def __post_init__(self):
         self.log_folder = Path(self.log_folder)
         self.log_folder.mkdir(parents=True, exist_ok=True)
-
-        self.usage_dump_path = Path(self.usage_dump_path)
-        self.usage_dump_path.parent.mkdir(parents=True, exist_ok=True)
 
 
 class GenContextManager:
@@ -140,7 +185,10 @@ class Gen(ABC):
     def __init__(self, config: GenConfig):
         self.config = config
         self.context_manager = GenContextManager()
-        self.logger = GenLogger(self.config.log_folder)
+        self.logger = GenLogger(
+            log_folder = self.config.log_folder,
+            enable_dump_token_usage = self.config.enable_dump_token_usage,
+        )
         self.tool_parser = get_tool_parser(self.config.tool_parser_name)
 
         self.load_models()
@@ -170,7 +218,9 @@ class Gen(ABC):
             temperature = self.config.temperature,
             top_p = self.config.top_p,
             presence_penalty = self.config.presence_penalty,
-            reasoning = Reasoning(effort=self.config.reasoning_effort),
+            extra_body = {
+                "enable_thinking": self.config.enable_thinking
+            },
         )
 
     def load_models(self):
@@ -187,31 +237,6 @@ class Gen(ABC):
     def gen(self, **kwargs):
         """Main generation pipeline."""
         raise NotImplementedError
-    
-    async def log_token_usage(self, output: RunResult, agent: Agent):
-        # Aggregate usage from all raw responses
-        total_input = sum(r.usage.input_tokens for r in output.raw_responses)
-        total_output = sum(r.usage.output_tokens for r in output.raw_responses)
-        total_tokens = sum(r.usage.total_tokens for r in output.raw_responses)
-        reasoning_tokens = sum(
-            r.usage.output_tokens_details.reasoning_tokens 
-            for r in output.raw_responses
-            if r.usage.output_tokens_details
-        )
-        
-        usage = {
-            "timestamp": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-            "model": output.last_agent.model.model,
-            "prompt_tokens": total_input,
-            "completion_tokens": total_output,
-            "reasoning_tokens": reasoning_tokens,
-            "total_tokens": total_tokens,
-            "num_requests": len(output.raw_responses),
-            "agent_name": agent.name,
-        }
-
-        async with aiofiles.open(self.config.usage_dump_path, 'a', encoding='utf-8') as f:
-            await f.write(json.dumps(usage, ensure_ascii=False) + '\n')
 
     def _parse_run_result(self, output: RunResult) -> dict:
         """Parse RunResult for structured output of single-turn agent run."""
@@ -247,8 +272,7 @@ class Gen(ABC):
     async def log(self, id: str, sub_id: str, agent: Agent, output: RunResult):
         """Log structured content for single-turn agent run."""
         # Log token usage
-        if self.config.enable_dump_token_usage:
-            await self.log_token_usage(output, agent)
+        await self.logger.log_token_usage(output, agent)
 
         # Get system prompt
         if isinstance(agent.instructions, str):
@@ -263,9 +287,7 @@ class Gen(ABC):
         structured_output = parse_structured_output(output.final_output)
 
         # Get thinking content
-        assistant_think = ""
-        if self.config.enable_log_thinking_content:
-            assistant_think = parsed_output.get("think") or structured_output.get("think", "")
+        assistant_think = parsed_output.get("think") or structured_output.get("think")
 
         # Unify log format
         content = {

@@ -1,4 +1,4 @@
-"""OpenAI Agent SDK tools for file operations, skills, and web search."""
+"""Agents tools based on the OpenAI Agent SDK. Refer to https://openai.github.io/openai-agents-python/tools/"""
 
 import json
 import os
@@ -16,15 +16,14 @@ from src.utils.mapping import AVAILABLE_DOMAINS
 
 load_dotenv()
 
-SKILLS_DIR = Path("skills/")
-
-# ═══════════════════════════════════════════════════════════════════════════
-# AnySearch API Helpers
-# ═══════════════════════════════════════════════════════════════════════════
-
 ANYSEARCH_API_BASE = "https://api.anysearch.com"
 ANYSEARCH_API_KEY = os.environ.get("ANYSEARCH_API_KEY")
+SKILLS_DIR = Path("skills/")
 
+
+# ═══════════════════════════════════════════════════════════════════════════
+# AnySearch Tools adapated from https://www.anysearch.com/docs
+# ═══════════════════════════════════════════════════════════════════════════
 
 def _build_headers() -> dict:
     headers = {"Content-Type": "application/json"}
@@ -72,152 +71,6 @@ def _check_error(data: dict) -> str | None:
         return f"API Error ({code}): {data.get('message', 'Unknown error')}"
     return None
 
-
-# ═══════════════════════════════════════════════════════════════════════════
-# Skill Helpers
-# ═══════════════════════════════════════════════════════════════════════════
-
-def _parse_skill_md(filepath: Path) -> dict[str, str]:
-    """Parse a SKILL.md file, extracting frontmatter (name, description) and body."""
-    content = filepath.read_text(encoding="utf-8")
-    name, description, body = "", "", content
-
-    if content.startswith("---"):
-        parts = content.split("---", 2)
-        if len(parts) >= 3:
-            frontmatter = parts[1].strip()
-            body = parts[2].strip()
-            for line in frontmatter.splitlines():
-                if line.startswith("name:"):
-                    name = line.split(":", 1)[1].strip()
-                elif line.startswith("description:"):
-                    description = line.split(":", 1)[1].strip()
-
-    return {"name": name, "description": description, "body": body}
-
-
-def load_skills(skills: list[str] | None = None) -> str:
-    """List available skills with their names, descriptions, and locations.
-
-    Returns available_skills in XML format matching the system prompt structure.
-    """
-    results = []
-    for skill_dir in sorted(SKILLS_DIR.iterdir()):
-        if not skill_dir.is_dir():
-            continue
-        if skills is not None and skill_dir.name not in skills:
-            continue
-        skill_md = skill_dir / "SKILL.md"
-        if skill_md.exists():
-            info = _parse_skill_md(skill_md)
-            results.append(
-                f'  <skill>\n'
-                f'    <name>{skill_dir.name}</name>\n'
-                f'    <description>{info["description"]}</description>\n'
-                f'    <location>file:///{skill_md}</location>\n'
-                f'  </skill>'
-            )
-
-    if not results:
-        return "No skills found."
-
-    return '<available_skills>\n' + "\n".join(results) + '\n</available_skills>'
-
-
-# ═══════════════════════════════════════════════════════════════════════════
-# File Tools
-# ═══════════════════════════════════════════════════════════════════════════
-
-@function_tool(timeout=10.0)
-async def read_files(
-    file_paths: Annotated[list[str], Field(description="List of file paths to read")],
-) -> str:
-    """Read the content of one or more files.
-
-    Args:
-        file_paths: List of absolute or relative paths of files to read.
-    """
-    results = []
-    for file_path in file_paths:
-        path = Path(file_path)
-        if not path.exists():
-            results.append(f'<file path="{file_path}">\nError: File not found\n</file>')
-        elif not path.is_file():
-            results.append(f'<file path="{file_path}">\nError: Path is not a file\n</file>')
-        else:
-            try:
-                content = path.read_text(encoding="utf-8")
-                results.append(f'<file path="{file_path}">\n{content}\n</file>')
-            except Exception as e:
-                results.append(f'<file path="{file_path}">\nError: {e}\n</file>')
-
-    return "\n\n".join(results)
-
-
-@function_tool(timeout=30.0)
-async def read_url(
-    url: Annotated[str, Field(description="URL to fetch and read.")],
-) -> str:
-    """Fetch and read the content of a URL as clean markdown using Defuddle.
-
-    Args:
-        url: URL to fetch and read.
-    """
-    try:
-        result = subprocess.run(
-            ["defuddle", "parse", url, "--md"],
-            capture_output=True,
-            text=True,
-        )
-        if result.returncode == 0:
-            content = result.stdout.strip()
-            return f'<url href="{url}">\n{content}\n</url>'
-        else:
-            error = result.stderr.strip() or "Unknown error"
-            return f'<url href="{url}">\nError: {error}\n</url>'
-    except Exception as e:
-        return f'<url href="{url}">\nError: {e}\n</url>'
-
-
-# ═══════════════════════════════════════════════════════════════════════════
-# Skill Tools
-# ═══════════════════════════════════════════════════════════════════════════
-
-@function_tool(timeout=10.0)
-async def read_skills(
-    skills: Annotated[list[str], Field(description="List of skill names to read.")],
-) -> str:
-    """Read the full content of one or more skills.
-
-    Args:
-        skills: List of skill names to read.
-    """
-    results = []
-    for skill_name in skills:
-        skill_dir = SKILLS_DIR / skill_name
-        skill_md = skill_dir / "SKILL.md"
-        if not skill_md.exists():
-            results.append(f'<skill_content name="{skill_name}">\nSkill not found.\n</skill_content>')
-            continue
-
-        info = _parse_skill_md(skill_md)
-        name = info["name"] or skill_name
-        description = info["description"]
-
-        parts = [f'<skill_content name="{name}">']
-        if description:
-            parts.append(description)
-        parts.append(info["body"])
-        parts.append("</skill_content>")
-
-        results.append("\n".join(parts))
-
-    return "\n\n".join(results)
-
-
-# ═══════════════════════════════════════════════════════════════════════════
-# AnySearch Tools
-# ═══════════════════════════════════════════════════════════════════════════
 
 @function_tool(timeout=20.0, strict_mode=False)
 async def search(
@@ -370,6 +223,140 @@ async def get_sub_domains(
         return f"Get sub-domains failed: HTTP {e.response.status_code}"
     except Exception as e:
         return f"Get sub-domains failed: {e}"
+
+
+# ═══════════════════════════════════════════════════════════════════════════
+# File Tools
+# ═══════════════════════════════════════════════════════════════════════════
+
+def _parse_skill_md(filepath: Path) -> dict[str, str]:
+    """Parse a SKILL.md file, extracting frontmatter (name, description) and body."""
+    content = filepath.read_text(encoding="utf-8")
+    name, description, body = "", "", content
+
+    if content.startswith("---"):
+        parts = content.split("---", 2)
+        if len(parts) >= 3:
+            frontmatter = parts[1].strip()
+            body = parts[2].strip()
+            for line in frontmatter.splitlines():
+                if line.startswith("name:"):
+                    name = line.split(":", 1)[1].strip()
+                elif line.startswith("description:"):
+                    description = line.split(":", 1)[1].strip()
+
+    return {"name": name, "description": description, "body": body}
+
+
+def load_skills(skills: list[str] | None = None) -> str:
+    """List available skills with their names, descriptions, and locations.
+
+    Returns available_skills in XML format matching the system prompt structure.
+    """
+    results = []
+    for skill_dir in sorted(SKILLS_DIR.iterdir()):
+        if not skill_dir.is_dir():
+            continue
+        if skills is not None and skill_dir.name not in skills:
+            continue
+        skill_md = skill_dir / "SKILL.md"
+        if skill_md.exists():
+            info = _parse_skill_md(skill_md)
+            results.append(
+                f'  <skill>\n'
+                f'    <name>{skill_dir.name}</name>\n'
+                f'    <description>{info["description"]}</description>\n'
+                f'    <location>file:///{skill_md}</location>\n'
+                f'  </skill>'
+            )
+
+    if not results:
+        return "No skills found."
+
+    return '<available_skills>\n' + "\n".join(results) + '\n</available_skills>'
+
+
+@function_tool(timeout=10.0)
+async def read_skills(
+    skills: Annotated[list[str], Field(description="List of skill names to read.")],
+) -> str:
+    """Read the full content of one or more skills.
+
+    Args:
+        skills: List of skill names to read.
+    """
+    results = []
+    for skill_name in skills:
+        skill_dir = SKILLS_DIR / skill_name
+        skill_md = skill_dir / "SKILL.md"
+        if not skill_md.exists():
+            results.append(f'<skill_content name="{skill_name}">\nSkill not found.\n</skill_content>')
+            continue
+
+        info = _parse_skill_md(skill_md)
+        name = info["name"] or skill_name
+        description = info["description"]
+
+        parts = [f'<skill_content name="{name}">']
+        if description:
+            parts.append(description)
+        parts.append(info["body"])
+        parts.append("</skill_content>")
+
+        results.append("\n".join(parts))
+
+    return "\n\n".join(results)
+
+
+@function_tool(timeout=10.0)
+async def read_files(
+    file_paths: Annotated[list[str], Field(description="List of file paths to read")],
+) -> str:
+    """Read the content of one or more files.
+
+    Args:
+        file_paths: List of absolute or relative paths of files to read.
+    """
+    results = []
+    for file_path in file_paths:
+        path = Path(file_path)
+        if not path.exists():
+            results.append(f'<file path="{file_path}">\nError: File not found\n</file>')
+        elif not path.is_file():
+            results.append(f'<file path="{file_path}">\nError: Path is not a file\n</file>')
+        else:
+            try:
+                content = path.read_text(encoding="utf-8")
+                results.append(f'<file path="{file_path}">\n{content}\n</file>')
+            except Exception as e:
+                results.append(f'<file path="{file_path}">\nError: {e}\n</file>')
+
+    return "\n\n".join(results)
+
+
+@function_tool(timeout=30.0)
+async def read_url(
+    url: Annotated[str, Field(description="URL to fetch and read.")],
+) -> str:
+    """Fetch and read the content of a URL as clean markdown using Defuddle.
+
+    Args:
+        url: URL to fetch and read.
+    """
+    try:
+        result = subprocess.run(
+            ["defuddle", "parse", url, "--md"],
+            capture_output=True,
+            text=True,
+        )
+        if result.returncode == 0:
+            content = result.stdout.strip()
+            return f'<url href="{url}">\n{content}\n</url>'
+        else:
+            error = result.stderr.strip() or "Unknown error"
+            return f'<url href="{url}">\nError: {error}\n</url>'
+    except Exception as e:
+        return f'<url href="{url}">\nError: {e}\n</url>'
 
 
 # ═══════════════════════════════════════════════════════════════════════════
