@@ -15,7 +15,7 @@ async def main():
         test_model="mimo",
 
         # Pipeline Configuration
-        mode="real",  # "real", "complex", or "guided"
+        mode="complex",  # "faithful" or "complex" (set user_guidence to guide either)
         max_retries=3,
         max_iterations=20,
         max_turns=20,
@@ -36,8 +36,10 @@ async def main():
         # File Management
         research_folder="envs/research",
         sketch_folder="envs/sketches",
+        rubric_folder="envs/rubrics",
         database_folder="envs/schemas",
         tool_folder="envs/tools",
+        mcp_config_path="config/mcp_servers.json",  # set to None to skip registration
     )
 
     # Run pipeline

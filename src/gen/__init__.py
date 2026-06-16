@@ -68,32 +68,36 @@ class GenLogger:
 
     async def log_token_usage(self, output: RunResult, agent: Agent):
         """Log token usage - always logs summary to terminal, optionally dumps detailed usage to file."""
-        # Aggregate usage from all raw responses
-        total_input = sum(r.usage.input_tokens for r in output.raw_responses)
-        total_output = sum(r.usage.output_tokens for r in output.raw_responses)
-        total_tokens = sum(r.usage.total_tokens for r in output.raw_responses)
-        reasoning_tokens = sum(
-            r.usage.output_tokens_details.reasoning_tokens 
-            for r in output.raw_responses
-            if r.usage.output_tokens_details
-        )
-        
+        # Aggregate usage in a single pass over the raw responses.
+        # `steps` = number of model requests made during this agent run.
+        total_input = total_output = total_tokens = reasoning_tokens = 0
+        for r in output.raw_responses:
+            usage = r.usage
+            total_input += usage.input_tokens
+            total_output += usage.output_tokens
+            total_tokens += usage.total_tokens
+            if usage.output_tokens_details:
+                reasoning_tokens += usage.output_tokens_details.reasoning_tokens
+
+        steps = len(output.raw_responses)
+        model = output.last_agent.model.model
+
         # Always log summary to terminal
         self.logger.info(
-            "%s | Prompt: %d | Completion: %d | Reasoning: %d",
-            agent.name, total_input, total_output, reasoning_tokens,
+            "%s | Model: %s | Steps: %d | Prompt: %d | Completion: %d | Reasoning: %d",
+            agent.name, model, steps, total_input, total_output, reasoning_tokens,
         )
 
         # Only dump detailed usage to file if enabled
         if self.enable_dump_token_usage and self.usage_dump_path:
             usage = {
                 "timestamp": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-                "model": output.last_agent.model.model,
+                "model": model,
                 "prompt_tokens": total_input,
                 "completion_tokens": total_output,
                 "reasoning_tokens": reasoning_tokens,
                 "total_tokens": total_tokens,
-                "num_requests": len(output.raw_responses),
+                "num_requests": steps,
                 "agent_name": agent.name,
             }
 

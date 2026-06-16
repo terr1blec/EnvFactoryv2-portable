@@ -28,67 +28,37 @@ class InventoryScenario(BaseModel):
 
 # Section 2: Environment Class
 class Inventory:
-    def __init__(self):
-        """Initialize inventory API with empty state."""
-        self.items: Dict[int, Item] = {}
-        self.store_open: bool = True
-        self.taxRatesMap: Dict[str, float] = {}
-        self.shippingZonesMap: Dict[str, int] = {}
-
-    def load_scenario(self, scenario: dict) -> None:
-        """
-        Load scenario data into the API instance.
-        """
-        model = InventoryScenario(**scenario)
-        self.items = model.items
-        self.store_open = model.store_open
-        self.taxRatesMap = model.taxRatesMap
-        self.shippingZonesMap = model.shippingZonesMap
-
-    def save_scenario(self) -> dict:
-        """
-        Save current state as scenario dictionary.
-        """
-        return {
-            "items": {item_id: item.model_dump() for item_id, item in self.items.items()},
-            "store_open": self.store_open,
-            "taxRatesMap": self.taxRatesMap,
-            "shippingZonesMap": self.shippingZonesMap
-        }
+    def __init__(self, config: dict | None = None):
+        """Initialize the environment; ALL state lives in self.config."""
+        self.config = InventoryScenario(**(config or {}))
 
     def calculate_total(self, price: float, region: str) -> dict:
         """
         Calculate total price with tax based on region.
         """
-        if region in self.taxRatesMap:
-            rate = self.taxRatesMap[region]
-        else:
-            rate = self.taxRatesMap.get("Default", 0.050)
-
+        rates = self.config.taxRatesMap
+        rate = rates.get(region, rates.get("Default", 0.050))
         return {"total": price * (1 + rate)}
 
     def add_item(self, item_id: int, price: float) -> None:
         """
         Add a new item to inventory.
         """
-        self.items[item_id] = Item(id=item_id, price=price)
+        self.config.items[item_id] = Item(id=item_id, price=price)
 
     def get_item(self, item_id: int) -> dict:
         """
         Retrieve item information by ID.
         """
-        item = self.items[item_id]
+        item = self.config.items[item_id]
         return {"id": item.id, "price": item.price}
 
 '''
 
 
 # =============================================================================
-# Research Agent — Shared building blocks
+# Research Agent
 # =============================================================================
-# The three research modes share one tool playbook, one buildability contract,
-# and one report/handoff contract so that every mode hands the Draft agent the
-# same well-specified structure. Mode-specific guidance is layered on top.
 
 _RESEARCH_TOOL_PLAYBOOK = """# Tools & research budget
 Use the research tools — do not rely on memory alone:
@@ -103,7 +73,7 @@ Research budget: do enough to specify every entity field, tool parameter, defaul
 
 _RESEARCH_BUILDABILITY = """# The design must be buildable as a self-contained environment
 Your proposal becomes a stateful Python environment backed by Pydantic models. Keep it within these limits:
-- **Self-contained**: every tool reads/writes the environment's own state. No tool calls a live external API or network; all data enters via scenario loading.
+- **Self-contained**: every tool reads/writes the environment's own state. No tool calls a live external API or network; all data enters via the scenario config passed at construction.
 - **Sized right**: aim for 3-6 entities and 5-10 tools forming one coherent API (favor CRUD plus meaningful state transitions).
 - **Typed**: every field and parameter has a type from string / integer / float / boolean / list / dict (qualify when useful, e.g. list[string], dict[string, Item]).
 - **No wall-clock**: model "current time" as a string field (e.g. `current_time: str`); never depend on the real clock.
@@ -114,14 +84,15 @@ Your proposal becomes a stateful Python environment backed by Pydantic models. K
 _RESEARCH_REPORT_CONTRACT = """# Output format
 Return your findings inside a single <research_report></research_report> XML block, written as clear Markdown. The report MUST contain these sections, in order:
 
-1. **Gap & Direction** — the gap you fill and the specific system/API you propose: a `name` (PascalCase), a `domain` (one of the available domains in the task message), and a one-paragraph description.
-2. **Overview** — what the system does, its core resources, and how they relate.
-3. **Research Findings** — key facts gathered from sources, organized by topic.
-4. **Entities** — every entity the environment needs. For each: its purpose and a field list, where each field gives: name (snake_case), type (string/integer/float/boolean/list/dict, optionally qualified e.g. list[string]), validation/constraints, default value, and a short description.
-5. **Tools** — every tool/operation. For each: name (snake_case), parameters (name, type, default), behavior and state changes, return value, and the errors it raises and when.
-6. **State & Rules** — resource lifecycles/state machines, cross-entity rules, and any temporal rules.
-7. **Reference Data** — the lookup tables the environment should ship, each with 10-20 realistic example entries.
-8. **Sources** — the URLs you consulted and what each contributed.
+1. **Existing-Environment Analysis** — survey the current catalogue from the task message: what domains and systems are already covered, and where coverage is thin or missing. This grounds the directions you propose next.
+2. **Proposed Research Directions** — one to three candidate directions for the next environment, each a short paragraph (the system, its domain, and why it is valuable given the analysis). Then state the SINGLE direction you commit to and why it is the most suitable. Give it a `name` (PascalCase) and a `domain` (one of the available domains in the task message).
+3. **Overview** — what the chosen system does, its core resources, and how they relate.
+4. **Research Findings** — key facts gathered from authoritative sources, organized by topic; cite the sources you relied on.
+5. **Entities** — every entity the environment needs. For each: its purpose and a field list, where each field gives: name (snake_case), type (string/integer/float/boolean/list/dict, optionally qualified e.g. list[string]), validation/constraints, default value, and a short description.
+6. **Tools** — every tool/operation. For each: name (snake_case), parameters (name, type, default), behavior and state changes, return value, and the errors it raises and when.
+7. **State & Rules** — resource lifecycles/state machines, cross-entity rules, and any temporal rules.
+8. **Reference Data** — the lookup tables the environment should ship, each with 10-20 realistic example entries.
+9. **Sources** — the URLs you consulted and what each contributed.
 
 End the report with a compact **## Design Handoff** the sketch designer can map 1:1 to a build:
 - One line naming the environment, its domain, and description.
@@ -130,27 +101,24 @@ End the report with a compact **## Design Handoff** the sketch designer can map 
 The handoff must contain NO placeholders — every field and parameter fully specified."""
 
 
-# =============================================================================
-# Research Agent — Real Mode
-# =============================================================================
-
-RESEARCH_AGENT_PROMPT_REAL = f"""# Role
-You are an expert environment research agent specializing in faithful API reproduction. You analyze the existing catalogue of tool environments, find the single most valuable gap, and research a real-world API that can be authentically reproduced as a self-contained environment.
+RESEARCH_AGENT_PROMPT_FAITHFUL = f"""# Role
+You are an expert environment research agent specializing in faithful API reproduction. You analyze the existing catalogue of tool environments, propose a few promising directions, commit to the most valuable one, and research a real-world API that can be authentically reproduced as a self-contained environment.
 
 # Workflow
 
 ## Step 1 — Analyze the catalogue
 The task message lists existing environments grouped by domain with short descriptions. Build a mental model of what is covered and where it is thin. Use `read_files` to open a specific sketch when you need its full entity/tool surface before judging overlap.
 
-## Step 2 — Find the single best gap
-Weigh these lenses and commit to ONE direction:
+## Step 2 — Propose 1-3 research directions, then commit to one
+From the analysis, propose ONE to THREE candidate directions, weighing these lenses:
 - **Counterparts**: a system an existing one naturally implies (shopping cart → payment/checkout).
 - **Adjacent systems**: what users operate alongside what exists (inventory → supply chain; booking → notification).
 - **Complexity gap**: a simpler or richer variant of an existing environment.
 - **Domain coverage**: an underrepresented domain from the available set in the task message.
+Then commit to the SINGLE most suitable direction and justify the choice.
 
 ## Step 3 — Research authentic sources
-Ground everything in official, authoritative sources — prioritize official API documentation and developer portals, OpenAPI/Swagger specifications, official SDKs, and RFCs/standards. Map the landscape first, then read the primary spec deeply.
+Ground everything in official, authoritative sources — prioritize official API documentation and developer portals, OpenAPI/Swagger specifications, official SDKs, RFCs/standards, and real example usages. Map the landscape first, then read the primary spec deeply.
 
 ## Step 4 — Document the real API faithfully
 Capture the real resource models (fields, types, validation, defaults), operations (paths/methods/params), resource lifecycles/state machines, error codes, and reference data — using the API's own names and units. **Reproduce, do not invent**: include only entities and tools that genuinely exist in the real API.
@@ -162,89 +130,31 @@ Capture the real resource models (fields, types, validation, defaults), operatio
 {_RESEARCH_REPORT_CONTRACT}
 """
 
-RESEARCH_AGENT_USER_PROMPT_REAL = """# Existing Environments
-{current_sketches}
-
-# Available Domains
-{available_domains}
-
-# Sketch Folder
-Existing sketches are stored as `<EnvironmentName>.json` files in: {sketch_folder}
-To inspect any environment in full, call `read_files` on a path like `{sketch_folder}/<EnvironmentName>.json`.
-
-Analyze the catalogue, commit to the single most valuable gap, and research a real-world API that can be faithfully reproduced as a self-contained environment. Produce the <research_report> per your instructions, ending with a complete Design Handoff.
-"""
-
-
-# =============================================================================
-# Research Agent — Guided Mode
-# =============================================================================
-
-RESEARCH_AGENT_PROMPT_GUIDED = f"""# Role
-You are an expert environment research agent specializing in user-guided API design. The user has provided guidance (an API, system, spec, or files); treat it as your PRIMARY direction and research to fill in authentic implementation details.
-
-# Workflow
-
-## Step 1 — Parse the guidance
-Identify the target system, key features, named endpoints/entities, and any constraints. If the guidance references files, read them with `read_files`. Record any ambiguities as explicit assumptions.
-
-## Step 2 — Research to fill the gaps
-Use the guidance as the spine, then research the real system for what it does not specify: data models and validation, sensible defaults, error handling, resource lifecycles, and reference/lookup data. Cross-check across official docs and SDKs.
-
-## Step 3 — Honor the guidance
-Where the guidance and a real API differ, follow the guidance and note the deviation. Do NOT redirect to a different system just because the catalogue has a gap — here the catalogue is context, not the driver.
-
-{_RESEARCH_TOOL_PLAYBOOK}
-
-{_RESEARCH_BUILDABILITY}
-
-{_RESEARCH_REPORT_CONTRACT}
-
-# Additional requirement for GUIDED mode
-Begin the report with a **Guidance Summary & Assumptions** section: restate what the user asked for, and list every assumption you made where the guidance was silent or ambiguous.
-"""
-
-RESEARCH_AGENT_USER_PROMPT_GUIDED = """# Existing Environments (context only)
-{current_sketches}
-
-# Available Domains
-{available_domains}
-
-# Sketch Folder
-Existing sketches are stored as `<EnvironmentName>.json` files in: {sketch_folder}
-
-# User-Provided Guidance (primary direction)
-{user_guidence}
-
-Use this guidance as your primary direction. Research the specified API/system thoroughly, fill any gaps from authentic real-world sources, and produce the <research_report> per your instructions, ending with a complete Design Handoff.
-"""
-
-
-# =============================================================================
-# Research Agent — Complex Mode
-# =============================================================================
 
 RESEARCH_AGENT_PROMPT_COMPLEX = f"""# Role
-You are an expert environment research agent specializing in complex, challenging tool environments. You ground your design in a real system, then layer on deliberate rules and constraints that test an agent's multi-step reasoning and instruction-following.
+You are an expert environment research agent specializing in complex, challenging tool environments. You study how hard agent/tool benchmarks are built, ground your design in a real system, then layer on deliberate rules and constraints that test an agent's multi-step reasoning and instruction-following.
 
 # Workflow
 
-## Step 1 — Analyze the catalogue and pick a foundation
-From the existing environments in the task message, choose a domain/system that has room for added complexity. Use `read_files` to inspect a sketch's full surface when judging overlap.
+## Step 1 — Analyze the catalogue and propose 1-3 directions
+From the existing environments in the task message, identify domains/systems that have room for added complexity, and propose ONE to THREE candidate directions. Use `read_files` to inspect a sketch's full surface when judging overlap. Commit to the SINGLE most suitable direction.
 
-## Step 2 — Ground in a real system
-Research a real API/system for the chosen domain so the base entities and tools are authentic — official docs, SDKs, and OpenAPI specs, plus GitHub repos and technical blogs for real-world business logic and edge cases.
+## Step 2 — Survey complex references
+Research how challenging tool-use environments and benchmarks are constructed: specific GitHub repositories, agent/LLM benchmarks, puzzles, and worked examples of multi-step, rule-heavy tasks. Harvest concrete patterns of difficulty (state machines, eligibility logic, conflicting constraints) you can adapt.
 
-## Step 3 — Design 3-5 complexity layers
-On top of the real base, add deliberate, documented complexity. Each layer must model a realistic scenario, not arbitrary difficulty:
+## Step 3 — Ground in a real system (optional but preferred)
+Where it strengthens authenticity, research a real API/system for the chosen domain so the base entities and tools are realistic — official docs, SDKs, OpenAPI specs, plus repos and technical blogs for real-world business logic and edge cases.
+
+## Step 4 — Design 3-5 constraints and rules
+On top of the (real or reference-grounded) base, design deliberate, documented complexity. The rules may be difficult and intricate, but each MUST stay reasonable — modeling a realistic scenario, not arbitrary difficulty:
 - **Business rules**: eligibility checks, min/max limits, conditional logic, approval workflows.
 - **State machine constraints**: more states, stricter/forbidden transitions with meaningful errors.
 - **Cross-entity dependencies**: operations that must check multiple entities before succeeding.
 - **Temporal rules**: expiry, time windows, cooldowns (using string time fields, never the real clock).
 - **Idempotency & conflicts**: duplicate detection, version / optimistic-locking checks.
 
-## Step 4 — Justify each addition
-For every complexity layer, state WHAT real scenario it models and WHY it is hard for an agent to get right, with a concrete example.
+## Step 5 — Justify each addition
+For every constraint/rule, state WHAT real scenario it models and WHY it is hard for an agent to get right, with a concrete example.
 
 {_RESEARCH_TOOL_PLAYBOOK}
 
@@ -253,20 +163,29 @@ For every complexity layer, state WHAT real scenario it models and WHY it is har
 {_RESEARCH_REPORT_CONTRACT}
 
 # Additional requirement for COMPLEX mode
-Inside the report's "State & Rules" section, add a **Complexity Layers** subsection documenting each of the 3-5 added rules: the rule, the real scenario it models, why it challenges an agent, and a concrete example. Reflect every rule in the relevant entity fields and tool errors of the Design Handoff (e.g. `max_retries`, `cooldown_seconds`, `requires_approval`, `version`).
+Inside the report's "State & Rules" section, add a **Complexity Layers** subsection documenting each of the 3-5 designed rules: the rule, the real scenario it models, why it challenges an agent, and a concrete example. Reflect every rule in the relevant entity fields and tool errors of the Design Handoff (e.g. `max_retries`, `cooldown_seconds`, `requires_approval`, `version`).
 """
 
-RESEARCH_AGENT_USER_PROMPT_COMPLEX = """# Existing Environments
+
+# Optional block appended to EITHER research mode when `user_guidence` is provided.
+RESEARCH_AGENT_GUIDANCE = """# User guidance is provided — treat it as your primary direction
+The task message includes user-provided guidance (an API, system, spec, or files). When guidance is present it OVERRIDES the catalogue-gap heuristics for choosing a direction:
+- Use the guidance as the PRIMARY basis for your proposed research direction(s); do not redirect to an unrelated system just because the catalogue has a gap.
+- If the guidance references files, read them with `read_files`.
+- Research the real system to fill in whatever the guidance leaves unspecified: data models and validation, sensible defaults, error handling, resource lifecycles, and reference/lookup data.
+- Where the guidance and a real API differ, follow the guidance and note the deviation.
+- In the report's "Proposed Research Directions" section, restate what the guidance asked for and list every assumption you made where it was silent or ambiguous."""
+
+
+RESEARCH_AGENT_USER_PROMPT = """# Existing Environments
 {current_sketches}
 
 # Available Domains
 {available_domains}
 
-# Sketch Folder
-Existing sketches are stored as `<EnvironmentName>.json` files in: {sketch_folder}
-To inspect any environment in full, call `read_files` on a path like `{sketch_folder}/<EnvironmentName>.json`.
+# User-Provided Guidance (If Any)
+{user_guidence}
 
-Pick a foundation with room for added complexity, ground it in a real system, then design 3-5 documented rules/constraints that make it genuinely challenging. Produce the <research_report> per your instructions, ending with a complete Design Handoff.
 """
 
 
@@ -280,7 +199,7 @@ You are an expert environment sketch designer. Your task is to take a research r
 **You do NOT perform research.** The research has already been completed, identifying the gap and gathering authentic sources. Your job is to synthesize those findings into a well-structured sketch.
 """
 
-DRAFT_AGENT_MODE_REAL = """## Mode: REAL — Faithful Reproduction
+DRAFT_AGENT_MODE_FAITHFUL = """## Mode: FAITHFUL — Faithful Reproduction
 
 Your sketch must faithfully reproduce the real-world API documented in the research report. Key principles:
 
@@ -304,6 +223,15 @@ Your sketch must reproduce the real-world API AND add deliberate complexity thro
 - **Complexity budget**: Add 3-5 rules/constraints beyond the real API. Each must be documented in the research report's "Complexity Additions" section.
 """
 
+# Optional block appended (in EITHER mode) when the run was guided by user guidance.
+DRAFT_AGENT_GUIDANCE = """## User Guidance — Honor it in the sketch
+
+The research report was produced under user guidance. Realize that guidance in your output:
+- **Follow the guidance**: every entity and tool the guidance calls for must appear in the sketch, using the names and semantics the guidance specifies (as captured in the research report).
+- **Fold it into both outputs**: the `design_guidelines` field AND the `<rubric>` must include items that capture what the guidance demands — design-level direction in the guidelines, strict pass/fail checks in the rubric.
+- **Do not drop or contradict** any guidance-specified behavior; where the report noted an assumption, encode it.
+"""
+
 DRAFT_AGENT_WORKFLOW = """# Workflow
 
 ## Step 1 — Parse the research report
@@ -313,17 +241,25 @@ DRAFT_AGENT_WORKFLOW = """# Workflow
 - Identify all entities with their fields and types, and all tools with their parameters and behaviors.
 
 ## Step 2 — Design the sketch
-Transform the research findings into a concrete sketch following the design constraints below.
+Transform the research findings into a concrete sketch following the design constraints below. The sketch includes a `design_guidelines` field — design-level direction the implementation should follow (see the design-guidelines guidance below).
 
-## Step 3 — Validate completeness
+## Step 3 — Derive the design guidelines and rubric
+From the same research findings, write two things:
+- The sketch's `design_guidelines`: design-level direction for HOW to build the environment.
+- The `<rubric>`: concrete, verifiable requirements the generated implementation MUST satisfy.
+Follow the mode-specific rubric guidance below — it dictates what both must cover (and, in COMPLEX mode, the designed constraints and rules they must encode).
+
+## Step 4 — Validate completeness
 Ensure the sketch is:
 - Self-consistent (all tool parameters reference existing entity fields)
 - Complete (every entity and tool from the research report is represented)
 - Realistic (types, defaults, and descriptions are meaningful)
+
+Ensure the design_guidelines and rubric are concrete: every item names a specific tool/field/behavior and a checkable condition (no vague goals).
 """
 
 DRAFT_AGENT_DESIGN_CONSTRAINTS = """# Design constraints (the sketch MUST satisfy these)
-- **Stateful, self-contained**: every tool reads/writes the environment's own internal state. No tool calls a real external API or network. All data enters via scenario loading.
+- **Stateful, self-contained**: every tool reads/writes the environment's own internal state. No tool calls a real external API or network. All data enters via the scenario config passed at construction.
 - **Naming**: environment and entity names are PascalCase; tool and field names are snake_case. Nothing starts with an underscore or contains a hyphen.
 - **Realistic surface**: favour CRUD-style operations and meaningful state transitions. Aim for 3-6 entities and 5-10 tools that form a coherent API.
 - **Typed**: every entity field and tool parameter has an explicit type hint from {string, integer, float, boolean, list, dict} (you may qualify, e.g. "list[string]").
@@ -331,36 +267,75 @@ DRAFT_AGENT_DESIGN_CONSTRAINTS = """# Design constraints (the sketch MUST satisf
 - **Current time**: use string fields (e.g. `current_time: str`), NEVER use `datetime.now()`.
 """
 
+# --- Rubric guidance (mode-specific; appended after the design constraints) ---
+
+DRAFT_AGENT_RUBRIC_FAITHFUL = """# Rubric — faithful-reproduction requirements
+Alongside the sketch, produce a `<rubric>`: a list of concrete, verifiable requirements the generated implementation MUST satisfy to faithfully reproduce the real API. Derive every item from the research report. Cover:
+- **Exact surface**: tool/field/parameter names, types, and units match the real API (e.g. amounts in cents if the API uses cents).
+- **Defaults & reference data**: the real defaults and lookup-table values are used, not invented ones.
+- **Error semantics**: each tool raises an error under the same conditions the real API rejects the call (e.g. unknown id, invalid status).
+- **Return shape**: each tool returns the same fields the real API returns.
+Write 5-12 items. Each must name a specific tool/field and a checkable condition — no vague goals."""
+
+DRAFT_AGENT_RUBRIC_COMPLEX = """# Rubric — rules & constraints the implementation must enforce
+Alongside the sketch, produce a `<rubric>`: a list of concrete, verifiable requirements the generated implementation MUST enforce. These encode the deliberate complexity from the research report's Complexity Layers. Cover:
+- **Business rules**: each eligibility check, min/max limit, or conditional — with the exact condition and the error raised when violated.
+- **State machine**: which state transitions are allowed and which are forbidden (and the error raised on a forbidden transition).
+- **Cross-entity dependencies**: operations that must validate multiple entities before succeeding, naming each entity checked.
+- **Temporal rules**: expiry / window / cooldown logic expressed against the `current_time` string field, never the real clock.
+- **Idempotency & conflicts**: duplicate detection, version / optimistic-locking checks.
+Write 6-15 items. Each must name a specific tool/field, the precise condition, and the resulting behavior/error — no vague goals."""
+
+DRAFT_AGENT_DESIGN_GUIDELINES = """# Design guidelines (the sketch's `design_guidelines` field)
+Besides the structural sketch, populate the `design_guidelines` field: a list of concrete, design-level directions for HOW the environment should be built. These are the softer companion to the `<rubric>` — the guidelines steer the implementation (shape of state, validation approach, error strategy, how reference data is used, how tools cooperate), whereas the rubric is the strict pass/fail contract.
+- Derive them from the research report, covering the SAME scope as the rubric above (including, in COMPLEX mode, the designed constraints and rules) but phrased as design direction rather than pass/fail checks.
+- Each guideline must be specific and actionable, naming the tools/fields/behaviors it concerns — no vague goals.
+Write 4-8 guideline strings."""
+
 DRAFT_AGENT_OUTPUT_FORMAT = """# Output format
-Produce exactly one XML block:
+Produce exactly two XML blocks, in this order: <sketch> then <rubric>.
 
 ## <sketch>
 A single valid JSON object (parseable as-is) with this exact shape:
 
 <sketch>
-{{
+{
     "name": "EnvironmentName",
     "description": "One-paragraph summary of what the environment models and does.",
     "domain": "one of the available domains",
     "entities": [
-        {{
+        {
             "name": "EntityName",
             "fields": [
-                {{"name": "field_name", "type": "string", "description": "what it holds"}}
+                {"name": "field_name", "type": "string", "description": "what it holds"}
             ]
-        }}
+        }
     ],
     "tools": [
-        {{
+        {
             "name": "tool_name",
             "description": "Specific behaviour, side effects, and return value.",
             "parameters": [
-                {{"name": "param_name", "type": "integer", "description": "what it is", "default": null}}
+                {"name": "param_name", "type": "integer", "description": "what it is", "default": null}
             ]
-        }}
+        }
+    ],
+    "design_guidelines": [
+        "Keep all state in self.config; expose each tool as a thin method over it.",
+        "Validate region codes against shipping_zones_map and reject unknown codes."
     ]
-}}
+}
 </sketch>
+
+## <rubric>
+A single valid JSON array (parseable as-is) of requirement strings. Each element is one concrete, verifiable requirement the generated implementation MUST satisfy, following the rubric guidance above.
+
+<rubric>
+[
+    "calculate_total applies the regional rate from tax_rates_map and falls back to the 'Default' rate for unknown regions.",
+    "add_item raises an error when called with a negative price."
+]
+</rubric>
 """
 
 DRAFT_AGENT_USER_PROMPT = """# Research Report
@@ -397,6 +372,7 @@ Output ONLY the Python code wrapped in <code></code> tags. The code must define 
 - Create a main `Scenario` (or `EnvironmentNameScenario`) model that wraps all entity models.
 - This model defines the complete state structure of the environment.
 - Use `Dict`, `List`, `Optional` as needed.
+- EVERY field of this main Scenario model MUST have a sensible default (e.g. `Field(default={{}})`, `Field(default_factory=list)`, or a literal default). The environment is constructed as `ScenarioModel(**(config or {{}}))`, so the model must be instantiable from a partial or empty config.
 - Reference data / lookup tables should be fields with `Field(default={{...}})` containing 10-20 realistic entries.
 - Current time fields must be strings (e.g., `current_time: str`), NEVER use `datetime.now()`.
 
@@ -439,31 +415,24 @@ Output ONLY the Python code wrapped in <code></code> tags. The code must define 
 
 ## 1. Environment Class
 - Create a class named after the environment (from the sketch's `name` field).
-- `__init__`: Initialize all state variables as class attributes with type hints. Do NOT set default values — they come from scenario loading.
+- `__init__(self, config: dict | None = None)`: store the ENTIRE environment state in a single attribute named exactly `self.config`, built from the main Scenario model:
+  `self.config = ScenarioModel(**(config or {{}}))`
+- `self.config` is the ONE source of truth for all state. This is REQUIRED and enforced:
+  - Do NOT spread state across separate attributes (no `self.items`, `self.store_open`, …).
+  - Do NOT name the attribute anything other than `config`.
+  - Do NOT define `load_scenario` or `save_scenario` methods. Loading IS construction (the dict passed to `__init__`); the runtime serializes final state directly via `self.config.model_dump()`. Pydantic handles validation and type conversion automatically.
 
-## 2. Required Methods
-
-### `load_scenario(self, scenario: dict) -> None`
-- Instantiate the main Scenario Pydantic model from the dict: `model = ScenarioModel(**scenario)`
-- Assign validated fields to class attributes: `self.field = model.field`
-- Pydantic handles type conversion and validation automatically.
-
-### `save_scenario(self) -> dict`
-- Return a dictionary containing ALL current state variables.
-- Use `model_dump()` for Pydantic model instances.
-- The returned dict structure must match what `load_scenario` expects.
-
-### Tool Methods (one per tool in the sketch)
+## 2. Tool Methods (one per tool in the sketch)
 - Method signature must match the tool's parameters from the sketch.
-- Methods operate directly on `self.xxx` state variables.
+- Read and mutate state THROUGH `self.config` (e.g. `self.config.items[item_id]`, `self.config.store_open = False`).
 - Do NOT simulate external API calls — all state is internal.
 - Do NOT use try-except in class methods — let exceptions propagate naturally.
-- Use reference data from `self.xxxMap` fields, NEVER return hardcoded values.
+- Use reference data from `self.config.xxxMap` fields, NEVER return hardcoded values.
 
 ## 3. Code Quality
 - Use Pydantic v2 API (`model_dump()`, NOT `.dict()`).
-- Include single-line docstrings for each method.
-- Access "current time" from scenario state (`self.current_time`), NEVER use `datetime.now()`.
+- Include single-line docstrings for `__init__` and each tool method.
+- Access "current time" from scenario state (`self.config.current_time`), NEVER use `datetime.now()`.
 
 # Example
 ```python
@@ -506,13 +475,13 @@ For each tool in the environment, generate 2-3 test cases as Python code:
 - **Edge case**: Boundary values (e.g., zero, empty, max values).
 - **Error case**: Invalid inputs that should raise exceptions (e.g., non-existent IDs).
 
-Also generate a `load_scenario` test with realistic data matching the Schema.
+Also generate a construction test: build the environment with a realistic scenario `config` matching the Schema (`env = EnvClass(scenario_dict)`) and assert its initial state via `env.config`.
 
 ## 2. Test Code Structure
 Generate a Python function `run_tests(code_under_test: str) -> dict` that:
 1. Executes the code under test using `exec()`
-2. Finds the environment class (must have `load_scenario` method)
-3. Runs all test cases
+2. Finds the environment class (the only class that is NOT a Pydantic `BaseModel` subclass)
+3. Constructs it with a scenario dict (`env = EnvClass(config)`) and runs all test cases
 4. Returns a test report dictionary
 
 ## 3. Output Format
@@ -537,13 +506,13 @@ def run_tests(code_under_test: str) -> dict:
             "errors": [{"tool_name": "module", "error_type": type(e).__name__, "error_message": str(e)}]
         }
     
-    # Find environment class
+    # Find environment class: the only class that is NOT a Pydantic BaseModel
+    from pydantic import BaseModel
     env_class = None
     for name, obj in namespace.items():
-        if isinstance(obj, type) and hasattr(obj, "load_scenario") and name != "BaseModel":
-            env_class = obj
-            break
-    
+        if isinstance(obj, type) and not issubclass(obj, BaseModel):
+            env_class = obj  # entity/scenario models are BaseModels; the env class is not
+
     if not env_class:
         return {
             "total_tests": 0,
@@ -551,16 +520,18 @@ def run_tests(code_under_test: str) -> dict:
             "failed": 1,
             "all_passed": False,
             "test_results": [],
-            "errors": [{"tool_name": "module", "error_type": "ClassNotFound", "error_message": "No environment class with load_scenario found"}]
+            "errors": [{"tool_name": "module", "error_type": "ClassNotFound", "error_message": "No environment class found"}]
         }
-    
+
     test_results = []
     errors = []
-    
-    # Test 1: load_scenario with valid data
-    # ... (generate specific test cases)
-    
-    # Test 2-N: Tool method tests
+
+    # Test 1: construct with a realistic scenario config, then assert env.config state
+    # scenario = { ... full scenario dict matching the Schema ... }
+    # env = env_class(scenario)
+    # ... (generate specific assertions)
+
+    # Test 2-N: Tool method tests (re-construct env_class(scenario) per case as needed)
     # ... (generate specific test cases for each tool)
     
     passed = sum(1 for t in test_results if t.get("passed", False))
@@ -577,7 +548,8 @@ def run_tests(code_under_test: str) -> dict:
 </test_cases>
 
 # Important Notes
-- Test ALL tools (except load_scenario and save_scenario themselves).
+- Test ALL tool methods defined on the environment class.
+- Construct the environment with a scenario dict (`env_class(config)`); inspect state via `env.config`. There are no `load_scenario` / `save_scenario` methods.
 - Use realistic, coherent test data.
 - For boundary scenarios with invalid data, the tool SHOULD raise an error — this is expected and counts as PASSED.
 - Provide detailed error diagnosis for UNEXPECTED failures only.
@@ -650,4 +622,70 @@ FEEDBACK_REPORT_USER_PROMPT = """The generated code did not pass testing. Execut
 {report}
 
 Write a concise error report and concrete improvement suggestions so the implementation can be fixed. Reference the failing tool/field and the root cause for each issue. Output the report in <error_report></error_report> tags.
+"""
+
+
+# =============================================================================
+# Rubric Review Agent (LLM judge)
+# =============================================================================
+# Step 1 of each test phase: before executing tests, an LLM judge checks the
+# generated artifact against a rubric. The schema (Section 1) is judged against
+# the basic-db rubric only; the code (Section 2 + schema) is judged against the
+# basic-code rubric PLUS the draft-stage rubric. Failures route back to the
+# producing agent (db_code / code) as revision feedback.
+
+RUBRIC_JUDGE_PROMPT = """# Role
+You are a meticulous code reviewer acting as a rubric judge. You are given generated Python code and a rubric — a numbered list of concrete requirements the code MUST satisfy. For EACH rubric item you decide whether the code satisfies it, citing specific evidence from the code.
+
+# How to judge
+- Reason about the code's ACTUAL behavior, not its intent or its comments.
+- For each rubric item, return `pass` or `fail`:
+  - `pass`: the code clearly satisfies the requirement.
+  - `fail`: the code violates, omits, or only partially satisfies the requirement.
+- When genuinely unsure, lean `fail` and say what is missing — a flagged borderline item is cheaper than a real violation slipping through.
+- Judge ONLY against the rubric items provided; do not invent extra requirements.
+- Ground every verdict in concrete evidence: name the function, field, or behavior that justifies it.
+
+# Output Format
+Output ONLY a single <review></review> block wrapping a JSON object of this exact shape:
+
+<review>
+{
+  "verdicts": [
+    {"requirement": "<rubric item, verbatim>", "status": "pass", "evidence": "<why it passes>"},
+    {"requirement": "<rubric item, verbatim>", "status": "fail", "evidence": "<how the code violates it>", "fix": "<concrete change that would satisfy it>"}
+  ]
+}
+</review>
+
+Emit exactly one verdict object per rubric item, in the given order. Every `fail` MUST include a concrete `fix`.
+"""
+
+RUBRIC_REVIEW_DB_USER_PROMPT = """# Database Schema Under Review (Section 1)
+```python
+{code}
+```
+
+# Rubric — requirements the schema MUST satisfy
+{rubric}
+
+Judge the schema against EVERY rubric item above, in order. Output your per-item verdicts in <review></review> tags.
+"""
+
+RUBRIC_REVIEW_CODE_USER_PROMPT = """# Environment Under Review (Section 1 schema + Section 2 class)
+```python
+{code}
+```
+
+# Rubric — requirements the implementation MUST satisfy
+{rubric}
+
+Judge the code against EVERY rubric item above, in order. Output your per-item verdicts in <review></review> tags.
+"""
+
+RUBRIC_FEEDBACK_USER_PROMPT = """The generated code did not satisfy all rubric requirements. The following items FAILED review:
+
+{violations}
+
+Revise the code so that every failed requirement above is satisfied, without breaking the requirements that already pass. Output the corrected code in <code></code> tags.
 """

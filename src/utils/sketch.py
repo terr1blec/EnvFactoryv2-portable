@@ -93,6 +93,13 @@ def validate_sketch(sketch: dict) -> None:
                     f"use one of {sorted(SKETCH_FIELD_TYPES)}."
                 )
 
+    guidelines = sketch.get("design_guidelines")
+    if not isinstance(guidelines, list) or not guidelines:
+        raise ValueError("The sketch must include a non-empty `design_guidelines` list of strings.")
+    for guideline in guidelines:
+        if not isinstance(guideline, str) or not guideline.strip():
+            raise ValueError("Each `design_guidelines` item must be a non-empty string.")
+
 
 def load_sketches_by_domain(sketch_folder: Path) -> str:
     """Render existing environment sketches as a domain-grouped summary.
