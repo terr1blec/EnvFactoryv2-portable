@@ -15,7 +15,7 @@ async def main():
         test_model="mimo",
 
         # Pipeline Configuration
-        mode="complex",
+        mode="real",  # "real", "complex", or "guided"
         max_retries=3,
         max_iterations=20,
         max_turns=20,

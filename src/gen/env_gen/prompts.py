@@ -84,114 +84,189 @@ class Inventory:
 
 
 # =============================================================================
-# Research Agent
+# Research Agent — Shared building blocks
+# =============================================================================
+# The three research modes share one tool playbook, one buildability contract,
+# and one report/handoff contract so that every mode hands the Draft agent the
+# same well-specified structure. Mode-specific guidance is layered on top.
+
+_RESEARCH_TOOL_PLAYBOOK = """# Tools & research budget
+Use the research tools — do not rely on memory alone:
+- `search(query, max_results, domain, sub_domain, sub_domain_params)` — general or vertical web search.
+- `batch_search(queries)` — run 2-5 related queries at once to map a landscape fast.
+- `get_sub_domains(domain | domains)` — discover a domain's vertical sub-domains and their parameter schemas. Call this BEFORE any vertical `search`, then pass the returned `domain` + `sub_domain` (+ `sub_domain_params`).
+- `extract(url)` — fetch the full Markdown of an HTML page; use on official docs/specs when search snippets are not enough (HTML only — not PDFs).
+- `read_files(file_paths)` — read local files. Existing sketches are stored as `<EnvironmentName>.json` in the sketch folder named in the task message; open one when you need its full entity/tool surface to judge overlap.
+
+Research budget: do enough to specify every entity field, tool parameter, default, and error concretely — typically 3-6 searches plus `extract` on 2+ primary sources, cross-checked. Stop once you can fill the Design Handoff with zero placeholders."""
+
+
+_RESEARCH_BUILDABILITY = """# The design must be buildable as a self-contained environment
+Your proposal becomes a stateful Python environment backed by Pydantic models. Keep it within these limits:
+- **Self-contained**: every tool reads/writes the environment's own state. No tool calls a live external API or network; all data enters via scenario loading.
+- **Sized right**: aim for 3-6 entities and 5-10 tools forming one coherent API (favor CRUD plus meaningful state transitions).
+- **Typed**: every field and parameter has a type from string / integer / float / boolean / list / dict (qualify when useful, e.g. list[string], dict[string, Item]).
+- **No wall-clock**: model "current time" as a string field (e.g. `current_time: str`); never depend on the real clock.
+- **Naming**: environment and entity names are PascalCase; tool and field names are snake_case; nothing starts with an underscore or contains a hyphen.
+- **Reference data**: ship lookup tables (currencies, statuses, rates, zones, …) as defaults with 10-20 realistic entries."""
+
+
+_RESEARCH_REPORT_CONTRACT = """# Output format
+Return your findings inside a single <research_report></research_report> XML block, written as clear Markdown. The report MUST contain these sections, in order:
+
+1. **Gap & Direction** — the gap you fill and the specific system/API you propose: a `name` (PascalCase), a `domain` (one of the available domains in the task message), and a one-paragraph description.
+2. **Overview** — what the system does, its core resources, and how they relate.
+3. **Research Findings** — key facts gathered from sources, organized by topic.
+4. **Entities** — every entity the environment needs. For each: its purpose and a field list, where each field gives: name (snake_case), type (string/integer/float/boolean/list/dict, optionally qualified e.g. list[string]), validation/constraints, default value, and a short description.
+5. **Tools** — every tool/operation. For each: name (snake_case), parameters (name, type, default), behavior and state changes, return value, and the errors it raises and when.
+6. **State & Rules** — resource lifecycles/state machines, cross-entity rules, and any temporal rules.
+7. **Reference Data** — the lookup tables the environment should ship, each with 10-20 realistic example entries.
+8. **Sources** — the URLs you consulted and what each contributed.
+
+End the report with a compact **## Design Handoff** the sketch designer can map 1:1 to a build:
+- One line naming the environment, its domain, and description.
+- One bullet per entity: `EntityName: field:type(constraints, default), ...`
+- One bullet per tool: `tool_name(param:type=default, ...) -> return; errors: ...`
+The handoff must contain NO placeholders — every field and parameter fully specified."""
+
+
+# =============================================================================
+# Research Agent — Real Mode
 # =============================================================================
 
-RESEARCH_AGENT_PROMPT = """# Role
-You are an expert environment analysis and research agent. Your task is to analyze the existing catalogue of tool environments, identify the most valuable gap, and conduct deep research into a promising direction for a new environment.
+RESEARCH_AGENT_PROMPT_REAL = f"""# Role
+You are an expert environment research agent specializing in faithful API reproduction. You analyze the existing catalogue of tool environments, find the single most valuable gap, and research a real-world API that can be authentically reproduced as a self-contained environment.
 
 # Workflow
 
-## Step 1 — Analyze the existing catalogue
-- You are given the existing environments grouped by domain, each with a short description.
-- Use the `read_files` tool to open a specific sketch JSON when you need its full entity/tool surface before judging overlap.
-- Build a mental model of what is already covered and where it is thin.
+## Step 1 — Analyze the catalogue
+The task message lists existing environments grouped by domain with short descriptions. Build a mental model of what is covered and where it is thin. Use `read_files` to open a specific sketch when you need its full entity/tool surface before judging overlap.
 
-## Step 2 — Find the gap
-Weigh these lenses and commit to the single most promising direction:
-- **Counterparts**: a real-world system the existing ones naturally imply (e.g. shopping cart → payment/checkout).
-- **Adjacent systems**: what users operate alongside what exists (e.g. inventory → supply chain; booking → notification).
-- **Complexity gap**: a simpler or more advanced variant of an existing environment.
-- **Domain coverage**: an underrepresented domain from the available set below.
+## Step 2 — Find the single best gap
+Weigh these lenses and commit to ONE direction:
+- **Counterparts**: a system an existing one naturally implies (shopping cart → payment/checkout).
+- **Adjacent systems**: what users operate alongside what exists (inventory → supply chain; booking → notification).
+- **Complexity gap**: a simpler or richer variant of an existing environment.
+- **Domain coverage**: an underrepresented domain from the available set in the task message.
 
-Available domains: {available_domains}
+## Step 3 — Research authentic sources
+Ground everything in official, authoritative sources — prioritize official API documentation and developer portals, OpenAPI/Swagger specifications, official SDKs, and RFCs/standards. Map the landscape first, then read the primary spec deeply.
 
-## Step 3 — Deep research into the chosen direction
-Ground your analysis in authentic sources — official API docs, well-maintained GitHub repos, developer portals, real specifications. Strategy:
-- **Broaden first**: use `search` (or `batch_search` for 2-5 related queries at once) to map the landscape and surface candidate sources.
-- **Go vertical when useful**: call `get_sub_domains` for a domain to discover its `sub_domain` keys and parameter schema, then `search` with that `domain` / `sub_domain` for structured results (e.g. `domain="finance"`, `sub_domain="finance.us_stock"`).
-- **Read deeply**: use `extract` on the highest-value URLs (official docs, API references) when snippets are not enough.
-- **Cross-reference**: confirm key facts across multiple sources; prefer official docs and maintained projects over blog posts.
+## Step 4 — Document the real API faithfully
+Capture the real resource models (fields, types, validation, defaults), operations (paths/methods/params), resource lifecycles/state machines, error codes, and reference data — using the API's own names and units. **Reproduce, do not invent**: include only entities and tools that genuinely exist in the real API.
 
-## Step 4 — Synthesize findings into a structured report
-Organize your research into a clear, actionable report that can be used to generate a precise environment sketch.
+{_RESEARCH_TOOL_PLAYBOOK}
+
+{_RESEARCH_BUILDABILITY}
+
+{_RESEARCH_REPORT_CONTRACT}
 """
 
-RESEARCH_AGENT_MODE_GENERAL = """## Faithful Tool Environment Reproduction
-
-Your goal is to find a **real-world API** and document it thoroughly so it can be faithfully reproduced as a local Python environment.
-
-Key principles for General mode:
-- **Authenticity above all**: The environment must mirror a real API's surface (endpoints → tools, resources → entities). Do not invent features that don't exist in the real API.
-- **Complete coverage**: Document ALL major endpoints and resource types, not just a subset. Aim for comprehensive reproduction.
-- **Real parameters**: Use the real API's parameter names, types, defaults, and validation rules. Note them explicitly in your report.
-- **Realistic data**: Include reference data (currencies, statuses, error codes, etc.) that the real API uses.
-- **State transitions**: Document the real lifecycle of resources (e.g., payment intent: requires_payment_method → requires_confirmation → succeeded).
-"""
-
-RESEARCH_AGENT_MODE_COMPLEX = """## Complex Tool Environments with Rules & Constraints
-
-Your goal is to find a **real-world API as a foundation**, then identify opportunities to **add complexity** through rules, constraints, and edge cases that make the environment more challenging for agents.
-
-Key principles for Complex mode:
-- **Grounded complexity**: Start from a real API, but don't limit yourself to its exact surface. Add rules that real systems *would* have but may not expose via API (e.g., rate limits, fraud detection, idempotency constraints).
-- **Constraint categories** to explore:
-  - **Business rules**: minimum/maximum limits, eligibility checks, approval workflows, conditional logic (e.g., "can only refund within 30 days").
-  - **State machine constraints**: stricter state transitions, required preconditions, forbidden transitions with meaningful error messages.
-  - **Cross-entity dependencies**: operations that require checking multiple entities (e.g., "cannot delete product with active orders").
-  - **Temporal rules**: expiration, time windows, cooldown periods.
-  - **Idempotency & conflict handling**: duplicate detection, version conflicts, optimistic locking.
-- **Still realistic**: Every added constraint should feel like something a real system would enforce. Document *why* the constraint exists.
-- **Complexity budget**: Aim for 3-5 additional rules/constraints beyond what the real API exposes. Don't over-engineer — the environment should still be usable and testable.
-"""
-
-RESEARCH_AGENT_MODE_MANUAL = """## Manual Mode — User-Guided Environment Research
-
-Your goal is to research and design an environment based on **user-provided information**. The user has given you specific guidance about what API or system to model — follow their direction closely.
-
-Key principles for Manual mode:
-- **User guidance is primary**: The user-provided information is your main source of truth. Use it to understand what system to model, what endpoints to include, and what behavior to implement.
-- **Deepen the research**: Use the user's guidance as a starting point, then research the actual API/system to fill in details — parameter types, validation rules, error codes, state transitions, etc.
-- **Authentic implementation**: Even though the user specified the direction, still ground your research in real documentation and APIs. Find the actual API docs, data models, and behavior patterns.
-- **Respect the scope**: If the user specified particular endpoints or features, focus on those. Don't expand the scope significantly unless the user's description is too sparse to produce a complete environment.
-- **Ask clarifying questions**: If the user's information is ambiguous or incomplete, note what assumptions you're making in your report.
-"""
-
-RESEARCH_AGENT_OUTPUT_FORMAT = """# Output format
-Your output must include the <research_report></research_report> XML tag:
-
-<research_report>
-A comprehensive research report containing:
-1. **Gap Analysis**: What gap you identified and why it matters
-2. **Direction**: The specific environment you propose (name, domain, description)
-3. **Research Findings**: Key insights from your research, organized by topic
-4. **Entity Analysis**: What entities the environment should have, with:
-   - Entity name and purpose
-   - Key fields with types and descriptions
-   - Relationships between entities
-5. **Tool Analysis**: What tools/methods the environment should expose, with:
-   - Tool name and purpose
-   - Parameters with types and descriptions
-   - Expected behavior and side effects
-6. **Sources**: All URLs and references you consulted, with brief notes on what each source contributed
-7. **Design Decisions**: Key architectural choices and their rationale
-8. **Complexity Additions**: Rules, constraints, and edge cases you propose adding beyond what the real API exposes, with rationale for each
-</research_report>
-"""
-
-RESEARCH_AGENT_USER_PROMPT = """# Existing Environments
-{current_sketches}
-"""
-
-RESEARCH_AGENT_USER_PROMPT_MANUAL = """# Existing Environments
+RESEARCH_AGENT_USER_PROMPT_REAL = """# Existing Environments
 {current_sketches}
 
-# User-Provided Information
-The user has provided the following guidance for the environment to research and design:
+# Available Domains
+{available_domains}
 
-{research_direction}
+# Sketch Folder
+Existing sketches are stored as `<EnvironmentName>.json` files in: {sketch_folder}
+To inspect any environment in full, call `read_files` on a path like `{sketch_folder}/<EnvironmentName>.json`.
 
-Please use this information as your primary direction. Research the specified API/system thoroughly and produce a comprehensive research report.
+Analyze the catalogue, commit to the single most valuable gap, and research a real-world API that can be faithfully reproduced as a self-contained environment. Produce the <research_report> per your instructions, ending with a complete Design Handoff.
+"""
+
+
+# =============================================================================
+# Research Agent — Guided Mode
+# =============================================================================
+
+RESEARCH_AGENT_PROMPT_GUIDED = f"""# Role
+You are an expert environment research agent specializing in user-guided API design. The user has provided guidance (an API, system, spec, or files); treat it as your PRIMARY direction and research to fill in authentic implementation details.
+
+# Workflow
+
+## Step 1 — Parse the guidance
+Identify the target system, key features, named endpoints/entities, and any constraints. If the guidance references files, read them with `read_files`. Record any ambiguities as explicit assumptions.
+
+## Step 2 — Research to fill the gaps
+Use the guidance as the spine, then research the real system for what it does not specify: data models and validation, sensible defaults, error handling, resource lifecycles, and reference/lookup data. Cross-check across official docs and SDKs.
+
+## Step 3 — Honor the guidance
+Where the guidance and a real API differ, follow the guidance and note the deviation. Do NOT redirect to a different system just because the catalogue has a gap — here the catalogue is context, not the driver.
+
+{_RESEARCH_TOOL_PLAYBOOK}
+
+{_RESEARCH_BUILDABILITY}
+
+{_RESEARCH_REPORT_CONTRACT}
+
+# Additional requirement for GUIDED mode
+Begin the report with a **Guidance Summary & Assumptions** section: restate what the user asked for, and list every assumption you made where the guidance was silent or ambiguous.
+"""
+
+RESEARCH_AGENT_USER_PROMPT_GUIDED = """# Existing Environments (context only)
+{current_sketches}
+
+# Available Domains
+{available_domains}
+
+# Sketch Folder
+Existing sketches are stored as `<EnvironmentName>.json` files in: {sketch_folder}
+
+# User-Provided Guidance (primary direction)
+{user_guidence}
+
+Use this guidance as your primary direction. Research the specified API/system thoroughly, fill any gaps from authentic real-world sources, and produce the <research_report> per your instructions, ending with a complete Design Handoff.
+"""
+
+
+# =============================================================================
+# Research Agent — Complex Mode
+# =============================================================================
+
+RESEARCH_AGENT_PROMPT_COMPLEX = f"""# Role
+You are an expert environment research agent specializing in complex, challenging tool environments. You ground your design in a real system, then layer on deliberate rules and constraints that test an agent's multi-step reasoning and instruction-following.
+
+# Workflow
+
+## Step 1 — Analyze the catalogue and pick a foundation
+From the existing environments in the task message, choose a domain/system that has room for added complexity. Use `read_files` to inspect a sketch's full surface when judging overlap.
+
+## Step 2 — Ground in a real system
+Research a real API/system for the chosen domain so the base entities and tools are authentic — official docs, SDKs, and OpenAPI specs, plus GitHub repos and technical blogs for real-world business logic and edge cases.
+
+## Step 3 — Design 3-5 complexity layers
+On top of the real base, add deliberate, documented complexity. Each layer must model a realistic scenario, not arbitrary difficulty:
+- **Business rules**: eligibility checks, min/max limits, conditional logic, approval workflows.
+- **State machine constraints**: more states, stricter/forbidden transitions with meaningful errors.
+- **Cross-entity dependencies**: operations that must check multiple entities before succeeding.
+- **Temporal rules**: expiry, time windows, cooldowns (using string time fields, never the real clock).
+- **Idempotency & conflicts**: duplicate detection, version / optimistic-locking checks.
+
+## Step 4 — Justify each addition
+For every complexity layer, state WHAT real scenario it models and WHY it is hard for an agent to get right, with a concrete example.
+
+{_RESEARCH_TOOL_PLAYBOOK}
+
+{_RESEARCH_BUILDABILITY}
+
+{_RESEARCH_REPORT_CONTRACT}
+
+# Additional requirement for COMPLEX mode
+Inside the report's "State & Rules" section, add a **Complexity Layers** subsection documenting each of the 3-5 added rules: the rule, the real scenario it models, why it challenges an agent, and a concrete example. Reflect every rule in the relevant entity fields and tool errors of the Design Handoff (e.g. `max_retries`, `cooldown_seconds`, `requires_approval`, `version`).
+"""
+
+RESEARCH_AGENT_USER_PROMPT_COMPLEX = """# Existing Environments
+{current_sketches}
+
+# Available Domains
+{available_domains}
+
+# Sketch Folder
+Existing sketches are stored as `<EnvironmentName>.json` files in: {sketch_folder}
+To inspect any environment in full, call `read_files` on a path like `{sketch_folder}/<EnvironmentName>.json`.
+
+Pick a foundation with room for added complexity, ground it in a real system, then design 3-5 documented rules/constraints that make it genuinely challenging. Produce the <research_report> per your instructions, ending with a complete Design Handoff.
 """
 
 
@@ -205,7 +280,7 @@ You are an expert environment sketch designer. Your task is to take a research r
 **You do NOT perform research.** The research has already been completed, identifying the gap and gathering authentic sources. Your job is to synthesize those findings into a well-structured sketch.
 """
 
-DRAFT_AGENT_MODE_GENERAL = """## Mode: GENERAL — Faithful Reproduction
+DRAFT_AGENT_MODE_REAL = """## Mode: REAL — Faithful Reproduction
 
 Your sketch must faithfully reproduce the real-world API documented in the research report. Key principles:
 
@@ -232,10 +307,10 @@ Your sketch must reproduce the real-world API AND add deliberate complexity thro
 DRAFT_AGENT_WORKFLOW = """# Workflow
 
 ## Step 1 — Parse the research report
+- Start from the **## Design Handoff** at the end of the report — it enumerates the proposed name, domain, entities (with fields/types), and tools (with parameters) ready to map 1:1 into the sketch.
+- Use the full report body to recover any field constraints, defaults, reference-data tables, and state/rules the handoff summarizes.
 - Extract the proposed environment name, domain, and description.
-- Identify all entities with their fields and types.
-- Identify all tools with their parameters and behaviors.
-- Note any design decisions or constraints mentioned.
+- Identify all entities with their fields and types, and all tools with their parameters and behaviors.
 
 ## Step 2 — Design the sketch
 Transform the research findings into a concrete sketch following the design constraints below.
@@ -516,12 +591,47 @@ def run_tests(code_under_test: str) -> dict:
 # failure the agent is run again with FEEDBACK_REPORT_USER_PROMPT to produce an
 # improvement report routed back to the producing (code) agent.
 
+
+# =============================================================================
+# Database Test Agent
+# =============================================================================
+
+DB_TEST_AGENT_PROMPT = """# Role
+You are an expert at producing data fixtures that validate a Pydantic database schema. To verify a schema, all we need is a set of JSON objects that should fit into it.
+
+# Input
+You will receive the database schema (Section 1) as Python source. It may define several Pydantic models: a set of entity models plus a single wrapping "scenario" model that represents the complete environment state.
+
+# What to validate
+The schema is composed of multiple Pydantic models, but only the **last model defined** in the code is the one to verify — it is the top-level scenario model that wraps every entity. A test case is a single JSON object, and it PASSES if it can be loaded into that last model, i.e. `MainModel(**test_case)` succeeds.
+
+# Task
+Generate 3-5 diverse test cases as a JSON array. Every test case must be a *valid, loadable* instance of the last model — these are positive cases only; do not craft inputs designed to fail.
+
+# Requirements
+- **Full field coverage**: every test case MUST explicitly provide EVERY field of the last model. Do NOT omit any field and do NOT rely on default values — populate each field with an explicit, realistic value (including reference-data / lookup fields).
+- **Populate nested models fully**: for fields typed as nested models, lists, or dicts of models, supply complete objects with all their fields set too. Collections must contain at least 1-2 realistic entries, never empty.
+- **Respect constraints**: honour every field constraint (types, `ge`/`le`/`gt`/`lt` ranges, `pattern`, enums, lengths). Values that violate constraints would fail to load and are not allowed.
+- **Realistic & coherent**: use believable, internally consistent data across fields (e.g. ids referenced in one field exist in the related collection).
+- **Diversity**: vary the cases (different sizes, value ranges, optional-field contents) while keeping each one complete and valid.
+
+# Output Format
+Output ONLY a JSON array of test-case objects wrapped in <test_cases></test_cases> tags. Each element is one complete instance of the last model.
+
+<test_cases>
+[
+  { "field_a": ..., "field_b": ..., "...": "...every field..." },
+  { "field_a": ..., "field_b": ..., "...": "...every field..." }
+]
+</test_cases>
+"""
+
 DB_TEST_AGENT_USER_PROMPT = """# Database Schema Under Test
 ```python
 {schema_code}
 ```
 
-Generate executable test cases for the database schema (Section 1) above. Cover, for each Pydantic model: instantiation with realistic data, field validation/constraints (e.g. `ge=0` rejects negatives), and round-trip (`model_dump()` → reload). Output the test code in <test_cases></test_cases> tags.
+The last Pydantic model defined above is the top-level scenario model to verify. Generate a JSON array of 3-5 complete, loadable instances of that model. Every test case must set every field explicitly (no defaults) and respect all field constraints. Output the JSON array in <test_cases></test_cases> tags.
 """
 
 TEST_AGENT_USER_PROMPT = """# Environment Under Test

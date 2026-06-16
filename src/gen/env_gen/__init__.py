@@ -13,26 +13,32 @@ from src.gen import Gen, GenConfig
 from src.gen.utils import retry
 from src.utils.agent_tools import search, batch_search, extract, get_sub_domains, read_files
 from src.gen.env_gen.prompts import (
-    RESEARCH_AGENT_USER_PROMPT,
-    RESEARCH_AGENT_USER_PROMPT_MANUAL,
+    RESEARCH_AGENT_USER_PROMPT_REAL,
+    RESEARCH_AGENT_USER_PROMPT_GUIDED,
+    RESEARCH_AGENT_USER_PROMPT_COMPLEX,
     DRAFT_AGENT_USER_PROMPT,
     DB_CODE_AGENT_PROMPT, DB_CODE_AGENT_USER_PROMPT,
     CODE_AGENT_PROMPT, CODE_AGENT_USER_PROMPT,
-    TEST_AGENT_PROMPT, DB_TEST_AGENT_USER_PROMPT,
+    TEST_AGENT_PROMPT, DB_TEST_AGENT_PROMPT, DB_TEST_AGENT_USER_PROMPT,
     TEST_AGENT_USER_PROMPT, FEEDBACK_REPORT_USER_PROMPT,
 )
 from src.gen.env_gen.instructions import (
     get_research_agent_instructions, get_draft_agent_instructions,
 )
-from src.utils.code import validate_syntax as check_python_syntax, execute_test_cases_from_code
-from src.utils.sketch import load_sketches_by_domain, load_sketch
+from src.utils.code import (
+    validate_syntax as check_python_syntax,
+    execute_test_cases_from_code,
+    load_test_cases_into_schema,
+)
+from src.utils.parser import to_JSON
+from src.utils.mapping import AVAILABLE_DOMAINS
+from src.utils.sketch import load_sketches_by_domain, load_sketch, validate_sketch
 
 load_dotenv()
 set_tracing_disabled(True)
 
 
 class EnvGenState(Enum):
-    Starting = "start"
     Researching = "research"
     Drafting = "draft"
     DBCoding = "db_code"
@@ -46,21 +52,21 @@ class EnvGenMode(Enum):
     """
     Mode for environment generation.
 
-    General: Produce environments that faithfully reproduce real-world APIs.
-             Research targets authentic API specifications; draft mimics them.
+    Real: Produce environments that faithfully reproduce real-world APIs.
+          Research targets authentic API specifications; draft mimics them.
 
     Complex: Produce environments with additional rules, constraints, and
              edge cases. Research still grounds the design, but draft adds
              deliberate complexity beyond what the real API exposes.
 
-    Manual: Accept user-provided information (API docs, specifications, etc.)
+    Guided: Accept user-provided guidance (API docs, specifications, etc.)
             to guide the research and generation process. The research agent
             uses the provided information as primary context instead of
             searching for a gap in the existing catalogue.
     """
-    General = "general"
+    Real = "real"
     Complex = "complex"
-    Manual = "manual"
+    Guided = "guided"
 
 
 @dataclass
@@ -74,7 +80,7 @@ class EnvGenConfig(GenConfig):
     max_retries: int = 3
     max_iterations: int = 20
     max_turns: int = 15
-    mode: EnvGenMode = EnvGenMode.General
+    mode: EnvGenMode = EnvGenMode.Real
 
     # File Management
     research_folder: str = "envs/research"
@@ -83,7 +89,7 @@ class EnvGenConfig(GenConfig):
     tool_folder: str = "envs/tools"
 
     # Extra Info
-    research_direction: str = None
+    user_guidence: str = None
 
     def __post_init__(self):
         super().__post_init__()
@@ -99,8 +105,8 @@ class EnvGenConfig(GenConfig):
         self.tool_folder.mkdir(parents=True, exist_ok=True)
 
         self.mode = EnvGenMode(self.mode) if isinstance(self.mode, str) else self.mode
-        if self.mode == EnvGenMode.Manual and not self.research_direction:
-            raise ValueError("Please provide research_direction for manual mode.")
+        if self.mode == EnvGenMode.Guided and not self.user_guidence:
+            raise ValueError("Please provide user_guidence for guided mode.")
 
 
 @dataclass
@@ -140,7 +146,7 @@ class EnvGen(Gen):
             name="DBTestAgent",
             model=self.test_model,
             model_settings=self.model_settings,
-            instructions=TEST_AGENT_PROMPT,
+            instructions=DB_TEST_AGENT_PROMPT,
         )
         self.code_agent = Agent(
             name="CodeAgent",
@@ -204,13 +210,28 @@ class EnvGen(Gen):
         prompt = self.context_manager.get_prompt(agent=agent.name, id=context.id)
         if prompt is None:
             current_sketches = self._load_sketches_by_domain()
-            if context.config.mode == EnvGenMode.Manual:
-                prompt = RESEARCH_AGENT_USER_PROMPT_MANUAL.format(
+            available_domains = ", ".join(AVAILABLE_DOMAINS)
+            sketch_folder = str(self.config.sketch_folder)
+            mode = context.config.mode
+            if mode == EnvGenMode.Guided:
+                prompt = RESEARCH_AGENT_USER_PROMPT_GUIDED.format(
                     current_sketches=current_sketches,
-                    research_direction=context.config.research_direction,
+                    available_domains=available_domains,
+                    sketch_folder=sketch_folder,
+                    user_guidence=context.config.user_guidence,
                 )
-            else:
-                prompt = RESEARCH_AGENT_USER_PROMPT.format(current_sketches=current_sketches)
+            elif mode == EnvGenMode.Complex:
+                prompt = RESEARCH_AGENT_USER_PROMPT_COMPLEX.format(
+                    current_sketches=current_sketches,
+                    available_domains=available_domains,
+                    sketch_folder=sketch_folder,
+                )
+            else:  # Real mode
+                prompt = RESEARCH_AGENT_USER_PROMPT_REAL.format(
+                    current_sketches=current_sketches,
+                    available_domains=available_domains,
+                    sketch_folder=sketch_folder,
+                )
 
         # Run the agent
         output = await Runner.run(
@@ -221,8 +242,14 @@ class EnvGen(Gen):
         # Validate the agent output
         assert "research_report" in output_json, "Your output must include the XML tag <research_report></research_report>."
         research_report = output_json["research_report"]
+        if isinstance(research_report, (dict, list)):
+            research_report = json.dumps(research_report, ensure_ascii=False, indent=2)
         assert isinstance(research_report, str), "The <research_report></research_report> content must be a string."
-        assert len(research_report) > 100, "The research report must be comprehensive (at least 100 characters)."
+        assert len(research_report) >= 300, "The research report must be comprehensive (at least 300 characters)."
+        assert "design handoff" in research_report.lower(), (
+            "The report must end with a `## Design Handoff` section enumerating the proposed environment name, "
+            "domain, every entity with its fields/types, and every tool with its parameters."
+        )
 
         context.extra_info["research_report"] = research_report
         return EnvGenState.Drafting
@@ -250,10 +277,18 @@ class EnvGen(Gen):
         # Validate the agent output
         assert "sketch" in output_json, "Your output must include the XML tag <sketch></sketch>."
         sketch = output_json["sketch"]
-        assert isinstance(sketch, dict), "The <sketch></sketch> content must be a single valid JSON object."
-        assert sketch.get("name"), "The sketch must include a non-empty `name` field."
+        if isinstance(sketch, str):
+            sketch = to_JSON(sketch)
+        validate_sketch(sketch)  # raises ValueError (-> retry feedback) on any contract violation
 
-        context.extra_info["env_name"] = sketch["name"]
+        env_name = sketch["name"]
+        context.extra_info["env_name"] = env_name
+
+        # Warn (do not clobber silently) if a same-named environment already exists.
+        if (self.config.sketch_folder / f"{env_name}.json").exists():
+            self.logger.logger.warning(
+                "An environment named %r already exists; its sketch will be overwritten.", env_name
+            )
 
         report_path = self.config.research_folder / f"{context.extra_info['env_name']}.md"
         report_path.write_text(context.extra_info["research_report"], encoding="utf-8")
@@ -311,8 +346,14 @@ class EnvGen(Gen):
 
         # Validate the agent output
         assert "test_cases" in output_json, "Your output must include the XML tag <test_cases></test_cases>."
-        test_code = output_json["test_cases"]
-        report = execute_test_cases_from_code(test_code, schema_code)
+        test_cases = output_json["test_cases"]
+        if isinstance(test_cases, str):
+            test_cases = to_JSON(test_cases)
+        assert isinstance(test_cases, list), (
+            "The <test_cases></test_cases> content must be a JSON array of test-case objects."
+        )
+
+        report = load_test_cases_into_schema(test_cases, schema_code)
 
         if report.get("all_passed", False):
             self.context_manager.clear_prompt(self.db_code_agent.name, context.id)
@@ -400,7 +441,7 @@ class EnvGen(Gen):
         env_name = context.extra_info.get("env_name", "unknown")
         log_filename = f"{env_name}_{context.id}.json"
         await self.logger.dump_log(context.id, log_filename)
-        self._logger.info("Logs dumped to %s", log_filename)
+        self.logger.logger.info("Logs dumped to %s", log_filename)
 
         self.context_manager.close_session(context.id)
 

@@ -2,17 +2,14 @@
 
 from agents import RunContextWrapper, Agent
 
-from src.utils.mapping import AVAILABLE_DOMAINS
 from src.gen.env_gen.prompts import (
     # Research Agent
-    RESEARCH_AGENT_PROMPT,
-    RESEARCH_AGENT_MODE_GENERAL,
-    RESEARCH_AGENT_MODE_COMPLEX,
-    RESEARCH_AGENT_MODE_MANUAL,
-    RESEARCH_AGENT_OUTPUT_FORMAT,
+    RESEARCH_AGENT_PROMPT_REAL,
+    RESEARCH_AGENT_PROMPT_GUIDED,
+    RESEARCH_AGENT_PROMPT_COMPLEX,
     # Draft Agent
     DRAFT_AGENT_ROLE,
-    DRAFT_AGENT_MODE_GENERAL,
+    DRAFT_AGENT_MODE_REAL,
     DRAFT_AGENT_MODE_COMPLEX,
     DRAFT_AGENT_WORKFLOW,
     DRAFT_AGENT_DESIGN_CONSTRAINTS,
@@ -26,31 +23,21 @@ from src.gen.env_gen.prompts import (
 
 def get_research_agent_instructions(context: RunContextWrapper, agent: Agent) -> str:
     """Dynamic instructions for ResearchAgent."""
-    mode = context.context.config.mode.value
+    from src.gen.env_gen import EnvGenContext
+    ctx: EnvGenContext = context.context
+    mode = ctx.config.mode.value
 
-    # Select mode-specific guidance
-    if mode == "general":
-        mode_guidance = RESEARCH_AGENT_MODE_GENERAL
+    # Select mode-specific prompt (each is a complete, standalone prompt).
+    # Runtime data (available domains, catalogue, sketch folder) is supplied via
+    # the user prompt, so the system prompt needs no formatting.
+    if mode == "real":
+        return RESEARCH_AGENT_PROMPT_REAL
+    elif mode == "guided":
+        return RESEARCH_AGENT_PROMPT_GUIDED
     elif mode == "complex":
-        mode_guidance = RESEARCH_AGENT_MODE_COMPLEX
-    elif mode == "manual":
-        mode_guidance = RESEARCH_AGENT_MODE_MANUAL
+        return RESEARCH_AGENT_PROMPT_COMPLEX
     else:
         raise ValueError(f"Unknown mode: {mode}")
-
-    # Format the base prompt with available domains
-    prompt = RESEARCH_AGENT_PROMPT.format(
-        available_domains=", ".join(AVAILABLE_DOMAINS)
-    )
-
-    # Build the complete instructions
-    return (
-        f"{prompt}"
-        f"\n\n"
-        f"{mode_guidance}"
-        f"\n\n"
-        f"{RESEARCH_AGENT_OUTPUT_FORMAT}"
-    )
 
 
 # =============================================================================
@@ -67,7 +54,7 @@ def get_draft_agent_instructions(context: RunContextWrapper, agent: Agent) -> st
     mode = ctx.config.mode.value
 
     # Select mode-specific guidance
-    mode_guidance = DRAFT_AGENT_MODE_GENERAL if mode == "general" else DRAFT_AGENT_MODE_COMPLEX
+    mode_guidance = DRAFT_AGENT_MODE_REAL if mode == "real" else DRAFT_AGENT_MODE_COMPLEX
 
     # Build the complete instructions
     return (
