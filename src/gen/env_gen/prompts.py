@@ -1,6 +1,36 @@
 """Prompts for the EnvGen pipeline."""
 
 
+# =============================================================================
+# Example
+# =============================================================================
+
+DB_EXAMPLE = '''from pydantic import BaseModel, Field
+from typing import Dict, List, Optional, Any
+
+# Database Schema
+class Item(BaseModel):
+    """Represents an inventory item."""
+    id: int = Field(..., ge=0, description="Item ID (must be non-negative)")
+    price: float = Field(..., ge=0, description="Base price (must be non-negative)")
+
+class InventoryScenario(BaseModel):
+    """Main scenario model for inventory management."""
+    items: Dict[int, Item] = Field(default={}, description="Items in stock")
+    store_open: bool = Field(default=True, description="Is store open?")
+    taxRatesMap: Dict[str, float] = Field(default={
+        "NY": 0.088, "CA": 0.072, "TX": 0.062, "FL": 0.060, "IL": 0.062,
+        "PA": 0.060, "OH": 0.057, "NJ": 0.066, "MI": 0.060, "GA": 0.040,
+        "NC": 0.047, "MA": 0.062, "WA": 0.065, "AZ": 0.056, "VA": 0.043,
+        "CO": 0.029, "TN": 0.070, "IN": 0.070, "MO": 0.042, "Default": 0.050
+    }, description="Tax rates mapping by region")
+    shippingZonesMap: Dict[str, int] = Field(default={
+        "NY": 1, "NJ": 1, "CT": 1, "MA": 1, "RI": 1, "VT": 1, "NH": 1, "ME": 1,
+        "CA": 8, "OR": 8, "WA": 8, "NV": 8, "HI": 8, "AK": 8,
+        "TX": 5, "OK": 5, "AR": 5, "LA": 5, "NM": 5
+    }, description="Shipping zones mapping by region")
+'''
+
 ENV_EXAMPLE = '''from pydantic import BaseModel, Field
 from typing import Dict, List, Optional, Any
 
@@ -26,6 +56,7 @@ class InventoryScenario(BaseModel):
         "TX": 5, "OK": 5, "AR": 5, "LA": 5, "NM": 5
     }, description="Shipping zones mapping by region")
 
+
 # Section 2: Environment Class
 class Inventory:
     def __init__(self, config: dict | None = None):
@@ -33,23 +64,17 @@ class Inventory:
         self.config = InventoryScenario(**(config or {}))
 
     def calculate_total(self, price: float, region: str) -> dict:
-        """
-        Calculate total price with tax based on region.
-        """
+        """Calculate total price with tax based on region."""
         rates = self.config.taxRatesMap
         rate = rates.get(region, rates.get("Default", 0.050))
         return {"total": price * (1 + rate)}
 
     def add_item(self, item_id: int, price: float) -> None:
-        """
-        Add a new item to inventory.
-        """
+        """Add a new item to inventory."""
         self.config.items[item_id] = Item(id=item_id, price=price)
 
     def get_item(self, item_id: int) -> dict:
-        """
-        Retrieve item information by ID.
-        """
+        """Retrieve item information by ID."""
         item = self.config.items[item_id]
         return {"id": item.id, "price": item.price}
 
@@ -70,7 +95,6 @@ Use the research tools — do not rely on memory alone:
 
 Research budget: do enough to specify every entity field, tool parameter, default, and error concretely — typically 3-6 searches plus `extract` on 2+ primary sources, cross-checked. Stop once you can fill the Design Handoff with zero placeholders."""
 
-
 _RESEARCH_BUILDABILITY = """# The design must be buildable as a self-contained environment
 Your proposal becomes a stateful Python environment backed by Pydantic models. Keep it within these limits:
 - **Self-contained**: every tool reads/writes the environment's own state. No tool calls a live external API or network; all data enters via the scenario config passed at construction.
@@ -79,7 +103,6 @@ Your proposal becomes a stateful Python environment backed by Pydantic models. K
 - **No wall-clock**: model "current time" as a string field (e.g. `current_time: str`); never depend on the real clock.
 - **Naming**: environment and entity names are PascalCase; tool and field names are snake_case; nothing starts with an underscore or contains a hyphen.
 - **Reference data**: ship lookup tables (currencies, statuses, rates, zones, …) as defaults with 10-20 realistic entries."""
-
 
 _RESEARCH_REPORT_CONTRACT = """# Output format
 Return your findings inside a single <research_report></research_report> XML block, written as clear Markdown. The report MUST contain these sections, in order:
@@ -100,9 +123,8 @@ End the report with a compact **## Design Handoff** the sketch designer can map 
 - One bullet per tool: `tool_name(param:type=default, ...) -> return; errors: ...`
 The handoff must contain NO placeholders — every field and parameter fully specified."""
 
-
-RESEARCH_AGENT_PROMPT_FAITHFUL = f"""# Role
-You are an expert environment research agent specializing in faithful API reproduction. You analyze the existing catalogue of tool environments, propose a few promising directions, commit to the most valuable one, and research a real-world API that can be authentically reproduced as a self-contained environment.
+RESEARCH_AGENT_PROMPT_REAL = f"""# Role
+You are an expert environment research agent specializing in real API reproduction. You analyze the existing catalogue of tool environments, propose a few promising directions, commit to the most valuable one, and research a real-world API that can be authentically reproduced as a self-contained environment.
 
 # Workflow
 
@@ -120,7 +142,7 @@ Then commit to the SINGLE most suitable direction and justify the choice.
 ## Step 3 — Research authentic sources
 Ground everything in official, authoritative sources — prioritize official API documentation and developer portals, OpenAPI/Swagger specifications, official SDKs, RFCs/standards, and real example usages. Map the landscape first, then read the primary spec deeply.
 
-## Step 4 — Document the real API faithfully
+## Step 4 — Document the real API accurately
 Capture the real resource models (fields, types, validation, defaults), operations (paths/methods/params), resource lifecycles/state machines, error codes, and reference data — using the API's own names and units. **Reproduce, do not invent**: include only entities and tools that genuinely exist in the real API.
 
 {_RESEARCH_TOOL_PLAYBOOK}
@@ -129,7 +151,6 @@ Capture the real resource models (fields, types, validation, defaults), operatio
 
 {_RESEARCH_REPORT_CONTRACT}
 """
-
 
 RESEARCH_AGENT_PROMPT_COMPLEX = f"""# Role
 You are an expert environment research agent specializing in complex, challenging tool environments. You study how hard agent/tool benchmarks are built, ground your design in a real system, then layer on deliberate rules and constraints that test an agent's multi-step reasoning and instruction-following.
@@ -166,8 +187,6 @@ For every constraint/rule, state WHAT real scenario it models and WHY it is hard
 Inside the report's "State & Rules" section, add a **Complexity Layers** subsection documenting each of the 3-5 designed rules: the rule, the real scenario it models, why it challenges an agent, and a concrete example. Reflect every rule in the relevant entity fields and tool errors of the Design Handoff (e.g. `max_retries`, `cooldown_seconds`, `requires_approval`, `version`).
 """
 
-
-# Optional block appended to EITHER research mode when `user_guidence` is provided.
 RESEARCH_AGENT_GUIDANCE = """# User guidance is provided — treat it as your primary direction
 The task message includes user-provided guidance (an API, system, spec, or files). When guidance is present it OVERRIDES the catalogue-gap heuristics for choosing a direction:
 - Use the guidance as the PRIMARY basis for your proposed research direction(s); do not redirect to an unrelated system just because the catalogue has a gap.
@@ -175,7 +194,6 @@ The task message includes user-provided guidance (an API, system, spec, or files
 - Research the real system to fill in whatever the guidance leaves unspecified: data models and validation, sensible defaults, error handling, resource lifecycles, and reference/lookup data.
 - Where the guidance and a real API differ, follow the guidance and note the deviation.
 - In the report's "Proposed Research Directions" section, restate what the guidance asked for and list every assumption you made where it was silent or ambiguous."""
-
 
 RESEARCH_AGENT_USER_PROMPT = """# Existing Environments
 {current_sketches}
@@ -199,9 +217,9 @@ You are an expert environment sketch designer. Your task is to take a research r
 **You do NOT perform research.** The research has already been completed, identifying the gap and gathering authentic sources. Your job is to synthesize those findings into a well-structured sketch.
 """
 
-DRAFT_AGENT_MODE_FAITHFUL = """## Mode: FAITHFUL — Faithful Reproduction
+DRAFT_AGENT_MODE_REAL = """## Mode: REAL — Real Reproduction
 
-Your sketch must faithfully reproduce the real-world API documented in the research report. Key principles:
+Your sketch must accurately reproduce the real-world API documented in the research report. Key principles:
 
 - **Mirror the real API**: Every entity and tool in your sketch should correspond to a real resource or endpoint. Use the real API's naming conventions.
 - **Complete surface**: Include ALL entities and tools mentioned in the research report. Do not omit any for brevity.
@@ -223,7 +241,6 @@ Your sketch must reproduce the real-world API AND add deliberate complexity thro
 - **Complexity budget**: Add 3-5 rules/constraints beyond the real API. Each must be documented in the research report's "Complexity Additions" section.
 """
 
-# Optional block appended (in EITHER mode) when the run was guided by user guidance.
 DRAFT_AGENT_GUIDANCE = """## User Guidance — Honor it in the sketch
 
 The research report was produced under user guidance. Realize that guidance in your output:
@@ -267,10 +284,8 @@ DRAFT_AGENT_DESIGN_CONSTRAINTS = """# Design constraints (the sketch MUST satisf
 - **Current time**: use string fields (e.g. `current_time: str`), NEVER use `datetime.now()`.
 """
 
-# --- Rubric guidance (mode-specific; appended after the design constraints) ---
-
-DRAFT_AGENT_RUBRIC_FAITHFUL = """# Rubric — faithful-reproduction requirements
-Alongside the sketch, produce a `<rubric>`: a list of concrete, verifiable requirements the generated implementation MUST satisfy to faithfully reproduce the real API. Derive every item from the research report. Cover:
+DRAFT_AGENT_RUBRIC_REAL = """# Rubric — real-reproduction requirements
+Alongside the sketch, produce a `<rubric>`: a list of concrete, verifiable requirements the generated implementation MUST satisfy to accurately reproduce the real API. Derive every item from the research report. Cover:
 - **Exact surface**: tool/field/parameter names, types, and units match the real API (e.g. amounts in cents if the API uses cents).
 - **Defaults & reference data**: the real defaults and lookup-table values are used, not invented ones.
 - **Error semantics**: each tool raises an error under the same conditions the real API rejects the call (e.g. unknown id, invalid status).
@@ -353,51 +368,57 @@ Output ONLY the <sketch> JSON — do not include research notes or explanations.
 # =============================================================================
 
 DB_CODE_AGENT_PROMPT = f"""# Role
-You are an expert Python developer specializing in Pydantic data modeling. Your task is to produce Section 1 (Database Schema) of an environment implementation based on the provided sketch.
-
-# Output Format
-Output ONLY the Python code wrapped in <code></code> tags. The code must define Pydantic BaseModel classes.
+You are an expert Python developer specializing in Pydantic data modeling. Your task is to design database schema of a tool-use environment based on the provided sketch.
 
 # Requirements
-
-## 1. Entity Models
-- For each entity in the sketch, create a Pydantic BaseModel class.
-- Use Pydantic v2 API (use `model_dump()`, NOT `.dict()`).
+- Use Pydantic v2 API (e.g. use `model_dump()`, NOT `.dict()`).
 - Class names must be PascalCase, field names must NOT start with underscore.
-- Use `Field()` with descriptions, defaults, and constraints (e.g., `ge=0`, `pattern=r"..."`).
 - Include type hints for all fields.
-- Include a docstring for each class.
-
-## 2. Scenario Model
-- Create a main `Scenario` (or `EnvironmentNameScenario`) model that wraps all entity models.
-- This model defines the complete state structure of the environment.
+- Use `Field()` with descriptions, defaults, and constraints (e.g., `ge=0`, `pattern=r"..."`).
 - Use `Dict`, `List`, `Optional` as needed.
-- EVERY field of this main Scenario model MUST have a sensible default (e.g. `Field(default={{}})`, `Field(default_factory=list)`, or a literal default). The environment is constructed as `ScenarioModel(**(config or {{}}))`, so the model must be instantiable from a partial or empty config.
-- Reference data / lookup tables should be fields with `Field(default={{...}})` containing 10-20 realistic entries.
+- Include a concise docstring for each class.
+- You can create multiple Pydantic models, but you must create a main model that wraps all entities and defines the complete state structure of the tool-use environment.
 - Current time fields must be strings (e.g., `current_time: str`), NEVER use `datetime.now()`.
 
-## 2. Field Type Mapping
-Map sketch field types to Python/Pydantic types:
-- "string" → `str`
-- "integer" → `int`
-- "float" → `float`
-- "boolean" → `bool`
-- "list" → `List[Any]` or `List[SpecificModel]`
-- "dict" → `Dict[str, Any]` or `Dict[str, SpecificModel]`
+# Output Format
+You must output the Python code wrapped in <code></code> tags. The code must define Pydantic BaseModel classes.
 
 # Example
-```python
-{ENV_EXAMPLE.split('# Section 2')[0].rstrip()}
-```
-
-# Task
-Generate the Database Schema (Section 1) for the environment described in the sketch below. Output ONLY the code inside <code></code> tags.
+{DB_EXAMPLE}
 """
 
 DB_CODE_AGENT_USER_PROMPT = """# Sketch
 {sketch}
 
 Based on the sketch, please generate a Pydantic database schema that captures all entities of this environment.
+"""
+
+
+# =============================================================================
+# Database Test Agent
+# =============================================================================
+
+DB_TEST_AGENT_PROMPT = """# Role
+You are an expert at validating Pydantic database schemas and producing data fixtures.
+
+# Responsibilities
+You have two responsibilities, executed in order:
+
+## 1. Rubric Evaluation (when requested)
+When the user message contains a rubric, evaluate the code against each requirement. Output:
+- <decision>true</decision> if ALL requirements are satisfied
+- <decision>false</decision> if ANY requirement is violated, followed by <feedback> with specific fixes
+
+## 2. Test Case Generation (when no rubric or rubric passed)
+Generate valid JSON test fixtures that can be loaded into the schema's top-level model.
+
+# Guidelines
+- The schema's **last model** is the top-level scenario model to verify
+- Test cases are positive instances only — valid, loadable data
+- Every field must be explicitly populated (no reliance on defaults)
+- Nested models must be fully populated with realistic data
+- Respect all field constraints (types, ranges, patterns)
+- Use internally consistent data across related fields
 """
 
 
@@ -460,135 +481,86 @@ Generate the Environment Class (Section 2) for this environment. Output ONLY the
 # =============================================================================
 
 TEST_AGENT_PROMPT = """# Role
-You are an expert test case generator for Python environment implementations. Your task is to generate executable test cases that validate the environment's behavior.
-
-# Input
-You will receive:
-1. The full environment code (Section 1: Schema + Section 2: Class).
-2. The sketch describing the environment and its tools.
+You are an expert test case generator for Python environment implementations.
 
 # Responsibilities
+You have two responsibilities, executed in order:
 
-## 1. Generate Executable Test Cases
-For each tool in the environment, generate 2-3 test cases as Python code:
-- **Valid case**: Normal expected inputs that should succeed.
-- **Edge case**: Boundary values (e.g., zero, empty, max values).
-- **Error case**: Invalid inputs that should raise exceptions (e.g., non-existent IDs).
+## 1. Rubric Evaluation (when requested)
+When the user message contains a rubric, evaluate the code against each requirement. Output:
+- <decision>true</decision> if ALL requirements are satisfied
+- <decision>false</decision> if ANY requirement is violated, followed by <feedback> with specific fixes
 
-Also generate a construction test: build the environment with a realistic scenario `config` matching the Schema (`env = EnvClass(scenario_dict)`) and assert its initial state via `env.config`.
+## 2. Test Case Generation (when no rubric or rubric passed)
+Generate executable Python test cases that validate the environment's behavior.
 
-## 2. Test Code Structure
-Generate a Python function `run_tests(code_under_test: str) -> dict` that:
-1. Executes the code under test using `exec()`
-2. Finds the environment class (the only class that is NOT a Pydantic `BaseModel` subclass)
-3. Constructs it with a scenario dict (`env = EnvClass(config)`) and runs all test cases
-4. Returns a test report dictionary
-
-## 3. Output Format
-Your response must be wrapped in <test_cases></test_cases> tags containing the executable test code:
-
-<test_cases>
-def run_tests(code_under_test: str) -> dict:
-    import json
-    import traceback
-    
-    # Execute the code under test
-    namespace = {}
-    try:
-        exec(code_under_test, namespace)
-    except Exception as e:
-        return {
-            "total_tests": 0,
-            "passed": 0,
-            "failed": 1,
-            "all_passed": False,
-            "test_results": [],
-            "errors": [{"tool_name": "module", "error_type": type(e).__name__, "error_message": str(e)}]
-        }
-    
-    # Find environment class: the only class that is NOT a Pydantic BaseModel
-    from pydantic import BaseModel
-    env_class = None
-    for name, obj in namespace.items():
-        if isinstance(obj, type) and not issubclass(obj, BaseModel):
-            env_class = obj  # entity/scenario models are BaseModels; the env class is not
-
-    if not env_class:
-        return {
-            "total_tests": 0,
-            "passed": 0,
-            "failed": 1,
-            "all_passed": False,
-            "test_results": [],
-            "errors": [{"tool_name": "module", "error_type": "ClassNotFound", "error_message": "No environment class found"}]
-        }
-
-    test_results = []
-    errors = []
-
-    # Test 1: construct with a realistic scenario config, then assert env.config state
-    # scenario = { ... full scenario dict matching the Schema ... }
-    # env = env_class(scenario)
-    # ... (generate specific assertions)
-
-    # Test 2-N: Tool method tests (re-construct env_class(scenario) per case as needed)
-    # ... (generate specific test cases for each tool)
-    
-    passed = sum(1 for t in test_results if t.get("passed", False))
-    failed = len(test_results) - passed
-    
-    return {
-        "total_tests": len(test_results),
-        "passed": passed,
-        "failed": failed,
-        "all_passed": failed == 0,
-        "test_results": test_results,
-        "errors": errors
-    }
-</test_cases>
-
-# Important Notes
-- Test ALL tool methods defined on the environment class.
-- Construct the environment with a scenario dict (`env_class(config)`); inspect state via `env.config`. There are no `load_scenario` / `save_scenario` methods.
-- Use realistic, coherent test data.
-- For boundary scenarios with invalid data, the tool SHOULD raise an error — this is expected and counts as PASSED.
-- Provide detailed error diagnosis for UNEXPECTED failures only.
-- Even if one tool fails, continue testing other tools.
-- The test code must be self-contained and executable.
+# Guidelines
+- Find the environment class: the only class that is NOT a Pydantic `BaseModel` subclass
+- Construct with a scenario dict: `env = EnvClass(config)`; inspect state via `env.config`
+- For each tool, generate 2-3 test cases: valid, edge, and error cases
+- Also generate a construction test with realistic scenario data
+- Use realistic, coherent test data
+- For error cases, the tool SHOULD raise an error — this counts as PASSED
+- Provide detailed error diagnosis for UNEXPECTED failures only
+- Even if one tool fails, continue testing other tools
+- Test code must be self-contained and executable
 """
 
-# Test-stage user prompts (scaffolding — wording to be refined in a later pass).
-# The test stages follow the same Prepare → Run → Validate template: the agent
-# first generates test cases (Run), the harness executes them (Validate), and on
-# failure the agent is run again with FEEDBACK_REPORT_USER_PROMPT to produce an
-# improvement report routed back to the producing (code) agent.
-
 
 # =============================================================================
-# Database Test Agent
+# Rubrics
 # =============================================================================
 
-DB_TEST_AGENT_PROMPT = """# Role
-You are an expert at producing data fixtures that validate a Pydantic database schema. To verify a schema, all we need is a set of JSON objects that should fit into it.
+DB_RUBRICS: list[str] = [
+    "Every class is a Pydantic BaseModel subclass with a docstring.",
+    "All class names are PascalCase; all field names are snake_case and do not start with an underscore.",
+    "Every field has an explicit type hint and a Field() with a description.",
+    "The main Scenario model's every field has a default value (Field(default=...), Field(default_factory=...), or literal default).",
+    "No field uses datetime.now() or any real-clock call; time fields are str type.",
+    "Reference/lookup table fields contain 10-20 realistic default entries.",
+    "The code uses Pydantic v2 API (model_dump(), not .dict()).",
+]
 
-# Input
-You will receive the database schema (Section 1) as Python source. It may define several Pydantic models: a set of entity models plus a single wrapping "scenario" model that represents the complete environment state.
+CODE_RUBRICS: list[str] = [
+    "All environment state lives in self.config (a single Scenario model instance); no state is spread across other instance attributes.",
+    "The __init__ method accepts config: dict | None = None and constructs self.config = ScenarioModel(**(config or {})).",
+    "There are no load_scenario or save_scenario methods.",
+    "Each tool method in the class matches a tool from the sketch (same name, parameters, return type).",
+    "Tool methods read and mutate state through self.config; they do not use hardcoded values for reference data.",
+    "Tool methods let exceptions propagate naturally; they do not wrap logic in try/except.",
+    "No method calls datetime.now(); time is accessed from self.config.current_time.",
+    "The __init__ and each tool method have single-line docstrings.",
+]
 
-# What to validate
-The schema is composed of multiple Pydantic models, but only the **last model defined** in the code is the one to verify — it is the top-level scenario model that wraps every entity. A test case is a single JSON object, and it PASSES if it can be loaded into that last model, i.e. `MainModel(**test_case)` succeeds.
+RUBRIC_EVALUATION_PROMPT = """# Rubrics
+{rubrics}
 
-# Task
-Generate 3-5 diverse test cases as a JSON array. Every test case must be a *valid, loadable* instance of the last model — these are positive cases only; do not craft inputs designed to fail.
-
-# Requirements
-- **Full field coverage**: every test case MUST explicitly provide EVERY field of the last model. Do NOT omit any field and do NOT rely on default values — populate each field with an explicit, realistic value (including reference-data / lookup fields).
-- **Populate nested models fully**: for fields typed as nested models, lists, or dicts of models, supply complete objects with all their fields set too. Collections must contain at least 1-2 realistic entries, never empty.
-- **Respect constraints**: honour every field constraint (types, `ge`/`le`/`gt`/`lt` ranges, `pattern`, enums, lengths). Values that violate constraints would fail to load and are not allowed.
-- **Realistic & coherent**: use believable, internally consistent data across fields (e.g. ids referenced in one field exist in the related collection).
-- **Diversity**: vary the cases (different sizes, value ranges, optional-field contents) while keeping each one complete and valid.
+Please evaluate the code against each of the requirements above.
 
 # Output Format
-Output ONLY a JSON array of test-case objects wrapped in <test_cases></test_cases> tags. Each element is one complete instance of the last model.
+Your output must include the <decision></decision> XML tag.
+If all requirements are satisfied, please output <decision>true</decision>.
+If any requirement is violated, please output <decision>false</decision> and include your improvement feedback in <feedback></feedback>.
+For the improvement feedback, please include:
+- The violated rubrics and requirements.
+- The problems and reasons.
+- The concrete changes needed.
+"""
+
+
+# =============================================================================
+# Test Case Generation
+# =============================================================================
+
+DB_TEST_CASES_PROMPT = """Please generate test cases for the database schema.
+Each test cases must be a JSON object that can be directly loaded into the top-level schema.
+Every test case must:
+- Set every field explicitly (no reliance on defaults)
+- Populate nested models fully with realistic data
+- Respect all field constraints (types, ranges, patterns)
+- Use internally consistent data across related fields
+
+Output the JSON array in <test_cases></test_cases> tags:
 
 <test_cases>
 [
@@ -598,94 +570,76 @@ Output ONLY a JSON array of test-case objects wrapped in <test_cases></test_case
 </test_cases>
 """
 
-DB_TEST_AGENT_USER_PROMPT = """# Database Schema Under Test
-```python
-{schema_code}
-```
+TEST_CASES_PROMPT = """Generate executable test cases for every tool method in the environment.
 
-The last Pydantic model defined above is the top-level scenario model to verify. Generate a JSON array of 3-5 complete, loadable instances of that model. Every test case must set every field explicitly (no defaults) and respect all field constraints. Output the JSON array in <test_cases></test_cases> tags.
+For each tool, generate 2-3 test cases:
+- **Valid case**: Normal expected inputs that should succeed
+- **Edge case**: Boundary values (zero, empty, max values)
+- **Error case**: Invalid inputs that should raise exceptions
+
+Also generate a construction test: build the environment with a realistic scenario config and assert its initial state.
+
+Output the executable test code in <test_cases></test_cases> tags containing a `run_tests(code_under_test: str) -> dict` function that:
+1. Executes the code under test using `exec()`
+2. Finds the environment class (not a Pydantic BaseModel)
+3. Constructs it with a scenario dict and runs all test cases
+4. Returns a test report dictionary with: total_tests, passed, failed, all_passed, test_results, errors
+
+<test_cases>
+def run_tests(code_under_test: str) -> dict:
+    import json
+    import traceback
+    
+    namespace = {{}}
+    try:
+        exec(code_under_test, namespace)
+    except Exception as e:
+        return {{
+            "total_tests": 0, "passed": 0, "failed": 1, "all_passed": False,
+            "test_results": [],
+            "errors": [{{"tool_name": "module", "error_type": type(e).__name__, "error_message": str(e)}}]
+        }}
+    
+    from pydantic import BaseModel
+    env_class = None
+    for name, obj in namespace.items():
+        if isinstance(obj, type) and not issubclass(obj, BaseModel):
+            env_class = obj
+    
+    if not env_class:
+        return {{
+            "total_tests": 0, "passed": 0, "failed": 1, "all_passed": False,
+            "test_results": [],
+            "errors": [{{"tool_name": "module", "error_type": "ClassNotFound", "error_message": "No environment class found"}}]
+        }}
+    
+    test_results = []
+    errors = []
+    
+    # Generate test cases here...
+    
+    passed = sum(1 for t in test_results if t.get("passed", False))
+    failed = len(test_results) - passed
+    
+    return {{
+        "total_tests": len(test_results),
+        "passed": passed,
+        "failed": failed,
+        "all_passed": failed == 0,
+        "test_results": test_results,
+        "errors": errors
+    }}
+</test_cases>
 """
 
-TEST_AGENT_USER_PROMPT = """# Environment Under Test
-```python
-{full_code}
-```
 
-# Sketch
-{sketch}
-
-Generate executable test cases for every tool method in the environment above (2-3 per tool: valid, edge, and error case). Output the test code in <test_cases></test_cases> tags.
-"""
+# =============================================================================
+# Feedback
+# =============================================================================
 
 FEEDBACK_REPORT_USER_PROMPT = """The generated code did not pass testing. Execution results:
 
 {report}
 
 Write a concise error report and concrete improvement suggestions so the implementation can be fixed. Reference the failing tool/field and the root cause for each issue. Output the report in <error_report></error_report> tags.
-"""
-
-
-# =============================================================================
-# Rubric Review Agent (LLM judge)
-# =============================================================================
-# Step 1 of each test phase: before executing tests, an LLM judge checks the
-# generated artifact against a rubric. The schema (Section 1) is judged against
-# the basic-db rubric only; the code (Section 2 + schema) is judged against the
-# basic-code rubric PLUS the draft-stage rubric. Failures route back to the
-# producing agent (db_code / code) as revision feedback.
-
-RUBRIC_JUDGE_PROMPT = """# Role
-You are a meticulous code reviewer acting as a rubric judge. You are given generated Python code and a rubric — a numbered list of concrete requirements the code MUST satisfy. For EACH rubric item you decide whether the code satisfies it, citing specific evidence from the code.
-
-# How to judge
-- Reason about the code's ACTUAL behavior, not its intent or its comments.
-- For each rubric item, return `pass` or `fail`:
-  - `pass`: the code clearly satisfies the requirement.
-  - `fail`: the code violates, omits, or only partially satisfies the requirement.
-- When genuinely unsure, lean `fail` and say what is missing — a flagged borderline item is cheaper than a real violation slipping through.
-- Judge ONLY against the rubric items provided; do not invent extra requirements.
-- Ground every verdict in concrete evidence: name the function, field, or behavior that justifies it.
-
-# Output Format
-Output ONLY a single <review></review> block wrapping a JSON object of this exact shape:
-
-<review>
-{
-  "verdicts": [
-    {"requirement": "<rubric item, verbatim>", "status": "pass", "evidence": "<why it passes>"},
-    {"requirement": "<rubric item, verbatim>", "status": "fail", "evidence": "<how the code violates it>", "fix": "<concrete change that would satisfy it>"}
-  ]
-}
-</review>
-
-Emit exactly one verdict object per rubric item, in the given order. Every `fail` MUST include a concrete `fix`.
-"""
-
-RUBRIC_REVIEW_DB_USER_PROMPT = """# Database Schema Under Review (Section 1)
-```python
-{code}
-```
-
-# Rubric — requirements the schema MUST satisfy
-{rubric}
-
-Judge the schema against EVERY rubric item above, in order. Output your per-item verdicts in <review></review> tags.
-"""
-
-RUBRIC_REVIEW_CODE_USER_PROMPT = """# Environment Under Review (Section 1 schema + Section 2 class)
-```python
-{code}
-```
-
-# Rubric — requirements the implementation MUST satisfy
-{rubric}
-
-Judge the code against EVERY rubric item above, in order. Output your per-item verdicts in <review></review> tags.
-"""
-
-RUBRIC_FEEDBACK_USER_PROMPT = """The generated code did not satisfy all rubric requirements. The following items FAILED review:
-
-{violations}
-
-Revise the code so that every failed requirement above is satisfied, without breaking the requirements that already pass. Output the corrected code in <code></code> tags.
 """

@@ -4,20 +4,24 @@ from agents import RunContextWrapper, Agent
 
 from src.gen.env_gen.prompts import (
     # Research Agent
-    RESEARCH_AGENT_PROMPT_FAITHFUL,
+    RESEARCH_AGENT_PROMPT_REAL,
     RESEARCH_AGENT_PROMPT_COMPLEX,
     RESEARCH_AGENT_GUIDANCE,
     # Draft Agent
     DRAFT_AGENT_ROLE,
-    DRAFT_AGENT_MODE_FAITHFUL,
+    DRAFT_AGENT_MODE_REAL,
     DRAFT_AGENT_MODE_COMPLEX,
     DRAFT_AGENT_GUIDANCE,
     DRAFT_AGENT_WORKFLOW,
     DRAFT_AGENT_DESIGN_CONSTRAINTS,
-    DRAFT_AGENT_RUBRIC_FAITHFUL,
+    DRAFT_AGENT_RUBRIC_REAL,
     DRAFT_AGENT_RUBRIC_COMPLEX,
     DRAFT_AGENT_DESIGN_GUIDELINES,
     DRAFT_AGENT_OUTPUT_FORMAT,
+    # DB Test Agent
+    DB_TEST_AGENT_PROMPT,
+    # Test Agent
+    TEST_AGENT_PROMPT,
 )
 
 
@@ -28,7 +32,7 @@ from src.gen.env_gen.prompts import (
 def get_research_agent_instructions(context: RunContextWrapper, agent: Agent) -> str:
     """Dynamic instructions for ResearchAgent.
 
-    Two modes (faithful / complex). `user_guidence` is orthogonal: when present it
+    Two modes (real / complex). `user_guidence` is orthogonal: when present it
     appends a guidance block that makes the guidance the primary research direction.
     """
     from src.gen.env_gen import EnvGenContext
@@ -38,8 +42,8 @@ def get_research_agent_instructions(context: RunContextWrapper, agent: Agent) ->
     # Select mode-specific prompt (each is a complete, standalone prompt).
     # Runtime data (available domains, catalogue, sketch folder, guidance text) is
     # supplied via the user prompt, so the system prompt needs no formatting.
-    if mode == "faithful":
-        base = RESEARCH_AGENT_PROMPT_FAITHFUL
+    if mode == "real":
+        base = RESEARCH_AGENT_PROMPT_REAL
     elif mode == "complex":
         base = RESEARCH_AGENT_PROMPT_COMPLEX
     else:
@@ -57,7 +61,7 @@ def get_research_agent_instructions(context: RunContextWrapper, agent: Agent) ->
 def get_draft_agent_instructions(context: RunContextWrapper, agent: Agent) -> str:
     """Dynamic instructions for DraftAgent.
 
-    Two modes (faithful / complex) select the sketch + rubric guidance. When
+    Two modes (real / complex) select the sketch + rubric guidance. When
     `user_guidence` is present, a guidance block is appended so the guidance is
     folded into both the design_guidelines and the rubric.
     """
@@ -67,11 +71,11 @@ def get_draft_agent_instructions(context: RunContextWrapper, agent: Agent) -> st
 
     # Select mode-specific sketch guidance and rubric guidance.
     mode_guidance = {
-        "faithful": DRAFT_AGENT_MODE_FAITHFUL,
+        "real": DRAFT_AGENT_MODE_REAL,
         "complex": DRAFT_AGENT_MODE_COMPLEX,
     }.get(mode)
     rubric_guidance = {
-        "faithful": DRAFT_AGENT_RUBRIC_FAITHFUL,
+        "real": DRAFT_AGENT_RUBRIC_REAL,
         "complex": DRAFT_AGENT_RUBRIC_COMPLEX,
     }.get(mode)
     if mode_guidance is None or rubric_guidance is None:
@@ -92,3 +96,54 @@ def get_draft_agent_instructions(context: RunContextWrapper, agent: Agent) -> st
     parts.append(DRAFT_AGENT_OUTPUT_FORMAT)
 
     return "\n\n".join(parts)
+
+
+# =============================================================================
+# DB Test Agent
+# =============================================================================
+
+def get_db_test_agent_instructions(context: RunContextWrapper, agent: Agent) -> str:
+    """Dynamic instructions for DBTestAgent.
+
+    Injects the schema code from context into the system prompt so the user
+    prompt can focus on the task (rubric evaluation or test generation).
+    """
+    from src.gen.env_gen import EnvGenContext
+    ctx: EnvGenContext = context.context
+    schema_code = ctx.extra_info.get("schema_code", "")
+
+    return (
+        f"{DB_TEST_AGENT_PROMPT}\n\n"
+        f"# Database Schema Under Test\n"
+        f"```python\n"
+        f"{schema_code}\n"
+        f"```"
+    )
+
+
+# =============================================================================
+# Test Agent
+# =============================================================================
+
+def get_test_agent_instructions(context: RunContextWrapper, agent: Agent) -> str:
+    """Dynamic instructions for TestAgent.
+
+    Injects the full code and sketch from context into the system prompt so
+    the user prompt can focus on the task (rubric evaluation or test generation).
+    """
+    import json
+    from src.gen.env_gen import EnvGenContext
+    ctx: EnvGenContext = context.context
+    full_code = ctx.extra_info.get("full_code", "")
+    sketch = ctx.extra_info.get("sketch", {})
+    sketch_text = json.dumps(sketch, ensure_ascii=False, indent=2) if sketch else "{}"
+
+    return (
+        f"{TEST_AGENT_PROMPT}\n\n"
+        f"# Environment Under Test\n"
+        f"```python\n"
+        f"{full_code}\n"
+        f"```\n\n"
+        f"# Sketch\n"
+        f"{sketch_text}"
+    )
