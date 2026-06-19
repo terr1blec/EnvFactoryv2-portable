@@ -36,8 +36,6 @@ async def main():
         # File Management
         research_folder="envs/research",
         sketch_folder="envs/sketches",
-        rubric_folder="envs/rubrics",
-        database_folder="envs/schemas",
         tool_folder="envs/tools",
         mcp_config_path="config/mcp_servers.json",  # set to None to skip registration
     )

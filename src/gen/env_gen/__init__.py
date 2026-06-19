@@ -8,13 +8,13 @@ from uuid import uuid4
 
 from dotenv import load_dotenv
 
-from agents import Agent, Runner, set_tracing_disabled
+from agents import Agent, Runner, WebSearchTool, set_tracing_disabled
 
 from src.gen import Gen, GenConfig
 from src.gen.utils import retry
 from src.utils.agent_tools import search, batch_search, extract, get_sub_domains, read_files
 from src.gen.env_gen.prompts import (
-    RESEARCH_AGENT_USER_PROMPT,
+    RESEARCH_AGENT_PROMPT, RESEARCH_AGENT_USER_PROMPT,
     DRAFT_AGENT_USER_PROMPT,
     DB_CODE_AGENT_PROMPT, DB_CODE_AGENT_USER_PROMPT,
     CODE_AGENT_PROMPT, CODE_AGENT_USER_PROMPT,
@@ -24,7 +24,7 @@ from src.gen.env_gen.prompts import (
     RUBRIC_EVALUATION_PROMPT, DB_TEST_CASES_PROMPT, TEST_CASES_PROMPT,
 )
 from src.gen.env_gen.instructions import (
-    get_research_agent_instructions, get_draft_agent_instructions,
+    get_draft_agent_instructions,
     get_db_test_agent_instructions, get_test_agent_instructions,
 )
 from src.utils.code import (
@@ -32,7 +32,7 @@ from src.utils.code import (
     execute_test_cases_from_code,
     load_test_cases_into_schema,
 )
-from src.utils.parser import to_JSON
+from src.utils.parser import parse_structured_output
 from src.utils.mapping import AVAILABLE_DOMAINS
 from src.utils.sketch import load_sketches_by_domain, load_sketch, validate_sketch
 
@@ -192,14 +192,15 @@ class EnvGen(Gen):
             name="ResearchAgent",
             model=self.research_model,
             model_settings=self.model_settings,
-            instructions=get_research_agent_instructions,
-            tools=[search, batch_search, extract, get_sub_domains, read_files],
+            instructions=RESEARCH_AGENT_PROMPT,
+            tools=[search, batch_search, extract, get_sub_domains, read_files, WebSearchTool],
         )
         self.draft_agent = Agent(
             name="DraftAgent",
             model=self.code_model,
             model_settings=self.model_settings,
             instructions=get_draft_agent_instructions,
+            tools=[extract],
         )
         self.db_code_agent = Agent(
             name="DBCodeAgent",
@@ -233,28 +234,6 @@ class EnvGen(Gen):
         self.test_model = self._load_model(self.config.test_model)
         self.model_settings = self._load_model_setting()
 
-    async def _route_improvement_report(
-        self, context: EnvGenContext, agent: Agent, producer: Agent, report: dict, sub_id: str
-    ) -> None:
-        """Run the test agent again to turn a failed report into an improvement report,
-        then queue it as revision feedback for the producing (code) agent."""
-        session = self.context_manager.get_session(agent=agent.name, id=context.id)
-        report_text = json.dumps(report, ensure_ascii=False, indent=2, default=str)
-        prompt = FEEDBACK_REPORT_USER_PROMPT.format(report=report_text)
-
-        output = await Runner.run(
-            agent, input=prompt, session=session, context=context, max_turns=self.config.max_turns,
-        )
-        output_json = await self.log(id=context.id, sub_id=sub_id, agent=agent, output=output)
-
-        feedback = output_json.get("error_report") if isinstance(output_json, dict) else None
-        if not feedback:
-            feedback = output.final_output or report_text
-        if not isinstance(feedback, str):
-            feedback = json.dumps(feedback, ensure_ascii=False, default=str)
-
-        self.context_manager.add_prompt(producer.name, context.id, feedback)
-
     @retry('research_agent')
     async def research(self, context: EnvGenContext) -> EnvGenState:
         """Analyze current environments, research a direction, and produce a comprehensive report."""
@@ -280,25 +259,22 @@ class EnvGen(Gen):
         # Validate the agent output
         assert "research_report" in output_json, "Your output must include the XML tag <research_report></research_report>."
         research_report = output_json["research_report"]
-        if isinstance(research_report, (dict, list)):
-            research_report = json.dumps(research_report, ensure_ascii=False, indent=2)
-
         context.extra_info["research_report"] = research_report
         return EnvGenState.Drafting
 
     @retry('draft_agent')
     async def draft(self, context: EnvGenContext) -> EnvGenState:
         """Generate a sketch from the research report."""
+        research_report = context.extra_info.get("research_report")
+        if not research_report:
+            return EnvGenState.Researching
+
         # Prepare session and prompt
         agent = self.draft_agent
         session = self.context_manager.get_session(agent=agent.name, id=context.id)
         prompt = self.context_manager.get_prompt(agent=agent.name, id=context.id)
         if prompt is None:
-            research_report = context.extra_info.get("research_report")
-            if not research_report:
-                raise ValueError("No research report found. Run research first.")
-            mode = self.config.mode.value
-            prompt = DRAFT_AGENT_USER_PROMPT.format(research_report=research_report, mode=mode)
+            prompt = DRAFT_AGENT_USER_PROMPT.format(research_report=research_report)
 
         # Run the agent
         output = await Runner.run(
@@ -308,40 +284,14 @@ class EnvGen(Gen):
 
         # Validate the agent output
         assert "sketch" in output_json, "Your output must include the XML tag <sketch></sketch>."
+        assert "rubrics" in output_json, "Your output must include the XML tag <rubrics></rubrics>."
         sketch = output_json["sketch"]
-        if isinstance(sketch, str):
-            sketch = to_JSON(sketch)
-        validate_sketch(sketch)  # raises ValueError (-> retry feedback) on any contract violation
-
-        # The rubric is the list of requirements the generated code must satisfy.
-        assert "rubric" in output_json, "Your output must include the XML tag <rubric></rubric>."
-        rubric = output_json["rubric"]
-        if isinstance(rubric, str):
-            rubric = to_JSON(rubric)
-        assert isinstance(rubric, list) and rubric, (
-            "The <rubric></rubric> content must be a non-empty JSON array of requirement strings."
-        )
-        assert all(isinstance(item, str) and item.strip() for item in rubric), (
-            "Every <rubric> item must be a non-empty requirement string."
-        )
-
         env_name = sketch["name"]
-        context.extra_info["env_name"] = env_name
+        rubrics = output_json["rubrics"]
+
         context.extra_info["sketch"] = sketch
-        context.extra_info["rubric"] = rubric
-
-        # Warn (do not clobber silently) if a same-named environment already exists.
-        if (self.config.sketch_folder / f"{env_name}.json").exists():
-            self.logger.logger.warning(
-                "An environment named %r already exists; its sketch will be overwritten.", env_name
-            )
-
-        report_path = self.config.research_folder / f"{context.extra_info['env_name']}.md"
-        report_path.write_text(context.extra_info["research_report"], encoding="utf-8")
-
-        sketch_path = self.config.sketch_folder / f"{context.extra_info['env_name']}.json"
-        sketch_path.write_text(json.dumps(sketch, ensure_ascii=False, indent=2), encoding="utf-8")
-
+        context.extra_info["env_name"] = env_name
+        context.extra_info["rubrics"] = rubrics
         return EnvGenState.DBCoding
 
     @retry('db_code_agent')
@@ -372,13 +322,14 @@ class EnvGen(Gen):
     @retry('db_test_agent')
     async def db_test(self, context: EnvGenContext) -> EnvGenState:
         """Generate and execute schema-level tests; on failure route an improvement report to db_code."""
-        agent = self.db_test_agent
         schema_code = context.extra_info.get("schema_code")
         if not schema_code:
             return EnvGenState.DBCoding
+
+        agent = self.db_test_agent
         session = self.context_manager.get_session(agent=agent.name, id=context.id)
 
-        # Evaluation against rubrics
+        # Step 1: Evaluation against rubrics
         if not context.extra_info.get("schema_code_pass"):
             db_rubrics = "\n".join(DB_RUBRICS)
             if db_rubrics:
@@ -395,37 +346,50 @@ class EnvGen(Gen):
                     assert "feedback" in output_json, "Your output must include the XML tag <feedback></feedback> when decision is false."
                     self.context_manager.add_prompt(self.db_code_agent.name, context.id, output_json["feedback"])
                     return EnvGenState.DBCoding
-
                 self.context_manager.clear_prompt(agent.name, context.id)
 
-            context.extra_info["schema_code_pass"] = True
+        context.extra_info["schema_code_pass"] = True
 
-        # Test cases generation
-        prompt = self.context_manager.get_prompt(agent=agent.name, id=context.id)
-        if prompt is None:
-            prompt = DB_TEST_CASES_PROMPT
+        # Step 2: Test cases generation (only if not already generated)
+        test_cases = context.extra_info.get("db_test_cases")
+        if test_cases is None:
+            prompt = self.context_manager.get_prompt(agent=agent.name, id=context.id)
+            if prompt is None:
+                prompt = DB_TEST_CASES_PROMPT
 
-        output = await Runner.run(
-            agent, input=prompt, session=session, context=context, max_turns=self.config.max_turns,
-        )
-        output_json = await self.log(id=context.id, sub_id="db_test", agent=agent, output=output)
-        assert "test_cases" in output_json, "Your output must include the XML tag <test_cases></test_cases>."
-        test_cases = output_json["test_cases"]
-        if isinstance(test_cases, str):
-            test_cases = to_JSON(test_cases)
-        assert isinstance(test_cases, list), (
-            "The <test_cases></test_cases> content must be a JSON array of test-case objects."
-        )
+            output = await Runner.run(
+                agent, input=prompt, session=session, context=context, max_turns=self.config.max_turns,
+            )
+            output_json = await self.log(id=context.id, sub_id="db_test", agent=agent, output=output)
+            assert "test_cases" in output_json, "Your output must include the XML tag <test_cases></test_cases>."
+            test_cases = output_json["test_cases"]
+            assert isinstance(test_cases, list), "The <test_cases></test_cases> content must be a JSON array of test-case objects."
+            context.extra_info["db_test_cases"] = test_cases
 
+        # Step 3: Test cases running
         report = load_test_cases_into_schema(test_cases, schema_code)
 
+        # Step 4: Improvement feedback generation
         if report.get("all_passed", False):
             self.context_manager.clear_prompt(self.db_code_agent.name, context.id)
             return EnvGenState.Coding
 
-        await self._route_improvement_report(
-            context, agent, self.db_code_agent, report, sub_id="db_test_feedback"
+        # Generate improvement feedback from failed test report
+        report_text = json.dumps(report, ensure_ascii=False, indent=2, default=str)
+        feedback_prompt = FEEDBACK_REPORT_USER_PROMPT.format(report=report_text)
+
+        output = await Runner.run(
+            agent, input=feedback_prompt, session=session, context=context, max_turns=self.config.max_turns,
         )
+        output_json = await self.log(id=context.id, sub_id="db_test_feedback", agent=agent, output=output)
+
+        feedback = output_json.get("error_report") if isinstance(output_json, dict) else None
+        if not feedback:
+            feedback = output.final_output or report_text
+        if not isinstance(feedback, str):
+            feedback = json.dumps(feedback, ensure_ascii=False, default=str)
+
+        self.context_manager.add_prompt(self.db_code_agent.name, context.id, feedback)
         return EnvGenState.DBCoding
 
     @retry('code_agent')
@@ -465,31 +429,27 @@ class EnvGen(Gen):
         full_code = context.extra_info.get("full_code")
         if not full_code:
             return EnvGenState.Coding
+        session = self.context_manager.get_session(agent=agent.name, id=context.id)
 
-        # Evaluation against rubrics
+        # Step 1: Evaluation against rubrics
         if not context.extra_info.get("code_pass"):
-            basic_rubric = [r for r in CODE_RUBRICS if isinstance(r, str) and r.strip()]
-            draft_rubric = [r for r in context.extra_info.get("rubric", []) if isinstance(r, str) and r.strip()]
-            rubric = basic_rubric + draft_rubric
+            basic_rubrics = [r for r in CODE_RUBRICS if isinstance(r, str) and r.strip()]
+            draft_rubrics = [r for r in context.extra_info.get("rubrics", []) if isinstance(r, str) and r.strip()]
+            rubrics = basic_rubrics + draft_rubrics
 
-            if rubric:
-                session = self.context_manager.get_session(agent=agent.name, id=context.id)
+            if rubrics:
                 prompt = self.context_manager.get_prompt(agent=agent.name, id=context.id)
                 if prompt is None:
-                    rubric_text = "\n".join(f"{i}. {item}" for i, item in enumerate(rubric, 1))
-                    prompt = RUBRIC_EVALUATION_PROMPT.format(rubrics=rubric_text)
+                    rubrics_text = "\n".join(f"{i}. {item}" for i, item in enumerate(rubrics, 1))
+                    prompt = RUBRIC_EVALUATION_PROMPT.format(rubrics=rubrics_text)
 
                 output = await Runner.run(
                     agent, input=prompt, session=session, context=context, max_turns=self.config.max_turns,
                 )
-                output_json = await self.log(id=context.id, sub_id="rubric", agent=agent, output=output)
+                output_json = await self.log(id=context.id, sub_id="rubrics", agent=agent, output=output)
 
                 assert "decision" in output_json, "Your output must include the XML tag <decision></decision>."
-                decision = output_json["decision"]
-                if isinstance(decision, str):
-                    decision = decision.strip().lower() == "true"
-
-                if not decision:
+                if output_json["decision"] == "False":
                     feedback = output_json.get("feedback", "Rubric requirements not met. Please revise.")
                     if not isinstance(feedback, str):
                         feedback = json.dumps(feedback, ensure_ascii=False, default=str)
@@ -500,21 +460,26 @@ class EnvGen(Gen):
 
             context.extra_info["code_pass"] = True
 
-        # Test cases generation
-        session = self.context_manager.get_session(agent=agent.name, id=context.id)
-        prompt = self.context_manager.get_prompt(agent=agent.name, id=context.id)
-        if prompt is None:
-            prompt = TEST_CASES_PROMPT
+        # Step 2: Test cases generation (only if not already generated)
+        test_code = context.extra_info.get("test_cases")
+        if test_code is None:
+            prompt = self.context_manager.get_prompt(agent=agent.name, id=context.id)
+            if prompt is None:
+                prompt = TEST_CASES_PROMPT
 
-        output = await Runner.run(
-            agent, input=prompt, session=session, context=context, max_turns=self.config.max_turns,
-        )
-        output_json = await self.log(id=context.id, sub_id="test", agent=agent, output=output)
+            output = await Runner.run(
+                agent, input=prompt, session=session, context=context, max_turns=self.config.max_turns,
+            )
+            output_json = await self.log(id=context.id, sub_id="test", agent=agent, output=output)
 
-        assert "test_cases" in output_json, "Your output must include the XML tag <test_cases></test_cases>."
-        test_code = output_json["test_cases"]
+            assert "test_cases" in output_json, "Your output must include the XML tag <test_cases></test_cases>."
+            test_code = output_json["test_cases"]
+            context.extra_info["test_cases"] = test_code
+
+        # Step 3: Test cases running
         report = execute_test_cases_from_code(test_code, full_code)
 
+        # Step 4: Improvement feedback generation
         if report.get("all_passed", False):
             self.context_manager.clear_prompt(self.code_agent.name, context.id)
 
@@ -523,9 +488,22 @@ class EnvGen(Gen):
 
             return EnvGenState.Terminated
 
-        await self._route_improvement_report(
-            context, agent, self.code_agent, report, sub_id="test_feedback"
+        # Generate improvement feedback from failed test report
+        report_text = json.dumps(report, ensure_ascii=False, indent=2, default=str)
+        feedback_prompt = FEEDBACK_REPORT_USER_PROMPT.format(report=report_text)
+
+        output = await Runner.run(
+            agent, input=feedback_prompt, session=session, context=context, max_turns=self.config.max_turns,
         )
+        output_json = await self.log(id=context.id, sub_id="test_feedback", agent=agent, output=output)
+
+        feedback = output_json.get("error_report") if isinstance(output_json, dict) else None
+        if not feedback:
+            feedback = output.final_output or report_text
+        if not isinstance(feedback, str):
+            feedback = json.dumps(feedback, ensure_ascii=False, default=str)
+
+        self.context_manager.add_prompt(self.code_agent.name, context.id, feedback)
         return EnvGenState.Coding
 
     async def terminate(self, context: EnvGenContext):
@@ -545,7 +523,9 @@ class EnvGen(Gen):
         )
 
         state = EnvGenState.Researching
-        for _ in range(self.config.max_iterations):
+        for iteration in range(self.config.max_iterations):
+            self.logger.logger.info("Iter: %d | State: %s", iteration, state.value)
+
             if state == EnvGenState.Researching:
                 state = await self.research(context)
             elif state == EnvGenState.Drafting:

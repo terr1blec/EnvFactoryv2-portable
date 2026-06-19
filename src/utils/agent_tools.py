@@ -88,8 +88,7 @@ async def search(
 ) -> str:
     """Search the web using AnySearch. Supports general and vertical domain search.
 
-    For vertical search, call get_sub_domains first to discover the correct
-    sub_domain and required parameters.
+    For vertical search, call get_sub_domains first to discover the correct sub_domain and required parameters.
     """
     arguments: dict = {"query": query, "max_results": max_results}
     if domain:
