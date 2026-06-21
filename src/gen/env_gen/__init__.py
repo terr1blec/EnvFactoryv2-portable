@@ -11,7 +11,7 @@ from dotenv import load_dotenv
 from agents import Agent, Runner, set_tracing_disabled
 
 from src.gen import Gen, GenConfig
-from src.gen.utils import retry
+from src.utils.decorator import retry
 from src.utils.agent_tools import search, batch_search, extract, get_sub_domains, read_sketch, ddgs_search
 from src.gen.env_gen.prompts import (
     RESEARCH_AGENT_USER_PROMPT,
@@ -288,8 +288,7 @@ class EnvGen(Gen):
         context.extra_info["sketch"] = sketch
         context.extra_info["env_name"] = env_name
         context.extra_info["rubrics"] = rubrics
-        # return EnvGenState.DBCoding
-        return EnvGenState.Terminated
+        return EnvGenState.DBCoding
 
     @retry('db_code_agent')
     async def db_code(self, context: EnvGenContext) -> EnvGenState:
@@ -318,7 +317,7 @@ class EnvGen(Gen):
 
     @retry('db_test_agent')
     async def db_test(self, context: EnvGenContext) -> EnvGenState:
-        """Generate and execute schema-level tests; on failure route an improvement report to db_code."""
+        """Generate test cases and test the generated database schema """
         schema_code = context.extra_info.get("schema_code")
         if not schema_code:
             return EnvGenState.DBCoding
@@ -339,17 +338,16 @@ class EnvGen(Gen):
                 )
                 output_json = await self.log(id=context.id, sub_id="db_rubric", agent=agent, output=output)
                 assert "decision" in output_json, "Your output must include the XML tag <decision></decision>."
-                if output_json["decision"] == "False":
+                if not output_json["decision"]:
                     assert "feedback" in output_json, "Your output must include the XML tag <feedback></feedback> when decision is false."
                     self.context_manager.add_prompt(self.db_code_agent.name, context.id, output_json["feedback"])
                     return EnvGenState.DBCoding
                 self.context_manager.clear_prompt(agent.name, context.id)
-
         context.extra_info["schema_code_pass"] = True
 
         # Step 2: Test cases generation (only if not already generated)
         test_cases = context.extra_info.get("db_test_cases")
-        if test_cases is None:
+        if not test_cases:
             prompt = self.context_manager.get_prompt(agent=agent.name, id=context.id)
             if prompt is None:
                 prompt = DB_TEST_CASES_PROMPT
@@ -369,7 +367,8 @@ class EnvGen(Gen):
         # Step 4: Improvement feedback generation
         if report.get("all_passed", False):
             self.context_manager.clear_prompt(self.db_code_agent.name, context.id)
-            return EnvGenState.Coding
+            # return EnvGenState.Coding
+            return EnvGenState.Terminated
 
         # Generate improvement feedback from failed test report
         report_text = json.dumps(report, ensure_ascii=False, indent=2, default=str)

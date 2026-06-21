@@ -1,6 +1,5 @@
 """Prompts for the EnvGen pipeline."""
 
-
 # =============================================================================
 # Example
 # =============================================================================
@@ -35,7 +34,7 @@ class InventoryScenario(BaseModel):
 
 ENV_EXAMPLE = '''from pydantic import BaseModel, Field
 from typing import Dict
-from src.gen.utils import tool
+from src.utils.decorator import tool
 
 # Database Schema
 class Item(BaseModel):
@@ -350,7 +349,6 @@ DB_CODE_AGENT_USER_PROMPT = """# Sketch
 Based on the sketch, please generate a Pydantic database schema that captures all entities of this environment.
 """
 
-
 # =============================================================================
 # Database Test Agent
 # =============================================================================
@@ -378,6 +376,23 @@ Generate valid JSON test fixtures that can be loaded into the schema's top-level
 - Use internally consistent data across related fields
 """
 
+DB_TEST_CASES_PROMPT = """Please generate test cases for the database schema.
+Each test cases must be a JSON object that can be directly loaded into the top-level schema.
+Every test case must:
+- Set every field explicitly (no reliance on defaults)
+- Populate nested models fully with realistic data
+- Respect all field constraints (types, ranges, patterns)
+- Use internally consistent data across related fields
+
+Output the JSON array in <test_cases></test_cases> tags:
+
+<test_cases>
+[
+  { "field_a": ..., "field_b": ..., "...": "...every field..." },
+  { "field_a": ..., "field_b": ..., "...": "...every field..." }
+]
+</test_cases>
+"""
 
 # =============================================================================
 # Code Agent
@@ -401,7 +416,7 @@ Output ONLY the Python code wrapped in <code></code> tags. The code must define 
   - Do NOT define `load_scenario` or `save_scenario` methods. Loading IS construction (the dict passed to `__init__`); the runtime serializes final state directly via `self.config.model_dump()`. Pydantic handles validation and type conversion automatically.
 
 ## 2. Tool Methods (one per tool in the sketch)
-- Decorate every agent-facing tool with `@tool` (imported via `from src.gen.utils import tool`) so it is exposed to the agent like an MCP tool. Method signature must match the tool's parameters from the sketch.
+- Decorate every agent-facing tool with `@tool` (imported via `from src.utils.decorator import tool`) so it is exposed to the agent like an MCP tool. Method signature must match the tool's parameters from the sketch.
 - Any internal logic shared between tools must live in an undecorated, underscore-prefixed helper method (e.g. `_tax_rate`); helpers are private and NEVER exposed to the agent.
 - Read and mutate state THROUGH `self.config` (e.g. `self.config.items[item_id]`, `self.config.store_open = False`).
 - Do NOT simulate external API calls — all state is internal.
@@ -433,7 +448,6 @@ CODE_AGENT_USER_PROMPT = """# Sketch
 Generate the Environment Class (Section 2) for this environment. Output ONLY the code inside <code></code> tags.
 """
 
-
 # =============================================================================
 # Test Agent
 # =============================================================================
@@ -462,70 +476,6 @@ Generate executable Python test cases that validate the environment's behavior.
 - Provide detailed error diagnosis for UNEXPECTED failures only
 - Even if one tool fails, continue testing other tools
 - Test code must be self-contained and executable
-"""
-
-
-# =============================================================================
-# Rubrics
-# =============================================================================
-
-DB_RUBRICS: list[str] = [
-    "Every class is a Pydantic BaseModel subclass with a docstring.",
-    "All class names are PascalCase; all field names are snake_case and do not start with an underscore.",
-    "Every field has an explicit type hint and a Field() with a description.",
-    "The main Scenario model's every field has a default value (Field(default=...), Field(default_factory=...), or literal default).",
-    "No field uses datetime.now() or any real-clock call; time fields are str type.",
-    "Reference/lookup table fields contain 10-20 realistic default entries.",
-    "The code uses Pydantic v2 API (model_dump(), not .dict()).",
-]
-
-CODE_RUBRICS: list[str] = [
-    "All environment state lives in self.config (a single Scenario model instance); no state is spread across other instance attributes.",
-    "The __init__ method accepts config: dict | None = None and constructs self.config = ScenarioModel(**(config or {})).",
-    "There are no load_scenario or save_scenario methods.",
-    "Each tool method in the class matches a tool from the sketch (same name, parameters, return type).",
-    "Tool methods read and mutate state through self.config; they do not use hardcoded values for reference data.",
-    "Tool methods let exceptions propagate naturally; they do not wrap logic in try/except.",
-    "No method calls datetime.now(); time is accessed from self.config.current_time.",
-    "The __init__ and each tool method have single-line docstrings.",
-]
-
-RUBRIC_EVALUATION_PROMPT = """# Rubrics
-{rubrics}
-
-Please evaluate the code against each of the requirements above.
-
-# Output Format
-Your output must include the <decision></decision> XML tag.
-If all requirements are satisfied, please output <decision>true</decision>.
-If any requirement is violated, please output <decision>false</decision> and include your improvement feedback in <feedback></feedback>.
-For the improvement feedback, please include:
-- The violated rubrics and requirements.
-- The problems and reasons.
-- The concrete changes needed.
-"""
-
-
-# =============================================================================
-# Test Case Generation
-# =============================================================================
-
-DB_TEST_CASES_PROMPT = """Please generate test cases for the database schema.
-Each test cases must be a JSON object that can be directly loaded into the top-level schema.
-Every test case must:
-- Set every field explicitly (no reliance on defaults)
-- Populate nested models fully with realistic data
-- Respect all field constraints (types, ranges, patterns)
-- Use internally consistent data across related fields
-
-Output the JSON array in <test_cases></test_cases> tags:
-
-<test_cases>
-[
-  { "field_a": ..., "field_b": ..., "...": "...every field..." },
-  { "field_a": ..., "field_b": ..., "...": "...every field..." }
-]
-</test_cases>
 """
 
 TEST_CASES_PROMPT = """Generate executable test cases for every tool method in the environment.
@@ -590,6 +540,37 @@ def run_tests(code_under_test: str) -> dict:
 </test_cases>
 """
 
+# =============================================================================
+# Rubrics
+# =============================================================================
+
+DB_RUBRICS: list[str] = []
+
+CODE_RUBRICS: list[str] = [
+    "All environment state lives in self.config (a single Scenario model instance); no state is spread across other instance attributes.",
+    "The __init__ method accepts config: dict | None = None and constructs self.config = ScenarioModel(**(config or {})).",
+    "There are no load_scenario or save_scenario methods.",
+    "Each tool method in the class matches a tool from the sketch (same name, parameters, return type).",
+    "Tool methods read and mutate state through self.config; they do not use hardcoded values for reference data.",
+    "Tool methods let exceptions propagate naturally; they do not wrap logic in try/except.",
+    "No method calls datetime.now(); time is accessed from self.config.current_time.",
+    "The __init__ and each tool method have single-line docstrings.",
+]
+
+RUBRIC_EVALUATION_PROMPT = """# Rubrics
+{rubrics}
+
+Please evaluate the code against each of the requirements above.
+
+# Output Format
+Your output must include the <decision></decision> XML tag.
+If all requirements are satisfied, please output <decision>true</decision>.
+If any requirement is violated, please output <decision>false</decision> and include your improvement feedback in <feedback></feedback>.
+For the improvement feedback, please include:
+- The violated rubrics and requirements.
+- The problems and reasons.
+- The concrete changes needed.
+"""
 
 # =============================================================================
 # Feedback

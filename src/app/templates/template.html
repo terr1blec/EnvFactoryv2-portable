@@ -1,0 +1,1099 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>EnvGen Log Viewer</title>
+    <!-- Font Awesome Icons -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background: linear-gradient(135deg, #f5f7fa 0%, #c3cfe2 100%);
+            color: #333;
+            line-height: 1.6;
+            min-height: 100vh;
+        }
+
+        .container {
+            max-width: 1600px;
+            margin: 0 auto;
+            padding: 20px;
+            overflow-x: hidden;
+        }
+
+        .header {
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            color: white;
+            padding: 40px 0;
+            text-align: center;
+            margin-bottom: 30px;
+            border-radius: 16px;
+            box-shadow: 0 10px 30px rgba(102, 126, 234, 0.3);
+            position: relative;
+            overflow: hidden;
+        }
+
+        .header::before {
+            content: '';
+            position: absolute;
+            top: -50%;
+            left: -50%;
+            width: 200%;
+            height: 200%;
+            background: radial-gradient(circle, rgba(255,255,255,0.1) 1px, transparent 1px);
+            background-size: 30px 30px;
+            opacity: 0.2;
+        }
+
+        .header h1 {
+            font-size: 2.8rem;
+            margin-bottom: 15px;
+            font-weight: 800;
+            position: relative;
+            display: inline-flex;
+            align-items: center;
+            gap: 15px;
+        }
+
+        .header h1 i {
+            font-size: 2.5rem;
+            background: rgba(255, 255, 255, 0.2);
+            padding: 15px;
+            border-radius: 50%;
+            backdrop-filter: blur(10px);
+        }
+
+        .header p {
+            font-size: 1.2rem;
+            opacity: 0.9;
+            max-width: 600px;
+            margin: 0 auto;
+            line-height: 1.8;
+        }
+
+        .header-content {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            max-width: 1400px;
+            margin: 0 auto;
+            padding: 0 40px;
+            position: relative;
+        }
+
+        .header-title {
+            position: absolute;
+            left: 50%;
+            transform: translateX(-50%);
+            text-align: center;
+        }
+
+        .header-actions {
+            display: flex;
+            gap: 15px;
+        }
+
+        .refresh-btn {
+            background: rgba(255, 255, 255, 0.2);
+            border: 2px solid rgba(255, 255, 255, 0.3);
+            color: white;
+            padding: 12px 24px;
+            border-radius: 12px;
+            font-size: 1rem;
+            font-weight: 600;
+            cursor: pointer;
+            transition: all 0.3s ease;
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            backdrop-filter: blur(10px);
+        }
+
+        .refresh-btn:hover {
+            background: rgba(255, 255, 255, 0.3);
+            border-color: rgba(255, 255, 255, 0.5);
+            transform: translateY(-2px);
+            box-shadow: 0 6px 20px rgba(0, 0, 0, 0.2);
+        }
+
+        .refresh-btn:active {
+            transform: translateY(0);
+        }
+
+        .filters {
+            background: linear-gradient(135deg, #ffffff 0%, #f8f9fa 100%);
+            padding: 40px;
+            border-radius: 20px;
+            box-shadow: 0 15px 35px rgba(0, 0, 0, 0.08);
+            margin-bottom: 40px;
+            border: 1px solid rgba(233, 236, 239, 0.8);
+            backdrop-filter: blur(10px);
+            position: relative;
+        }
+
+        .filters::before {
+            content: '';
+            position: absolute;
+            top: 0;
+            left: 0;
+            right: 0;
+            height: 4px;
+            background: linear-gradient(90deg, #667eea, #764ba2, #ff6b6b);
+            border-radius: 20px 20px 0 0;
+        }
+
+        .filter-header {
+            text-align: center;
+            margin-bottom: 35px;
+            padding-bottom: 25px;
+            border-bottom: 2px solid rgba(241, 243, 244, 0.8);
+        }
+
+        .filter-header h3 {
+            font-size: 1.8rem;
+            color: #495057;
+            margin-bottom: 12px;
+            font-weight: 800;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            gap: 15px;
+        }
+
+        .filter-header h3 i {
+            color: #667eea;
+            background: rgba(102, 126, 234, 0.1);
+            padding: 12px;
+            border-radius: 50%;
+        }
+
+        .filter-header p {
+            color: #6c757d;
+            font-size: 1.05rem;
+            margin: 0;
+            max-width: 600px;
+            margin: 0 auto;
+            line-height: 1.7;
+        }
+
+        .filter-row {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+            gap: 30px;
+            margin-bottom: 30px;
+        }
+
+        .filter-group {
+            display: flex;
+            flex-direction: column;
+        }
+
+        .filter-group label {
+            font-weight: 700;
+            margin-bottom: 12px;
+            color: #495057;
+            font-size: 1rem;
+            display: flex;
+            align-items: center;
+            gap: 12px;
+            padding-left: 5px;
+        }
+
+        .filter-group label i {
+            width: 24px;
+            text-align: center;
+            color: #667eea;
+            font-size: 1.1rem;
+        }
+
+        .filter-group select {
+            padding: 16px 20px;
+            border: 2px solid #e1e5e9;
+            border-radius: 14px;
+            font-size: 16px;
+            transition: all 0.3s ease;
+            background: white;
+            cursor: pointer;
+            appearance: none;
+            background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='20' height='20' viewBox='0 0 24 24' fill='none' stroke='%236c757d' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'%3E%3C/polyline%3E%3C/svg%3E");
+            background-repeat: no-repeat;
+            background-position: right 20px center;
+            background-size: 18px;
+            font-family: inherit;
+            box-shadow: 0 4px 12px rgba(0, 0, 0, 0.05);
+        }
+
+        .filter-group select:focus {
+            outline: none;
+            border-color: #667eea;
+            box-shadow: 0 0 0 4px rgba(102, 126, 234, 0.15);
+            transform: translateY(-2px);
+        }
+
+        .filter-group select:hover {
+            border-color: #adb5bd;
+            transform: translateY(-1px);
+            box-shadow: 0 6px 15px rgba(0, 0, 0, 0.08);
+        }
+
+        .apply-btn {
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            color: white;
+            border: none;
+            padding: 18px 40px;
+            border-radius: 14px;
+            font-size: 17px;
+            font-weight: 700;
+            cursor: pointer;
+            transition: all 0.3s ease;
+            margin-top: 10px;
+            display: flex;
+            align-items: center;
+            gap: 15px;
+            justify-content: center;
+            width: 100%;
+            max-width: 240px;
+            margin: 30px auto 0;
+            box-shadow: 0 6px 20px rgba(102, 126, 234, 0.3);
+            position: relative;
+            overflow: hidden;
+        }
+
+        .apply-btn::before {
+            content: '';
+            position: absolute;
+            top: 0;
+            left: -100%;
+            width: 100%;
+            height: 100%;
+            background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.2), transparent);
+            transition: left 0.7s;
+        }
+
+        .apply-btn:hover {
+            transform: translateY(-3px);
+            box-shadow: 0 12px 25px rgba(102, 126, 234, 0.5);
+        }
+
+        .apply-btn:hover::before {
+            left: 100%;
+        }
+
+        .apply-btn i {
+            font-size: 1.2rem;
+        }
+
+        .data-container {
+            display: grid;
+            gap: 25px;
+            overflow: hidden;
+            max-width: 100%;
+        }
+
+        /* Log card styling */
+        .log-card {
+            background: white;
+            border-radius: 18px;
+            box-shadow: 0 10px 30px rgba(0, 0, 0, 0.08);
+            overflow: hidden;
+            margin-bottom: 30px;
+            border: 1px solid rgba(233, 236, 239, 0.8);
+            transition: transform 0.3s ease, box-shadow 0.3s ease;
+            max-width: 100%;
+        }
+
+        .log-card:hover {
+            transform: translateY(-5px);
+            box-shadow: 0 15px 40px rgba(0, 0, 0, 0.12);
+        }
+
+        .log-header {
+            background: linear-gradient(135deg, #f8f9fa 0%, #e9ecef 100%);
+            padding: 25px 30px;
+            border-bottom: 1px solid rgba(233, 236, 239, 0.8);
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+        }
+
+        .log-id {
+            font-size: 1.4rem;
+            font-weight: 700;
+            color: #495057;
+            margin-bottom: 8px;
+            display: flex;
+            align-items: center;
+            gap: 12px;
+        }
+
+        .log-id i {
+            color: #667eea;
+            background: rgba(102, 126, 234, 0.1);
+            padding: 10px;
+            border-radius: 50%;
+            font-size: 1.2rem;
+        }
+
+        .log-stats {
+            color: #6c757d;
+            font-size: 1rem;
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            font-weight: 500;
+        }
+
+        .log-stats i {
+            color: #764ba2;
+        }
+
+        .log-actions {
+            display: flex;
+            gap: 10px;
+        }
+
+        .action-btn {
+            background: white;
+            border: 1px solid #dee2e6;
+            border-radius: 10px;
+            padding: 10px 15px;
+            cursor: pointer;
+            transition: all 0.2s ease;
+            color: #495057;
+            font-size: 1rem;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+        }
+
+        .action-btn:hover {
+            background: #667eea;
+            color: white;
+            border-color: #667eea;
+            transform: translateY(-2px);
+            box-shadow: 0 4px 12px rgba(102, 126, 234, 0.3);
+        }
+
+        .sub-ids-container {
+            padding: 0;
+            overflow: hidden;
+            max-width: 100%;
+        }
+
+        .sub-id {
+            border-bottom: 1px solid #e9ecef;
+            padding: 20px;
+            overflow: hidden;
+            max-width: 100%;
+        }
+
+        .sub-id:last-child {
+            border-bottom: none;
+        }
+
+        .sub-id-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 15px;
+            padding-bottom: 10px;
+            border-bottom: 1px solid #f1f3f4;
+        }
+
+        .sub-id-name {
+            font-weight: 600;
+            color: #495057;
+            font-size: 1.1rem;
+            display: flex;
+            align-items: center;
+            gap: 10px;
+        }
+
+        .sub-id-name i {
+            color: #667eea;
+        }
+
+        .sub-id-agents {
+            display: flex;
+            gap: 8px;
+            flex-wrap: wrap;
+        }
+
+        .agent-badge {
+            background: #667eea;
+            color: white;
+            padding: 4px 12px;
+            border-radius: 20px;
+            font-size: 0.8rem;
+            font-weight: 600;
+        }
+
+        .log-entry {
+            margin-bottom: 20px;
+            padding: 15px;
+            background: #f8f9fa;
+            border-radius: 8px;
+            border-left: 3px solid #667eea;
+            overflow: hidden;
+            max-width: 100%;
+        }
+
+        .log-entry:last-child {
+            margin-bottom: 0;
+        }
+
+        .log-entry-header {
+            margin-bottom: 10px;
+            padding-bottom: 8px;
+            border-bottom: 1px solid #dee2e6;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+        }
+
+        .log-entry-agent {
+            font-weight: 600;
+            color: #495057;
+            font-size: 1rem;
+            display: flex;
+            align-items: center;
+            gap: 8px;
+        }
+
+        .log-entry-agent i {
+            color: #667eea;
+        }
+
+        .log-entry-controls {
+            display: flex;
+            gap: 8px;
+        }
+
+        .control-btn {
+            font-size: 0.75rem;
+            background: #667eea;
+            color: white;
+            border: none;
+            border-radius: 4px;
+            padding: 4px 10px;
+            cursor: pointer;
+            transition: background 0.2s ease;
+        }
+
+        .control-btn:hover {
+            background: #5a6fd6;
+        }
+
+        .messages {
+            display: grid;
+            gap: 15px;
+            overflow: hidden;
+            max-width: 100%;
+        }
+
+        .message {
+            padding: 15px;
+            border-radius: 8px;
+            border-left: 4px solid;
+            overflow: hidden;
+            max-width: 100%;
+        }
+
+        .message-system {
+            background: #e8f5e9;
+            border-left-color: #4caf50;
+        }
+
+        .message-user {
+            background: #e3f2fd;
+            border-left-color: #2196f3;
+        }
+
+        .message-assistant {
+            background: #f3e5f5;
+            border-left-color: #9c27b0;
+        }
+
+        .message-reasoning {
+            background: #fff3e0;
+            border-left-color: #ff9800;
+        }
+
+        .message-role {
+            font-weight: 600;
+            margin-bottom: 8px;
+            color: #555;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            cursor: pointer;
+        }
+
+        .message-role .toggle-btn {
+            font-size: 0.85rem;
+            background: rgba(108, 117, 125, 0.1);
+            border: none;
+            border-radius: 8px;
+            padding: 6px 12px;
+            cursor: pointer;
+            margin-left: 8px;
+            color: #6c757d;
+            font-weight: 600;
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            transition: all 0.2s ease;
+        }
+
+        .message-role .toggle-btn:hover {
+            background: rgba(108, 117, 125, 0.2);
+            transform: translateY(-1px);
+        }
+
+        .message-role .copy-btn {
+            font-size: 0.85rem;
+            background: rgba(102, 126, 234, 0.1);
+            border: none;
+            border-radius: 8px;
+            padding: 6px 12px;
+            cursor: pointer;
+            margin-left: 8px;
+            color: #667eea;
+            font-weight: 600;
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            transition: all 0.2s ease;
+        }
+
+        .message-role .copy-btn:hover {
+            background: rgba(102, 126, 234, 0.2);
+            transform: translateY(-1px);
+        }
+
+        .message-role .copy-btn.copied {
+            background: #4caf50;
+            color: white;
+        }
+
+        .message-content {
+            white-space: pre-wrap;
+            word-break: break-word;
+            overflow-wrap: break-word;
+            font-family: 'Courier New', monospace;
+            font-size: 0.9rem;
+            line-height: 1.5;
+            max-height: 500px;
+            overflow-y: auto;
+            overflow-x: hidden;
+            transition: max-height 0.3s ease;
+        }
+
+        .message-content.collapsed {
+            max-height: 0;
+            overflow: hidden;
+        }
+
+        .no-data {
+            text-align: center;
+            padding: 60px 40px;
+            color: #6c757d;
+            font-size: 1.2rem;
+            background: white;
+            border-radius: 18px;
+            box-shadow: 0 10px 30px rgba(0, 0, 0, 0.08);
+            border: 1px solid rgba(233, 236, 239, 0.8);
+            max-width: 800px;
+            margin: 0 auto;
+        }
+
+        .no-data i {
+            font-size: 4rem;
+            margin-bottom: 25px;
+            opacity: 0.3;
+            color: #667eea;
+        }
+
+        .no-data h3 {
+            font-size: 1.8rem;
+            margin-bottom: 15px;
+            color: #495057;
+            font-weight: 700;
+        }
+
+        .no-data p {
+            margin-bottom: 10px;
+            line-height: 1.7;
+        }
+
+        @media (max-width: 768px) {
+            .filter-row {
+                grid-template-columns: 1fr;
+            }
+            
+            .container {
+                padding: 10px;
+            }
+            
+            .header h1 {
+                font-size: 2rem;
+            }
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <div class="header">
+            <div class="header-content">
+                <div class="header-title">
+                    <h1><i class="fas fa-search"></i> EnvGen Log Viewer</h1>
+                </div>
+                <div class="header-actions">
+                    <button class="refresh-btn" onclick="refreshData()" title="Refresh data and clear cache">
+                        <i class="fas fa-sync-alt"></i> Refresh
+                    </button>
+                </div>
+            </div>
+        </div>
+
+        <form method="GET" action="/">
+            <div class="filters">
+                <div class="filter-header">
+                    <h3><i class="fas fa-filter"></i> Filters</h3>
+                    <p>Select log directories and filter by run, sub ID, and agent to view specific log entries.</p>
+                </div>
+
+                <div class="filter-row">
+                    <div class="filter-group">
+                        <label for="log_dirs"><i class="fas fa-folder"></i> Log Directories</label>
+                        <div class="dropdown-container" style="position: relative; z-index: 1000;">
+                            <button type="button" class="dropdown-btn" style="width: 100%; padding: 16px 20px; border: 2px solid #e1e5e9; border-radius: 14px; font-size: 16px; background: white; cursor: pointer; display: flex; justify-content: space-between; align-items: center; font-family: inherit; box-shadow: 0 4px 12px rgba(0, 0, 0, 0.05);">
+                                <span id="selected_dirs_text">Select log directories</span>
+                                <i class="fas fa-chevron-down" style="color: #6c757d;"></i>
+                            </button>
+                            <div id="log_dirs_dropdown" class="dropdown-content" style="display: none; position: absolute; top: 100%; left: 0; right: 0; background: white; border: 1px solid #e1e5e9; border-top: none; border-radius: 0 0 14px 14px; box-shadow: 0 4px 12px rgba(0, 0, 0, 0.1); z-index: 1000; max-height: 200px; overflow-y: auto; margin-top: 0;">
+                                {% if available_log_dirs %}
+                                    {% for dir in available_log_dirs %}
+                                        <label style="display: flex; align-items: center; gap: 12px; cursor: pointer; padding: 12px 16px; border-bottom: 1px solid #f1f3f4; transition: background 0.2s;">
+                                            <input type="checkbox" name="log_dirs" value="{{ dir }}" {% if dir in selected_log_dirs %}checked{% endif %} style="width: 18px; height: 18px; cursor: pointer;">
+                                            <i class="fas fa-folder" style="color: #667eea;"></i>
+                                            <span style="font-size: 1rem;">{{ dir }}</span>
+                                        </label>
+                                    {% endfor %}
+                                {% else %}
+                                    <div style="color: #6c757d; font-size: 1rem; padding: 16px; text-align: center;">
+                                        No log directories found
+                                    </div>
+                                {% endif %}
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="filter-group">
+                        <label for="run"><i class="fas fa-file-alt"></i> Run</label>
+                        <select id="run" name="run">
+                            <option value="All" {% if selected_run == 'All' %}selected{% endif %}>
+                                All Runs
+                            </option>
+                            {% for run in runs %}
+                                <option value="{{ run }}" {% if run == selected_run %}selected{% endif %}>
+                                    {{ run }}
+                                </option>
+                            {% endfor %}
+                        </select>
+                    </div>
+
+                    <div class="filter-group">
+                        <label for="sub_id"><i class="fas fa-list"></i> Sub ID</label>
+                        <select id="sub_id" name="sub_id">
+                            <option value="All" {% if selected_sub_id == 'All' %}selected{% endif %}>
+                                All Sub IDs
+                            </option>
+                            {% for sub_id in sub_ids %}
+                                <option value="{{ sub_id }}" {% if sub_id == selected_sub_id %}selected{% endif %}>
+                                    {{ sub_id }}
+                                </option>
+                            {% endfor %}
+                        </select>
+                    </div>
+
+                    <div class="filter-group">
+                        <label for="agent"><i class="fas fa-robot"></i> Agent</label>
+                        <select id="agent" name="agent">
+                            <option value="All" {% if selected_agent == 'All' %}selected{% endif %}>
+                                All Agents
+                            </option>
+                            {% for agent in agent_names %}
+                                <option value="{{ agent }}" {% if agent == selected_agent %}selected{% endif %}>
+                                    {{ agent }}
+                                </option>
+                            {% endfor %}
+                        </select>
+                    </div>
+                </div>
+
+                <button type="submit" class="apply-btn"><i class="fas fa-filter"></i> Apply Filters</button>
+            </div>
+        </form>
+
+        <div class="data-container">
+            {% if log_data %}
+                {% for run_id, run_data in log_data.items() %}
+                    <div class="log-card">
+                         <div class="log-header">
+                            <div>
+                                <div class="log-id"><i class="fas fa-file-alt"></i> Run: {{ run_id }}</div>
+                                <div class="log-stats"><i class="fas fa-list"></i> {{ run_data.sub_ids|length }} sub ID(s)</div>
+                            </div>
+                            <div class="log-actions">
+                                <button class="action-btn" onclick="expandAllInRun(this)" title="Expand All">
+                                    <i class="fas fa-expand-alt"></i>
+                                </button>
+                                <button class="action-btn" onclick="collapseAllInRun(this)" title="Collapse All">
+                                    <i class="fas fa-compress-alt"></i>
+                                </button>
+                            </div>
+                        </div>
+                        
+                        <div class="sub-ids-container">
+                            {% for sub_id, entries in run_data.sub_ids.items() %}
+                                <div class="sub-id">
+                                    <div class="sub-id-header">
+                                        <div class="sub-id-name">
+                                            <i class="fas fa-tag"></i> {{ sub_id }}
+                                        </div>
+                                        <div class="sub-id-agents">
+                                            {% for entry in entries %}
+                                                <div class="agent-badge">
+                                                    {{ entry.agent }}
+                                                </div>
+                                            {% endfor %}
+                                        </div>
+                                    </div>
+                                    
+                                    {% for entry in entries %}
+                                        <div class="log-entry">
+                                            <div class="log-entry-header">
+                                                <div class="log-entry-agent">
+                                                    <i class="fas fa-robot"></i> {{ entry.agent }}
+                                                </div>
+                                                <div class="log-entry-controls">
+                                                    <button class="control-btn" onclick="expandAllInEntry(this)">Expand All</button>
+                                                    <button class="control-btn" onclick="collapseAllInEntry(this)">Collapse All</button>
+                                                </div>
+                                            </div>
+                                            <div class="messages">
+                                                {%- if entry.system -%}
+                                                     <div class="message message-system">
+                                                        <div class="message-role">
+                                                            <span><i class="fas fa-cog"></i> System</span>
+                                                            <div>
+                                                                <button class="copy-btn" onclick="copyMessage(this)"><i class="far fa-copy"></i> Copy</button>
+                                                                <button class="toggle-btn" onclick="toggleMessage(this)"><i class="fas fa-chevron-up"></i> Collapse</button>
+                                                            </div>
+                                                        </div>
+                                                        <div class="message-content">
+                                                            {%- if entry.system is string -%}
+                                                                {{- entry.system | trim -}}
+                                                            {%- else -%}
+                                                                <pre>{{- entry.system | tojson(indent=2) -}}</pre>
+                                                            {%- endif -%}
+                                                        </div>
+                                                    </div>
+                                                {%- endif -%}
+                                                 {%- if entry.user -%}
+                                                     <div class="message message-user">
+                                                        <div class="message-role">
+                                                            <span><i class="fas fa-user"></i> User</span>
+                                                            <div>
+                                                                <button class="copy-btn" onclick="copyMessage(this)"><i class="far fa-copy"></i> Copy</button>
+                                                                <button class="toggle-btn" onclick="toggleMessage(this)"><i class="fas fa-chevron-up"></i> Collapse</button>
+                                                            </div>
+                                                        </div>
+                                                        <div class="message-content">
+                                                            {%- if entry.user is string -%}
+                                                                {{- entry.user | trim -}}
+                                                            {%- else -%}
+                                                                <pre>{{- entry.user | tojson(indent=2) -}}</pre>
+                                                            {%- endif -%}
+                                                        </div>
+                                                    </div>
+                                                {%- endif -%}
+                                                 {%- if entry.assistant_think and entry.assistant_think != "" and entry.assistant_think != "None" -%}
+                                                     <div class="message message-reasoning">
+                                                        <div class="message-role">
+                                                            <span><i class="fas fa-brain"></i> Thinking</span>
+                                                            <div>
+                                                                <button class="copy-btn" onclick="copyMessage(this)"><i class="far fa-copy"></i> Copy</button>
+                                                                <button class="toggle-btn" onclick="toggleMessage(this)"><i class="fas fa-chevron-down"></i> Expand</button>
+                                                            </div>
+                                                        </div>
+                                                        <div class="message-content collapsed">
+                                                            {%- if entry.assistant_think is string -%}
+                                                                {{- entry.assistant_think | trim -}}
+                                                            {%- else -%}
+                                                                <pre>{{- entry.assistant_think | tojson(indent=2) -}}</pre>
+                                                            {%- endif -%}
+                                                        </div>
+                                                    </div>
+                                                {%- endif -%}
+                                                 {%- if entry.assistant -%}
+                                                     <div class="message message-assistant">
+                                                        <div class="message-role">
+                                                            <span><i class="fas fa-robot"></i> Assistant</span>
+                                                            <div>
+                                                                <button class="copy-btn" onclick="copyMessage(this)"><i class="far fa-copy"></i> Copy</button>
+                                                                <button class="toggle-btn" onclick="toggleMessage(this)"><i class="fas fa-chevron-up"></i> Collapse</button>
+                                                            </div>
+                                                        </div>
+                                                        <div class="message-content">
+                                                            {%- if entry.assistant is string -%}
+                                                                {{- entry.assistant | trim -}}
+                                                            {%- else -%}
+                                                                <pre>{{- entry.assistant | tojson(indent=2) -}}</pre>
+                                                            {%- endif -%}
+                                                        </div>
+                                                    </div>
+                                                {%- endif -%}
+                                            </div>
+                                        </div>
+                                    {% endfor %}
+                                </div>
+                            {% endfor %}
+                        </div>
+                    </div>
+                {% endfor %}
+             {% else %}
+                <div class="no-data">
+                    <i class="fas fa-database"></i>
+                    <h3>No Data Found</h3>
+                    <p>Please adjust your filters or check your log directories.</p>
+                </div>
+            {% endif %}
+        </div>
+    </div>
+
+    <script>
+        function toggleMessage(button) {
+            const messageDiv = button.closest('.message');
+            const contentDiv = messageDiv.querySelector('.message-content');
+            const isCollapsed = contentDiv.classList.contains('collapsed');
+            
+            if (isCollapsed) {
+                contentDiv.classList.remove('collapsed');
+                button.innerHTML = '<i class="fas fa-chevron-up"></i> Collapse';
+            } else {
+                contentDiv.classList.add('collapsed');
+                button.innerHTML = '<i class="fas fa-chevron-down"></i> Expand';
+            }
+        }
+        
+        function copyMessage(button) {
+            const messageDiv = button.closest('.message');
+            const contentDiv = messageDiv.querySelector('.message-content');
+            let textToCopy = '';
+            const preElement = contentDiv.querySelector('pre');
+            if (preElement) {
+                textToCopy = preElement.textContent;
+            } else {
+                textToCopy = contentDiv.textContent;
+            }
+
+            if (navigator.clipboard && window.isSecureContext) {
+                navigator.clipboard.writeText(textToCopy).then(function() {
+                    showCopiedFeedback(button);
+                }).catch(function(err) {
+                    console.error('Failed to copy text: ', err);
+                    fallbackCopy(textToCopy, button);
+                });
+            } else {
+                fallbackCopy(textToCopy, button);
+            }
+        }
+
+        function fallbackCopy(text, button) {
+            const textArea = document.createElement('textarea');
+            textArea.value = text;
+            textArea.style.position = 'fixed';
+            textArea.style.left = '-9999px';
+            document.body.appendChild(textArea);
+            textArea.focus();
+            textArea.select();
+
+            try {
+                document.execCommand('copy');
+                showCopiedFeedback(button);
+            } catch (err) {
+                console.error('Fallback copy failed: ', err);
+                button.textContent = 'Failed!';
+                setTimeout(function() {
+                    button.textContent = 'Copy';
+                }, 2000);
+            }
+
+            document.body.removeChild(textArea);
+        }
+
+        function showCopiedFeedback(button) {
+            const originalText = button.innerHTML;
+            button.innerHTML = '<i class="fas fa-check"></i> Copied!';
+            button.classList.add('copied');
+
+            setTimeout(function() {
+                button.innerHTML = originalText;
+                button.classList.remove('copied');
+            }, 2000);
+        }
+
+        function expandAllInEntry(button) {
+            const entry = button.closest('.log-entry');
+            const contentDivs = entry.querySelectorAll('.message-content');
+            const toggleBtns = entry.querySelectorAll('.toggle-btn');
+
+            contentDivs.forEach(function(contentDiv) {
+                contentDiv.classList.remove('collapsed');
+            });
+
+            toggleBtns.forEach(function(btn) {
+                btn.innerHTML = '<i class="fas fa-chevron-up"></i> Collapse';
+            });
+        }
+
+        function collapseAllInEntry(button) {
+            const entry = button.closest('.log-entry');
+            const contentDivs = entry.querySelectorAll('.message-content');
+            const toggleBtns = entry.querySelectorAll('.toggle-btn');
+
+            contentDivs.forEach(function(contentDiv) {
+                contentDiv.classList.add('collapsed');
+            });
+
+            toggleBtns.forEach(function(btn) {
+                btn.innerHTML = '<i class="fas fa-chevron-down"></i> Expand';
+            });
+        }
+
+        function expandAllInRun(button) {
+            const runCard = button.closest('.log-card');
+            const contentDivs = runCard.querySelectorAll('.message-content');
+            const toggleBtns = runCard.querySelectorAll('.toggle-btn');
+
+            contentDivs.forEach(function(contentDiv) {
+                contentDiv.classList.remove('collapsed');
+            });
+
+            toggleBtns.forEach(function(btn) {
+                btn.innerHTML = '<i class="fas fa-chevron-up"></i> Collapse';
+            });
+        }
+
+        function collapseAllInRun(button) {
+            const runCard = button.closest('.log-card');
+            const contentDivs = runCard.querySelectorAll('.message-content');
+            const toggleBtns = runCard.querySelectorAll('.toggle-btn');
+
+            contentDivs.forEach(function(contentDiv) {
+                contentDiv.classList.add('collapsed');
+            });
+
+            toggleBtns.forEach(function(btn) {
+                btn.innerHTML = '<i class="fas fa-chevron-down"></i> Expand';
+            });
+        }
+
+        function refreshData() {
+            const refreshBtn = document.querySelector('.refresh-btn');
+            const originalText = refreshBtn.innerHTML;
+            
+            refreshBtn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Refreshing...';
+            refreshBtn.disabled = true;
+            
+            const url = new URL(window.location.href);
+            url.searchParams.set('force_refresh', 'true');
+            
+            window.location.href = url.toString();
+        }
+        
+        document.addEventListener('DOMContentLoaded', function() {
+            const runSelect = document.getElementById('run');
+            const subIdSelect = document.getElementById('sub_id');
+            const agentSelect = document.getElementById('agent');
+            
+            // Handle Log Directories dropdown
+            const logDirCheckboxes = document.querySelectorAll('input[name="log_dirs"]');
+            const logDirsDropdownBtn = document.getElementById('selected_dirs_text') ? document.getElementById('selected_dirs_text').closest('.dropdown-btn') : null;
+            const logDirsDropdownContent = document.getElementById('log_dirs_dropdown');
+            const selectedLogDirsText = document.getElementById('selected_dirs_text');
+            
+            if (logDirsDropdownBtn && logDirsDropdownContent && selectedLogDirsText) {
+                logDirsDropdownBtn.addEventListener('click', function(e) {
+                    e.preventDefault();
+                    logDirsDropdownContent.style.display = logDirsDropdownContent.style.display === 'block' ? 'none' : 'block';
+                });
+                
+                document.addEventListener('click', function(e) {
+                    if (!logDirsDropdownBtn.contains(e.target) && !logDirsDropdownContent.contains(e.target)) {
+                        logDirsDropdownContent.style.display = 'none';
+                    }
+                });
+                
+                function updateSelectedLogDirsText() {
+                    const checkedBoxes = document.querySelectorAll('input[name="log_dirs"]:checked');
+                    if (checkedBoxes.length === 0) {
+                        selectedLogDirsText.textContent = 'Select log directories';
+                    } else if (checkedBoxes.length === 1) {
+                        selectedLogDirsText.textContent = checkedBoxes[0].value;
+                    } else {
+                        selectedLogDirsText.textContent = checkedBoxes.length + ' directories selected';
+                    }
+                }
+                
+                logDirCheckboxes.forEach(function(checkbox) {
+                    checkbox.addEventListener('change', function() {
+                        updateSelectedLogDirsText();
+                        runSelect.value = 'All';
+                        subIdSelect.value = 'All';
+                        agentSelect.value = 'All';
+                        this.form.submit();
+                    });
+                });
+                
+                updateSelectedLogDirsText();
+            }
+            
+            runSelect.addEventListener('change', function() {
+                subIdSelect.value = 'All';
+                agentSelect.value = 'All';
+                this.form.submit();
+            });
+            
+            subIdSelect.addEventListener('change', function() {
+                this.form.submit();
+            });
+            
+            agentSelect.addEventListener('change', function() {
+                this.form.submit();
+            });
+            
+            // Auto-collapse long messages on page load
+            document.querySelectorAll('.message-system .message-content, .message-reasoning .message-content').forEach(content => {
+                if (content.textContent.length > 1000) {
+                    content.classList.add('collapsed');
+                    const toggleBtn = content.closest('.message').querySelector('.toggle-btn');
+                    if (toggleBtn) {
+                        toggleBtn.innerHTML = '<i class="fas fa-chevron-down"></i> Expand';
+                    }
+                }
+            });
+        });
+    </script>
+</body>
+</html>
