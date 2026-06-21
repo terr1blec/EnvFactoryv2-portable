@@ -1,10 +1,16 @@
 import traceback
 from functools import wraps
+from typing import Callable
+
+
+def tool(func: Callable) -> Callable:
+    """Mark a decorated method as an agent tool."""
+    func._is_agent_tool = True
+    return func
 
 
 def retry(agent_name: str):
-    """
-    Decorator that retries an async method on exception up to max_retries times.
+    """Enable a decorated async method retry on exception.
 
     When an exception occurs, it:
     1. Prints the traceback
@@ -13,12 +19,6 @@ def retry(agent_name: str):
 
     Args:
         agent_name: Name of the attribute on self that holds the agent (e.g. 'search_agent')
-
-    The decorated method must have signature: async def method(self, context) -> StateEnum
-    And the class must have:
-    - self.context_manager with add_prompt method
-    - self.config.max_retries
-    - self.{agent_name} Agent instance
 
     Example:
         @retry('search_agent')

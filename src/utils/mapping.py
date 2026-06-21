@@ -30,10 +30,10 @@ PROVIDER_MAPPING = {
     "sglang": ("SGLANG_MODEL", "SGLANG_API_KEY", "SGLANG_BASE_URL"),
 }
 
-# Domain Mapping
+# Domain Mapping — canonical domain taxonomy. Mirrors the AnySearch MCP `domain`
+# enum; used for both AnySearch vertical routing and env_gen sketch `domain` fields.
 AVAILABLE_DOMAINS = [
-    "general", "code", "tech", "fashion", "travel", "home",
-    "ecommerce", "gaming", "film", "music", "finance", "academic",
-    "legal", "business", "ip", "security", "education", "health",
-    "religion", "geo", "environment", "energy",
+    "general", "resource", "social_media", "finance", "academic", "legal",
+    "health", "business", "security", "ip", "code", "energy", "environment",
+    "agriculture", "travel", "film", "gaming",
 ]

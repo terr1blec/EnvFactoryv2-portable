@@ -1,53 +1,46 @@
 """Dynamic instructions for the EnvGen pipeline."""
 
+import json
+
 from agents import RunContextWrapper, Agent
 
 from src.gen.env_gen.prompts import (
-    # Draft Agent
-    DRAFT_AGENT_PROMPT,
-    DRAFT_AGENT_MODE_REAL,
-    DRAFT_AGENT_MODE_COMPLEX,
-    # DB Test Agent
+    RESEARCH_AGENT_PROMPT_REAL,
+    RESEARCH_AGENT_PROMPT_COMPLEX,
+    DRAFT_AGENT_PROMPT_REAL,
+    DRAFT_AGENT_PROMPT_COMPLEX,
     DB_TEST_AGENT_PROMPT,
-    # Test Agent
     TEST_AGENT_PROMPT,
 )
 
-# =============================================================================
-# Draft Agent
-# =============================================================================
 
-def get_draft_agent_instructions(context: RunContextWrapper, agent: Agent) -> str:
-    """Dynamic instructions for DraftAgent.
-
-    Appends mode-specific guidance (REAL or COMPLEX) to the base prompt.
-    """
-    from src.gen.env_gen import EnvGenContext
-    ctx: EnvGenContext = context.context
+def get_research_agent_instructions(context: RunContextWrapper, agent: Agent) -> str:
+    """Dynamic instructions for ResearchAgent."""
+    ctx = context.context
     mode = ctx.config.mode.value
-
-    mode_guidance = {
-        "real": DRAFT_AGENT_MODE_REAL,
-        "complex": DRAFT_AGENT_MODE_COMPLEX,
-    }.get(mode)
-    if mode_guidance is None:
+    if mode == "real":
+        return RESEARCH_AGENT_PROMPT_REAL
+    elif mode == "complex":
+        return RESEARCH_AGENT_PROMPT_COMPLEX
+    else:
         raise ValueError(f"Unknown mode: {mode}")
 
-    return f"{DRAFT_AGENT_PROMPT}\n\n{mode_guidance}"
 
+def get_draft_agent_instructions(context: RunContextWrapper, agent: Agent) -> str:
+    """Dynamic instructions for DraftAgent."""
+    ctx = context.context
+    mode = ctx.config.mode.value
+    if mode == "real":
+        return DRAFT_AGENT_PROMPT_REAL
+    elif mode == "complex":
+        return DRAFT_AGENT_PROMPT_COMPLEX
+    else:
+        raise ValueError(f"Unknown mode: {mode}")
 
-# =============================================================================
-# DB Test Agent
-# =============================================================================
 
 def get_db_test_agent_instructions(context: RunContextWrapper, agent: Agent) -> str:
-    """Dynamic instructions for DBTestAgent.
-
-    Injects the schema code from context into the system prompt so the user
-    prompt can focus on the task (rubric evaluation or test generation).
-    """
-    from src.gen.env_gen import EnvGenContext
-    ctx: EnvGenContext = context.context
+    """Dynamic instructions for DBTestAgent."""
+    ctx = context.context
     schema_code = ctx.extra_info.get("schema_code", "")
 
     return (
@@ -59,19 +52,9 @@ def get_db_test_agent_instructions(context: RunContextWrapper, agent: Agent) -> 
     )
 
 
-# =============================================================================
-# Test Agent
-# =============================================================================
-
 def get_test_agent_instructions(context: RunContextWrapper, agent: Agent) -> str:
-    """Dynamic instructions for TestAgent.
-
-    Injects the full code and sketch from context into the system prompt so
-    the user prompt can focus on the task (rubric evaluation or test generation).
-    """
-    import json
-    from src.gen.env_gen import EnvGenContext
-    ctx: EnvGenContext = context.context
+    """Dynamic instructions for TestAgent."""
+    ctx = context.context
     full_code = ctx.extra_info.get("full_code", "")
     sketch = ctx.extra_info.get("sketch", {})
     sketch_text = json.dumps(sketch, ensure_ascii=False, indent=2) if sketch else "{}"

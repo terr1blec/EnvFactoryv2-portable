@@ -84,7 +84,7 @@ class GenLogger:
 
         # Always log summary to terminal
         self.logger.info(
-            "%s | Model: %s | Steps: %d | Prompt: %d | Completion: %d | Reasoning: %d",
+            "🤖 %s | Model: %s | Steps: %d | Prompt: %d | Completion: %d | Reasoning: %d",
             agent.name, model, steps, total_input, total_output, reasoning_tokens,
         )
 
@@ -245,11 +245,11 @@ class Gen(ABC):
     def _parse_run_result(self, output: RunResult) -> dict:
         """Parse RunResult for structured output of single-turn agent run."""
         result = {"prompt": None, "think": None, "non_think": None, "messages": []}
-        
+
         # Extract input prompt
         result["prompt"] = output.input
         result["messages"].append({"user": output.input})
-        
+
         # Extract message flow from new_items
         think = None
         for item in output.new_items:
@@ -257,7 +257,11 @@ class Gen(ABC):
                 content = item.raw_item.content[0].text if item.raw_item.content else ""
                 result["messages"].append({"assistant": content})
             elif isinstance(item, ReasoningItem):
-                think = item.raw_item.summary[0].text if item.raw_item.summary else ""
+                summary = getattr(item.raw_item, "summary", None)
+                if summary:
+                    think = "\n".join(s.text for s in summary if getattr(s, "text", "")).strip()
+                else:
+                    think = ""
                 result["messages"].append({"think": think})
             elif isinstance(item, ToolCallItem):
                 result["messages"].append({
@@ -271,6 +275,7 @@ class Gen(ABC):
                     "tool_response": item.raw_item.get("output", "")
                 })
 
+        result["think"] = think
         return result
 
     async def log(self, id: str, sub_id: str, agent: Agent, output: RunResult):

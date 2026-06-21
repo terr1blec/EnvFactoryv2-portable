@@ -8,13 +8,13 @@ from uuid import uuid4
 
 from dotenv import load_dotenv
 
-from agents import Agent, Runner, WebSearchTool, set_tracing_disabled
+from agents import Agent, Runner, set_tracing_disabled
 
 from src.gen import Gen, GenConfig
 from src.gen.utils import retry
-from src.utils.agent_tools import search, batch_search, extract, get_sub_domains, read_files
+from src.utils.agent_tools import search, batch_search, extract, get_sub_domains, read_sketch, ddgs_search
 from src.gen.env_gen.prompts import (
-    RESEARCH_AGENT_PROMPT, RESEARCH_AGENT_USER_PROMPT,
+    RESEARCH_AGENT_USER_PROMPT,
     DRAFT_AGENT_USER_PROMPT,
     DB_CODE_AGENT_PROMPT, DB_CODE_AGENT_USER_PROMPT,
     CODE_AGENT_PROMPT, CODE_AGENT_USER_PROMPT,
@@ -24,6 +24,7 @@ from src.gen.env_gen.prompts import (
     RUBRIC_EVALUATION_PROMPT, DB_TEST_CASES_PROMPT, TEST_CASES_PROMPT,
 )
 from src.gen.env_gen.instructions import (
+    get_research_agent_instructions,
     get_draft_agent_instructions,
     get_db_test_agent_instructions, get_test_agent_instructions,
 )
@@ -129,10 +130,6 @@ class EnvGenMode(Enum):
              edge cases. Research surveys complex benchmarks/references and
              (optionally) real APIs, then draft encodes deliberate, reasonable
              constraints and rules beyond what a real API exposes.
-
-    `user_guidence` is an OPTIONAL input orthogonal to the mode: when provided,
-    it becomes the primary research direction in either mode (it is no longer a
-    separate mode).
     """
     Real = "real"
     Complex = "complex"
@@ -192,15 +189,14 @@ class EnvGen(Gen):
             name="ResearchAgent",
             model=self.research_model,
             model_settings=self.model_settings,
-            instructions=RESEARCH_AGENT_PROMPT,
-            tools=[search, batch_search, extract, get_sub_domains, read_files, WebSearchTool],
+            instructions=get_research_agent_instructions,
+            tools=[search, batch_search, extract, get_sub_domains, read_sketch, ddgs_search],
         )
         self.draft_agent = Agent(
             name="DraftAgent",
             model=self.code_model,
             model_settings=self.model_settings,
             instructions=get_draft_agent_instructions,
-            tools=[extract],
         )
         self.db_code_agent = Agent(
             name="DBCodeAgent",
@@ -292,7 +288,8 @@ class EnvGen(Gen):
         context.extra_info["sketch"] = sketch
         context.extra_info["env_name"] = env_name
         context.extra_info["rubrics"] = rubrics
-        return EnvGenState.DBCoding
+        # return EnvGenState.DBCoding
+        return EnvGenState.Terminated
 
     @retry('db_code_agent')
     async def db_code(self, context: EnvGenContext) -> EnvGenState:
@@ -482,10 +479,7 @@ class EnvGen(Gen):
         # Step 4: Improvement feedback generation
         if report.get("all_passed", False):
             self.context_manager.clear_prompt(self.code_agent.name, context.id)
-
-            tool_path = self.config.tool_folder / f"{context.extra_info['env_name']}.py"
-            tool_path.write_text(full_code, encoding="utf-8")
-
+            # Artifacts (including the tool code) are persisted in terminate().
             return EnvGenState.Terminated
 
         # Generate improvement feedback from failed test report
@@ -506,14 +500,37 @@ class EnvGen(Gen):
         self.context_manager.add_prompt(self.code_agent.name, context.id, feedback)
         return EnvGenState.Coding
 
-    async def terminate(self, context: EnvGenContext):
-        """Save, dump, and close sessions."""
-        # Dump logged data to file
-        env_name = context.extra_info.get("env_name", "unknown")
+    async def terminate(self, context: EnvGenContext) -> None:
+        """Persist final artifacts, dump the run log, and close sessions."""
+        env_name = context.extra_info["env_name"]
+
+        # 1. Save artifacts
+        research_report = context.extra_info.get("research_report")
+        if research_report:
+            report_path = self.config.research_folder / f"{env_name}.md"
+            report_path.write_text(research_report, encoding="utf-8")
+            self.logger.logger.info("✅ Research report saved to %s", report_path)
+
+        sketch = context.extra_info.get("sketch")
+        if sketch:
+            sketch_path = self.config.sketch_folder / f"{env_name}.json"
+            sketch_path.write_text(
+                json.dumps(sketch, ensure_ascii=False, indent=2), encoding="utf-8"
+            )
+            self.logger.logger.info("✅ Sketch saved to %s", sketch_path)
+
+        full_code = context.extra_info.get("full_code")
+        if full_code:
+            tool_path = self.config.tool_folder / f"{env_name}.py"
+            tool_path.write_text(full_code, encoding="utf-8")
+            self.logger.logger.info("✅ Tool saved to %s", tool_path)
+
+        # 2. Dump log
         log_filename = f"{env_name}_{context.id}.json"
         await self.logger.dump_log(context.id, log_filename)
-        self.logger.logger.info("Logs dumped to %s", log_filename)
+        self.logger.logger.info("💾 Logs dumped to %s", log_filename)
 
+        # 3. Close sessions and drop pending prompts for this request
         self.context_manager.close_session(context.id)
 
     async def gen(self):
@@ -524,7 +541,7 @@ class EnvGen(Gen):
 
         state = EnvGenState.Researching
         for iteration in range(self.config.max_iterations):
-            self.logger.logger.info("Iter: %d | State: %s", iteration, state.value)
+            self.logger.logger.info("🔄 Iter: %d | State: %s", iteration, state.value)
 
             if state == EnvGenState.Researching:
                 state = await self.research(context)
@@ -538,6 +555,9 @@ class EnvGen(Gen):
                 state = await self.code(context)
             elif state == EnvGenState.Testing:
                 state = await self.test(context)
-            elif state == EnvGenState.Terminated:
-                await self.terminate(context)
+
+            if state == EnvGenState.Terminated:
                 break
+
+        if state == EnvGenState.Terminated:
+            await self.terminate(context)

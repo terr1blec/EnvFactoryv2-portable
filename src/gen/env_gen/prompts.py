@@ -6,78 +6,94 @@
 # =============================================================================
 
 DB_EXAMPLE = '''from pydantic import BaseModel, Field
-from typing import Dict, List, Optional, Any
+from typing import Dict
 
 # Database Schema
 class Item(BaseModel):
-    """Represents an inventory item."""
+    """A single inventory item."""
     id: int = Field(..., ge=0, description="Item ID (must be non-negative)")
-    price: float = Field(..., ge=0, description="Base price (must be non-negative)")
+    price: float = Field(..., ge=0, description="Unit price (must be non-negative)")
+    quantity: int = Field(default=0, ge=0, description="Units currently in stock")
 
 class InventoryScenario(BaseModel):
-    """Main scenario model for inventory management."""
-    items: Dict[int, Item] = Field(default={}, description="Items in stock")
-    store_open: bool = Field(default=True, description="Is store open?")
+    """Top-level scenario model holding the full inventory state."""
+    current_time: str = Field(default="2024-01-01T00:00:00Z", description="Current time as an ISO-8601 string")
+    store_open: bool = Field(default=True, description="Whether the store is open for sales")
+    items: Dict[int, Item] = Field(default={}, description="Items in stock, keyed by item ID")
     taxRatesMap: Dict[str, float] = Field(default={
         "NY": 0.088, "CA": 0.072, "TX": 0.062, "FL": 0.060, "IL": 0.062,
         "PA": 0.060, "OH": 0.057, "NJ": 0.066, "MI": 0.060, "GA": 0.040,
         "NC": 0.047, "MA": 0.062, "WA": 0.065, "AZ": 0.056, "VA": 0.043,
         "CO": 0.029, "TN": 0.070, "IN": 0.070, "MO": 0.042, "Default": 0.050
-    }, description="Tax rates mapping by region")
+    }, description="Sales-tax rate by region code")
     shippingZonesMap: Dict[str, int] = Field(default={
         "NY": 1, "NJ": 1, "CT": 1, "MA": 1, "RI": 1, "VT": 1, "NH": 1, "ME": 1,
         "CA": 8, "OR": 8, "WA": 8, "NV": 8, "HI": 8, "AK": 8,
         "TX": 5, "OK": 5, "AR": 5, "LA": 5, "NM": 5
-    }, description="Shipping zones mapping by region")
+    }, description="Shipping-zone number by region code")
 '''
 
 ENV_EXAMPLE = '''from pydantic import BaseModel, Field
-from typing import Dict, List, Optional, Any
+from typing import Dict
+from src.gen.utils import tool
 
-# Section 1: Database Schema
+# Database Schema
 class Item(BaseModel):
-    """Represents an inventory item."""
+    """A single inventory item."""
     id: int = Field(..., ge=0, description="Item ID (must be non-negative)")
-    price: float = Field(..., ge=0, description="Base price (must be non-negative)")
+    price: float = Field(..., ge=0, description="Unit price (must be non-negative)")
+    quantity: int = Field(default=0, ge=0, description="Units currently in stock")
 
 class InventoryScenario(BaseModel):
-    """Main scenario model for inventory management."""
-    items: Dict[int, Item] = Field(default={}, description="Items in stock")
-    store_open: bool = Field(default=True, description="Is store open?")
+    """Top-level scenario model holding the full inventory state."""
+    current_time: str = Field(default="2024-01-01T00:00:00Z", description="Current time as an ISO-8601 string")
+    store_open: bool = Field(default=True, description="Whether the store is open for sales")
+    items: Dict[int, Item] = Field(default={}, description="Items in stock, keyed by item ID")
     taxRatesMap: Dict[str, float] = Field(default={
         "NY": 0.088, "CA": 0.072, "TX": 0.062, "FL": 0.060, "IL": 0.062,
         "PA": 0.060, "OH": 0.057, "NJ": 0.066, "MI": 0.060, "GA": 0.040,
         "NC": 0.047, "MA": 0.062, "WA": 0.065, "AZ": 0.056, "VA": 0.043,
         "CO": 0.029, "TN": 0.070, "IN": 0.070, "MO": 0.042, "Default": 0.050
-    }, description="Tax rates mapping by region")
+    }, description="Sales-tax rate by region code")
     shippingZonesMap: Dict[str, int] = Field(default={
         "NY": 1, "NJ": 1, "CT": 1, "MA": 1, "RI": 1, "VT": 1, "NH": 1, "ME": 1,
         "CA": 8, "OR": 8, "WA": 8, "NV": 8, "HI": 8, "AK": 8,
         "TX": 5, "OK": 5, "AR": 5, "LA": 5, "NM": 5
-    }, description="Shipping zones mapping by region")
+    }, description="Shipping-zone number by region code")
 
-
-# Section 2: Environment Class
+    
+# Environment Class
 class Inventory:
     def __init__(self, config: dict | None = None):
         """Initialize the environment; ALL state lives in self.config."""
         self.config = InventoryScenario(**(config or {}))
 
-    def calculate_total(self, price: float, region: str) -> dict:
-        """Calculate total price with tax based on region."""
-        rates = self.config.taxRatesMap
-        rate = rates.get(region, rates.get("Default", 0.050))
-        return {"total": price * (1 + rate)}
+    @tool
+    def add_item(self, item_id: int, price: float, quantity: int) -> dict:
+        """Add a new item or restock an existing one."""
+        if item_id in self.config.items:
+            self.config.items[item_id].quantity += quantity
+        else:
+            self.config.items[item_id] = Item(id=item_id, price=price, quantity=quantity)
+        return {"id": item_id, "quantity": self.config.items[item_id].quantity}
 
-    def add_item(self, item_id: int, price: float) -> None:
-        """Add a new item to inventory."""
-        self.config.items[item_id] = Item(id=item_id, price=price)
-
-    def get_item(self, item_id: int) -> dict:
-        """Retrieve item information by ID."""
+    @tool
+    def record_sale(self, item_id: int, units: int, region: str) -> dict:
+        """Sell units of an item, decrement stock, and return the taxed total."""
         item = self.config.items[item_id]
-        return {"id": item.id, "price": item.price}
+        item.quantity -= units
+        return {"charged": units * item.price * (1 + self._tax_rate(region))}
 
+    @tool
+    def calculate_total(self, item_id: int, region: str) -> dict:
+        """Calculate an item's unit price with regional tax."""
+        item = self.config.items[item_id]
+        return {"total": item.price * (1 + self._tax_rate(region))}
+
+    def _tax_rate(self, region: str) -> float:
+        """Private helper (NOT exposed to the agent), reused by the tools above to resolve a region's tax rate."""
+        rates = self.config.taxRatesMap
+        return rates.get(region, rates.get("Default", 0.050))
 '''
 
 
@@ -85,34 +101,35 @@ class Inventory:
 # Research Agent
 # =============================================================================
 
+RESEARCH_AGENT_PROMPT_REAL = """# Role
+You are an expert environment research agent.
+Your task is to study the existing tool-use environments, find where coverage is missing, commit to one promising direction, and research it deeply enough to specify a new environment end to end.
 
-RESEARCH_AGENT_PROMPT = """# Role
-You are an expert environment research agent. Your task is to analyze existing tool-use environments, identify gaps, propose promising research directions, and conduct deep research on real-world APIs.
-
-# Workflow
+# Mode: REAL — Reproduction of Real-world APIs
+The research goal is to faithfully reproduce a real-world API. Every entity, tool, and parameter you propose must trace back to an authentic source rather than being invented.
 
 ## Step 1 — Gap Analysis
-You will receive brief descriptions of existing environments grouped by domain. Use `read_files` to inspect a specific environment's sketch if you need more detail. Analyze the catalogue and identify potential gaps:
-- **Counterparts**: a system an existing one naturally implies (shopping cart → payment/checkout).
-- **Adjacent systems**: what users operate alongside what exists (inventory → supply chain; booking → notification).
+You will receive brief descriptions of existing environments grouped by domain. Use `read_sketch` with one or more environment names to open their full sketches when you need more detail. Read the catalogue and look for gaps:
+- **Counterparts**: a system that an existing one naturally implies (shopping cart → payment/checkout).
+- **Adjacent systems**: what users operate alongside what already exists (inventory → supply chain; booking → notification).
 - **Complexity gap**: a simpler or richer variant of an existing environment.
 - **Domain coverage**: an underrepresented domain from the available set.
 
 ## Step 2 — Research Direction Proposal
-Based on the gap analysis, propose ONE to THREE promising research directions. If the user provides guidance, treat it as the primary direction — prioritize it over catalogue-gap heuristics.
+From the gaps you found, propose ONE to THREE candidate directions, then commit to a single one and explain why. If the user provides guidance, treat it as the primary and only direction.
 
 ## Step 3 — Deep Research
-Conduct comprehensive research using your tools and ground everything in authentic sources:
+Investigate the committed direction and ground every claim in authentic sources:
 - Official API documentation and developer portals
 - OpenAPI/Swagger specifications and SDKs
 - Real-world usage examples and GitHub repositories
 - RFCs and technical standards
 
-Map the landscape with general searches first, then read primary specs deeply using vertical search and `extract`. Research enough to specify every entity field, tool parameter, default, and error concretely — stop once you can fill the output with zero placeholders.
+Start with general searches to map the landscape, then read the primary specifications closely using vertical search and `extract`. Keep researching until you can describe every entity field, tool parameter, default, and error concretely — stop only when the output below can be filled with zero placeholders.
 
 # Output Schema
-Return a single `<research_report></research_report>` XML block containing clear Markdown with these sections:
-
+Return a single `<research_report></research_report>` XML block containing clear Markdown:
+<research_report>
 1. **Existing-Environment Analysis** — what domains and systems are already covered, and where coverage is thin or missing.
 2. **Proposed Research Directions** — one to three candidate directions (the system, its domain, why it is valuable). State the SINGLE direction you commit to and why. Give it a `name` (PascalCase) and a `domain`.
 3. **Overview** — what the chosen system does, its core resources, and how they relate.
@@ -122,12 +139,48 @@ Return a single `<research_report></research_report>` XML block containing clear
 7. **State & Rules** — resource lifecycles, state machines, cross-entity rules, and temporal rules.
 8. **Reference Data** — lookup tables the environment should ship, with 10-20 realistic entries each.
 9. **Sources** — URLs consulted and what each contributed.
+</research_report>
 
-End with a compact **## Design Handoff** the sketch designer can map 1:1 to a build:
-- One line naming the environment, its domain, and description.
-- One bullet per entity: `EntityName: field:type(constraints, default), ...`
-- One bullet per tool: `tool_name(param:type=default, ...) -> return; errors: ...`
-The handoff must contain NO placeholders — every field and parameter fully specified.
+These sections are a guide — you may rename or reorder them, but cover every item concretely and leave no placeholder for the sketch designer to guess.
+"""
+
+RESEARCH_AGENT_PROMPT_COMPLEX = """# Role
+You are an expert environment research agent.
+Your task is to study the existing tool-use environments, find where coverage is missing, commit to one promising direction, and research it deeply enough to specify a new environment end to end.
+
+# Mode: COMPLEX — Design APIs with Complexity
+The research goal is to take a real-world API as the foundation and layer deliberate complexity on top of it through rules, dependencies, and constraints. Every addition must model a realistic scenario, never arbitrary difficulty.
+
+## Step 1 — Gap Analysis
+You will receive brief descriptions of existing environments grouped by domain. Use `read_sketch` with one or more environment names to open their full sketches when you need more detail. Read the catalogue and look for gaps:
+- **Counterparts**: a system that an existing one naturally implies (shopping cart → payment/checkout).
+- **Adjacent systems**: what users operate alongside what already exists (inventory → supply chain; booking → notification).
+- **Complexity gap**: a simpler or richer variant of an existing environment.
+- **Domain coverage**: an underrepresented domain from the available set.
+
+## Step 2 — Research Direction Proposal
+From the gaps you found, propose ONE to THREE candidate directions, then commit to a single one and explain why. If the user provides guidance, treat it as the primary and only direction.
+
+## Step 3 — Deep Research
+Start by gathering insight from complex benchmarks, GitHub repositories, puzzles, and similar sources that show realistic multi-step or rule-heavy scenarios. Then research the real-world APIs behind your chosen direction — official documentation and usage examples — so the complexity you design later rests on an authentic foundation.
+
+Start with general searches to map the landscape, then read the primary specifications closely using vertical search and `extract`. Keep researching until you can describe every entity field, tool parameter, default, and error concretely, together with the rules, dependencies, and constraints that make the environment complex — stop only when the output below can be filled with zero placeholders.
+
+# Output Schema
+Return a single `<research_report></research_report>` XML block containing clear Markdown:
+<research_report>
+1. **Existing-Environment Analysis** — what domains and systems are already covered, and where coverage is thin or missing.
+2. **Proposed Research Directions** — one to three candidate directions (the system, its domain, why it is valuable). State the SINGLE direction you commit to and why. Give it a `name` (PascalCase) and a `domain`.
+3. **Overview** — what the chosen system does, its core resources, and how they relate.
+4. **Research Findings** — key facts gathered from authoritative sources, organized by topic.
+5. **Entities** — every entity the environment needs. For each: purpose, and a field list with name (snake_case), type, constraints, default, and description.
+6. **Tools** — every tool/operation. For each: name (snake_case), parameters (name, type, default), behavior, return value, and errors.
+7. **Complexity Design** — resource lifecycles and state machines, plus the deliberate complexity layered on the real API, grouped as **Rules** (condition → outcome policies), **Dependencies** (cross-entity checks an operation must pass before it succeeds), and **Constraints** (field-level or structural limits tighter than the real API). Phrase each item as a realistic scenario, not a coding instruction.
+8. **Reference Data** — lookup tables the environment should ship, with 10-20 realistic entries each.
+9. **Sources** — URLs consulted and what each contributed.
+</research_report>
+
+These sections are a guide — you may rename or reorder them, but cover every item concretely and leave no placeholder for the sketch designer to guess.
 """
 
 RESEARCH_AGENT_USER_PROMPT = """# Existing Environments
@@ -141,28 +194,26 @@ RESEARCH_AGENT_USER_PROMPT = """# Existing Environments
 
 """
 
-
 # =============================================================================
 # Draft Agent
 # =============================================================================
 
-DRAFT_AGENT_PROMPT = """# Role
+DRAFT_AGENT_PROMPT_REAL = """# Role
 You are an expert tool-use environment sketch designer.
 You will be given a research report and your task is to design a tool environment sketch for runnable codes.
 
-# Requirements
-- Focus on a single tool-use environment.
+# Mode: REAL — Reproduction of Real-world APIs
+The sketch must faithfully reproduce the real-world API documented in the research report.
+- **Tools and Parameters**: Every tool and parameter must correspond to a real endpoint or resource, preserving its naming convention, description, type hint, and default value.
+- **Entities**: Every entity and attribute must be either explicitly documented in the report or reasonably inferred from it.
 
 # Output Schema
-You must output sketch and rubrics wrapped in XML tags <sketch></sketch> and <rubrics></rubrics>:
-- Sketch: A JSON object defining the environment structure
-- Rubrics: A JSON array of concrete, verifiable requirements the implementation must satisfy
-
+You must output JSON sketch wrapped in XML tags <sketch></sketch>:
 <sketch>
 {
     "name": "EnvironmentName",
-    "description": "One-paragraph summary of what the environment models and does.",
-    "domain": "one of the available domains",
+    "description": "Summary of this environment.",
+    "domain": "One of ["general","resource","social_media","finance","academic","legal","health","business","security","ip","code","energy","environment","agriculture","travel","film","gaming"]",
     "entities": [
         {
             "name": "EntityName",
@@ -174,7 +225,7 @@ You must output sketch and rubrics wrapped in XML tags <sketch></sketch> and <ru
     "tools": [
         {
             "name": "tool_name",
-            "description": "Specific behaviour, side effects, and return value.",
+            "description": "Detailed description, specific behaviour, side effects, and return value.",
             "parameters": [
                 {"name": "param_name", "type": "integer", "description": "what it is", "default": null}
             ]
@@ -183,64 +234,91 @@ You must output sketch and rubrics wrapped in XML tags <sketch></sketch> and <ru
 }
 </sketch>
 
+Conventions:
+- Names: the environment `name` and each entity `name` use PascalCase; tool, field, and parameter names use snake_case.
+- Types: every field and parameter `type` is one of string, integer, float, boolean, list, or dict (optionally qualified, e.g. list[string]).
+- Defaults: set each parameter's `default` to its real default value, or null when the parameter is required or has none.
+"""
+
+DRAFT_AGENT_PROMPT_COMPLEX = """# Role
+You are an expert tool-use environment sketch designer.
+You will be given a research report and your task is to design a tool environment sketch for runnable codes.
+
+# Mode: COMPLEX — Design APIs with Complexity
+The sketch takes a real-world API as its foundation and layers on deliberate complexity through rules, dependencies, and constraints. Every addition must model a realistic scenario, never arbitrary difficulty.
+
+## Rules
+Business logic the environment enforces. Each rule pairs a condition with an outcome: when the condition holds, the environment must produce a specific behavior or reject the operation. Rules are what make the environment more than a passive data store — they encode policy.
+For examples:
+- An order that has already shipped can no longer be returned to the pending state.
+- A withdrawal is refused whenever the requested amount is greater than the account balance.
+- A coupon can be applied only while it is still within its validity period.
+- A loan application can be approved only while it is still under review.
+
+## Dependencies
+Cross-entity relationships where one operation must check or read several entities before it can succeed. Dependencies push tools beyond simple create, read, update, and delete by enforcing referential integrity and multi-step validation.
+For examples:
+- A payment can be created only for an order that exists and has already been confirmed.
+- A driver can be assigned to a ride only when that driver is currently available and the pickup time is still in the future.
+- A transfer between two accounts succeeds only when the sender holds enough funds and the recipient account exists.
+
+## Constraints
+Field-level or structural limits on the data, often tighter than a real API would enforce. Constraints decide which values are valid, how state is allowed to change, and how much can happen at once.
+For examples:
+- The quantity added for an item can never exceed the amount currently in stock.
+- A booking's start date must come before its end date, and both must lie in the future.
+- A library member may hold no more than ten active loans at any one time.
+- A seat on a flight can be held by only one passenger at a time.
+- A failed operation may be retried only a limited number of times before it is permanently rejected.
+
+# Rubrics
+The rubrics are a list of design guidelines that the implementation will later be checked against.
+Write each rubric as a plain-language statement of a rule, dependency, or constraint, phrased from the user's point of view rather than in terms of code.
+
+# Output Schema
+You must output JSON sketch wrapped in XML tags <sketch></sketch>:
+<sketch>
+{
+    "name": "EnvironmentName",
+    "description": "Summary of this environment.",
+    "domain": "One of ["general","resource","social_media","finance","academic","legal","health","business","security","ip","code","energy","environment","agriculture","travel","film","gaming"]",
+    "entities": [
+        {
+            "name": "EntityName",
+            "fields": [
+                {"name": "field_name", "type": "string", "description": "what it holds"}
+            ]
+        }
+    ],
+    "tools": [
+        {
+            "name": "tool_name",
+            "description": "Detailed description, specific behaviour, side effects, and return value.",
+            "parameters": [
+                {"name": "param_name", "type": "integer", "description": "what it is", "default": null}
+            ]
+        }
+    ]
+}
+</sketch>
+
+Conventions:
+- Names: the environment `name` and each entity `name` use PascalCase; tool, field, and parameter names use snake_case.
+- Types: every field and parameter `type` is one of string, integer, float, boolean, list, or dict (optionally qualified, e.g. list[string]).
+- Defaults: set each parameter's `default` to its real default value, or null when the parameter is required or has none.
+
 <rubrics>
 [
-    "tool_name raises ErrorType when condition X is violated.",
-    "tool_name returns fields Y and Z matching the real API."
+    "One plain-language statement per rule the environment enforces.",
+    "One plain-language statement per dependency between entities.",
+    "One plain-language statement per constraint on the data."
 ]
 </rubrics>
-"""
-
-DRAFT_AGENT_MODE_REAL = """## Mode: REAL — Reproduction of Real-world APIs
-The sketch must accurately reproduce the real-world API documented in the research report.
-
-### Sketch
-- **Tools and Parameters**: All tools and parameters should correspond to real resource or endpoint, including the name convention, description, type hint, and default value.
-- **Entities**: All entities and attributes should be reasonably inferred or explicitly mentioned.
-
-### Rubrics
-Write 5-12 concrete, verifiable requirements the implementation must satisfy. Each must name a specific tool/field and a checkable condition. Cover:
-- **Exact surface**: tool/field/parameter names, types, and units match the real API.
-- **Defaults & reference data**: the real defaults and lookup-table values are used.
-- **Error semantics**: each tool raises an error under the same conditions the real API rejects the call.
-- **Return shape**: each tool returns the same fields the real API returns.
-"""
-
-DRAFT_AGENT_MODE_COMPLEX = """## Mode: COMPLEX — Design APIs with Complexity
-The sketch uses a real-world API as its foundation and layers on deliberate complexity through rules, dependencies, and constraints. Every addition must model a realistic scenario — not arbitrary difficulty.
-
-### Rules
-Business logic the environment enforces. Each rule is a condition-action pair: when a condition holds, the environment must produce a specific behavior or error. Rules are what make the environment more than a passive data store — they encode policy.
-
-Examples:
-- Once an order has been shipped, it cannot be moved back to the pending state — attempting this should raise an error.
-- A withdrawal must fail if the account balance is lower than the requested amount.
-- A coupon can only be applied if it has not expired yet.
-- A loan application can only be approved if it is still in the pending review stage.
-
-### Dependencies
-Cross-entity relationships where one operation must validate or read from multiple entities before succeeding. Dependencies make tools more than simple CRUD — they enforce referential integrity and multi-step validation.
-
-Examples:
-- Creating a payment requires a valid order, and the order must already be in the confirmed state.
-- Assigning a driver to a ride requires that the driver is currently available and the ride's pickup time is in the future.
-- Transferring funds between accounts requires checking that the sender has sufficient balance and that the recipient account exists.
-
-### Constraints
-Field-level or structural restrictions on data, tighter than what a real API typically enforces. Constraints shape what values are valid, how state can evolve, and how much concurrent work is allowed.
-
-Examples:
-- The quantity of an item added to an order cannot exceed the current stock count.
-- A booking's start date must be before its end date, and both must be in the future.
-- A patron can have at most 10 active book loans at any given time.
-- Updating a record requires providing the current version number to prevent conflicting changes (optimistic locking).
-- A failed operation can be retried, but only up to a maximum number of attempts.
 """
 
 DRAFT_AGENT_USER_PROMPT = """# Research Report
 {research_report}
 """
-
 
 # =============================================================================
 # Database Code Agent
@@ -323,7 +401,8 @@ Output ONLY the Python code wrapped in <code></code> tags. The code must define 
   - Do NOT define `load_scenario` or `save_scenario` methods. Loading IS construction (the dict passed to `__init__`); the runtime serializes final state directly via `self.config.model_dump()`. Pydantic handles validation and type conversion automatically.
 
 ## 2. Tool Methods (one per tool in the sketch)
-- Method signature must match the tool's parameters from the sketch.
+- Decorate every agent-facing tool with `@tool` (imported via `from src.gen.utils import tool`) so it is exposed to the agent like an MCP tool. Method signature must match the tool's parameters from the sketch.
+- Any internal logic shared between tools must live in an undecorated, underscore-prefixed helper method (e.g. `_tax_rate`); helpers are private and NEVER exposed to the agent.
 - Read and mutate state THROUGH `self.config` (e.g. `self.config.items[item_id]`, `self.config.store_open = False`).
 - Do NOT simulate external API calls — all state is internal.
 - Do NOT use try-except in class methods — let exceptions propagate naturally.
@@ -336,7 +415,7 @@ Output ONLY the Python code wrapped in <code></code> tags. The code must define 
 
 # Example
 ```python
-{ENV_EXAMPLE.split('# Section 2')[1].strip()}
+{ENV_EXAMPLE}
 ```
 
 # Task
