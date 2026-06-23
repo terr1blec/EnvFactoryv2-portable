@@ -18,19 +18,19 @@ from src.gen.env_gen.prompts import (
     DRAFT_AGENT_USER_PROMPT,
     DB_CODE_AGENT_PROMPT, DB_CODE_AGENT_USER_PROMPT,
     CODE_AGENT_PROMPT, CODE_AGENT_USER_PROMPT,
-    TEST_AGENT_PROMPT, DB_TEST_AGENT_PROMPT,
     FEEDBACK_REPORT_USER_PROMPT,
     DB_RUBRICS, CODE_RUBRICS,
-    RUBRIC_EVALUATION_PROMPT, DB_TEST_CASES_PROMPT, TEST_CASES_PROMPT,
+    RUBRIC_EVALUATION_PROMPT, DB_TEST_CASES_PROMPT, TEST_CASES_PROMPT, TEST_JUDGE_PROMPT,
 )
 from src.gen.env_gen.instructions import (
     get_research_agent_instructions,
     get_draft_agent_instructions,
-    get_db_test_agent_instructions, get_test_agent_instructions,
+    get_db_test_agent_instructions,
+    get_test_agent_instructions,
 )
 from src.utils.code import (
     validate_syntax as check_python_syntax,
-    execute_test_cases_from_code,
+    execute_test_script,
     load_test_cases_into_schema,
 )
 from src.utils.parser import parse_structured_output
@@ -39,73 +39,6 @@ from src.utils.sketch import load_sketches_by_domain, load_sketch, validate_sket
 
 load_dotenv()
 set_tracing_disabled(True)
-
-
-def _assert_config_state(code: str) -> None:
-    """Enforce the environment-class state contract on generated Section-2 code.
-
-    The environment class must keep ALL state in a single attribute `self.config`,
-    populated in `__init__(self, config=...)` from the main Scenario model. We do
-    not generate (or want) `load_scenario` / `save_scenario` methods: loading is
-    construction and saving is `self.config.model_dump()`. This check turns that
-    convention into an enforced contract — on violation it raises, and the `@retry`
-    decorator routes the message back to the code agent as revision feedback.
-    """
-    tree = ast.parse(code)
-
-    def _assigns_self_config(fn: ast.FunctionDef) -> bool:
-        for node in ast.walk(fn):
-            if isinstance(node, ast.Assign):
-                for target in node.targets:
-                    if (
-                        isinstance(target, ast.Attribute)
-                        and target.attr == "config"
-                        and isinstance(target.value, ast.Name)
-                        and target.value.id == "self"
-                    ):
-                        return True
-        return False
-
-    for node in ast.walk(tree):
-        if not isinstance(node, ast.ClassDef):
-            continue
-        # Skip Pydantic models — the env class is the non-BaseModel class.
-        base_names = {b.id for b in node.bases if isinstance(b, ast.Name)}
-        if "BaseModel" in base_names:
-            continue
-
-        methods = {n.name for n in node.body if isinstance(n, ast.FunctionDef)}
-        forbidden = methods & {"load_scenario", "save_scenario"}
-        assert not forbidden, (
-            f"The environment class must NOT define {sorted(forbidden)}. State enters via "
-            "`__init__(self, config=...)` and is serialized by the runtime via "
-            "`self.config.model_dump()` — remove these methods."
-        )
-
-        init = next(
-            (n for n in node.body if isinstance(n, ast.FunctionDef) and n.name == "__init__"),
-            None,
-        )
-        assert init is not None, (
-            f"The environment class `{node.name}` must define "
-            "`__init__(self, config: dict | None = None)`."
-        )
-        param_names = {a.arg for a in init.args.args}
-        assert "config" in param_names, (
-            f"`{node.name}.__init__` must accept a `config` parameter "
-            "(`def __init__(self, config: dict | None = None)`)."
-        )
-        assert _assigns_self_config(init), (
-            f"`{node.name}.__init__` must assign all state to `self.config` "
-            "(e.g. `self.config = ScenarioModel(**(config or {}))`). "
-            "Do not spread state across separate attributes."
-        )
-        return  # validated the environment class
-
-    raise AssertionError(
-        "No environment class found. Define a non-Pydantic class with "
-        "`__init__(self, config: dict | None = None)` that sets `self.config`."
-    )
 
 
 class EnvGenState(Enum):
@@ -155,7 +88,8 @@ class EnvGenConfig(GenConfig):
     mcp_config_path: str = "configs/mcp_servers.json"
 
     # Extra Info
-    user_guidence: str = None
+    research_guidance: str = None
+    draft_guidance: str = None
 
     def __post_init__(self):
         super().__post_init__()
@@ -243,7 +177,7 @@ class EnvGen(Gen):
             prompt = RESEARCH_AGENT_USER_PROMPT.format(
                 current_sketches=current_sketches,
                 available_domains=available_domains,
-                user_guidence=context.config.user_guidence or "None",
+                user_guidence=context.config.research_guidance or "None",
             )
 
         # Run the agent
@@ -280,10 +214,9 @@ class EnvGen(Gen):
 
         # Validate the agent output
         assert "sketch" in output_json, "Your output must include the XML tag <sketch></sketch>."
-        assert "rubrics" in output_json, "Your output must include the XML tag <rubrics></rubrics>."
         sketch = output_json["sketch"]
         env_name = sketch["name"]
-        rubrics = output_json["rubrics"]
+        rubrics = output_json.get("rubrics", [])
 
         context.extra_info["sketch"] = sketch
         context.extra_info["env_name"] = env_name
@@ -312,21 +245,21 @@ class EnvGen(Gen):
         assert "code" in output_json, "Your output must include the XML tag <code></code>."
         code = output_json["code"]
         check_python_syntax(code)
-        context.extra_info["schema_code"] = code
+        context.extra_info["db_code"] = code
         return EnvGenState.DBTesting
 
     @retry('db_test_agent')
     async def db_test(self, context: EnvGenContext) -> EnvGenState:
         """Generate test cases and test the generated database schema """
-        schema_code = context.extra_info.get("schema_code")
-        if not schema_code:
+        db_code = context.extra_info.get("db_code")
+        if not db_code:
             return EnvGenState.DBCoding
 
         agent = self.db_test_agent
         session = self.context_manager.get_session(agent=agent.name, id=context.id)
 
         # Step 1: Evaluation against rubrics
-        if not context.extra_info.get("schema_code_pass"):
+        if not context.extra_info.get("db_code_pass"):
             db_rubrics = "\n".join(DB_RUBRICS)
             if db_rubrics:
                 prompt = self.context_manager.get_prompt(agent=agent.name, id=context.id)
@@ -343,7 +276,7 @@ class EnvGen(Gen):
                     self.context_manager.add_prompt(self.db_code_agent.name, context.id, output_json["feedback"])
                     return EnvGenState.DBCoding
                 self.context_manager.clear_prompt(agent.name, context.id)
-        context.extra_info["schema_code_pass"] = True
+        context.extra_info["db_code_pass"] = True
 
         # Step 2: Test cases generation (only if not already generated)
         test_cases = context.extra_info.get("db_test_cases")
@@ -362,13 +295,12 @@ class EnvGen(Gen):
             context.extra_info["db_test_cases"] = test_cases
 
         # Step 3: Test cases running
-        report = load_test_cases_into_schema(test_cases, schema_code)
+        report = load_test_cases_into_schema(test_cases, db_code)
 
         # Step 4: Improvement feedback generation
         if report.get("all_passed", False):
             self.context_manager.clear_prompt(self.db_code_agent.name, context.id)
-            # return EnvGenState.Coding
-            return EnvGenState.Terminated
+            return EnvGenState.Coding
 
         # Generate improvement feedback from failed test report
         report_text = json.dumps(report, ensure_ascii=False, indent=2, default=str)
@@ -396,10 +328,15 @@ class EnvGen(Gen):
         session = self.context_manager.get_session(agent=agent.name, id=context.id)
         prompt = self.context_manager.get_prompt(agent=agent.name, id=context.id)
         sketch = context.extra_info["sketch"]
-        schema_code = context.extra_info.get("schema_code", "")
+        db_code = context.extra_info["db_code"]
+        rubrics = context.extra_info["rubrics"]
         if prompt is None:
             sketch_text = json.dumps(sketch, ensure_ascii=False, indent=2)
-            prompt = CODE_AGENT_USER_PROMPT.format(sketch=sketch_text, schema_code=schema_code)
+            prompt = CODE_AGENT_USER_PROMPT.format(
+                sketch = sketch_text,
+                db_code = db_code,
+                design_guidelines = "\n".join(rubrics),
+            )
 
         # Run the agent
         output = await Runner.run(
@@ -411,10 +348,9 @@ class EnvGen(Gen):
         assert "code" in output_json, "Your output must include the XML tag <code></code>."
         code = output_json["code"]
         check_python_syntax(code)
-        _assert_config_state(code)
 
-        full_code = f"{schema_code}\n\n{code}"
-        context.extra_info["full_code"] = full_code
+        full_code = f"{db_code}\n\n{code}"
+        context.extra_info["code"] = full_code
 
         return EnvGenState.Testing
 
@@ -422,8 +358,8 @@ class EnvGen(Gen):
     async def test(self, context: EnvGenContext) -> EnvGenState:
         """Generate and execute tool tests; on failure route an improvement report to code."""
         agent = self.test_agent
-        full_code = context.extra_info.get("full_code")
-        if not full_code:
+        code = context.extra_info.get("code")
+        if not code:
             return EnvGenState.Coding
         session = self.context_manager.get_session(agent=agent.name, id=context.id)
 
@@ -445,7 +381,7 @@ class EnvGen(Gen):
                 output_json = await self.log(id=context.id, sub_id="rubrics", agent=agent, output=output)
 
                 assert "decision" in output_json, "Your output must include the XML tag <decision></decision>."
-                if output_json["decision"] == "False":
+                if not output_json["decision"]:
                     feedback = output_json.get("feedback", "Rubric requirements not met. Please revise.")
                     if not isinstance(feedback, str):
                         feedback = json.dumps(feedback, ensure_ascii=False, default=str)
@@ -456,46 +392,62 @@ class EnvGen(Gen):
 
             context.extra_info["code_pass"] = True
 
-        # Step 2: Test cases generation (only if not already generated)
-        test_code = context.extra_info.get("test_cases")
-        if test_code is None:
+        # Step 2: Test script generation (a complete, directly-executable script)
+        test_script = context.extra_info.get("test_script")
+        if test_script is None:
             prompt = self.context_manager.get_prompt(agent=agent.name, id=context.id)
             if prompt is None:
-                prompt = TEST_CASES_PROMPT
+                test_cases = context.extra_info.get("db_test_cases", [])
+                test_cases_text = json.dumps(test_cases, ensure_ascii=False, indent=2)
+                prompt = TEST_CASES_PROMPT.format(test_cases=test_cases_text)
 
             output = await Runner.run(
                 agent, input=prompt, session=session, context=context, max_turns=self.config.max_turns,
             )
             output_json = await self.log(id=context.id, sub_id="test", agent=agent, output=output)
 
-            assert "test_cases" in output_json, "Your output must include the XML tag <test_cases></test_cases>."
-            test_code = output_json["test_cases"]
-            context.extra_info["test_cases"] = test_code
+            assert "test_script" in output_json, "Your output must include the XML tag <test_script></test_script>."
+            test_script = output_json["test_script"]
+            assert isinstance(test_script, str), "The <test_script></test_script> content must be a Python source string."
+            check_python_syntax(test_script)
+            context.extra_info["test_script"] = test_script
 
-        # Step 3: Test cases running
-        report = execute_test_cases_from_code(test_code, full_code)
+        # Step 3: Run the env code + test script in-process, capturing output
+        result = execute_test_script(test_script, code)
 
-        # Step 4: Improvement feedback generation
-        if report.get("all_passed", False):
+        # Step 3a: A script that aborts (uncaught exception) is a harness fault,
+        # not an env-tool bug — discard it and ask the test agent for a new one.
+        if not result["ran"]:
+            self.context_manager.clear_prompt(agent.name, context.id)
+            context.extra_info.pop("test_script", None)
+            feedback = (
+                "Your test script raised an uncaught exception and aborted before finishing. "
+                "Guard every tool call in try/except, print the error instead of letting it "
+                "propagate, and ensure the script runs to completion.\n\n"
+                f"{result['error']}"
+            )
+            self.context_manager.add_prompt(agent.name, context.id, feedback)
+            return EnvGenState.Testing
+
+        # Step 4: Agent judges the captured output (decision + feedback)
+        judge_prompt = TEST_JUDGE_PROMPT.format(
+            stdout=result["stdout"] or "(no standard output)",
+            stderr=result["stderr"] or "(no standard error)",
+        )
+        output = await Runner.run(
+            agent, input=judge_prompt, session=session, context=context, max_turns=self.config.max_turns,
+        )
+        output_json = await self.log(id=context.id, sub_id="test_judge", agent=agent, output=output)
+
+        assert "decision" in output_json, "Your output must include the XML tag <decision></decision>."
+        if output_json["decision"]:
             self.context_manager.clear_prompt(self.code_agent.name, context.id)
-            # Artifacts (including the tool code) are persisted in terminate().
             return EnvGenState.Terminated
 
-        # Generate improvement feedback from failed test report
-        report_text = json.dumps(report, ensure_ascii=False, indent=2, default=str)
-        feedback_prompt = FEEDBACK_REPORT_USER_PROMPT.format(report=report_text)
-
-        output = await Runner.run(
-            agent, input=feedback_prompt, session=session, context=context, max_turns=self.config.max_turns,
-        )
-        output_json = await self.log(id=context.id, sub_id="test_feedback", agent=agent, output=output)
-
-        feedback = output_json.get("error_report") if isinstance(output_json, dict) else None
-        if not feedback:
-            feedback = output.final_output or report_text
+        # Environment misbehaved — route concrete feedback back to the code agent.
+        feedback = output_json.get("feedback") or output.final_output or result["stdout"]
         if not isinstance(feedback, str):
             feedback = json.dumps(feedback, ensure_ascii=False, default=str)
-
         self.context_manager.add_prompt(self.code_agent.name, context.id, feedback)
         return EnvGenState.Coding
 
@@ -518,10 +470,10 @@ class EnvGen(Gen):
             )
             self.logger.logger.info("✅ Sketch saved to %s", sketch_path)
 
-        full_code = context.extra_info.get("full_code")
-        if full_code:
+        code = context.extra_info.get("code")
+        if code:
             tool_path = self.config.tool_folder / f"{env_name}.py"
-            tool_path.write_text(full_code, encoding="utf-8")
+            tool_path.write_text(code, encoding="utf-8")
             self.logger.logger.info("✅ Tool saved to %s", tool_path)
 
         # 2. Dump log

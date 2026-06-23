@@ -24,7 +24,7 @@ async def main():
         temperature=1.0,
         top_p=0.95,
         presence_penalty=1.5,
-        enable_thinking=False,
+        enable_thinking=True,
 
         # Logging
         log_folder="log",

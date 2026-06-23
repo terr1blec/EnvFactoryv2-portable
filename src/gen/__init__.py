@@ -114,7 +114,7 @@ class GenConfig:
     temperature: float = 1.0
     top_p: float = 0.95
     presence_penalty: float = 1.5
-    enable_thinking: bool = False
+    enable_thinking: bool = True
 
     # Log configuration
     log_folder: str = "log"

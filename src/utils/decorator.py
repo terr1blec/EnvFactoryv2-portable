@@ -4,7 +4,12 @@ from typing import Callable
 
 
 def tool(func: Callable) -> Callable:
-    """Mark a decorated method as an agent tool."""
+    """Mark a decorated method as an agent tool.
+    
+    Example:
+        @tool
+        def search(self, query: str) -> str: ...
+    """
     func._is_agent_tool = True
     return func
 

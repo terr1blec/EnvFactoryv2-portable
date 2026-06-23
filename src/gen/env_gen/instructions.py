@@ -41,30 +41,13 @@ def get_draft_agent_instructions(context: RunContextWrapper, agent: Agent) -> st
 def get_db_test_agent_instructions(context: RunContextWrapper, agent: Agent) -> str:
     """Dynamic instructions for DBTestAgent."""
     ctx = context.context
-    schema_code = ctx.extra_info.get("schema_code", "")
+    db_code = ctx.extra_info["db_code"]
 
-    return (
-        f"{DB_TEST_AGENT_PROMPT}\n\n"
-        f"# Database Schema Under Test\n"
-        f"```python\n"
-        f"{schema_code}\n"
-        f"```"
-    )
-
+    return DB_TEST_AGENT_PROMPT.format(db_code=db_code)
 
 def get_test_agent_instructions(context: RunContextWrapper, agent: Agent) -> str:
     """Dynamic instructions for TestAgent."""
     ctx = context.context
-    full_code = ctx.extra_info.get("full_code", "")
-    sketch = ctx.extra_info.get("sketch", {})
-    sketch_text = json.dumps(sketch, ensure_ascii=False, indent=2) if sketch else "{}"
+    code = ctx.extra_info.get("code", "")
 
-    return (
-        f"{TEST_AGENT_PROMPT}\n\n"
-        f"# Environment Under Test\n"
-        f"```python\n"
-        f"{full_code}\n"
-        f"```\n\n"
-        f"# Sketch\n"
-        f"{sketch_text}"
-    )
+    return TEST_AGENT_PROMPT.format(code=code)

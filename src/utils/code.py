@@ -1,6 +1,9 @@
 """Code execution and validation utilities."""
 
 import ast
+import contextlib
+import io
+import traceback
 from typing import Any, Dict, List
 
 
@@ -80,15 +83,73 @@ def execute_test_cases_from_code(test_code: str, code_under_test: str) -> Dict[s
         }
 
 
+def execute_test_script(test_script: str, code_under_test: str) -> Dict[str, Any]:
+    """Run the environment code plus a complete test script, capturing output.
+
+    The environment implementation (`code_under_test`: Pydantic schema + tool
+    class + `TOOL_CLASS`) is prepended so the test script can reference the
+    environment classes directly instead of redefining them. The combined
+    program is exec'd in-process with `__name__ == "__main__"` so a
+    `if __name__ == "__main__": main()` guard fires, and stdout/stderr are
+    captured for an agent to judge (there is no rule-based pass/fail here).
+
+    A well-formed test script guards each tool call and prints the outcome, so
+    genuine environment bugs surface as printed tracebacks with ``ran=True``.
+    Only a harness-level mistake (syntax error, unguarded call that propagates)
+    aborts the program, which is reported as ``ran=False``.
+
+    Args:
+        test_script: Python source defining and invoking the test harness.
+        code_under_test: The full environment implementation to test against.
+
+    Returns:
+        A dict with:
+        - ran: True if the program ran to completion, False if an uncaught
+          exception aborted it (a script/harness fault, not an env-tool bug).
+        - stdout: captured standard output (the primary signal for the judge).
+        - stderr: captured standard error.
+        - error: traceback string when ``ran`` is False, else None.
+    """
+    combined = f"{code_under_test}\n\n{test_script}"
+    stdout, stderr = io.StringIO(), io.StringIO()
+    namespace: dict[str, Any] = {"__name__": "__main__"}
+
+    try:
+        validate_syntax(combined)
+        with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+            exec(combined, namespace)
+        return {
+            "ran": True,
+            "stdout": stdout.getvalue(),
+            "stderr": stderr.getvalue(),
+            "error": None,
+        }
+    except Exception:
+        return {
+            "ran": False,
+            "stdout": stdout.getvalue(),
+            "stderr": stderr.getvalue(),
+            "error": traceback.format_exc(),
+        }
+
+
 def _find_main_model(namespace: Dict[str, Any]) -> Any:
     """Return the main schema model from an executed schema namespace.
 
     A schema may define several Pydantic models (entities + a wrapping
-    scenario model). The wrapping model is conventionally defined LAST, so we
-    return the last-defined `BaseModel` subclass in insertion order, ignoring
-    the imported `BaseModel` base itself.
+    scenario model). By convention the schema ends with
+    `DATABASE_SCHEMA = [Model1, Model2, ...]` and the wrapping scenario model
+    is listed LAST, so we return `DATABASE_SCHEMA[-1]` when available. If that
+    list is missing or malformed, we fall back to the last-defined `BaseModel`
+    subclass in insertion order, ignoring the imported `BaseModel` base itself.
     """
     from pydantic import BaseModel
+
+    schema = namespace.get("DATABASE_SCHEMA")
+    if isinstance(schema, (list, tuple)) and schema:
+        candidate = schema[-1]
+        if isinstance(candidate, type) and issubclass(candidate, BaseModel) and candidate is not BaseModel:
+            return candidate
 
     main_model = None
     for obj in namespace.values():
