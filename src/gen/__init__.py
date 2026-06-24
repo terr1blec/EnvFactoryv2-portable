@@ -149,9 +149,9 @@ class GenContextManager:
         self.prompts[agent][id].append(new_prompt)
 
     def get_prompt(self, agent: str, id: str) -> Optional[str]:
-        """Get latest prompt from agent's context."""
+        """Pop and return latest prompt from agent's context."""
         try:
-            return self.prompts[agent][id][-1]
+            return self.prompts[agent][id].pop()
         except (KeyError, IndexError):
             return None
 

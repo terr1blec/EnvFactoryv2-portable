@@ -11,8 +11,8 @@ async def main():
     config = EnvGenConfig(
         # Model Configuration
         research_model="deepseek",
-        code_model="mimo-pro",
-        test_model="mimo",
+        code_model="deepseek",
+        test_model="mimo-pro",
 
         # Pipeline Configuration
         mode="complex",

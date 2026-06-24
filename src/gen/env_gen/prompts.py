@@ -4,9 +4,10 @@
 # Example
 # =============================================================================
 
-DB_EXAMPLE = '''<code>
-from pydantic import BaseModel, Field
+CODE_EXAMPLE = '''from pydantic import BaseModel, Field
 from typing import Dict
+
+from src.utils.decorator import tool
 
 # Database Schema
 class Item(BaseModel):
@@ -33,26 +34,30 @@ class InventoryScenario(BaseModel):
     }, description="Shipping-zone number by region code")
 
 DATABASE_SCHEMA = [Item, InventoryScenario]
-</code>
-'''
-
-ENV_EXAMPLE = '''<code>
-from src.utils.decorator import tool
 
 # Environment Class
 class Inventory:
-    def __init__(self, config: dict | None = None):
+    def __init__(self, config: dict):
         """Initialize the environment; ALL state lives in self.config."""
-        self.config = InventoryScenario(**(config or {}))
+        self.config = InventoryScenario(**config)
 
     def _tax_rate(self, region: str) -> float:
-        """Private helper (NOT exposed to the agent), reused by the tools above to resolve a region's tax rate."""
+        """Private helper to resolve a region's tax rate."""
         rates = self.config.taxRatesMap
         return rates.get(region, rates.get("Default", 0.050))
 
     @tool
     def add_item(self, item_id: int, price: float, quantity: int) -> dict:
-        """Add a new item or restock an existing one."""
+        """Add a new item or restock an existing one.
+
+        Args:
+            item_id: Unique identifier for the item.
+            price: Unit price (must be non-negative).
+            quantity: Number of units to add.
+
+        Returns:
+            Dictionary with the item id and updated quantity.
+        """
         if item_id in self.config.items:
             self.config.items[item_id].quantity += quantity
         else:
@@ -61,20 +66,22 @@ class Inventory:
 
     @tool
     def record_sale(self, item_id: int, units: int, region: str) -> dict:
-        """Sell units of an item, decrement stock, and return the taxed total."""
+        """Sell units of an item, decrement stock, and return the taxed total.
+
+        Args:
+            item_id: Unique identifier for the item to sell.
+            units: Number of units to sell.
+            region: Region code for tax calculation.
+
+        Returns:
+            Dictionary with the charged amount including tax.
+        """
         item = self.config.items[item_id]
         item.quantity -= units
         return {"charged": units * item.price * (1 + self._tax_rate(region))}
 
-    @tool
-    def calculate_total(self, item_id: int, region: str) -> dict:
-        """Calculate an item's unit price with regional tax."""
-        item = self.config.items[item_id]
-        return {"total": item.price * (1 + self._tax_rate(region))}
-
 
 TOOL_CLASS = Inventory
-</code>
 '''
 
 
@@ -302,186 +309,68 @@ DRAFT_AGENT_USER_PROMPT = """# Research Report
 """
 
 # =============================================================================
-# Database Code Agent
-# =============================================================================
-
-DB_CODE_AGENT_PROMPT = f"""# Role
-You are an expert Python developer specializing in Pydantic data modeling.
-Your task is to design database schema of a tool-use environment based on the provided sketch.
-
-# Requirements
-- Use Pydantic v2 API (e.g. use `.model_dump()`, NOT `.dict()`).
-- Class names must be PascalCase, field names must NOT start with underscore.
-- Include type hints for all fields.
-- Use `Field()` with descriptions, defaults, and constraints (e.g., `ge=0`, `pattern=r"..."`).
-- Use `Dict`, `List`, `Optional` as needed.
-- Include a concise docstring for each class.
-- You can create multiple Pydantic models, but you must create a main model that wraps all entities and defines the complete state structure of the tool-use environment.
-- Current time fields must be strings (e.g., `current_time: str`), NEVER use `datetime.now()`.
-- At the end, define `DATABASE_SCHEMA = [Model1, Model2, ...]` listing all Pydantic models in order.
-
-# Output Format
-You must output the Python code wrapped in <code></code> tags. The code should define Pydantic BaseModel classes and must be executable.
-
-# Example
-{DB_EXAMPLE}
-"""
-
-DB_CODE_AGENT_USER_PROMPT = """# Sketch
-{sketch}
-
-Based on the sketch, please design a Pydantic database schema that captures all entities of this environment.
-"""
-
-# =============================================================================
-# Database Test Agent
-# =============================================================================
-
-DB_TEST_AGENT_PROMPT = """# Role
-You are an expert at validating Pydantic database schemas.
-
-Here is the Pydantic database schema to be validated:
-{db_code}
-"""
-
-DB_TEST_CASES_PROMPT = """Please generate 3 test cases for the database schema.
-Each test cases must be a JSON object that can be directly loaded into the top-level schema.
-Every test case must:
-- Set every field explicitly (no reliance on defaults)
-- Populate nested models fully with realistic data
-- Respect all field constraints (types, ranges, patterns)
-- Use internally consistent data across related fields
-- Each test case must be directly loaded in `ScenarioModel(**test_case)`
-
-Output the JSON array in <test_cases></test_cases> tags:
-
-<test_cases>
-[
-  { "field_a": ..., "field_b": ..., "...": "...every field..." },
-  { "field_a": ..., "field_b": ..., "...": "...every field..." },
-  { "field_a": ..., "field_b": ..., "...": "...every field..." }
-]
-</test_cases>
-"""
-
-# =============================================================================
 # Code Agent
 # =============================================================================
 
 CODE_AGENT_PROMPT = f"""# Role
 You are an expert Python developer.
-Your task is to implement tool class of an environment based on the provided sketch and database schema.
+Your task is to implement a full tool-use environment based on the provided sketch.
 
 # Requirements
+## Database Schema
+The first part is Pydantic database schema. 
+- Use Pydantic v2 API (e.g. use `.model_dump()`, NOT `.dict()`).
+- Class names must be PascalCase, field names must NOT start with underscore.
+- Use `Field()` with type hints, descriptions, defaults, and constraints (e.g. `ge=0`, `pattern=r"..."`).
+- Create a main model that wraps all entities and defines the complete environment state.
+- Current time fields must be strings (e.g. `current_time: str`), NEVER use `datetime.now()`.
+- Define `DATABASE_SCHEMA = [Model1, Model2, ...]` listing all models in order, main model last.
 
 ## Environment Class
-- The name of the environment class must be the same as the sketch's `name` field.
-- `def __init__(self, config: dict)` and `self.config = ScenarioModel(**config)`: store the ENTIRE environment state in a single attribute named `self.config` and built from main Scenario model.
-    - Do NOT spread state across separate attributes, store ENTIRE config in the `self.config`.
+- The class name must match the sketch's `name` field.
+- `def __init__(self, config: dict)` must build `self.config = Model(**config)` from the main model.
+- Store the ENTIRE state in `self.config` — do NOT spread state across separate attributes.
 
 ## Agent Tools
 - Import `from src.utils.decorator import tool` and decorate agent tools with `@tool`.
-- Any helper tools or internal tools should not be decorated by `@tool`.
-- Tools should read and mutate state through `self.config`.
-- Each agent tools should include Google-style docstring with 1) Single-line description; 2) Args: All arguments and their descriptions; 3) Returns: All return fields and description.
-
-## Module-Level Declarations
+- Helper/internal methods must NOT be decorated with `@tool`.
+- Tools read and mutate state through `self.config`.
+- Each `@tool` method has a Google-style docstring: single-line description, Args, and Returns.
 - At the end of the file, define `TOOL_CLASS = EnvironmentName` pointing to the environment class.
 
-# Output Schema
-You must output the Python code wrapped in <code></code> tags. The code should define environment class and must be executable.
+# Workflow
+- Use `write_file` to write the CLEAN implementation (schema + tool class ONLY) to the given code path.
+  This file is the final artifact, so it must NOT contain test cases, an `if __name__ == "__main__"` block,
+  or any module-level prints or debug code.
+- For debugging, use `write_file` to save a SEPARATE driver script to the given debug path (in the same
+  folder) that imports the implementation and prints whatever you need, then run it with `execute_python_file`
+  and read the stdout. Use `read_file` on demand. Iterate on the implementation until it is correct.
+- Do NOT re-output the code in your final message — the implementation file on disk is the source of truth.
+  Finish with a one-line confirmation only.
 
-# Example
-{ENV_EXAMPLE}
+# Clean Implementation Example
+{CODE_EXAMPLE}
 """
 
 CODE_AGENT_USER_PROMPT = """# Sketch
 {sketch}
 
-# Database Schema (Section 1 — for reference, do NOT regenerate)
-```python
-{db_code}
-```
+# File Path
+Write the clean implementation to: {code_path}
+Write the debugging to: {debug_path}
 
 # Design Guidelines (If Any)
 {design_guidelines}
 """
 
 # =============================================================================
-# Test Agent
+# Evaluate Agent
 # =============================================================================
 
-TEST_AGENT_PROMPT = """# Role
-You are an expert at validating Python tool enviroment implementation.
-The complete environment is composed of a Pydantic database schema and a tool class.
-
-Here is the full environment implemention with the Pydantic databse and tool class:
-{code}
-"""
-
-TEST_CASES_PROMPT = """Write ONE complete, directly-executable Python test script that exercises every agent tool in the environment.
-
-# Database Configurations
-Each JSON object below is a valid full state for the environment (produced and validated during database testing). Use them to seed the environment.
-
-{test_cases}
-
-# Requirements
-- The environment code (Pydantic schema + tool class + `TOOL_CLASS`) is ALREADY defined ABOVE your script. Reference it directly — do NOT redefine, re-import, or paste it again.
-- Embed the configurations above directly in your script. For each configuration, build the environment with `env = TOOL_CLASS(config=configuration)`.
-- Call EVERY method decorated with `@tool` at least once, using realistic arguments derived from the seeded state.
-- Wrap every tool call in `try/except` and `print` a clear, labeled line for each call: the configuration index, the tool name, the arguments, and either the returned value or the caught error (its type and message). NEVER let an exception propagate out of the script — the script must always run to completion.
-- After exercising the tools, `print` a short summary (e.g. how many calls succeeded vs errored).
-- Define a `main()` function and end the file with `if __name__ == "__main__":\\n    main()` so the script runs when executed.
-- The printed output is the ONLY evidence a reviewer will see, so make it complete, labeled, and readable.
-
-# Output Schema
-Output the full Python script wrapped in <test_script></test_script> tags:
-<test_script>
-def main():
-    ...
-
-if __name__ == "__main__":
-    main()
-</test_script>
-"""
-
-TEST_JUDGE_PROMPT = """The test script was executed against the environment. Below is the captured output.
-
-# Standard Output
-{stdout}
-
-# Standard Error
-{stderr}
-
-Review the output and judge whether the environment's tools behave correctly and consistently with the intended design: state changes make sense, return values are correct, constraints and rules are respected, and there are no unexpected errors or crashes. Tool calls that were *designed* to reject invalid input are correct behavior, not failures.
-
-# Output Format
-Your output must include the <decision></decision> XML tag: output <decision>true</decision> if the environment behaves correctly, otherwise <decision>false</decision>.
-If the decision is false, include concrete fix guidance in <feedback></feedback>:
-- The failing tool(s) and the observed vs. expected behavior.
-- The root cause, referenced to the printed evidence.
-- The concrete changes needed in the environment code.
-"""
-
-# =============================================================================
-# Rubrics
-# =============================================================================
-
-DB_RUBRICS: list[str] = []
-
-CODE_RUBRICS: list[str] = [
-    "`TOOL_CLASS` must be defined - module-level variable pointing to the tool class.",
-    "Decorate agent tools with `@tool` - only methods with the `@tool` decorator are exposed to agents.",
-    "Constructor accepts optional config dict - `__init__(self, config: dict | None = None)` must construct `self.config` from a Pydantic model.",
-    "All state in `self.config` - single source of truth. No state spread across other attributes.",
-    "Config must be Pydantic BaseModel - required for `model_dump()` serialization on close."
-]
-
-RUBRIC_EVALUATION_PROMPT = """# Rubrics
-{rubrics}
-
-Please evaluate the code against each of the requirements above.
+EVALUATE_AGENT_PROMPT = """# Role
+You are an expert at reviewing Python tool-use environment implementations against design rubrics and requirements.
+The environment is a single module containing a Pydantic database schema and a tool class.
+Evaluate the implementation against each of the rubrics.
 
 # Output Format
 Your output must include the <decision></decision> XML tag.
@@ -493,13 +382,61 @@ For the improvement feedback, please include:
 - The concrete changes needed.
 """
 
-# =============================================================================
-# Feedback
-# =============================================================================
+EVALUATE_AGENT_USER_PROMPT = """# Implementation
+{code}
 
-FEEDBACK_REPORT_USER_PROMPT = """The generated code did not pass testing. Execution results:
-
-{report}
-
-Write a concise error report and concrete improvement suggestions so the implementation can be fixed. Reference the failing tool/field and the root cause for each issue. Output the report in <error_report></error_report> tags.
+# Rubrics
+{rubrics}
 """
+
+# =============================================================================
+# Test Agent
+# =============================================================================
+
+TEST_AGENT_PROMPT = """# Role
+You are an expert at validating Python tool-use environment implementations.
+The environment is a single module containing a Pydantic database schema and a tool class.
+Validate it by writing a test script and running it yourself.
+
+# Workflow
+You have file and execution tools to validate the environment yourself:
+- `read_file`: re-read the implementation or any file.
+- `write_file`: save a test script to the temp folder.
+- `execute_python_file`: run a script file (it can import the implementation as a sibling module).
+
+# Steps
+1. Use `read_file` on the given code path to read the implementation, then generate 3 database configurations, each a full valid state directly loadable into the main scenario model.
+2. Using `write_file`, save a test script NEXT TO the implementation file (same temp folder). The script must:
+   - Import the environment from its module, e.g. `from <ModuleName> import TOOL_CLASS, DATABASE_SCHEMA` (the module name is the implementation file name without `.py`).
+   - For each configuration, build `env = TOOL_CLASS(config=configuration)`.
+   - Call EVERY `@tool` method at least once with realistic arguments derived from the seeded state.
+   - Wrap each call in try/except and print a labeled line: the configuration index, tool name, arguments, and either the returned value or the caught error (its type and message).
+   - Print a short summary of how many calls succeeded vs errored.
+3. Run the script with `execute_python_file` and inspect the output. If the script itself is broken (not the environment), fix it and rerun.
+4. Judge whether the environment's tools behave correctly: state changes make sense, return values are correct, rules and constraints are respected, and there are no unexpected crashes. Tool calls *designed* to reject invalid input are correct behavior, not failures.
+
+# Output Format
+Your output must include the <decision></decision> XML tag: output <decision>true</decision> if the environment behaves correctly, otherwise <decision>false</decision>.
+If the decision is false, include concrete fix guidance in <feedback></feedback>:
+- The failing tool(s) and the observed vs. expected behavior.
+- The root cause, referenced to the execution output.
+- The concrete changes needed in the environment code.
+"""
+
+TEST_AGENT_USER_PROMPT = """# File Path
+The implementation is saved at: {code_path}
+Use `read_file` to read it before writing your test script.
+"""
+
+# =============================================================================
+# Rubrics
+# =============================================================================
+
+CODE_RUBRICS: list[str] = [
+    "`DATABASE_SCHEMA` must be defined - module-level list of all Pydantic models, main scenario model last.",
+    "`TOOL_CLASS` must be defined - module-level variable pointing to the tool class.",
+    "Decorate agent tools with `@tool` - only methods with the `@tool` decorator are exposed to agents.",
+    "Constructor accepts config dict - `__init__(self, config: dict)` must construct `self.config` from the main Pydantic model.",
+    "All state in `self.config` - single source of truth. No state spread across other attributes.",
+    "Config must be Pydantic BaseModel - required for `model_dump()` serialization on close.",
+]

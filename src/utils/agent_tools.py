@@ -4,6 +4,7 @@ import asyncio
 import json
 import os
 import subprocess
+import sys
 from pathlib import Path
 from typing import Annotated, Any, Dict, List, Optional
 
@@ -19,7 +20,6 @@ load_dotenv()
 
 ANYSEARCH_API_BASE = "https://api.anysearch.com"
 ANYSEARCH_API_KEY = os.environ.get("ANYSEARCH_API_KEY")
-SKILLS_DIR = Path("skills/")
 SKETCHES_DIR = Path("envs/sketches")
 
 
@@ -240,113 +240,8 @@ async def get_sub_domains(
 
 
 # ═══════════════════════════════════════════════════════════════════════════
-# File Tools
+# Environment Sketch Tools
 # ═══════════════════════════════════════════════════════════════════════════
-
-def _parse_skill_md(filepath: Path) -> dict[str, str]:
-    """Parse a SKILL.md file, extracting frontmatter (name, description) and body."""
-    content = filepath.read_text(encoding="utf-8")
-    name, description, body = "", "", content
-
-    if content.startswith("---"):
-        parts = content.split("---", 2)
-        if len(parts) >= 3:
-            frontmatter = parts[1].strip()
-            body = parts[2].strip()
-            for line in frontmatter.splitlines():
-                if line.startswith("name:"):
-                    name = line.split(":", 1)[1].strip()
-                elif line.startswith("description:"):
-                    description = line.split(":", 1)[1].strip()
-
-    return {"name": name, "description": description, "body": body}
-
-
-def load_skills(skills: list[str] | None = None) -> str:
-    """List available skills with their names, descriptions, and locations.
-
-    Returns available_skills in XML format matching the system prompt structure.
-    """
-    results = []
-    for skill_dir in sorted(SKILLS_DIR.iterdir()):
-        if not skill_dir.is_dir():
-            continue
-        if skills is not None and skill_dir.name not in skills:
-            continue
-        skill_md = skill_dir / "SKILL.md"
-        if skill_md.exists():
-            info = _parse_skill_md(skill_md)
-            results.append(
-                f'  <skill>\n'
-                f'    <name>{skill_dir.name}</name>\n'
-                f'    <description>{info["description"]}</description>\n'
-                f'    <location>file:///{skill_md}</location>\n'
-                f'  </skill>'
-            )
-
-    if not results:
-        return "No skills found."
-
-    return '<available_skills>\n' + "\n".join(results) + '\n</available_skills>'
-
-
-@function_tool(timeout=10.0)
-async def read_skills(
-    skills: Annotated[list[str], Field(description="List of skill names to read.")],
-) -> str:
-    """Read the full content of one or more skills.
-
-    Args:
-        skills: List of skill names to read.
-    """
-    results = []
-    for skill_name in skills:
-        skill_dir = SKILLS_DIR / skill_name
-        skill_md = skill_dir / "SKILL.md"
-        if not skill_md.exists():
-            results.append(f'<skill_content name="{skill_name}">\nSkill not found.\n</skill_content>')
-            continue
-
-        info = _parse_skill_md(skill_md)
-        name = info["name"] or skill_name
-        description = info["description"]
-
-        parts = [f'<skill_content name="{name}">']
-        if description:
-            parts.append(description)
-        parts.append(info["body"])
-        parts.append("</skill_content>")
-
-        results.append("\n".join(parts))
-
-    return "\n\n".join(results)
-
-
-@function_tool(timeout=10.0)
-async def read_files(
-    file_paths: Annotated[list[str], Field(description="List of file paths to read")],
-) -> str:
-    """Read the content of one or more files.
-
-    Args:
-        file_paths: List of absolute or relative paths of files to read.
-    """
-    results = []
-    for file_path in file_paths:
-        path = Path(file_path)
-        if not path.exists():
-            results.append(f'<file path="{file_path}">\nError: File not found\n</file>')
-        elif not path.is_file():
-            results.append(f'<file path="{file_path}">\nError: Path is not a file\n</file>')
-        else:
-            try:
-                content = path.read_text(encoding="utf-8")
-                results.append(f'<file path="{file_path}">\n{content}\n</file>')
-            except Exception as e:
-                results.append(f'<file path="{file_path}">\nError: {e}\n</file>')
-
-    return "\n\n".join(results)
-
 
 @function_tool(timeout=10.0)
 async def read_sketch(
@@ -372,29 +267,49 @@ async def read_sketch(
     return "\n\n".join(results)
 
 
-@function_tool(timeout=30.0)
-async def read_url(
-    url: Annotated[str, Field(description="URL to fetch and read.")],
+# ═══════════════════════════════════════════════════════════════════════════
+# File I/O Tools
+# ═══════════════════════════════════════════════════════════════════════════
+
+@function_tool(timeout=10.0)
+async def read_file(
+    file_path: Annotated[str, Field(description="Path to the file to read.")],
 ) -> str:
-    """Fetch and read the content of a URL as clean markdown using Defuddle.
+    """Read the content of a file.
 
     Args:
-        url: URL to fetch and read.
+        file_path: Absolute or relative path of the file to read.
+    """
+    path = Path(file_path)
+    if not path.exists():
+        return f"Error: File not found: {file_path}"
+    if not path.is_file():
+        return f"Error: Path is not a file: {file_path}"
+    try:
+        content = path.read_text(encoding="utf-8")
+        return content
+    except Exception as e:
+        return f"Error reading {file_path}: {e}"
+
+
+@function_tool(timeout=10.0)
+async def write_file(
+    file_path: Annotated[str, Field(description="Path to write to.")],
+    content: Annotated[str, Field(description="Content to write to.")],
+) -> str:
+    """Write content to a file. Creates the file if it doesn't exist, overwrites if it does.
+
+    Args:
+        file_path: Absolute or relative path of the file to write.
+        content: The content to write.
     """
     try:
-        result = subprocess.run(
-            ["defuddle", "parse", url, "--md"],
-            capture_output=True,
-            text=True,
-        )
-        if result.returncode == 0:
-            content = result.stdout.strip()
-            return f'<url href="{url}">\n{content}\n</url>'
-        else:
-            error = result.stderr.strip() or "Unknown error"
-            return f'<url href="{url}">\nError: {error}\n</url>'
+        path = Path(file_path)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content, encoding="utf-8")
+        return f"Successfully wrote to {file_path}"
     except Exception as e:
-        return f'<url href="{url}">\nError: {e}\n</url>'
+        return f"Error writing to {file_path}: {e}"
 
 
 # ═══════════════════════════════════════════════════════════════════════════
@@ -430,3 +345,71 @@ async def ddgs_search(
 
     except Exception as e:
         return f"Search failed for '{query}': {e}"
+
+
+# ═══════════════════════════════════════════════════════════════════════════
+# Code Execution Tools
+# ═══════════════════════════════════════════════════════════════════════════
+
+@function_tool(timeout=60.0)
+async def execute_python(
+    code: Annotated[str, Field(description="The Python source code to execute.")],
+) -> str:
+    """Execute Python code in an isolated subprocess and return its output.
+    The code runs in a fresh Python interpreter, so it cannot read or mutate the agent's own process state.
+    Standard output, standard error, and the process exit code are captured and returned.
+    Use this to run scripts, check computations, or validate code.
+    """
+    try:
+        # Run the blocking subprocess off the event loop so tools can run concurrently.
+        result = await asyncio.to_thread(
+            subprocess.run,
+            [sys.executable, "-c", code],
+            capture_output=True,
+            text=True,
+        )
+    except Exception as e:
+        return f'<execution>\nError: {e}\n</execution>'
+
+    stdout = result.stdout.strip() or "(no standard output)"
+    stderr = result.stderr.strip() or "(no standard error)"
+    return (
+        f'<execution exit_code="{result.returncode}">\n'
+        f'<stdout>\n{stdout}\n</stdout>\n'
+        f'<stderr>\n{stderr}\n</stderr>\n'
+        f'</execution>'
+    )
+
+@function_tool(timeout=60.0)
+async def execute_python_file(
+    file_path: Annotated[str, Field(description="Path to the Python file to execute.")],
+) -> str:
+    """Execute a Python file in an isolated subprocess and return its output.
+
+    Args:
+        file_path: Absolute or relative path of the Python file to execute.
+    """
+    path = Path(file_path)
+    if not path.exists():
+        return f'<execution>\nError: File not found: {file_path}\n</execution>'
+    if not path.is_file():
+        return f'<execution>\nError: Path is not a file: {file_path}\n</execution>'
+
+    try:
+        result = await asyncio.to_thread(
+            subprocess.run,
+            [sys.executable, str(path)],
+            capture_output=True,
+            text=True,
+        )
+    except Exception as e:
+        return f'<execution>\nError: {e}\n</execution>'
+
+    stdout = result.stdout.strip() or "(no standard output)"
+    stderr = result.stderr.strip() or "(no standard error)"
+    return (
+        f'<execution exit_code="{result.returncode}">\n'
+        f'<stdout>\n{stdout}\n</stdout>\n'
+        f'<stderr>\n{stderr}\n</stderr>\n'
+        f'</execution>'
+    )
