@@ -36,38 +36,33 @@ def to_JSON(text: str, force_return_dict: bool = False) -> dict:
 
 
 def parse_structured_output(text: str) -> dict:
-    """Parse a string with XML-like tags and extract key-content pairs.
+    """Parse a string of XML-like tags."""
+    OPEN_TAG = r'<([a-zA-Z_][a-zA-Z0-9_-]*)\s*>'
+    CLOSE_TAG = r'</([a-zA-Z_][a-zA-Z0-9_-]*)\s*>'
 
-    Returns dict with:
-    - think: reasoning content (from <think> tags)
-    - non_think: non-reasoning content
-    - other_keys: parsed XML-like tags from non_think content
-    """
     result: dict = {}
-    non_think_text = text.strip()
+    text = text.strip()
 
-    # Extract reasoning content
-    delimiter = '</think>'
-    idx = text.find(delimiter)
-    if idx != -1:
-        result["think"] = text[:idx].strip()
-        non_think_text = text[idx + len(delimiter):].strip()
+    # Repair a missing closing tag at the END: "<a>..." -> "<a>...</a>"
+    open_matches = list(re.finditer(OPEN_TAG, text))
+    if open_matches:
+        last_open = open_matches[-1]
+        tag = last_open.group(1)
+        if f"</{tag}>" not in text[last_open.end():]:
+            text += f"</{tag}>"
 
-    result["non_think"] = non_think_text
+    # Repair a missing opening tag at the START: "...</a>" -> "<a>...</a>"
+    close_matches = list(re.finditer(CLOSE_TAG, text))
+    if close_matches:
+        first_close = close_matches[0]
+        tag = first_close.group(1)
+        if f"<{tag}>" not in text[:first_close.start()]:
+            text = f"<{tag}>" + text
 
-    # Handle last unclosed tags
-    pattern = r'<([a-zA-Z_][a-zA-Z0-9_-]*)\s*>[^<]*$'
-    matches = re.findall(pattern, non_think_text)
-    if matches:
-        last_unclosed_tag = matches[-1]
-        if f"</{last_unclosed_tag}>" not in non_think_text:
-            non_think_text += f"</{last_unclosed_tag}>"
-
-    # Handle properly closed tags
+    # Extract every properly closed <tag>...</tag> pair
     pattern = r'(?s)<([a-zA-Z_][a-zA-Z0-9_-]*)>(.*?)</\1>'
-    matches = re.findall(pattern, non_think_text)
-
-    for tag, content in matches:
+    for tag, content in re.findall(pattern, text):
+        content = content.strip()
         try:
             parsed_content = json.loads(content)
         except json.JSONDecodeError:

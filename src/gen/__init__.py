@@ -68,41 +68,37 @@ class GenLogger:
 
     async def log_token_usage(self, output: RunResult, agent: Agent):
         """Log token usage - always logs summary to terminal, optionally dumps detailed usage to file."""
-        # Aggregate usage in a single pass over the raw responses.
-        # `steps` = number of model requests made during this agent run.
-        total_input = total_output = total_tokens = reasoning_tokens = 0
-        for r in output.raw_responses:
-            usage = r.usage
-            total_input += usage.input_tokens
-            total_output += usage.output_tokens
-            total_tokens += usage.total_tokens
-            if usage.output_tokens_details:
-                reasoning_tokens += usage.output_tokens_details.reasoning_tokens
-
-        steps = len(output.raw_responses)
+        usage = output.context_wrapper.usage
         model = output.last_agent.model.model
+        reasoning_tokens = usage.output_tokens_details.reasoning_tokens if usage.output_tokens_details else 0
 
         # Always log summary to terminal
         self.logger.info(
             "🤖 %s | Model: %s | Steps: %d | Prompt: %d | Completion: %d | Reasoning: %d",
-            agent.name, model, steps, total_input, total_output, reasoning_tokens,
+            agent.name, model, usage.requests, usage.input_tokens, usage.output_tokens, reasoning_tokens,
         )
+
+        # Per-run usage summary (embedded into the structured log by `Gen.log`).
+        usage_summary = {
+            "model": model,
+            "requests": usage.requests,
+            "prompt_tokens": usage.input_tokens,
+            "completion_tokens": usage.output_tokens,
+            "reasoning_tokens": reasoning_tokens,
+            "total_tokens": usage.total_tokens,
+        }
 
         # Only dump detailed usage to file if enabled
         if self.enable_dump_token_usage and self.usage_dump_path:
-            usage = {
+            record = {
                 "timestamp": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-                "model": model,
-                "prompt_tokens": total_input,
-                "completion_tokens": total_output,
-                "reasoning_tokens": reasoning_tokens,
-                "total_tokens": total_tokens,
-                "num_requests": steps,
                 "agent_name": agent.name,
+                **usage_summary,
             }
-
             async with aiofiles.open(self.usage_dump_path, 'a', encoding='utf-8') as f:
-                await f.write(json.dumps(usage, ensure_ascii=False) + '\n')
+                await f.write(json.dumps(record, ensure_ascii=False) + '\n')
+
+        return usage_summary
 
 
 @dataclass
@@ -242,46 +238,39 @@ class Gen(ABC):
         """Main generation pipeline."""
         raise NotImplementedError
 
-    def _parse_run_result(self, output: RunResult) -> dict:
-        """Parse RunResult for structured output of single-turn agent run."""
-        result = {"prompt": None, "think": None, "non_think": None, "messages": []}
+    def _parse_run_result(self, output: RunResult) -> list:
+        """Parse a RunResult's new_items into an ordered message trace."""
+        messages: list = []
 
-        # Extract input prompt
-        result["prompt"] = output.input
-        result["messages"].append({"user": output.input})
-
-        # Extract message flow from new_items
-        think = None
         for item in output.new_items:
             if isinstance(item, MessageOutputItem):
                 content = item.raw_item.content[0].text if item.raw_item.content else ""
-                result["messages"].append({"assistant": content})
+                messages.append({"assistant": content})
             elif isinstance(item, ReasoningItem):
                 summary = getattr(item.raw_item, "summary", None)
                 if summary:
                     think = "\n".join(s.text for s in summary if getattr(s, "text", "")).strip()
                 else:
                     think = ""
-                result["messages"].append({"think": think})
+                messages.append({"reasoning_content": think})
             elif isinstance(item, ToolCallItem):
-                result["messages"].append({
+                messages.append({
                     "tool_call": {
                         "name": item.raw_item.name,
                         "arguments": item.raw_item.arguments,
                     }
                 })
             elif isinstance(item, ToolCallOutputItem):
-                result["messages"].append({
+                messages.append({
                     "tool_response": item.raw_item.get("output", "")
                 })
 
-        result["think"] = think
-        return result
+        return messages
 
     async def log(self, id: str, sub_id: str, agent: Agent, output: RunResult):
-        """Log structured content for single-turn agent run."""
-        # Log token usage
-        await self.logger.log_token_usage(output, agent)
+        """Log structured, multi-step content for an agent run."""
+        # Log token usage and capture the per-run summary
+        usage = await self.logger.log_token_usage(output, agent)
 
         # Get system prompt
         if isinstance(agent.instructions, str):
@@ -291,21 +280,24 @@ class Gen(ABC):
         else:
             system_prompt = f"Unable to get system prompt for instruction type: {type(agent.instructions)}."
 
-        # Parse run output
-        parsed_output = self._parse_run_result(output)
-        structured_output = parse_structured_output(output.final_output)
+        # Get user input
+        if isinstance(output.input, list):
+            user_input = output.input[-1].get("content", output.input)
+        else:
+            user_input = output.input
 
-        # Get thinking content
-        assistant_think = parsed_output.get("think") or structured_output.get("think")
+        # Parse the per-step message trace
+        messages = self._parse_run_result(output)
 
         # Unify log format
         content = {
             "agent": agent.name,
             "system": system_prompt,
-            "user": parsed_output["prompt"],
-            "assistant_think": assistant_think,
-            "assistant": structured_output["non_think"],
+            "input": user_input,
+            "messages": messages,
+            "output": output.final_output,
+            "usage": usage,
         }
         self.logger.add_log(id, sub_id, content)
 
-        return structured_output
+        return parse_structured_output(output.final_output)

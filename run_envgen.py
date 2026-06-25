@@ -12,7 +12,7 @@ async def main():
         # Model Configuration
         research_model="deepseek",
         code_model="deepseek",
-        test_model="mimo-pro",
+        test_model="deepseek",
 
         # Pipeline Configuration
         mode="complex",
@@ -37,7 +37,7 @@ async def main():
         research_folder="envs/research",
         sketch_folder="envs/sketches",
         tool_folder="envs/tools",
-        mcp_config_path="config/mcp_servers.json",
+        environment_config_path="config/environment_config.json",
     )
 
     # Run pipeline

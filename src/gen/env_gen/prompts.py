@@ -116,7 +116,7 @@ Investigate the committed direction and ground every claim in authentic sources:
 Start with general searches to map the landscape, then read the primary specifications closely using vertical search and `extract`. Keep researching until you can describe every entity field, tool parameter, default, and error concretely — stop only when the output below can be filled with zero placeholders.
 
 # Output Schema
-Return a single `<research_report></research_report>` XML block containing clear Markdown:
+Your final output must include `<research_report></research_report>` XML block containing clear Markdown:
 <research_report>
 1. **Existing-Environment Analysis** — what domains and systems are already covered, and where coverage is thin or missing.
 2. **Proposed Research Directions** — one to three candidate directions (the system, its domain, why it is valuable). State the SINGLE direction you commit to and why. Give it a `name` (PascalCase) and a `domain`.
@@ -155,7 +155,7 @@ Start by gathering insight from complex benchmarks, GitHub repositories, puzzles
 Start with general searches to map the landscape, then read the primary specifications closely using vertical search and `extract`. Keep researching until you can describe every entity field, tool parameter, default, and error concretely, together with the rules, dependencies, and constraints that make the environment complex — stop only when the output below can be filled with zero placeholders.
 
 # Output Schema
-Return a single `<research_report></research_report>` XML block containing clear Markdown:
+Your final output must include `<research_report></research_report>` XML block containing clear Markdown:
 <research_report>
 1. **Existing-Environment Analysis** — what domains and systems are already covered, and where coverage is thin or missing.
 2. **Proposed Research Directions** — one to three candidate directions (the system, its domain, why it is valuable). State the SINGLE direction you commit to and why. Give it a `name` (PascalCase) and a `domain`.
@@ -196,7 +196,7 @@ The sketch must faithfully reproduce the real-world API documented in the resear
 - **Entities**: Every entity and attribute must be either explicitly documented in the report or reasonably inferred from it.
 
 # Output Schema
-You must output JSON sketch wrapped in XML tags <sketch></sketch>:
+Your final output must include JSON sketch wrapped in XML tags <sketch></sketch>:
 <sketch>
 {
     "name": "EnvironmentName",
@@ -263,8 +263,13 @@ For examples:
 The rubrics are a list of design guidelines that the implementation will later be checked against.
 Write each rubric as a plain-language statement of a rule, dependency, or constraint, phrased from the user's point of view rather than in terms of code.
 
+Conventions:
+- Names: the environment `name` and each entity `name` use PascalCase; tool, field, and parameter names use snake_case.
+- Types: every field and parameter `type` is one of string, integer, float, boolean, list, or dict (optionally qualified, e.g. list[string]).
+- Defaults: set each parameter's `default` to its real default value, or null when the parameter is required or has none.
+
 # Output Schema
-You must output JSON sketch wrapped in XML tags <sketch></sketch>:
+Your final output must include JSON sketch wrapped in XML tags <sketch></sketch>:
 <sketch>
 {
     "name": "EnvironmentName",
@@ -290,11 +295,6 @@ You must output JSON sketch wrapped in XML tags <sketch></sketch>:
 }
 </sketch>
 
-Conventions:
-- Names: the environment `name` and each entity `name` use PascalCase; tool, field, and parameter names use snake_case.
-- Types: every field and parameter `type` is one of string, integer, float, boolean, list, or dict (optionally qualified, e.g. list[string]).
-- Defaults: set each parameter's `default` to its real default value, or null when the parameter is required or has none.
-
 <rubrics>
 [
     "One plain-language statement per rule the environment enforces.",
@@ -313,8 +313,7 @@ DRAFT_AGENT_USER_PROMPT = """# Research Report
 # =============================================================================
 
 CODE_AGENT_PROMPT = f"""# Role
-You are an expert Python developer.
-Your task is to implement a full tool-use environment based on the provided sketch.
+You are an expert Python developer. Your task is to implement a full tool-use environment based on the provided sketch.
 
 # Requirements
 ## Database Schema
@@ -339,14 +338,9 @@ The first part is Pydantic database schema.
 - At the end of the file, define `TOOL_CLASS = EnvironmentName` pointing to the environment class.
 
 # Workflow
-- Use `write_file` to write the CLEAN implementation (schema + tool class ONLY) to the given code path.
-  This file is the final artifact, so it must NOT contain test cases, an `if __name__ == "__main__"` block,
-  or any module-level prints or debug code.
-- For debugging, use `write_file` to save a SEPARATE driver script to the given debug path (in the same
-  folder) that imports the implementation and prints whatever you need, then run it with `execute_python_file`
-  and read the stdout. Use `read_file` on demand. Iterate on the implementation until it is correct.
-- Do NOT re-output the code in your final message — the implementation file on disk is the source of truth.
-  Finish with a one-line confirmation only.
+- Call `write_code` to write down the complete clean environment implementation (database schema and tool class). Do not write test codes here.
+- Use `write_test` on demand to write down the test script and test cases. 
+- Use `execute_test` to automatically execute the combined codes written by `write_code` and `write_test`.
 
 # Clean Implementation Example
 {CODE_EXAMPLE}
@@ -354,10 +348,6 @@ The first part is Pydantic database schema.
 
 CODE_AGENT_USER_PROMPT = """# Sketch
 {sketch}
-
-# File Path
-Write the clean implementation to: {code_path}
-Write the debugging to: {debug_path}
 
 # Design Guidelines (If Any)
 {design_guidelines}
@@ -373,7 +363,7 @@ The environment is a single module containing a Pydantic database schema and a t
 Evaluate the implementation against each of the rubrics.
 
 # Output Format
-Your output must include the <decision></decision> XML tag.
+Your final output must include the <decision></decision> XML tag.
 If all requirements are satisfied, please output <decision>true</decision>.
 If any requirement is violated, please output <decision>false</decision> and include your improvement feedback in <feedback></feedback>.
 For the improvement feedback, please include:
@@ -393,48 +383,43 @@ EVALUATE_AGENT_USER_PROMPT = """# Implementation
 # Test Agent
 # =============================================================================
 
+# TODO: After checking the rubrics, add the rubrics to test agent as well.
 TEST_AGENT_PROMPT = """# Role
 You are an expert at validating Python tool-use environment implementations.
-The environment is a single module containing a Pydantic database schema and a tool class.
-Validate it by writing a test script and running it yourself.
+Each environment contains a Pydantic database schema and a tool class.
+Your task is to validate the environment implementation by generating comprehensive test cases and test script.
 
-# Workflow
-You have file and execution tools to validate the environment yourself:
-- `read_file`: re-read the implementation or any file.
-- `write_file`: save a test script to the temp folder.
-- `execute_python_file`: run a script file (it can import the implementation as a sibling module).
-
-# Steps
-1. Use `read_file` on the given code path to read the implementation, then generate 3 database configurations, each a full valid state directly loadable into the main scenario model.
-2. Using `write_file`, save a test script NEXT TO the implementation file (same temp folder). The script must:
-   - Import the environment from its module, e.g. `from <ModuleName> import TOOL_CLASS, DATABASE_SCHEMA` (the module name is the implementation file name without `.py`).
-   - For each configuration, build `env = TOOL_CLASS(config=configuration)`.
-   - Call EVERY `@tool` method at least once with realistic arguments derived from the seeded state.
-   - Wrap each call in try/except and print a labeled line: the configuration index, tool name, arguments, and either the returned value or the caught error (its type and message).
-   - Print a short summary of how many calls succeeded vs errored.
-3. Run the script with `execute_python_file` and inspect the output. If the script itself is broken (not the environment), fix it and rerun.
-4. Judge whether the environment's tools behave correctly: state changes make sense, return values are correct, rules and constraints are respected, and there are no unexpected crashes. Tool calls *designed* to reject invalid input are correct behavior, not failures.
+# Guidelines
+1. Use `write_test` to write your test script and then `execute_test` to run it. The test script will be automatically append to environment so there is no need to import.
+2. Generate 3 database configurations covering varied, edge-case, and boundary states. Do not rely on defaults.
+3. For each configuration, build `instance = TOOL_CLASS(config=configuration)`.
+4. For each agent tool decorated with `@tool`, exercise it comprehensively with realistic arguments.
+5. Wrap each tool call in try/except and print labeled, informative messages.
+6. Call `execute_test` to run the script. If the SCRIPT itself is broken (not the environment), fix it with
+   `write_test` and run again. Never modify the implementation.
+7. Judge whether all tools and test cases behave correctly.
+8. For failed test cases, review carefully whether it's due to the implementation or the test case.
 
 # Output Format
-Your output must include the <decision></decision> XML tag: output <decision>true</decision> if the environment behaves correctly, otherwise <decision>false</decision>.
-If the decision is false, include concrete fix guidance in <feedback></feedback>:
-- The failing tool(s) and the observed vs. expected behavior.
-- The root cause, referenced to the execution output.
-- The concrete changes needed in the environment code.
+After executing your test scripts, your final output must include the <decision></decision> XML tag:
+- If all test cases successfully passed, output <decision>true</decision>.
+- If any of edge cases fail, output <decision>false</decision> and include concrete fix guidance in <feedback></feedback>:
+    - The failing tool(s) and the observed vs. expected behavior.
+    - The root cause, referenced to the execution output.
+    - The concrete changes needed in the environment code.
 """
 
-TEST_AGENT_USER_PROMPT = """# File Path
-The implementation is saved at: {code_path}
-Use `read_file` to read it before writing your test script.
+TEST_AGENT_USER_PROMPT = """# Implementation Under Test
+```python
+{code}
+```
 """
 
 # =============================================================================
 # Rubrics
 # =============================================================================
 
-CODE_RUBRICS: list[str] = [
-    "`DATABASE_SCHEMA` must be defined - module-level list of all Pydantic models, main scenario model last.",
-    "`TOOL_CLASS` must be defined - module-level variable pointing to the tool class.",
+BASIC_RUBRICS: list[str] = [
     "Decorate agent tools with `@tool` - only methods with the `@tool` decorator are exposed to agents.",
     "Constructor accepts config dict - `__init__(self, config: dict)` must construct `self.config` from the main Pydantic model.",
     "All state in `self.config` - single source of truth. No state spread across other attributes.",

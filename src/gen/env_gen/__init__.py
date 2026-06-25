@@ -1,5 +1,6 @@
 import json
 from dataclasses import dataclass, field
+from datetime import datetime
 from enum import Enum
 from pathlib import Path
 from typing import Any, Dict
@@ -14,14 +15,13 @@ from src.utils.code import get_namespace
 from src.utils.decorator import retry
 from src.utils.agent_tools import (
     search, batch_search, extract, get_sub_domains,
-    read_sketch, read_file, write_file,
-    execute_python_file,
+    read_sketch, write_code, write_test, execute_test,
 )
 from src.gen.env_gen.prompts import (
     RESEARCH_AGENT_USER_PROMPT,
     DRAFT_AGENT_USER_PROMPT,
     CODE_AGENT_PROMPT, CODE_AGENT_USER_PROMPT,
-    CODE_RUBRICS,
+    BASIC_RUBRICS,
     EVALUATE_AGENT_PROMPT, EVALUATE_AGENT_USER_PROMPT,
     TEST_AGENT_PROMPT, TEST_AGENT_USER_PROMPT,
 )
@@ -30,7 +30,7 @@ from src.gen.env_gen.instructions import (
     get_draft_agent_instructions,
 )
 from src.utils.mapping import AVAILABLE_DOMAINS
-from src.utils.sketch import load_sketches_by_domain
+from src.utils.sketch import load_sketches_from_config
 
 load_dotenv()
 set_tracing_disabled(True)
@@ -60,8 +60,8 @@ class EnvGenMode(Enum):
 class EnvGenConfig(GenConfig):
     # Model Configuration
     research_model: str = "deepseek"
-    code_model: str = "mimo-pro"
-    test_model: str = "mimo"
+    code_model: str = "deepseek-pro"
+    test_model: str = "deepseek"
 
     # Pipeline Configuration
     max_retries: int = 3
@@ -74,7 +74,7 @@ class EnvGenConfig(GenConfig):
     research_folder: str = "envs/research"
     sketch_folder: str = "envs/sketches"
     tool_folder: str = "envs/tools"
-    mcp_config_path: str = "configs/mcp_servers.json"
+    environment_config_path: str = "configs/environment_config.json"
 
     # Extra Info
     research_guidance: str = None
@@ -87,11 +87,15 @@ class EnvGenConfig(GenConfig):
         self.research_folder = Path(self.research_folder)
         self.sketch_folder = Path(self.sketch_folder)
         self.tool_folder = Path(self.tool_folder)
+        self.environment_config_path = Path(self.environment_config_path)
 
         self.temp_folder.mkdir(parents=True, exist_ok=True)
         self.research_folder.mkdir(parents=True, exist_ok=True)
         self.sketch_folder.mkdir(parents=True, exist_ok=True)
         self.tool_folder.mkdir(parents=True, exist_ok=True)
+        self.environment_config_path.parent.mkdir(parents=True, exist_ok=True)
+        if not self.environment_config_path.exists():
+            self.environment_config_path.write_text("{}", encoding="utf-8")
 
         self.mode = EnvGenMode(self.mode) if isinstance(self.mode, str) else self.mode
 
@@ -119,7 +123,7 @@ class EnvGen(Gen):
         )
         self.draft_agent = Agent(
             name="DraftAgent",
-            model=self.test_model,
+            model=self.research_model,
             model_settings=self.model_settings,
             instructions=get_draft_agent_instructions,
         )
@@ -128,7 +132,7 @@ class EnvGen(Gen):
             model=self.code_model,
             model_settings=self.model_settings,
             instructions=CODE_AGENT_PROMPT,
-            tools=[read_file, write_file, execute_python_file],
+            tools=[write_code, write_test, execute_test],
         )
         self.evaluate_agent = Agent(
             name="EvaluateAgent",
@@ -138,10 +142,10 @@ class EnvGen(Gen):
         )
         self.test_agent = Agent(
             name="TestAgent",
-            model=self.code_model,
+            model=self.test_model,
             model_settings=self.model_settings,
             instructions=TEST_AGENT_PROMPT,
-            tools=[read_file, write_file, execute_python_file],
+            tools=[write_test, execute_test],
         )
 
     def load_models(self):
@@ -159,7 +163,7 @@ class EnvGen(Gen):
         session = self.context_manager.get_session(agent=agent.name, id=context.id)
         prompt = self.context_manager.get_prompt(agent=agent.name, id=context.id)
         if prompt is None:
-            current_sketches = load_sketches_by_domain(self.config.sketch_folder)
+            current_sketches = load_sketches_from_config(self.config.environment_config_path, self.config.sketch_folder)
             available_domains = ", ".join(AVAILABLE_DOMAINS)
             prompt = RESEARCH_AGENT_USER_PROMPT.format(
                 current_sketches=current_sketches,
@@ -174,7 +178,7 @@ class EnvGen(Gen):
         output_json = await self.log(id=context.id, sub_id="research", agent=agent, output=output)
 
         # Validate the agent output
-        assert "research_report" in output_json, "Your output must include the XML tag <research_report></research_report>."
+        assert "research_report" in output_json, "Your final output must include the XML tag <research_report></research_report>."
         research_report = output_json["research_report"]
         context.extra_info["research_report"] = research_report
         return EnvGenState.Drafting
@@ -200,7 +204,7 @@ class EnvGen(Gen):
         output_json = await self.log(id=context.id, sub_id="draft", agent=agent, output=output)
 
         # Validate the agent output
-        assert "sketch" in output_json, "Your output must include the XML tag <sketch></sketch>."
+        assert "sketch" in output_json, "Your final output must include the XML tag <sketch></sketch>."   
         sketch = output_json["sketch"]
         env_name = sketch["name"]
         rubrics = output_json.get("rubrics", [])
@@ -215,8 +219,7 @@ class EnvGen(Gen):
         """Generate the full environment code (schema + tool class) from the sketch."""
         # Prepare session and prompt
         agent = self.code_agent
-        code_path = self.config.temp_folder / f"{context.extra_info['env_name']}.py"
-        debug_path = self.config.temp_folder / f"{context.extra_info['env_name']}_debug.py"
+        code_path = self.config.temp_folder / f"{context.extra_info['env_name']}_code.py"
         session = self.context_manager.get_session(agent=agent.name, id=context.id)
         prompt = self.context_manager.get_prompt(agent=agent.name, id=context.id)
         if prompt is None:
@@ -225,8 +228,6 @@ class EnvGen(Gen):
             prompt = CODE_AGENT_USER_PROMPT.format(
                 sketch = sketch,
                 design_guidelines = "\n".join(rubrics),
-                code_path = code_path,
-                debug_path = debug_path,
             )
 
         # Run the agent
@@ -235,8 +236,8 @@ class EnvGen(Gen):
         )
         await self.log(id=context.id, sub_id="code", agent=agent, output=output)
 
-        # Read the implementation from disk (the temp file is the source of truth)
-        assert code_path.exists(), f"You must write the implementation to {code_path}."
+        # Load code implementation
+        assert code_path.exists(), "You must call `write_code` with the complete implementation."
         code = code_path.read_text(encoding="utf-8")
         namespace = get_namespace(code)
         assert "DATABASE_SCHEMA" in namespace, "Please define `DATABASE_SCHEMA = [Model1, Model2, ...]` in the end of code."
@@ -256,7 +257,7 @@ class EnvGen(Gen):
         prompt = self.context_manager.get_prompt(agent=agent.name, id=context.id)
         if prompt is None:
             draft_rubrics = [r for r in context.extra_info.get("rubrics", []) if isinstance(r, str) and r.strip()]
-            rubrics = CODE_RUBRICS + draft_rubrics
+            rubrics = BASIC_RUBRICS + draft_rubrics
             rubrics_text = "\n".join(f"{i}. {item}" for i, item in enumerate(rubrics, 1))
             prompt = EVALUATE_AGENT_USER_PROMPT.format(code=code, rubrics=rubrics_text)
 
@@ -267,9 +268,9 @@ class EnvGen(Gen):
         output_json = await self.log(id=context.id, sub_id="evaluate", agent=agent, output=output)
 
         # Validate the agent output and route feedback back to code agent on failure
-        assert "decision" in output_json, "Your output must include the XML tag <decision></decision>."
+        assert "decision" in output_json, "Your final output must include the XML tag <decision></decision>."
         if not output_json["decision"]:
-            assert "feedback" in output_json, "Your output must include the XML tag <feedback></feedback> when decision is false."
+            assert "feedback" in output_json, "Your final output must include the XML tag <feedback></feedback> when decision is false."
             self.context_manager.add_prompt(self.code_agent.name, context.id, output_json["feedback"])
             return EnvGenState.Coding
 
@@ -284,11 +285,10 @@ class EnvGen(Gen):
 
         # Prepare session and prompt
         agent = self.test_agent
-        code_path = self.config.temp_folder / f"{context.extra_info['env_name']}.py"
         session = self.context_manager.get_session(agent=agent.name, id=context.id)
         prompt = self.context_manager.get_prompt(agent=agent.name, id=context.id)
         if prompt is None:
-            prompt = TEST_AGENT_USER_PROMPT.format(code_path=code_path)
+            prompt = TEST_AGENT_USER_PROMPT.format(code=code)
 
         # Run the agent
         output = await Runner.run(
@@ -297,28 +297,29 @@ class EnvGen(Gen):
         output_json = await self.log(id=context.id, sub_id="test", agent=agent, output=output)
 
         # Validate the agent output and route feedback back to code agent on failure
-        assert "decision" in output_json, "Your output must include the XML tag <decision></decision>."
+        assert "decision" in output_json, "Your final output must include the XML tag <decision></decision>."
         if not output_json["decision"]:
-            assert "feedback" in output_json, "Your output must include the XML tag <feedback></feedback> when decision is false."
+            assert "feedback" in output_json, "Your final output must include the XML tag <feedback></feedback> when decision is false."
             self.context_manager.add_prompt(self.code_agent.name, context.id, output_json["feedback"])
             return EnvGenState.Coding
 
         return EnvGenState.Terminated
 
-    async def terminate(self, context: EnvGenContext) -> None:
+    async def terminate(self, context: EnvGenContext, success: bool = False) -> None:
         """Persist final artifacts, dump the run log, and close sessions."""
-        env_name = context.extra_info["env_name"]
+        env_name = context.extra_info.get("env_name") or context.id
+        report_path = self.config.research_folder / f"{env_name}.md"
+        sketch_path = self.config.sketch_folder / f"{env_name}.json"
+        tool_path = self.config.tool_folder / f"{env_name}.py"
 
         # 1. Save artifacts
         research_report = context.extra_info.get("research_report")
         if research_report:
-            report_path = self.config.research_folder / f"{env_name}.md"
             report_path.write_text(research_report, encoding="utf-8")
             self.logger.logger.info("✅ Research report saved to %s", report_path)
 
         sketch = context.extra_info.get("sketch")
         if sketch:
-            sketch_path = self.config.sketch_folder / f"{env_name}.json"
             sketch_path.write_text(
                 json.dumps(sketch, ensure_ascii=False, indent=2), encoding="utf-8"
             )
@@ -326,20 +327,39 @@ class EnvGen(Gen):
 
         code = context.extra_info.get("code")
         if code:
-            tool_path = self.config.tool_folder / f"{env_name}.py"
             tool_path.write_text(code, encoding="utf-8")
             self.logger.logger.info("✅ Tool saved to %s", tool_path)
 
-        # 2. Clean up the debug driver written by the code agent
-        debug_path = self.config.temp_folder / f"{env_name}_debug.py"
-        debug_path.unlink(missing_ok=True)
+        # 2. On success, register the environment in the config: {EnvName: tool_path}
+        if success:
+            config_path = self.config.environment_config_path
+            try:
+                registry = json.loads(config_path.read_text(encoding="utf-8"))
+                if not isinstance(registry, dict):
+                    registry = {}
+            except (json.JSONDecodeError, OSError):
+                registry = {}
+            registry[env_name] = str(tool_path)
+            config_path.write_text(
+                json.dumps(registry, ensure_ascii=False, indent=2), encoding="utf-8"
+            )
+            self.logger.logger.info("📒 Registered %s in %s", env_name, config_path)
 
-        # 3. Dump log
-        log_filename = f"{env_name}_{context.id}.json"
+        # 3. Clean up temp files
+        paths_to_clean = [
+            self.config.temp_folder / f"{env_name}_code.py",
+            self.config.temp_folder / f"{env_name}_test.py",
+        ]
+        for path in paths_to_clean:
+            path.unlink(missing_ok=True)
+
+        # 4. Dump log
+        timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+        log_filename = f"{timestamp}_{env_name}.json"
         await self.logger.dump_log(context.id, log_filename)
         self.logger.logger.info("💾 Logs dumped to %s", log_filename)
 
-        # 4. Close sessions and drop pending prompts for this request
+        # 5. Close sessions and drop pending prompts for this request
         self.context_manager.close_session(context.id)
 
     async def gen(self):
@@ -349,23 +369,24 @@ class EnvGen(Gen):
         )
 
         state = EnvGenState.Researching
-        for iteration in range(self.config.max_iterations):
-            self.logger.logger.info("🔄 Iter: %d | State: %s", iteration, state.value)
+        try:
+            for iteration in range(self.config.max_iterations):
+                self.logger.logger.info("🔄 Iter: %d | State: %s", iteration, state.value)
 
-            if state == EnvGenState.Researching:
-                state = await self.research(context)
-            elif state == EnvGenState.Drafting:
-                state = await self.draft(context)
-            elif state == EnvGenState.Coding:
-                state = await self.code(context)
-            elif state == EnvGenState.Evaluating:
-                state = await self.evaluate(context)
-            elif state == EnvGenState.Testing:
-                state = await self.test(context)
-
-            if state == EnvGenState.Terminated:
-                break
-
-        if state == EnvGenState.Terminated:
-            await self.terminate(context)
+                if state == EnvGenState.Researching:
+                    state = await self.research(context)
+                elif state == EnvGenState.Drafting:
+                    state = await self.draft(context)
+                elif state == EnvGenState.Coding:
+                    state = await self.code(context)
+                elif state == EnvGenState.Evaluating:
+                    state = await self.evaluate(context)
+                elif state == EnvGenState.Testing:
+                    state = await self.test(context)
+                elif state == EnvGenState.Terminated:
+                    break
+        except Exception as e:
+            self.logger.logger.exception("❌ Pipeline aborted, saving generated artifacts and logs", e)
+        finally:
+            await self.terminate(context, success = (state==EnvGenState.Terminated))
 
