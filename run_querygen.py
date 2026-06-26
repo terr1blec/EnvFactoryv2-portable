@@ -1,0 +1,62 @@
+import asyncio
+import logging
+
+from src.gen.query_gen import QueryGen, QueryGenConfig, QueryGenMode
+
+logger = logging.getLogger(__name__)
+
+
+async def main():
+    # Configuration - edit values directly here
+    config = QueryGenConfig(
+        # Model Configuration
+        plan_model="deepseek",
+        propose_model="deepseek",
+        solve_model="deepseek",
+        evaluate_model="deepseek",
+        user_model="deepseek",
+
+        # Pipeline Configuration
+        mode=QueryGenMode.NoUser,
+        max_retries=3,
+        max_iterations=20,
+        max_turns=15,
+
+        # Environment Sampling
+        min_envs=1,
+        max_envs=4,
+        seed=42,
+
+        # Solve / Evaluate
+        pass_k=4,
+        max_solve_turns=8,
+        max_interaction_turns=5,
+
+        # Difficulty Evolution
+        max_evolve=3,
+        target_acc_hi=0.5,
+
+        # Model Settings
+        temperature=1.0,
+        top_p=0.95,
+        presence_penalty=1.5,
+        enable_thinking=True,
+
+        # Logging
+        log_folder="log",
+        enable_dump_token_usage=False,
+
+        # Tool Configuration
+        tool_parser_name="hermes",
+
+        # File Management — environment_config_path defaults to ENV_CONFIG_PATH in .env
+        save_folder="data/queries",
+    )
+
+    # Run pipeline
+    gen = QueryGen(config)
+    await gen.gen()
+
+
+if __name__ == "__main__":
+    asyncio.run(main())
