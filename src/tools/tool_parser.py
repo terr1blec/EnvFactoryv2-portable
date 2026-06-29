@@ -98,5 +98,3 @@ class XMLToolParser:
         return tool_calls
 
 
-class CLIToolParser:
-    pass

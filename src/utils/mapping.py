@@ -1,17 +1,3 @@
-# Role Mapping
-QWEN3_ROLE_MAPPING = {
-    "user": "user",
-    "assistant": "assistant",
-    "tool_call": "assistant",
-    "tool_response": "user",
-}
-
-QWEN35_ROLE_MAPPING = {
-    "user": "user",
-    "assistant": "assistant",
-    "tool_call": "assistant",
-    "tool_response": "user",
-}
 
 # Provider Mapping
 PROVIDER_MAPPING = {
@@ -30,8 +16,7 @@ PROVIDER_MAPPING = {
     "sglang": ("SGLANG_MODEL", "SGLANG_API_KEY", "SGLANG_BASE_URL"),
 }
 
-# Domain Mapping — canonical domain taxonomy. Mirrors the AnySearch MCP `domain`
-# enum; used for both AnySearch vertical routing and env_gen sketch `domain` fields.
+# Domain Mapping
 AVAILABLE_DOMAINS = [
     "general", "resource", "social_media", "finance", "academic", "legal",
     "health", "business", "security", "ip", "code", "energy", "environment",

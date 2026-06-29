@@ -78,7 +78,7 @@ class QueryGenConfig(GenConfig):
     # Pipeline configuration
     max_retries: int = 3
     max_iterations: int = 20
-    max_turns: int = 15            # max turns inside a single agent `Runner.run`
+    max_turns: int = 15
     mode: QueryGenMode = QueryGenMode.NoUser
 
     # Environment sampling
@@ -86,41 +86,29 @@ class QueryGenConfig(GenConfig):
     max_envs: int = 4
     seed: int = 42
 
-    # Solve / evaluate
+    # Solve / Evaluate
     pass_k: int = 4
-    max_solve_turns: int = 8       # ReAct steps per solve attempt
-    max_interaction_turns: int = 5  # user<->assistant turns (User mode)
+    max_solve_turns: int = 8
+    max_interaction_turns: int = 5
 
     # Difficulty evolution
     max_evolve: int = 3
-    target_acc_hi: float = 0.5     # accept the query when 0 < accuracy <= target_acc_hi
-
-    # Feature flags (User mode)
-    enable_user_tools: bool = False
-    enable_user_verification: bool = False
+    target_acc_hi: float = 0.5
 
     # File management
-    environment_config_path: str = None  # defaults to ENV_CONFIG_PATH in .env
+    environment_config_path: str = "configs/environment_config.json"
     sketch_folder: str = "envs/sketches"
     save_folder: str = "data/queries"
 
     def __post_init__(self):
         super().__post_init__()
-        self.mode = QueryGenMode(self.mode) if isinstance(self.mode, str) else self.mode
 
-        if self.environment_config_path is None:
-            self.environment_config_path = os.environ.get(
-                "ENV_CONFIG_PATH", "config/environment_config.json"
-            )
         self.environment_config_path = Path(self.environment_config_path)
         self.sketch_folder = Path(self.sketch_folder)
-
         self.save_folder = Path(self.save_folder)
         self.save_folder.mkdir(parents=True, exist_ok=True)
 
-        # User tools imply user interaction.
-        if self.enable_user_tools:
-            self.mode = QueryGenMode.User
+        self.mode = QueryGenMode(self.mode) if isinstance(self.mode, str) else self.mode
 
 
 @dataclass
@@ -128,32 +116,26 @@ class QueryGenContext:
     """Mutable context threaded through a single QueryGen run."""
     config: QueryGenConfig
     id: str
-    step: int = 0                  # current evolve step
+    step: int = 0
     extra_info: Dict[str, Any] = field(default_factory=dict)
 
 
 class QueryGen(Gen):
     def __init__(self, config: QueryGenConfig):
-        # ToolManager must exist before agents are loaded; Gen.__init__ calls load_*().
         self.tool_manager = ToolManager(str(config.environment_config_path))
-        self._rng = random.Random(config.seed)
         super().__init__(config)
-
-    # ------------------------------------------------------------------
-    # Model / agent loading
-    # ------------------------------------------------------------------
+        self.rng = random.Random(self.config.seed)
 
     def load_models(self):
-        """Load one model per role through the litellm interface."""
+        """Load models and settings through litellm interface."""
         self.plan_model = self._load_model(self.config.plan_model)
-        self.propose_model = self._load_model(self.config.propose_model)
         self.solve_model = self._load_model(self.config.solve_model)
         self.evaluate_model = self._load_model(self.config.evaluate_model)
         self.user_model = self._load_model(self.config.user_model)
         self.model_settings = self._load_model_setting()
 
     def load_agents(self):
-        """Load and initialize agents using the OpenAI Agent SDK."""
+        """Load and initialize agents using OpenAI Agent SDK."""
         self.plan_agent = Agent(
             name="PlanAgent",
             model=self.plan_model,
@@ -166,14 +148,18 @@ class QueryGen(Gen):
             model_settings=self.model_settings,
             instructions=SCHEMA_AGENT_PROMPT,
         )
-        self.propose_agent = Agent(
-            name="ProposeAgent",
-            model=self.propose_model,
+        self.evolve_agent = Agent(
+            name="EvolveAgent",
+            model=self.plan_model,
             model_settings=self.model_settings,
             instructions=PROPOSE_AGENT_PROMPT,
         )
-        # SolveAgent runs WITHOUT SDK tools — env tools are injected as text and driven
-        # by the manual ReAct loop (`_solve_one`).
+        self.user_agent = Agent(
+            name="UserAgent",
+            model=self.user_model,
+            model_settings=self.model_settings,
+            instructions=get_user_agent_instructions,
+        )
         self.solve_agent = Agent(
             name="SolveAgent",
             model=self.solve_model,
@@ -186,472 +172,144 @@ class QueryGen(Gen):
             model_settings=self.model_settings,
             instructions=EVALUATE_AGENT_PROMPT,
         )
-        # User-mode simulator agents.
-        self.user_agent = Agent(
-            name="UserAgent",
-            model=self.user_model,
-            model_settings=self.model_settings,
-            instructions=get_user_agent_instructions,
-        )
-        self.end_conversation_agent = Agent(
-            name="EndConversation",
-            model=self.user_model,
-            model_settings=self.model_settings,
-            instructions=get_end_conversation_instructions,
-        )
 
-    # ------------------------------------------------------------------
-    # Deterministic helpers (no agent calls)
-    # ------------------------------------------------------------------
+    def _sample_environments(self) -> List[str]:
+        """Randomly sample 1..N registered environments to compose a scenario over."""
+        available = self.tool_manager.servers
+        if not available:
+            raise ValueError("No environments are registered; nothing to sample.")
+        hi = min(self.config.max_envs, len(available))
+        lo = min(self.config.min_envs, hi)
+        k = self.rng.randint(lo, hi)
+        envs = self.rng.sample(available, k)
+        self.logger.logger.info("🎲 Sampled %d environment(s): %s", k, ", ".join(envs))
+        return envs
 
-    def _load_registry(self) -> Dict[str, str]:
+    def _load_sketch(self, env_name: str) -> Dict[str, Any]:
+        """Load a single environment's sketch (name/description/domain) from disk."""
+        sketch_path = self.config.sketch_folder / f"{env_name}.json"
         try:
-            return json.loads(self.config.environment_config_path.read_text(encoding="utf-8"))
+            sketch = json.loads(sketch_path.read_text(encoding="utf-8"))
         except (json.JSONDecodeError, OSError):
-            return {}
+            self.logger.logger.warning("Sketch not found for %s at %s", env_name, sketch_path)
+            sketch = {}
+        sketch.setdefault("name", env_name)
+        return sketch
 
-    def _sample_envs(self) -> List[str]:
-        """Sample 1..max_envs environment names from the registry."""
-        names = list(self._load_registry().keys())
-        if not names:
-            raise RuntimeError(
-                f"No environments registered in {self.config.environment_config_path}."
-            )
-        hi = min(self.config.max_envs, len(names))
-        n = self._rng.randint(self.config.min_envs, hi)
-        return self._rng.sample(names, n)
+    def _render_environments(self, env_names: List[str]) -> str:
+        """Render the sampled environments (name, domain, description) for the PlanAgent."""
+        sections = []
+        for name in env_names:
+            sketch = self._load_sketch(name)
+            domain = sketch.get("domain") or "uncategorized"
+            description = (sketch.get("description") or "").strip()
+            sections.append(f"## {name} (domain: {domain})\n{description}")
+        return "\n\n".join(sections)
 
-    def _load_sketch(self, env: str) -> dict:
-        try:
-            return json.loads((self.config.sketch_folder / f"{env}.json").read_text(encoding="utf-8"))
-        except (json.JSONDecodeError, OSError):
-            return {}
+    async def plan(self, context: QueryGenContext) -> QueryGenState:
+        """Sample environments, plan a cohesive scenario, and seed each environment's config."""
+        # Sample the in-scope environments once; the choice is stable across retries.
+        context.extra_info.setdefault("configs", {})
+        if "envs" not in context.extra_info:
+            context.extra_info["envs"] = self._sample_environments()
 
-    def _tools_for(self, env: str) -> dict:
-        """Return {full_name: schema} for one env."""
-        return {
-            full: schema for full, schema in self.tool_manager.tools.items()
-            if full.split("-")[0] == env
-        }
+        # Plan a cohesive scenario over the sampled environments.
+        await self._plan_scenario(context)
 
-    def _render_env_catalog(self, scope: List[str]) -> str:
-        """Human-readable catalog (description + operations) for the PlanAgent."""
-        blocks = []
-        for env in scope:
-            sketch = self._load_sketch(env)
-            desc = sketch.get("description", "").strip()
-            tool_lines = [
-                f"  - {full.split('-', 1)[1]}: {schema.function.description}"
-                for full, schema in self._tools_for(env).items()
-            ]
-            block = f"## {env}\n{desc}\n### Operations\n" + "\n".join(tool_lines)
-            blocks.append(block)
-        return "\n\n".join(blocks)
+        # Seed each sampled environment with a scenario-consistent config.
+        for env in context.extra_info["envs"]:
+            if env not in context.extra_info["configs"]:
+                await self._seed_config(context, env)
 
-    def _render_tools(self, scope: List[str]) -> str:
-        """Render in-scope tool schemas as text, under namespaced `Env-tool` names."""
-        lines = []
-        for full_name, schema in self.tool_manager.tools.items():
-            if full_name.split("-")[0] not in scope:
-                continue
-            fn = schema.function.model_dump(exclude_none=True)
-            fn["name"] = full_name  # present the routable, namespaced name to the solver
-            lines.append(json.dumps(fn, ensure_ascii=False))
-        return "\n".join(lines)
-
-    @staticmethod
-    def _render_state(state: Dict[str, Any]) -> str:
-        if not state:
-            return "None"
-        return "\n\n".join(
-            f"## {env}\n{json.dumps(s, ensure_ascii=False, indent=2)}" for env, s in state.items()
-        )
-
-    @staticmethod
-    def _render_trajectory(trajectory: list) -> str:
-        lines = []
-        for i, step in enumerate(trajectory):
-            content = step["content"]
-            if not isinstance(content, str):
-                content = json.dumps(content, ensure_ascii=False)
-            lines.append(f"[{i}] {step['role']}: {content}")
-        return "\n".join(lines)
-
-    @staticmethod
-    def _strip_think(text: str) -> str:
-        return re.sub(r"<think>.*?</think>", "", text or "", flags=re.DOTALL).strip()
-
-    def _seed_clients(self, context: QueryGenContext, suffix: str) -> Dict[str, str]:
-        """Create one seeded ToolManager client per in-scope env. Returns env -> client_id."""
-        configs = context.extra_info["configs"]
-        clients: Dict[str, str] = {}
-        for env in context.extra_info["env_scope"]:
-            client_id = f"{env}-{context.id}{suffix}"
-            self.tool_manager.get_or_create_client(client_id, config=configs.get(env, {}))
-            clients[env] = client_id
-        return clients
-
-    def _route_tool_call(self, clients: Dict[str, str], tool: dict) -> str:
-        """Route a parsed `<tool_call>` to the right seeded client and execute it."""
-        if not isinstance(tool, dict) or "name" not in tool:
-            return f"Error: malformed tool call (expected an object with 'name'): {tool}"
-        name = tool.get("name", "")
-        args = tool.get("arguments", {})
-        if "-" not in name:
-            if len(clients) == 1:
-                name = f"{next(iter(clients))}-{name}"
-            else:
-                return f"Error: ambiguous tool '{name}'; prefix it with '<Env>-'."
-        env = name.split("-")[0]
-        client_id = clients.get(env)
-        if client_id is None:
-            return f"Error: environment '{env}' is not in scope."
-        return self.tool_manager.call_tool(client_id, name, args)
-
-    # ------------------------------------------------------------------
-    # Pipeline states  (Prepare -> Run -> Validate, mirroring EnvGen)
-    # ------------------------------------------------------------------
+        return QueryGenState.Proposing
 
     @retry("plan_agent")
-    async def plan(self, context: QueryGenContext) -> QueryGenState:
-        """Sample environments, design the scenario, and seed validated per-env configs."""
-        if "env_scope" not in context.extra_info:
-            context.extra_info["env_scope"] = self._sample_envs()
-        scope = context.extra_info["env_scope"]
-        self.logger.logger.info("🎲 Env scope: %s", scope)
+    async def _plan_scenario(self, context: QueryGenContext) -> None:
+        """Design a real-world scenario that ties the sampled environments together."""
+        if "scenario" in context.extra_info:
+            return
 
+        # Prepare session and prompt
         agent = self.plan_agent
-        session = self.context_manager.get_session(agent.name, context.id)
-        prompt = self.context_manager.get_prompt(agent.name, context.id)
+        session = self.context_manager.get_session(agent=agent.name, id=context.id)
+        prompt = self.context_manager.get_prompt(agent=agent.name, id=context.id)
         if prompt is None:
-            prompt = PLAN_AGENT_USER_PROMPT.format(env_catalog=self._render_env_catalog(scope))
+            environments = self._render_environments(context.extra_info["envs"])
+            prompt = PLAN_AGENT_USER_PROMPT.format(environments=environments)
 
+        # Run the agent
         output = await Runner.run(
             agent, input=prompt, session=session, context=context, max_turns=self.config.max_turns,
         )
         output_json = await self.log(id=context.id, sub_id="plan", agent=agent, output=output)
 
-        assert "scenario" in output_json, "Your final output must include <scenario></scenario>."
+        # Validate the agent output
+        assert "scenario" in output_json, "Your final output must include the XML tag <scenario></scenario>."
         context.extra_info["scenario"] = output_json["scenario"]
 
-        # Materialize a validated config for every in-scope environment.
-        context.extra_info["configs"] = await self.schema(context)
-        return QueryGenState.Proposing
-
-    async def schema(self, context: QueryGenContext) -> Dict[str, Any]:
-        """Generate and validate one `config` per env (one at a time, with retry)."""
+    @retry("schema_agent")
+    async def _seed_config(self, context: QueryGenContext, env: str) -> None:
+        """Generate and validate a scenario-consistent initial config for one environment."""
+        # Prepare session and prompt
         agent = self.schema_agent
-        scenario = context.extra_info["scenario"]
-        configs: Dict[str, Any] = {}
+        session = self.context_manager.get_session(agent=agent.name, id=context.id)
+        prompt = self.context_manager.get_prompt(agent=agent.name, id=context.id)
+        if prompt is None:
+            generated = context.extra_info["configs"]
+            prompt = SCHEMA_AGENT_USER_PROMPT.format(
+                scenario=context.extra_info["scenario"],
+                generated=json.dumps(generated, ensure_ascii=False, indent=2) if generated else "None",
+                env_name=env,
+                schema=self.tool_manager.get_config_schema(env, mode="Python"),
+            )
 
-        for env in context.extra_info["env_scope"]:
-            request_id = f"{context.id}-schema-{env}"
-            session = self.context_manager.get_session(agent.name, request_id)
-            config_schema = self.tool_manager.get_config_schema(env)  # Python model source by default
+        # Run the agent
+        output = await Runner.run(
+            agent, input=prompt, session=session, context=context, max_turns=self.config.max_turns,
+        )
+        output_json = await self.log(id=context.id, sub_id=f"schema:{env}", agent=agent, output=output)
 
-            for _ in range(self.config.max_retries + 1):
-                prompt = self.context_manager.get_prompt(agent.name, request_id)
-                if prompt is None:
-                    prompt = SCHEMA_AGENT_USER_PROMPT.format(
-                        scenario=scenario,
-                        generated=self._render_state(configs),
-                        env_name=env,
-                        schema=config_schema,
-                    )
-                output = await Runner.run(
-                    agent, input=prompt, session=session, context=context, max_turns=self.config.max_turns,
-                )
-                output_json = await self.log(id=context.id, sub_id=f"schema_{env}", agent=agent, output=output)
-
-                if "schema" not in output_json:
-                    self.context_manager.add_prompt(
-                        agent.name, request_id, "Your output must include the <schema></schema> XML tag.",
-                    )
-                    continue
-                config = output_json["schema"]
-                result = self.tool_manager.validate_config(env, config)
-                if not result.startswith("Successfully"):
-                    self.context_manager.add_prompt(
-                        agent.name, request_id,
-                        f"{result}\nFix the config and return a valid <schema>.",
-                    )
-                    continue
-                configs[env] = config
-                break
-            else:
-                raise AssertionError(f"Could not generate a valid config for environment '{env}'.")
-
-        return configs
+        # Validate the agent output against the environment's Pydantic schema
+        assert "schema" in output_json, "Your final output must include the XML tag <schema></schema>."
+        config = output_json["schema"]
+        result = self.tool_manager.validate_config(env, config)
+        assert result.startswith("Successfully"), result
+        context.extra_info["configs"][env] = config
 
     @retry("propose_agent")
     async def propose(self, context: QueryGenContext) -> QueryGenState:
-        """Generate the initial query, reference solution, and gold state."""
-        agent = self.propose_agent
-        session = self.context_manager.get_session(agent.name, context.id)
-        prompt = self.context_manager.get_prompt(agent.name, context.id)
-        if prompt is None:
-            prompt = PROPOSE_AGENT_USER_PROMPT.format(
-                scenario=context.extra_info["scenario"],
-                tools=self._render_tools(context.extra_info["env_scope"]),
-                configs=self._render_state(context.extra_info["configs"]),
-            )
-        output = await Runner.run(
-            agent, input=prompt, session=session, context=context, max_turns=self.config.max_turns,
-        )
-        output_json = await self.log(id=context.id, sub_id="propose", agent=agent, output=output)
+        pass
 
-        self._absorb_proposal(context, output_json)
-        # Reference-execute to confirm solvability and capture the gold final state.
-        context.extra_info["gold_state"] = self._reference_execute(context)
-        return QueryGenState.Solving
+    @retry("solve_agent")
+    async def solve(self, context: QueryGenContext) -> QueryGenState:
+        pass
 
-    @retry("propose_agent")
+    @retry("evaluate_agent")
+    async def propose(self, context: QueryGenContext) -> QueryGenState:
+        pass
+
     async def evolve(self, context: QueryGenContext) -> QueryGenState:
-        """Mutate the query harder-but-solvable using the latest solve feedback."""
-        agent = self.propose_agent
-        session = self.context_manager.get_session(agent.name, context.id)
-        prompt = self.context_manager.get_prompt(agent.name, context.id)
-        if prompt is None:
-            prompt = EVOLVE_USER_PROMPT.format(
-                query=context.extra_info["query"],
-                feedback=context.extra_info.get("solve_feedback", "The task was solved too easily."),
-            )
-        output = await Runner.run(
-            agent, input=prompt, session=session, context=context, max_turns=self.config.max_turns,
-        )
-        output_json = await self.log(id=context.id, sub_id=f"evolve_{context.step}", agent=agent, output=output)
+        # Propose
 
-        self._absorb_proposal(context, output_json)
-        context.extra_info["gold_state"] = self._reference_execute(context)
-        return QueryGenState.Solving
+        # Solve
 
-    def _absorb_proposal(self, context: QueryGenContext, output_json: dict) -> None:
-        """Validate and store a (initial or mutated) proposal."""
-        assert "query" in output_json, "Your output must include the <query></query> XML tag."
-        assert "intended_solution" in output_json, \
-            "Your output must include the <intended_solution></intended_solution> XML tag."
-        context.extra_info["query"] = output_json["query"]
-        context.extra_info["user_intent"] = output_json.get("user_intent", context.extra_info.get("user_intent", ""))
-        context.extra_info["intended_solution"] = output_json["intended_solution"]
-        context.extra_info["key_fields"] = output_json.get("key_fields", context.extra_info.get("key_fields", ""))
-
-    def _reference_execute(self, context: QueryGenContext) -> Dict[str, Any]:
-        """Run the intended solution on a fresh seed; return the gold state or raise."""
-        solution = context.extra_info["intended_solution"]
-        if not isinstance(solution, list):
-            raise AssertionError("intended_solution must be a JSON list of {name, arguments} objects.")
-
-        clients = self._seed_clients(context, suffix="_ref")
-        try:
-            errors = []
-            for i, call in enumerate(solution):
-                if not isinstance(call, dict) or "name" not in call:
-                    errors.append(f"step {i}: each call must be an object with 'name' and 'arguments'.")
-                    continue
-                result = self._route_tool_call(clients, call)
-                if isinstance(result, str) and result.startswith("Error"):
-                    errors.append(f"step {i} ({call.get('name')}): {result}")
-            if errors:
-                raise AssertionError(
-                    "The intended_solution did not run cleanly on the seeded state: "
-                    + " | ".join(errors)
-                )
-            return {env: self.tool_manager.get_config(cid) for env, cid in clients.items()}
-        finally:
-            for cid in clients.values():
-                self.tool_manager.close_client(cid)
-
-    # ------------------------------------------------------------------
-    # Solve + evaluate (pass@k)
-    # ------------------------------------------------------------------
-
-    async def _solve_one(self, context: QueryGenContext, suffix: str) -> Tuple[list, Dict[str, Any]]:
-        """One pass@k attempt: manual ReAct over a freshly-seeded copy of the envs.
-
-        Returns (trajectory, final_state). The SolveAgent never emits control tokens; the
-        turn ends when a step has no `<tool_call>` (NoUser) or the EndConversation judge
-        stops the conversation (User mode). Each attempt gets its own context copy so the
-        per-attempt conversation does not race with sibling attempts.
-        """
-        ctx = QueryGenContext(
-            config=context.config, id=context.id, step=context.step,
-            extra_info=dict(context.extra_info),
-        )
-        ctx.extra_info["solve_tools_text"] = self._render_tools(ctx.extra_info["env_scope"])
-        ctx.extra_info["solve_interaction_rule"] = (
-            "" if ctx.config.mode == QueryGenMode.NoUser
-            else "- If essential information is genuinely missing and not derivable via the "
-                 "tools, ask the user for it instead of guessing."
-        )
-
-        agent = self.solve_agent
-        agent_name = f"{agent.name}{suffix}"
-        request_id = f"{context.id}{suffix}"
-        session = self.context_manager.get_session(agent_name, request_id)
-        clients = self._seed_clients(ctx, suffix)
-
-        query = ctx.extra_info["query"]
-        trajectory: list = [{"role": "user", "content": query}]
-        prompt = query
-
-        for _ in range(ctx.config.max_solve_turns):
-            output = await Runner.run(
-                agent, input=prompt, session=session, context=ctx, max_turns=ctx.config.max_turns,
-            )
-            output_json = await self.log(id=context.id, sub_id=f"solve{suffix}", agent=agent, output=output)
-            reasoning = [m["reasoning_content"] for m in self._parse_run_result(output) if "reasoning_content" in m]
-
-            if "tool_call" in output_json:
-                tools = output_json["tool_call"]
-                tools = tools if isinstance(tools, list) else [tools]
-                responses = [self._route_tool_call(clients, t) for t in tools]
-                trajectory.append({"role": "tool_call", "content": tools, "reasoning": reasoning})
-                trajectory.append({"role": "tool_response", "content": responses})
-                prompt = "".join(f"<tool_response>\n{r}\n</tool_response>\n" for r in responses)
-                continue
-
-            # Plain message branch — use the RAW text (parse_structured_output drops it).
-            message = self._strip_think(output.final_output)
-            trajectory.append({"role": "assistant", "content": message, "reasoning": reasoning})
-            if ctx.config.mode == QueryGenMode.NoUser:
-                break
-
-            user_reply = await self._interact(ctx, trajectory, suffix)
-            if user_reply is None:  # the simulator ended the conversation
-                break
-            trajectory.append({"role": "user", "content": user_reply})
-            prompt = user_reply
-
-        final_state = {env: self.tool_manager.close_client(cid) for env, cid in clients.items()}
-        self.context_manager.close_session(request_id)
-        return trajectory, final_state
-
-    async def _interact(self, context: QueryGenContext, trajectory: list, suffix: str) -> Optional[str]:
-        """User-mode turn: return the next user message, or None if the conversation ends."""
-        context.extra_info["conversation"] = self._render_trajectory(trajectory)
-        latest = trajectory[-1]["content"]
-
-        # 1. The simulator (not the solver) decides whether to stop.
-        end_session = self.context_manager.get_session(f"EndConversation{suffix}", f"{context.id}{suffix}")
-        end_out = await Runner.run(self.end_conversation_agent, input=latest, session=end_session, context=context)
-        await self.log(id=context.id, sub_id=f"end{suffix}", agent=self.end_conversation_agent, output=end_out)
-        if STOP_TOKEN in (end_out.final_output or ""):
-            return None
-
-        # 2. Otherwise the simulated user replies.
-        user_session = self.context_manager.get_session(f"UserAgent{suffix}", f"{context.id}{suffix}")
-        user_out = await Runner.run(self.user_agent, input=latest, session=user_session, context=context)
-        await self.log(id=context.id, sub_id=f"user{suffix}", agent=self.user_agent, output=user_out)
-        return self._strip_think(user_out.final_output)
-
-    async def _evaluate_one(
-        self, context: QueryGenContext, trajectory: list, final_state: dict, idx: int,
-    ) -> Tuple[bool, str]:
-        """Judge a single attempt pass/fail against the gold state."""
-        agent = self.evaluate_agent
-        request_id = f"{context.id}-eval-{context.step}-{idx}"
-        session = self.context_manager.get_session(agent.name, request_id)
-
-        prompt = EVALUATE_AGENT_USER_PROMPT.format(
-            query=context.extra_info["query"],
-            key_fields=context.extra_info.get("key_fields", "None"),
-            gold_state=self._render_state(context.extra_info.get("gold_state", {})),
-            trajectory=self._render_trajectory(trajectory),
-            final_state=self._render_state(final_state),
-        )
-        for _ in range(self.config.max_retries + 1):
-            output = await Runner.run(
-                agent, input=prompt, session=session, context=context, max_turns=self.config.max_turns,
-            )
-            output_json = await self.log(id=context.id, sub_id=f"evaluate_{context.step}", agent=agent, output=output)
-            if "decision" in output_json:
-                decision = output_json["decision"]
-                passed = decision is True or (isinstance(decision, str) and decision.strip().lower() == "true")
-                return passed, output_json.get("feedback", "")
-            prompt = "Your output must include the <decision>true/false</decision> XML tag."
-        return False, ""
-
-    async def solve_and_evaluate(self, context: QueryGenContext) -> QueryGenState:
-        """pass@k solve + evaluate; record accuracy, best query, and difficulty feedback."""
-        attempts = await asyncio.gather(
-            *[self._solve_one(context, suffix=f"_{context.step}_{k}") for k in range(self.config.pass_k)],
-            return_exceptions=True,
-        )
-
-        results = []
-        for k, attempt in enumerate(attempts):
-            if isinstance(attempt, Exception):
-                self.logger.logger.warning("⚠️ Solve attempt %d failed: %r", k, attempt)
-                continue
-            trajectory, final_state = attempt
-            passed, feedback = await self._evaluate_one(context, trajectory, final_state, idx=k)
-            results.append({"trajectory": trajectory, "passed": passed, "feedback": feedback})
-
-        passes = [r for r in results if r["passed"]]
-        accuracy = len(passes) / self.config.pass_k if self.config.pass_k else 0.0
-        context.extra_info["accuracy"] = accuracy
-        self.logger.logger.info("📊 Step %d | accuracy %.2f (%d/%d)", context.step, accuracy, len(passes), self.config.pass_k)
-
-        # Keep the hardest-yet-solvable query as `best`, and gather difficulty feedback.
-        if passes:
-            context.extra_info["best"] = {
-                "query": context.extra_info["query"],
-                "user_intent": context.extra_info.get("user_intent"),
-                "intended_solution": context.extra_info.get("intended_solution"),
-                "key_fields": context.extra_info.get("key_fields"),
-                "gold_state": context.extra_info.get("gold_state"),
-                "reference_trajectory": passes[0]["trajectory"],
-                "accuracy": accuracy,
-                "evolve_steps": context.step,
-            }
-        feedback_pool = passes if passes else results
-        context.extra_info["solve_feedback"] = "\n".join(
-            r["feedback"] for r in feedback_pool if r["feedback"]
-        ) or "The task was solved too easily."
-
-        # Decide the next state.
-        if accuracy == 0:
-            return QueryGenState.Terminated                 # too hard / unsolvable → revert to best
-        if accuracy <= self.config.target_acc_hi:
-            return QueryGenState.Terminated                 # "hard but solvable" sweet spot → accept
-        if context.step >= self.config.max_evolve:
-            return QueryGenState.Terminated                 # evolve budget exhausted
-        context.step += 1
-        return QueryGenState.Evolving
-
-    # ------------------------------------------------------------------
-    # Termination
-    # ------------------------------------------------------------------
+        # Evaluate
+        pass
 
     async def terminate(self, context: QueryGenContext) -> None:
-        """Persist the best query artifact, dump the run log, and close sessions."""
-        best = context.extra_info.get("best")
-        if best:
-            artifact = {
-                "id": context.id,
-                "mode": context.config.mode.value,
-                "env_scope": context.extra_info.get("env_scope"),
-                "scenario": context.extra_info.get("scenario"),
-                "configs": context.extra_info.get("configs"),
-                **best,
-            }
-            timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-            save_path = self.config.save_folder / f"{timestamp}_{context.id}.json"
-            save_path.write_text(json.dumps(artifact, ensure_ascii=False, indent=2), encoding="utf-8")
-            self.logger.logger.info("✅ Query saved to %s", save_path)
-        else:
-            self.logger.logger.info("🪦 No solvable query produced; nothing to save.")
-
+        """Dump the run log and close sessions for this request."""
         timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-        await self.logger.dump_log(context.id, f"{timestamp}_{context.id}.json")
+        log_filename = f"{timestamp}_{context.id}.json"
+        await self.logger.dump_log(context.id, log_filename)
+        self.logger.logger.info("💾 Logs dumped to %s", log_filename)
+
         self.context_manager.close_session(context.id)
 
-    # ------------------------------------------------------------------
-    # Entry point
-    # ------------------------------------------------------------------
-
     async def gen(self):
-        context = QueryGenContext(config=self.config, id=uuid4().hex)
+        context = QueryGenContext(
+            config = self.config,
+            id = uuid4().hex,
+        )
         state = QueryGenState.Planning
         try:
             for iteration in range(self.config.max_iterations):

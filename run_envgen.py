@@ -31,7 +31,7 @@ async def main():
         enable_dump_token_usage=False,
 
         # Tool Configuration
-        tool_parser_name="hermes",
+        model_family="Qwen3",
 
         # File Management
         research_folder="envs/research",

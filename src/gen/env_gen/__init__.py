@@ -112,6 +112,13 @@ class EnvGen(Gen):
     def __init__(self, config: EnvGenConfig):
         super().__init__(config)
 
+    def load_models(self):
+        """Load models and settings through litellm interface."""
+        self.research_model = self._load_model(self.config.research_model)
+        self.code_model = self._load_model(self.config.code_model)
+        self.test_model = self._load_model(self.config.test_model)
+        self.model_settings = self._load_model_setting()
+
     def load_agents(self):
         """Load and initialize agents using OpenAI Agent SDK."""
         self.research_agent = Agent(
@@ -147,13 +154,6 @@ class EnvGen(Gen):
             instructions=TEST_AGENT_PROMPT,
             tools=[write_test, execute_test],
         )
-
-    def load_models(self):
-        """Load models and settings through litellm interface."""
-        self.research_model = self._load_model(self.config.research_model)
-        self.code_model = self._load_model(self.config.code_model)
-        self.test_model = self._load_model(self.config.test_model)
-        self.model_settings = self._load_model_setting()
 
     @retry('research_agent')
     async def research(self, context: EnvGenContext) -> EnvGenState:

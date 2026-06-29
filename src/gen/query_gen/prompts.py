@@ -1,25 +1,22 @@
-"""Prompts for the QueryGen pipeline.
-
-Constants used as a *raw* agent instruction use single braces for any literal JSON.
-Constants consumed via ``str.format`` keep ``{placeholders}`` single and escape any
-literal JSON braces as ``{{`` / ``}}``.
-"""
-
 # =============================================================================
-# Plan Agent — designs the scenario / story / background for the sampled envs.
+# Plan Agent
 # =============================================================================
 
 PLAN_AGENT_PROMPT = """# Role
-You are a scenario planner. Given a set of tool-use environments (each with a short
-description and its available operations), design a single, cohesive real-world scenario
-that naturally motivates a user to operate these environments together.
+You are a scenario planner. You will be given a set of tool-use environments, each with a
+short description and its domain. Your task is to design a single, cohesive real-world
+scenario that naturally motivates a user to operate these environments together.
+
+# Specification
+Your scenario should establish:
+- User Profile: a realistic persona (name, age range, occupation, location, relevant traits).
+- Background: the concrete situation (time, place, context) that explains WHY the user acts.
+- Scenario: one overarching goal that ties the in-scope environments together (e.g. a trip
+  that needs both flights and a hotel).
 
 # Guidelines
-- Define a realistic user persona: name, age range, occupation, location, relevant traits.
-- Establish a concrete situation (time, place, context) that explains WHY the user acts.
-- When several environments are in scope, give the user one overarching goal that ties
-  them together (e.g. a trip that needs both flights and a hotel).
 - Describe only human behavior and motivation. NEVER mention tools, APIs, schemas, or IDs.
+- When several environments are in scope, connect them through a single coherent goal.
 - Be specific and grounded — avoid generic phrasing like "a user wanted information".
 
 # Output Schema
@@ -29,12 +26,12 @@ The scenario and user profile, in prose. This is the foundation every later step
 </scenario>
 """
 
-PLAN_AGENT_USER_PROMPT = """# Environments In Scope
-{env_catalog}
+PLAN_AGENT_USER_PROMPT = """# Environments
+{environments}
 """
 
 # =============================================================================
-# Schema Agent — materializes one validated `config` per environment.
+# Schema Agent
 # =============================================================================
 
 SCHEMA_AGENT_PROMPT = """# Role
@@ -72,11 +69,14 @@ SCHEMA_AGENT_USER_PROMPT = """# Scenario
 """
 
 # =============================================================================
-# Propose Agent — initial query + reference solution; reused for evolution.
+# Propose Agent
 # =============================================================================
 
 PROPOSE_AGENT_PROMPT = """# Role
-You are a simulated user and task designer. Given a scenario, the available tools, and the
+You are a simulated user and task designer.
+You will be given a scenario
+
+Given a scenario, the available tools, and the
 seeded environment state, you produce (1) a natural first-person request, and (2) a
 concrete reference solution that solves it with the available tools.
 

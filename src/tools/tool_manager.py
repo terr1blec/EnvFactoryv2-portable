@@ -20,7 +20,7 @@ class ToolManager:
     def __init__(self, server_config_path: str = None) -> None:
         """Initialize tool manager from config file."""
         self._servers: Dict[str, Dict[str, Any]] = {}  # server_name -> {tool_class, tool_names, database_schema}
-        self._clients: Dict[str, Dict[str, Any]] = {}   # client_id -> {instance, fns}
+        self._clients: Dict[str, Dict[str, Any]] = {}   # client_id -> {instance, tools}
         self._tool_schemas: Dict[str, OpenAIFunctionToolSchema] = {}  # full_name -> schema
 
         if server_config_path:
@@ -58,9 +58,10 @@ class ToolManager:
             "database_schema": database_schema,
         }
 
-        # Register tool schemas with full names
+        # Register tool schemas
         for tool_name, (schema, _) in tools.items():
-            full_name = f"{server_name}-{tool_name}"
+            full_name = f"{server_name.lower()}_{tool_name}"
+            schema.function.name = full_name
             self._tool_schemas[full_name] = schema
 
     # ------------------------------------------------------------------
@@ -110,25 +111,29 @@ class ToolManager:
     # ------------------------------------------------------------------
 
     @property
-    def tools(self) -> Dict[str, OpenAIFunctionToolSchema]:
-        """Return all registered tool schemas."""
-        return dict(self._tool_schemas)
+    def servers(self) -> List[str]:
+        """Registered server (environment) names."""
+        return list(self._servers.keys())
+
+    @property
+    def tools(self) -> Dict[str, dict]:
+        return {
+            full_name: schema.model_dump(exclude_unset=True, exclude_none=True)
+            for full_name, schema in self._tool_schemas.items()
+        }
 
     @property
     def tool_schemas(self) -> List[dict]:
-        """Return all registered tool schemas as dictionaries."""
         return [s.model_dump(exclude_unset=True, exclude_none=True) for s in self._tool_schemas.values()]
 
-    def filter_tools(self, servers: Optional[List[str]] = None) -> List[OpenAIFunctionToolSchema]:
+    def filter_tools(self, servers: Optional[List[str]] = None) -> List[dict]:
         """Filter tools by server names."""
-        if servers is None:
-            return list(self._tool_schemas.values())
-
+        server_names = None if servers is None else {s.lower() for s in servers}
         result = []
         for full_name, schema in self._tool_schemas.items():
-            server_name = full_name.split("-")[0]
-            if server_name in servers:
-                result.append(schema)
+            server_name, tool_name = full_name.split("_", 1)
+            if server_names is None or server_name in server_names:
+                result.append(schema.model_dump(exclude_unset=True, exclude_none=True))
         return result
 
     # ------------------------------------------------------------------
@@ -172,16 +177,16 @@ class ToolManager:
         instance = server_info["tool_class"](config)
 
         # Bind methods by name
-        fns = {name: getattr(instance, name) for name in server_info["tool_names"]}
+        tools = {name: getattr(instance, name) for name in server_info["tool_names"]}
 
-        session = {"instance": instance, "fns": fns}
+        session = {"instance": instance, "tools": tools}
         self._clients[client_id] = session
         return session
 
     def call_tool(self, client_id: str, tool_name: str, tool_args: dict | str) -> str:
         """Execute a tool."""
         # Process tool name and arguments
-        server, name = tool_name.split("-")
+        server, tool = tool_name.split("_", 1)
         args = json.loads(tool_args) if isinstance(tool_args, str) else tool_args
 
         # Get client session
@@ -189,9 +194,9 @@ class ToolManager:
 
         # Execute tool
         try:
-            fn = session["fns"].get(name)
+            fn = session["tools"].get(tool)
             if fn is None:
-                raise ValueError(f"Unknown tool '{name}' for server '{server}'")
+                raise ValueError(f"Unknown tool '{tool}' for server '{server}'")
 
             result = fn(**args)
 

@@ -17,7 +17,7 @@ from agents.items import (
 )
 from agents.result import RunResult
 
-from src.tools.tool_parser import get_tool_parser
+from src.tools.tool_template import get_template
 from src.utils.mapping import PROVIDER_MAPPING
 from src.utils.parser import parse_structured_output
 
@@ -117,7 +117,7 @@ class GenConfig:
     enable_dump_token_usage: bool = False # If disable, token usage statistics will not be logged.
 
     # Tool configuration
-    tool_parser_name: str = "hermes"
+    model_family: str = "Qwen3"
 
     def __post_init__(self):
         self.log_folder = Path(self.log_folder)
@@ -189,7 +189,7 @@ class Gen(ABC):
             log_folder = self.config.log_folder,
             enable_dump_token_usage = self.config.enable_dump_token_usage,
         )
-        self.tool_parser = get_tool_parser(self.config.tool_parser_name)
+        self.template = get_template(self.config.model_family)
 
         self.load_models()
         self.load_agents()
