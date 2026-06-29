@@ -199,14 +199,14 @@ async def extract(
 
 @function_tool(timeout=10.0, strict_mode=False)
 async def get_sub_domains(
-    domain: Annotated[Optional[str], Field(
+    domain: Annotated[str, Field(
         description="Filter by a single domain. Mutually exclusive with domains array. "
                     f"Available: {', '.join(AVAILABLE_DOMAINS)}"
-    )] = None,
-    domains: Annotated[Optional[List[str]], Field(
+    )],
+    domains: Annotated[List[str], Field(
         description="Batch query for multiple domains in a single call (max 5). Takes priority over domain. "
                     "Each item must be a valid domain value."
-    )] = None,
+    )] = [],
 ) -> str:
     """This is Anysearch's domain discovery tool. Step 1 of vertical search: REQUIRED before any search that uses a
     domain. Returns the valid sub_domains and sub_domain_params for the specified domain(s).
@@ -238,6 +238,7 @@ async def get_sub_domains(
     except Exception as e:
         return f"Get sub-domains failed: {e}"
 
+get_sub_domains.params_json_schema.setdefault("required", [])
 
 # ═══════════════════════════════════════════════════════════════════════════
 # Environment Sketch Tools

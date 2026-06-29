@@ -23,6 +23,7 @@ async def main():
         max_turns=15,
 
         # Environment Sampling
+        sample_strategy="naive",
         min_envs=1,
         max_envs=4,
         seed=42,
@@ -34,7 +35,7 @@ async def main():
 
         # Difficulty Evolution
         max_evolve=3,
-        target_acc_hi=0.5,
+        accept_threshold=0.5,
 
         # Model Settings
         temperature=1.0,

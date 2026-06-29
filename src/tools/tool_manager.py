@@ -140,15 +140,27 @@ class ToolManager:
     # Client lifecycle
     # ------------------------------------------------------------------
 
-    def get_config_schema(self, server_name: str, mode: str = "Python") -> str:
-        """Get a server's config schema by Python source code or JSON schema."""
-        database_schema = self._servers[server_name]["database_schema"]
-        if mode == "Python":
-            return "\n\n".join(inspect.getsource(model) for model in database_schema)
-        elif mode == "JSON":
-            return json.dumps(database_schema[-1].model_json_schema(), ensure_ascii=False, indent=2)
-        else:
-            raise ValueError(f"Unknown mode '{mode}'. Use 'Python' or 'JSON'.")
+    def get_config_schema(self, servers: str | List[str], mode: str = "Python") -> str:
+        """Get the config schema(s) for one or more servers as a combined, labeled string.
+
+        Each server's schema is rendered as Python source code (``mode="Python"``) or JSON
+        schema (``mode="JSON"``) and prefixed with a ``## <server>`` header so multiple
+        environments stay distinguishable.
+        """
+        if isinstance(servers, str):
+            servers = [servers]
+
+        blocks = []
+        for server_name in servers:
+            database_schema = self._servers[server_name]["database_schema"]
+            if mode == "Python":
+                body = "\n\n".join(inspect.getsource(model) for model in database_schema)
+            elif mode == "JSON":
+                body = json.dumps(database_schema[-1].model_json_schema(), ensure_ascii=False, indent=2)
+            else:
+                raise ValueError(f"Unknown mode '{mode}'. Use 'Python' or 'JSON'.")
+            blocks.append(f"## {server_name}\n{body}")
+        return "\n\n".join(blocks)
 
     def validate_config(self, server_name: str, config: dict = {}) -> str:
         """Validate a config for given server."""

@@ -1,0 +1,477 @@
+{
+  "id": "a0c466b924184a93bc9aa8302c04aebc",
+  "mode": "no_user",
+  "envs": [
+    "PaymentHub"
+  ],
+  "scenario": "Maya, a 34-year-old founder of a small artisan bakery called \"Rise & Crumb,\" has just launched a weekly bread subscription service to supplement her in-store sales. She operates out of a rented commercial kitchen in Portland, Oregon, and manages everything herself—baking, orders, and finances. To collect recurring payments from subscribers, she signs up for PaymentHub, a payment processing platform that integrates with her simple e‑commerce site. Her immediate goal is to set up her first customer: a loyal neighbor who wants the “Sourdough Starter” plan. Maya uses PaymentHub to create a customer profile for her neighbor, securely attach a credit card payment method, and then process the initial month’s subscription payment. Later, when the neighbor reports a duplicate charge, Maya must issue a partial refund and, a few weeks later, respond to a dispute when the customer’s bank flags the transaction. Through this, Maya learns how PaymentHub’s state machine handles payment intents, fraud indicators, refunds, and the full dispute lifecycle—all while keeping her bakery’s cash flow healthy.",
+  "configs": {
+    "PaymentHub": {
+      "current_time": "2024-11-01T10:00:00Z",
+      "customers": {},
+      "payment_methods": {},
+      "payment_intents": {},
+      "charges": {},
+      "refunds": {},
+      "disputes": {},
+      "balance_transactions": {}
+    }
+  },
+  "query": "Hey! I'm setting up a subscription for my neighbor Alex Turner – he wants the Sourdough Starter plan. Can you do the following: create a customer profile for him using his email (alex@example.com), add his credit card (number 4000 0000 0000 0119, expiring December 2025, CVC 123), and use it to charge him $30 for the first month? Unfortunately, I made a mistake and overcharged him by $10 on that payment, so I need you to refund exactly that overcharge from the same charge. After you've done both the payment and the refund, please check my balance transactions to confirm that the refund is correctly reflected in the account. Thanks!",
+  "user_intent": "The user wants to set up a subscription customer, charge the first month, issue a partial refund for an overcharge, and then verify the refund using account balance transactions. The intent includes:\n- Create a customer profile for Alex Turner with given email.\n- Create a card payment method with the provided card details (full number, expiry, CVC) and attach it to the customer.\n- Create and confirm a PaymentIntent for $30 (3000 cents) with that payment method, resulting in a successful charge.\n- Issue a partial refund of $10 (1000 cents) on the same charge, with an implicit reason (billing error/duplicate).\n- After the refund, use BalanceTransaction tools to confirm that the refund is properly reflected (i.e., a balance transaction of type 'refund' with amount -1000 exists, linked to the charge).",
+  "reference_answer": "The following effects must be observable in the environment after the request is completed:\n\n1. **Customer created** – A Customer object exists with `name` containing \"Alex\" (full name acceptable), `email` = \"alex@example.com\".\n\n2. **PaymentMethod created and attached** – A PaymentMethod of type `card` exists with:\n   - `card.last4` = \"0119\"\n   - `card.exp_month` = 12\n   - `card.exp_year` = 2025\n   - It is attached to the Customer (the PaymentMethod’s `customer` field equals the Customer ID).\n\n3. **PaymentIntent created, confirmed, and succeeded** – A PaymentIntent exists with:\n   - `amount` = 3000\n   - `currency` = \"usd\"\n   - `customer` = the Customer ID\n   - `payment_method` = the PaymentMethod ID\n   - `status` = \"succeeded\"\n   - A corresponding Charge exists with `amount_captured` = 3000 and `captured` = true.\n\n4. **Partial refund created** – A Refund object exists with:\n   - `charge` = the Charge ID from step 3\n   - `amount` = 1000\n   - `reason` = \"duplicate\" or \"requested_by_customer\" or any value that indicates a billing error/duplicate (the exact string is not critical, but it should not be fraudulent or uncategorised)\n   - After the refund, the Charge’s `amount_refunded` = 1000.\n\n5. **Balance transaction verification** – The assistant must retrieve at least one BalanceTransaction that confirms the refund:\n   - A BalanceTransaction with `type` = \"refund\" (or \"payment_refund\") and `amount` = -1000 exists, and its `source` refers to the Refund ID (or the charge is linked).\n   - The assistant should report that the refund is correctly reflected in the account, e.g., by listing the balance transactions and noting the refund entry.\n\nThe final reply from the system should confirm that all steps were completed and that the balance transactions show the refund. It should ideally include the IDs of the created entities and the relevant balance transaction(s).",
+  "accuracy": 1.0,
+  "evolve_step": 1,
+  "gold_trajectory": [
+    {
+      "role": "user",
+      "content": "Hey! I'm setting up a subscription for my neighbor Alex Turner – he wants the Sourdough Starter plan. Can you do the following: create a customer profile for him using his email (alex@example.com), add his credit card (number 4000 0000 0000 0119, expiring December 2025, CVC 123), and use it to charge him $30 for the first month? Unfortunately, I made a mistake and overcharged him by $10 on that payment, so I need you to refund exactly that overcharge from the same charge. After you've done both the payment and the refund, please check my balance transactions to confirm that the refund is correctly reflected in the account. Thanks!"
+    },
+    {
+      "role": "tool_call",
+      "content": [
+        {
+          "name": "paymenthub_customer_create",
+          "arguments": "{\"name\": \"Alex Turner\", \"email\": \"alex@example.com\"}"
+        },
+        {
+          "name": "paymenthub_payment_method_create",
+          "arguments": "{\"type\": \"card\", \"card_number\": \"4000000000000119\", \"card_exp_month\": 12, \"card_exp_year\": 2025, \"card_cvc\": \"123\", \"billing_details_name\": \"Alex Turner\"}"
+        }
+      ]
+    },
+    {
+      "role": "tool_response",
+      "content": [
+        "{\"id\": \"cus_1782719675878213_113f06\", \"name\": \"Alex Turner\", \"email\": \"alex@example.com\", \"phone\": \"\", \"description\": \"\", \"address_city\": \"\", \"address_country\": \"\", \"address_line1\": \"\", \"address_line2\": \"\", \"address_postal_code\": \"\", \"address_state\": \"\", \"balance\": 0, \"currency\": \"\", \"delinquent\": false, \"metadata\": {}, \"created\": \"2026-06-29T07:54:35.878206Z\"}",
+        "{\"id\": \"pm_1782719675878289_396141\", \"type\": \"card\", \"customer_id\": null, \"card_last4\": \"0119\", \"card_brand\": \"visa\", \"card_exp_month\": 12, \"card_exp_year\": 2025, \"card_fingerprint\": \"62ac087033ba812f\", \"card_funding\": \"credit\", \"card_country\": \"US\", \"us_bank_account_last4\": \"\", \"us_bank_account_routing\": \"\", \"us_bank_account_holder_type\": \"\", \"us_bank_account_type\": \"\", \"billing_details_name\": \"Alex Turner\", \"billing_details_email\": \"\", \"billing_details_phone\": \"\", \"metadata\": {}, \"created\": \"2026-06-29T07:54:35.878287Z\"}"
+      ]
+    },
+    {
+      "role": "tool_call",
+      "content": [
+        {
+          "name": "paymenthub_payment_method_attach",
+          "arguments": "{\"payment_method_id\": \"pm_1782719675878289_396141\", \"customer_id\": \"cus_1782719675878213_113f06\"}"
+        },
+        {
+          "name": "paymenthub_payment_intent_create",
+          "arguments": "{\"amount\": 3000, \"currency\": \"usd\", \"customer_id\": \"cus_1782719675878213_113f06\", \"payment_method_id\": \"pm_1782719675878289_396141\", \"confirm\": true, \"capture_method\": \"automatic\", \"description\": \"Sourdough Starter plan - first month\"}"
+        }
+      ]
+    },
+    {
+      "role": "tool_response",
+      "content": [
+        "{\"id\": \"pm_1782719675878289_396141\", \"type\": \"card\", \"customer_id\": \"cus_1782719675878213_113f06\", \"card_last4\": \"0119\", \"card_brand\": \"visa\", \"card_exp_month\": 12, \"card_exp_year\": 2025, \"card_fingerprint\": \"62ac087033ba812f\", \"card_funding\": \"credit\", \"card_country\": \"US\", \"us_bank_account_last4\": \"\", \"us_bank_account_routing\": \"\", \"us_bank_account_holder_type\": \"\", \"us_bank_account_type\": \"\", \"billing_details_name\": \"Alex Turner\", \"billing_details_email\": \"\", \"billing_details_phone\": \"\", \"metadata\": {}, \"created\": \"2026-06-29T07:54:35.878287Z\"}",
+        "{\"id\": \"pi_1782719680179399_a8556b\", \"amount\": 3000, \"amount_capturable\": 0, \"amount_received\": 3000, \"currency\": \"usd\", \"customer_id\": \"cus_1782719675878213_113f06\", \"payment_method_id\": \"pm_1782719675878289_396141\", \"status\": \"succeeded\", \"capture_method\": \"automatic\", \"confirmation_method\": \"automatic\", \"description\": \"Sourdough Starter plan - first month\", \"receipt_email\": \"\", \"statement_descriptor\": \"\", \"statement_descriptor_suffix\": \"\", \"setup_future_usage\": null, \"shipping_name\": \"\", \"shipping_address\": \"\", \"last_payment_error_code\": \"\", \"last_payment_error_message\": \"\", \"latest_charge_id\": \"ch_1782719680179469_096142\", \"cancellation_reason\": null, \"canceled_at\": null, \"metadata\": {}, \"created\": \"2026-06-29T07:54:40.179387Z\"}"
+      ]
+    },
+    {
+      "role": "tool_call",
+      "content": [
+        {
+          "name": "paymenthub_refund_create",
+          "arguments": "{\"charge_id\": \"ch_1782719680179469_096142\", \"amount\": 1000, \"reason\": \"requested_by_customer\"}"
+        }
+      ]
+    },
+    {
+      "role": "tool_response",
+      "content": [
+        "{\"id\": \"re_1782719683550132_451fa8\", \"amount\": 1000, \"charge_id\": \"ch_1782719680179469_096142\", \"payment_intent_id\": \"pi_1782719680179399_a8556b\", \"currency\": \"usd\", \"status\": \"succeeded\", \"reason\": \"requested_by_customer\", \"failure_reason\": \"\", \"metadata\": {}, \"created\": \"2026-06-29T07:54:43.550121Z\"}"
+      ]
+    },
+    {
+      "role": "tool_call",
+      "content": [
+        {
+          "name": "paymenthub_balance_transaction_list",
+          "arguments": "{\"limit\": 5}"
+        }
+      ]
+    },
+    {
+      "role": "tool_response",
+      "content": [
+        "{\"object\": \"list\", \"data\": [{\"id\": \"txn_1782719680179504_e6f184\", \"amount\": 3000, \"currency\": \"usd\", \"net\": 2883, \"fee\": 117, \"fee_details\": [{\"type\": \"stripe_fee\", \"amount\": 117, \"application\": null, \"description\": \"Stripe processing fees\"}], \"type\": \"charge\", \"status\": \"available\", \"source_id\": \"ch_1782719680179469_096142\", \"description\": \"Charge for Sourdough Starter plan - first month\", \"created\": \"2026-06-29T07:54:40.179476Z\"}, {\"id\": \"txn_1782719683550164_db2848\", \"amount\": -1000, \"currency\": \"usd\", \"net\": -1000, \"fee\": 0, \"fee_details\": [], \"type\": \"refund\", \"status\": \"available\", \"source_id\": \"re_1782719683550132_451fa8\", \"description\": \"Refund for charge ch_1782719680179469_096142\", \"created\": \"2026-06-29T07:54:43.550121Z\"}], \"has_more\": false, \"url\": \"/v1/...\"}"
+      ]
+    },
+    {
+      "role": "assistant",
+      "content": "Here's a full recap of everything I've done:\n\n### ✅ Customer Created\n- **Alex Turner** → Customer ID: `cus_1782719675878213_113f06`\n- Email: alex@example.com\n\n### ✅ Payment Method Added\n- **Visa ending in 0119** (exp. 12/2025) → PaymentMethod ID: `pm_1782719675878289_396141`\n- Attached to Alex's customer profile\n\n### ✅ Payment Charged\n- **$30.00** → PaymentIntent: `pi_1782719680179399_a8556b` → **Status: succeeded**\n- Charge ID: `ch_1782719680179469_096142`\n\n### ✅ Refund Issued\n- **$10.00 refunded** → Refund ID: `re_1782719683550132_451fa8` → **Status: succeeded**\n- Reason: requested_by_customer (the overcharge refund)\n\n### ✅ Balance Transactions Confirmed\n| Transaction | Amount | Description |\n|---|---|---|\n| `txn_1782719680179504_e6f184` | **+$30.00** | Charge for Sourdough Starter plan |\n| `txn_1782719683550164_db2848` | **-$10.00** | Refund for the overcharge |\n\n**Net result:** Alex was charged $30, got $10 back, so he's effectively paid **$20** for the first month — all looking good! 🎉"
+    }
+  ],
+  "all_trajectories": [
+    [
+      {
+        "role": "user",
+        "content": "Hey! I'm setting up a subscription for my neighbor Alex Turner – he wants the Sourdough Starter plan. Can you do the following: create a customer profile for him using his email (alex@example.com), add his credit card (number 4000 0000 0000 0119, expiring December 2025, CVC 123), and use it to charge him $30 for the first month? Unfortunately, I made a mistake and overcharged him by $10 on that payment, so I need you to refund exactly that overcharge from the same charge. After you've done both the payment and the refund, please check my balance transactions to confirm that the refund is correctly reflected in the account. Thanks!"
+      },
+      {
+        "role": "tool_call",
+        "content": [
+          {
+            "name": "paymenthub_customer_create",
+            "arguments": "{\"name\": \"Alex Turner\", \"email\": \"alex@example.com\"}"
+          },
+          {
+            "name": "paymenthub_payment_method_create",
+            "arguments": "{\"type\": \"card\", \"card_number\": \"4000000000000119\", \"card_exp_month\": 12, \"card_exp_year\": 2025, \"card_cvc\": \"123\", \"billing_details_name\": \"Alex Turner\"}"
+          }
+        ]
+      },
+      {
+        "role": "tool_response",
+        "content": [
+          "{\"id\": \"cus_1782719675933664_62899c\", \"name\": \"Alex Turner\", \"email\": \"alex@example.com\", \"phone\": \"\", \"description\": \"\", \"address_city\": \"\", \"address_country\": \"\", \"address_line1\": \"\", \"address_line2\": \"\", \"address_postal_code\": \"\", \"address_state\": \"\", \"balance\": 0, \"currency\": \"\", \"delinquent\": false, \"metadata\": {}, \"created\": \"2026-06-29T07:54:35.933656Z\"}",
+          "{\"id\": \"pm_1782719675933725_1b7ea0\", \"type\": \"card\", \"customer_id\": null, \"card_last4\": \"0119\", \"card_brand\": \"visa\", \"card_exp_month\": 12, \"card_exp_year\": 2025, \"card_fingerprint\": \"62ac087033ba812f\", \"card_funding\": \"credit\", \"card_country\": \"US\", \"us_bank_account_last4\": \"\", \"us_bank_account_routing\": \"\", \"us_bank_account_holder_type\": \"\", \"us_bank_account_type\": \"\", \"billing_details_name\": \"Alex Turner\", \"billing_details_email\": \"\", \"billing_details_phone\": \"\", \"metadata\": {}, \"created\": \"2026-06-29T07:54:35.933723Z\"}"
+        ]
+      },
+      {
+        "role": "tool_call",
+        "content": [
+          {
+            "name": "paymenthub_payment_method_attach",
+            "arguments": "{\"payment_method_id\": \"pm_1782719675933725_1b7ea0\", \"customer_id\": \"cus_1782719675933664_62899c\"}"
+          }
+        ]
+      },
+      {
+        "role": "tool_response",
+        "content": [
+          "{\"id\": \"pm_1782719675933725_1b7ea0\", \"type\": \"card\", \"customer_id\": \"cus_1782719675933664_62899c\", \"card_last4\": \"0119\", \"card_brand\": \"visa\", \"card_exp_month\": 12, \"card_exp_year\": 2025, \"card_fingerprint\": \"62ac087033ba812f\", \"card_funding\": \"credit\", \"card_country\": \"US\", \"us_bank_account_last4\": \"\", \"us_bank_account_routing\": \"\", \"us_bank_account_holder_type\": \"\", \"us_bank_account_type\": \"\", \"billing_details_name\": \"Alex Turner\", \"billing_details_email\": \"\", \"billing_details_phone\": \"\", \"metadata\": {}, \"created\": \"2026-06-29T07:54:35.933723Z\"}"
+        ]
+      },
+      {
+        "role": "tool_call",
+        "content": [
+          {
+            "name": "paymenthub_payment_intent_create",
+            "arguments": "{\"amount\": 3000, \"currency\": \"usd\", \"customer_id\": \"cus_1782719675933664_62899c\", \"payment_method_id\": \"pm_1782719675933725_1b7ea0\", \"confirm\": true, \"description\": \"Sourdough Starter plan - first month\"}"
+          }
+        ]
+      },
+      {
+        "role": "tool_response",
+        "content": [
+          "{\"id\": \"pi_1782719684779253_fa62fc\", \"amount\": 3000, \"amount_capturable\": 0, \"amount_received\": 3000, \"currency\": \"usd\", \"customer_id\": \"cus_1782719675933664_62899c\", \"payment_method_id\": \"pm_1782719675933725_1b7ea0\", \"status\": \"succeeded\", \"capture_method\": \"automatic\", \"confirmation_method\": \"automatic\", \"description\": \"Sourdough Starter plan - first month\", \"receipt_email\": \"\", \"statement_descriptor\": \"\", \"statement_descriptor_suffix\": \"\", \"setup_future_usage\": null, \"shipping_name\": \"\", \"shipping_address\": \"\", \"last_payment_error_code\": \"\", \"last_payment_error_message\": \"\", \"latest_charge_id\": \"ch_1782719684779313_c79bab\", \"cancellation_reason\": null, \"canceled_at\": null, \"metadata\": {}, \"created\": \"2026-06-29T07:54:44.779243Z\"}"
+        ]
+      },
+      {
+        "role": "tool_call",
+        "content": [
+          {
+            "name": "paymenthub_refund_create",
+            "arguments": "{\"charge_id\": \"ch_1782719684779313_c79bab\", \"amount\": 1000, \"reason\": \"requested_by_customer\"}"
+          }
+        ]
+      },
+      {
+        "role": "tool_response",
+        "content": [
+          "{\"id\": \"re_1782719688465122_d6d10b\", \"amount\": 1000, \"charge_id\": \"ch_1782719684779313_c79bab\", \"payment_intent_id\": \"pi_1782719684779253_fa62fc\", \"currency\": \"usd\", \"status\": \"succeeded\", \"reason\": \"requested_by_customer\", \"failure_reason\": \"\", \"metadata\": {}, \"created\": \"2026-06-29T07:54:48.465112Z\"}"
+        ]
+      },
+      {
+        "role": "tool_call",
+        "content": [
+          {
+            "name": "paymenthub_balance_transaction_list",
+            "arguments": "{\"limit\": 5}"
+          }
+        ]
+      },
+      {
+        "role": "tool_response",
+        "content": [
+          "{\"object\": \"list\", \"data\": [{\"id\": \"txn_1782719684779350_d6a895\", \"amount\": 3000, \"currency\": \"usd\", \"net\": 2883, \"fee\": 117, \"fee_details\": [{\"type\": \"stripe_fee\", \"amount\": 117, \"application\": null, \"description\": \"Stripe processing fees\"}], \"type\": \"charge\", \"status\": \"available\", \"source_id\": \"ch_1782719684779313_c79bab\", \"description\": \"Charge for Sourdough Starter plan - first month\", \"created\": \"2026-06-29T07:54:44.779321Z\"}, {\"id\": \"txn_1782719688465154_79ffa7\", \"amount\": -1000, \"currency\": \"usd\", \"net\": -1000, \"fee\": 0, \"fee_details\": [], \"type\": \"refund\", \"status\": \"available\", \"source_id\": \"re_1782719688465122_d6d10b\", \"description\": \"Refund for charge ch_1782719684779313_c79bab\", \"created\": \"2026-06-29T07:54:48.465112Z\"}], \"has_more\": false, \"url\": \"/v1/...\"}"
+        ]
+      },
+      {
+        "role": "assistant",
+        "content": "All done! Here's a full summary of what happened:\n\n### ✅ Customer Created\n**Alex Turner** – `cus_1782719675933664_62899c`  \nEmail: alex@example.com\n\n### ✅ Payment Method Attached\nCard ending in **0119** (Visa) attached to Alex's profile.\n\n### ✅ Payment Charged\n- **$30.00** for the *Sourdough Starter plan – first month*  \n- Charge ID: `ch_1782719684779313_c79bab`  \n- PaymentIntent ID: `pi_1782719684779253_fa62fc`  \n- Status: **succeeded**\n\n### ✅ Refund Issued\n- **$10.00** refunded (the overcharge) back to the same card  \n- Refund ID: `re_1782719688465122_d6d10b`  \n- Reason: requested by customer  \n- Status: **succeeded**\n\n### ✅ Balance Transactions Confirmed\nTwo transactions show in the account:\n\n| Transaction | Amount | Net |\n|---|---|---|\n| Charge (original payment) | **+$30.00** | +$28.83 (after $1.17 fee) |\n| Refund (overcharge) | **-$10.00** | -$10.00 (no fee) |\n\nNet result: **$20.00** charged to Alex after the refund, which is the correct amount for the Sourdough Starter plan. Everything checks out! 🎉"
+      }
+    ],
+    [
+      {
+        "role": "user",
+        "content": "Hey! I'm setting up a subscription for my neighbor Alex Turner – he wants the Sourdough Starter plan. Can you do the following: create a customer profile for him using his email (alex@example.com), add his credit card (number 4000 0000 0000 0119, expiring December 2025, CVC 123), and use it to charge him $30 for the first month? Unfortunately, I made a mistake and overcharged him by $10 on that payment, so I need you to refund exactly that overcharge from the same charge. After you've done both the payment and the refund, please check my balance transactions to confirm that the refund is correctly reflected in the account. Thanks!"
+      },
+      {
+        "role": "tool_call",
+        "content": [
+          {
+            "name": "paymenthub_customer_create",
+            "arguments": "{\"name\": \"Alex Turner\", \"email\": \"alex@example.com\"}"
+          },
+          {
+            "name": "paymenthub_payment_method_create",
+            "arguments": "{\"type\": \"card\", \"card_number\": \"4000000000000119\", \"card_exp_month\": 12, \"card_exp_year\": 2025, \"card_cvc\": \"123\", \"billing_details_name\": \"Alex Turner\"}"
+          }
+        ]
+      },
+      {
+        "role": "tool_response",
+        "content": [
+          "{\"id\": \"cus_1782719675878213_113f06\", \"name\": \"Alex Turner\", \"email\": \"alex@example.com\", \"phone\": \"\", \"description\": \"\", \"address_city\": \"\", \"address_country\": \"\", \"address_line1\": \"\", \"address_line2\": \"\", \"address_postal_code\": \"\", \"address_state\": \"\", \"balance\": 0, \"currency\": \"\", \"delinquent\": false, \"metadata\": {}, \"created\": \"2026-06-29T07:54:35.878206Z\"}",
+          "{\"id\": \"pm_1782719675878289_396141\", \"type\": \"card\", \"customer_id\": null, \"card_last4\": \"0119\", \"card_brand\": \"visa\", \"card_exp_month\": 12, \"card_exp_year\": 2025, \"card_fingerprint\": \"62ac087033ba812f\", \"card_funding\": \"credit\", \"card_country\": \"US\", \"us_bank_account_last4\": \"\", \"us_bank_account_routing\": \"\", \"us_bank_account_holder_type\": \"\", \"us_bank_account_type\": \"\", \"billing_details_name\": \"Alex Turner\", \"billing_details_email\": \"\", \"billing_details_phone\": \"\", \"metadata\": {}, \"created\": \"2026-06-29T07:54:35.878287Z\"}"
+        ]
+      },
+      {
+        "role": "tool_call",
+        "content": [
+          {
+            "name": "paymenthub_payment_method_attach",
+            "arguments": "{\"payment_method_id\": \"pm_1782719675878289_396141\", \"customer_id\": \"cus_1782719675878213_113f06\"}"
+          },
+          {
+            "name": "paymenthub_payment_intent_create",
+            "arguments": "{\"amount\": 3000, \"currency\": \"usd\", \"customer_id\": \"cus_1782719675878213_113f06\", \"payment_method_id\": \"pm_1782719675878289_396141\", \"confirm\": true, \"capture_method\": \"automatic\", \"description\": \"Sourdough Starter plan - first month\"}"
+          }
+        ]
+      },
+      {
+        "role": "tool_response",
+        "content": [
+          "{\"id\": \"pm_1782719675878289_396141\", \"type\": \"card\", \"customer_id\": \"cus_1782719675878213_113f06\", \"card_last4\": \"0119\", \"card_brand\": \"visa\", \"card_exp_month\": 12, \"card_exp_year\": 2025, \"card_fingerprint\": \"62ac087033ba812f\", \"card_funding\": \"credit\", \"card_country\": \"US\", \"us_bank_account_last4\": \"\", \"us_bank_account_routing\": \"\", \"us_bank_account_holder_type\": \"\", \"us_bank_account_type\": \"\", \"billing_details_name\": \"Alex Turner\", \"billing_details_email\": \"\", \"billing_details_phone\": \"\", \"metadata\": {}, \"created\": \"2026-06-29T07:54:35.878287Z\"}",
+          "{\"id\": \"pi_1782719680179399_a8556b\", \"amount\": 3000, \"amount_capturable\": 0, \"amount_received\": 3000, \"currency\": \"usd\", \"customer_id\": \"cus_1782719675878213_113f06\", \"payment_method_id\": \"pm_1782719675878289_396141\", \"status\": \"succeeded\", \"capture_method\": \"automatic\", \"confirmation_method\": \"automatic\", \"description\": \"Sourdough Starter plan - first month\", \"receipt_email\": \"\", \"statement_descriptor\": \"\", \"statement_descriptor_suffix\": \"\", \"setup_future_usage\": null, \"shipping_name\": \"\", \"shipping_address\": \"\", \"last_payment_error_code\": \"\", \"last_payment_error_message\": \"\", \"latest_charge_id\": \"ch_1782719680179469_096142\", \"cancellation_reason\": null, \"canceled_at\": null, \"metadata\": {}, \"created\": \"2026-06-29T07:54:40.179387Z\"}"
+        ]
+      },
+      {
+        "role": "tool_call",
+        "content": [
+          {
+            "name": "paymenthub_refund_create",
+            "arguments": "{\"charge_id\": \"ch_1782719680179469_096142\", \"amount\": 1000, \"reason\": \"requested_by_customer\"}"
+          }
+        ]
+      },
+      {
+        "role": "tool_response",
+        "content": [
+          "{\"id\": \"re_1782719683550132_451fa8\", \"amount\": 1000, \"charge_id\": \"ch_1782719680179469_096142\", \"payment_intent_id\": \"pi_1782719680179399_a8556b\", \"currency\": \"usd\", \"status\": \"succeeded\", \"reason\": \"requested_by_customer\", \"failure_reason\": \"\", \"metadata\": {}, \"created\": \"2026-06-29T07:54:43.550121Z\"}"
+        ]
+      },
+      {
+        "role": "tool_call",
+        "content": [
+          {
+            "name": "paymenthub_balance_transaction_list",
+            "arguments": "{\"limit\": 5}"
+          }
+        ]
+      },
+      {
+        "role": "tool_response",
+        "content": [
+          "{\"object\": \"list\", \"data\": [{\"id\": \"txn_1782719680179504_e6f184\", \"amount\": 3000, \"currency\": \"usd\", \"net\": 2883, \"fee\": 117, \"fee_details\": [{\"type\": \"stripe_fee\", \"amount\": 117, \"application\": null, \"description\": \"Stripe processing fees\"}], \"type\": \"charge\", \"status\": \"available\", \"source_id\": \"ch_1782719680179469_096142\", \"description\": \"Charge for Sourdough Starter plan - first month\", \"created\": \"2026-06-29T07:54:40.179476Z\"}, {\"id\": \"txn_1782719683550164_db2848\", \"amount\": -1000, \"currency\": \"usd\", \"net\": -1000, \"fee\": 0, \"fee_details\": [], \"type\": \"refund\", \"status\": \"available\", \"source_id\": \"re_1782719683550132_451fa8\", \"description\": \"Refund for charge ch_1782719680179469_096142\", \"created\": \"2026-06-29T07:54:43.550121Z\"}], \"has_more\": false, \"url\": \"/v1/...\"}"
+        ]
+      },
+      {
+        "role": "assistant",
+        "content": "Here's a full recap of everything I've done:\n\n### ✅ Customer Created\n- **Alex Turner** → Customer ID: `cus_1782719675878213_113f06`\n- Email: alex@example.com\n\n### ✅ Payment Method Added\n- **Visa ending in 0119** (exp. 12/2025) → PaymentMethod ID: `pm_1782719675878289_396141`\n- Attached to Alex's customer profile\n\n### ✅ Payment Charged\n- **$30.00** → PaymentIntent: `pi_1782719680179399_a8556b` → **Status: succeeded**\n- Charge ID: `ch_1782719680179469_096142`\n\n### ✅ Refund Issued\n- **$10.00 refunded** → Refund ID: `re_1782719683550132_451fa8` → **Status: succeeded**\n- Reason: requested_by_customer (the overcharge refund)\n\n### ✅ Balance Transactions Confirmed\n| Transaction | Amount | Description |\n|---|---|---|\n| `txn_1782719680179504_e6f184` | **+$30.00** | Charge for Sourdough Starter plan |\n| `txn_1782719683550164_db2848` | **-$10.00** | Refund for the overcharge |\n\n**Net result:** Alex was charged $30, got $10 back, so he's effectively paid **$20** for the first month — all looking good! 🎉"
+      }
+    ],
+    [
+      {
+        "role": "user",
+        "content": "Hey! I'm setting up a subscription for my neighbor Alex Turner – he wants the Sourdough Starter plan. Can you do the following: create a customer profile for him using his email (alex@example.com), add his credit card (number 4000 0000 0000 0119, expiring December 2025, CVC 123), and use it to charge him $30 for the first month? Unfortunately, I made a mistake and overcharged him by $10 on that payment, so I need you to refund exactly that overcharge from the same charge. After you've done both the payment and the refund, please check my balance transactions to confirm that the refund is correctly reflected in the account. Thanks!"
+      },
+      {
+        "role": "tool_call",
+        "content": [
+          {
+            "name": "paymenthub_customer_create",
+            "arguments": "{\"name\": \"Alex Turner\", \"email\": \"alex@example.com\", \"description\": \"Sourdough Starter plan subscriber\"}"
+          }
+        ]
+      },
+      {
+        "role": "tool_response",
+        "content": [
+          "{\"id\": \"cus_1782719675877122_0af17a\", \"name\": \"Alex Turner\", \"email\": \"alex@example.com\", \"phone\": \"\", \"description\": \"Sourdough Starter plan subscriber\", \"address_city\": \"\", \"address_country\": \"\", \"address_line1\": \"\", \"address_line2\": \"\", \"address_postal_code\": \"\", \"address_state\": \"\", \"balance\": 0, \"currency\": \"\", \"delinquent\": false, \"metadata\": {}, \"created\": \"2026-06-29T07:54:35.877106Z\"}"
+        ]
+      },
+      {
+        "role": "tool_call",
+        "content": [
+          {
+            "name": "paymenthub_payment_method_create",
+            "arguments": "{\"type\": \"card\", \"card_number\": \"4000000000000119\", \"card_exp_month\": 12, \"card_exp_year\": 2025, \"card_cvc\": \"123\", \"billing_details_name\": \"Alex Turner\"}"
+          }
+        ]
+      },
+      {
+        "role": "tool_response",
+        "content": [
+          "{\"id\": \"pm_1782719679691915_d82fc9\", \"type\": \"card\", \"customer_id\": null, \"card_last4\": \"0119\", \"card_brand\": \"visa\", \"card_exp_month\": 12, \"card_exp_year\": 2025, \"card_fingerprint\": \"62ac087033ba812f\", \"card_funding\": \"credit\", \"card_country\": \"US\", \"us_bank_account_last4\": \"\", \"us_bank_account_routing\": \"\", \"us_bank_account_holder_type\": \"\", \"us_bank_account_type\": \"\", \"billing_details_name\": \"Alex Turner\", \"billing_details_email\": \"\", \"billing_details_phone\": \"\", \"metadata\": {}, \"created\": \"2026-06-29T07:54:39.691903Z\"}"
+        ]
+      },
+      {
+        "role": "tool_call",
+        "content": [
+          {
+            "name": "paymenthub_payment_method_attach",
+            "arguments": "{\"payment_method_id\": \"pm_1782719679691915_d82fc9\", \"customer_id\": \"cus_1782719675877122_0af17a\"}"
+          }
+        ]
+      },
+      {
+        "role": "tool_response",
+        "content": [
+          "{\"id\": \"pm_1782719679691915_d82fc9\", \"type\": \"card\", \"customer_id\": \"cus_1782719675877122_0af17a\", \"card_last4\": \"0119\", \"card_brand\": \"visa\", \"card_exp_month\": 12, \"card_exp_year\": 2025, \"card_fingerprint\": \"62ac087033ba812f\", \"card_funding\": \"credit\", \"card_country\": \"US\", \"us_bank_account_last4\": \"\", \"us_bank_account_routing\": \"\", \"us_bank_account_holder_type\": \"\", \"us_bank_account_type\": \"\", \"billing_details_name\": \"Alex Turner\", \"billing_details_email\": \"\", \"billing_details_phone\": \"\", \"metadata\": {}, \"created\": \"2026-06-29T07:54:39.691903Z\"}"
+        ]
+      },
+      {
+        "role": "tool_call",
+        "content": [
+          {
+            "name": "paymenthub_payment_intent_create",
+            "arguments": "{\"amount\": 3000, \"currency\": \"usd\", \"customer_id\": \"cus_1782719675877122_0af17a\", \"payment_method_id\": \"pm_1782719679691915_d82fc9\", \"confirm\": true, \"description\": \"Sourdough Starter plan - Month 1\"}"
+          }
+        ]
+      },
+      {
+        "role": "tool_response",
+        "content": [
+          "{\"id\": \"pi_1782719686177520_2eb977\", \"amount\": 3000, \"amount_capturable\": 0, \"amount_received\": 3000, \"currency\": \"usd\", \"customer_id\": \"cus_1782719675877122_0af17a\", \"payment_method_id\": \"pm_1782719679691915_d82fc9\", \"status\": \"succeeded\", \"capture_method\": \"automatic\", \"confirmation_method\": \"automatic\", \"description\": \"Sourdough Starter plan - Month 1\", \"receipt_email\": \"\", \"statement_descriptor\": \"\", \"statement_descriptor_suffix\": \"\", \"setup_future_usage\": null, \"shipping_name\": \"\", \"shipping_address\": \"\", \"last_payment_error_code\": \"\", \"last_payment_error_message\": \"\", \"latest_charge_id\": \"ch_1782719686177571_853e99\", \"cancellation_reason\": null, \"canceled_at\": null, \"metadata\": {}, \"created\": \"2026-06-29T07:54:46.177509Z\"}"
+        ]
+      },
+      {
+        "role": "tool_call",
+        "content": [
+          {
+            "name": "paymenthub_refund_create",
+            "arguments": "{\"charge_id\": \"ch_1782719686177571_853e99\", \"amount\": 1000, \"reason\": \"requested_by_customer\"}"
+          }
+        ]
+      },
+      {
+        "role": "tool_response",
+        "content": [
+          "{\"id\": \"re_1782719690003501_5fd290\", \"amount\": 1000, \"charge_id\": \"ch_1782719686177571_853e99\", \"payment_intent_id\": \"pi_1782719686177520_2eb977\", \"currency\": \"usd\", \"status\": \"succeeded\", \"reason\": \"requested_by_customer\", \"failure_reason\": \"\", \"metadata\": {}, \"created\": \"2026-06-29T07:54:50.003490Z\"}"
+        ]
+      },
+      {
+        "role": "tool_call",
+        "content": [
+          {
+            "name": "paymenthub_balance_transaction_list",
+            "arguments": "{\"limit\": 10}"
+          }
+        ]
+      },
+      {
+        "role": "tool_response",
+        "content": [
+          "{\"object\": \"list\", \"data\": [{\"id\": \"txn_1782719686177603_d159fe\", \"amount\": 3000, \"currency\": \"usd\", \"net\": 2883, \"fee\": 117, \"fee_details\": [{\"type\": \"stripe_fee\", \"amount\": 117, \"application\": null, \"description\": \"Stripe processing fees\"}], \"type\": \"charge\", \"status\": \"available\", \"source_id\": \"ch_1782719686177571_853e99\", \"description\": \"Charge for Sourdough Starter plan - Month 1\", \"created\": \"2026-06-29T07:54:46.177578Z\"}, {\"id\": \"txn_1782719690003537_ed2c50\", \"amount\": -1000, \"currency\": \"usd\", \"net\": -1000, \"fee\": 0, \"fee_details\": [], \"type\": \"refund\", \"status\": \"available\", \"source_id\": \"re_1782719690003501_5fd290\", \"description\": \"Refund for charge ch_1782719686177571_853e99\", \"created\": \"2026-06-29T07:54:50.003490Z\"}], \"has_more\": false, \"url\": \"/v1/...\"}"
+        ]
+      },
+      {
+        "role": "assistant",
+        "content": "Everything's done! Here's a summary of what happened:\n\n### ✅ Customer Created\n**Alex Turner** (`cus_1782719675877122_0af17a`) — email: alex@example.com\n\n### ✅ Payment Method Added\nVisa ending in **0119**, exp. 12/2025, attached to Alex's profile.\n\n### ✅ Payment Charged\n- **$30.00** charged for the *Sourdough Starter plan - Month 1*\n- Charge ID: `ch_1782719686177571_853e99`\n- Status: **succeeded**\n\n### ✅ $10 Refund Issued\n- Refunded **$10.00** from that same charge\n- Refund ID: `re_1782719690003501_5fd290`\n- Status: **succeeded**\n- Reason: requested_by_customer\n\n### 🔍 Balance Transactions Check\n| Transaction | Amount | Type |\n|---|---|---|\n| Charge for Sourdough plan | **+$30.00** | Charge |\n| Refund for overcharge | **-$10.00** | Refund |\n\nBoth transactions are reflected correctly in the account. Alex effectively paid **$20.00** net for the first month. All good!"
+      }
+    ],
+    [
+      {
+        "role": "user",
+        "content": "Hey! I'm setting up a subscription for my neighbor Alex Turner – he wants the Sourdough Starter plan. Can you do the following: create a customer profile for him using his email (alex@example.com), add his credit card (number 4000 0000 0000 0119, expiring December 2025, CVC 123), and use it to charge him $30 for the first month? Unfortunately, I made a mistake and overcharged him by $10 on that payment, so I need you to refund exactly that overcharge from the same charge. After you've done both the payment and the refund, please check my balance transactions to confirm that the refund is correctly reflected in the account. Thanks!"
+      },
+      {
+        "role": "tool_call",
+        "content": [
+          {
+            "name": "paymenthub_customer_create",
+            "arguments": "{\"name\": \"Alex Turner\", \"email\": \"alex@example.com\"}"
+          }
+        ]
+      },
+      {
+        "role": "tool_response",
+        "content": [
+          "{\"id\": \"cus_1782719679556469_1bdd32\", \"name\": \"Alex Turner\", \"email\": \"alex@example.com\", \"phone\": \"\", \"description\": \"\", \"address_city\": \"\", \"address_country\": \"\", \"address_line1\": \"\", \"address_line2\": \"\", \"address_postal_code\": \"\", \"address_state\": \"\", \"balance\": 0, \"currency\": \"\", \"delinquent\": false, \"metadata\": {}, \"created\": \"2026-06-29T07:54:39.556458Z\"}"
+        ]
+      },
+      {
+        "role": "tool_call",
+        "content": [
+          {
+            "name": "paymenthub_payment_method_create",
+            "arguments": "{\"type\": \"card\", \"card_number\": \"4000000000000119\", \"card_exp_month\": 12, \"card_exp_year\": 2025, \"card_cvc\": \"123\", \"billing_details_name\": \"Alex Turner\"}"
+          }
+        ]
+      },
+      {
+        "role": "tool_response",
+        "content": [
+          "{\"id\": \"pm_1782719682940101_ff4f9c\", \"type\": \"card\", \"customer_id\": null, \"card_last4\": \"0119\", \"card_brand\": \"visa\", \"card_exp_month\": 12, \"card_exp_year\": 2025, \"card_fingerprint\": \"62ac087033ba812f\", \"card_funding\": \"credit\", \"card_country\": \"US\", \"us_bank_account_last4\": \"\", \"us_bank_account_routing\": \"\", \"us_bank_account_holder_type\": \"\", \"us_bank_account_type\": \"\", \"billing_details_name\": \"Alex Turner\", \"billing_details_email\": \"\", \"billing_details_phone\": \"\", \"metadata\": {}, \"created\": \"2026-06-29T07:54:42.940088Z\"}"
+        ]
+      },
+      {
+        "role": "tool_call",
+        "content": [
+          {
+            "name": "paymenthub_payment_method_attach",
+            "arguments": "{\"payment_method_id\": \"pm_1782719682940101_ff4f9c\", \"customer_id\": \"cus_1782719679556469_1bdd32\"}"
+          }
+        ]
+      },
+      {
+        "role": "tool_response",
+        "content": [
+          "{\"id\": \"pm_1782719682940101_ff4f9c\", \"type\": \"card\", \"customer_id\": \"cus_1782719679556469_1bdd32\", \"card_last4\": \"0119\", \"card_brand\": \"visa\", \"card_exp_month\": 12, \"card_exp_year\": 2025, \"card_fingerprint\": \"62ac087033ba812f\", \"card_funding\": \"credit\", \"card_country\": \"US\", \"us_bank_account_last4\": \"\", \"us_bank_account_routing\": \"\", \"us_bank_account_holder_type\": \"\", \"us_bank_account_type\": \"\", \"billing_details_name\": \"Alex Turner\", \"billing_details_email\": \"\", \"billing_details_phone\": \"\", \"metadata\": {}, \"created\": \"2026-06-29T07:54:42.940088Z\"}"
+        ]
+      },
+      {
+        "role": "tool_call",
+        "content": [
+          {
+            "name": "paymenthub_payment_intent_create",
+            "arguments": "{\"amount\": 3000, \"currency\": \"usd\", \"customer_id\": \"cus_1782719679556469_1bdd32\", \"payment_method_id\": \"pm_1782719682940101_ff4f9c\", \"confirm\": true}"
+          }
+        ]
+      },
+      {
+        "role": "tool_response",
+        "content": [
+          "{\"id\": \"pi_1782719690004836_a67342\", \"amount\": 3000, \"amount_capturable\": 0, \"amount_received\": 3000, \"currency\": \"usd\", \"customer_id\": \"cus_1782719679556469_1bdd32\", \"payment_method_id\": \"pm_1782719682940101_ff4f9c\", \"status\": \"succeeded\", \"capture_method\": \"automatic\", \"confirmation_method\": \"automatic\", \"description\": \"\", \"receipt_email\": \"\", \"statement_descriptor\": \"\", \"statement_descriptor_suffix\": \"\", \"setup_future_usage\": null, \"shipping_name\": \"\", \"shipping_address\": \"\", \"last_payment_error_code\": \"\", \"last_payment_error_message\": \"\", \"latest_charge_id\": \"ch_1782719690004895_f945df\", \"cancellation_reason\": null, \"canceled_at\": null, \"metadata\": {}, \"created\": \"2026-06-29T07:54:50.004828Z\"}"
+        ]
+      },
+      {
+        "role": "tool_call",
+        "content": [
+          {
+            "name": "paymenthub_refund_create",
+            "arguments": "{\"charge_id\": \"ch_1782719690004895_f945df\", \"amount\": 1000, \"reason\": \"requested_by_customer\"}"
+          }
+        ]
+      },
+      {
+        "role": "tool_response",
+        "content": [
+          "{\"id\": \"re_1782719694302636_b7a5d0\", \"amount\": 1000, \"charge_id\": \"ch_1782719690004895_f945df\", \"payment_intent_id\": \"pi_1782719690004836_a67342\", \"currency\": \"usd\", \"status\": \"succeeded\", \"reason\": \"requested_by_customer\", \"failure_reason\": \"\", \"metadata\": {}, \"created\": \"2026-06-29T07:54:54.302624Z\"}"
+        ]
+      },
+      {
+        "role": "tool_call",
+        "content": [
+          {
+            "name": "paymenthub_balance_transaction_list",
+            "arguments": "{\"limit\": 10}"
+          }
+        ]
+      },
+      {
+        "role": "tool_response",
+        "content": [
+          "{\"object\": \"list\", \"data\": [{\"id\": \"txn_1782719690004930_33724a\", \"amount\": 3000, \"currency\": \"usd\", \"net\": 2883, \"fee\": 117, \"fee_details\": [{\"type\": \"stripe_fee\", \"amount\": 117, \"application\": null, \"description\": \"Stripe processing fees\"}], \"type\": \"charge\", \"status\": \"available\", \"source_id\": \"ch_1782719690004895_f945df\", \"description\": \"Charge for payment\", \"created\": \"2026-06-29T07:54:50.004902Z\"}, {\"id\": \"txn_1782719694302670_aa975d\", \"amount\": -1000, \"currency\": \"usd\", \"net\": -1000, \"fee\": 0, \"fee_details\": [], \"type\": \"refund\", \"status\": \"available\", \"source_id\": \"re_1782719694302636_b7a5d0\", \"description\": \"Refund for charge ch_1782719690004895_f945df\", \"created\": \"2026-06-29T07:54:54.302624Z\"}], \"has_more\": false, \"url\": \"/v1/...\"}"
+        ]
+      },
+      {
+        "role": "assistant",
+        "content": "All done! Here's a summary of everything:\n\n---\n\n### ✅ What was completed\n\n1. **Customer created** – **Alex Turner** (`cus_1782719679556469_1bdd32`) with email `alex@example.com`\n2. **Credit card added** – Visa ending in `0119` (exp. 12/2025) attached to Alex's customer\n3. **Payment charged** – **$30.00** (3000¢) was charged and succeeded, creating charge `ch_1782719690004895_f945df`\n4. **Refund issued** – **$10.00** (1000¢) refunded from that same charge (reducing it to the intended $20), with reason *requested_by_customer*\n5. **Balance transactions confirmed** – Both the charge (+$30.00) and refund (-$10.00) are correctly reflected:\n\n| Transaction | Amount | Net | Type |\n|---|---|---|---|\n| `txn_...33724a` | **+$30.00** | $28.83 (after $1.17 fee) | Charge |\n| `txn_...aa975d` | **-$10.00** | -$10.00 (no fee on refund) | Refund |\n\nThe net effect on Alex's subscription is **$20 charged** and **$1.17 in fees**, so your account balance reflects $18.83 net for the first month. 👍"
+      }
+    ]
+  ]
+}

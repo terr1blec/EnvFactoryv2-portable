@@ -42,7 +42,7 @@ class HermesToolParser:
         self.tool_call_end_token: str = "</tool_call>"
         self.tool_call_regex = re.compile(r"<tool_call>(.*?)</tool_call>", re.DOTALL)
 
-    async def extract_tool_calls(self, text) -> list:
+    def extract_tool_calls(self, text) -> list:
         matches = self.tool_call_regex.findall(text)
         tool_calls = []
         for match in matches:
@@ -54,6 +54,9 @@ class HermesToolParser:
                 logger.error(f"⚠️ Failed to parse JSON tool calls: {e}")
 
         return tool_calls
+
+    def format_tool_responses(self, responses: list) -> str:
+        return "\n".join(f"<tool_response>\n{r}\n</tool_response>" for r in responses)
 
 
 class XMLToolParser:
@@ -78,7 +81,7 @@ class XMLToolParser:
         self.function_regex = re.compile(r"<function=(\w+)>(.*?)</function>", re.DOTALL)
         self.parameter_regex = re.compile(r"<parameter=(\w+)>(.*?)</parameter>", re.DOTALL)
 
-    async def extract_tool_calls(self, text) -> list:
+    def extract_tool_calls(self, text) -> list:
         matches = self.tool_call_regex.findall(text)
         tool_calls = []
         for match in matches:
@@ -96,5 +99,8 @@ class XMLToolParser:
                 logger.error(f"⚠️ Failed to parse XML tool calls: {e}")
 
         return tool_calls
+
+    def format_tool_responses(self, responses: list) -> str:
+        return "\n".join(f"<tool_response>\n{r}\n</tool_response>" for r in responses)
 
 
