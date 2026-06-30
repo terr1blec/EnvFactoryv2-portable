@@ -11,7 +11,7 @@ async def main():
     config = QueryGenConfig(
         # Model Configuration
         plan_model="deepseek",
-        propose_model="deepseek",
+        evolve_model="deepseek",
         solve_model="deepseek",
         evaluate_model="deepseek",
         user_model="deepseek",

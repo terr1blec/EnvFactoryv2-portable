@@ -73,8 +73,13 @@ Reminder:
 {instruction}"""
 
 
-def render_tools(tools: List[Dict[str, Any]]) -> str:
-    return "\n".join(json.dumps(tool, ensure_ascii=False) for tool in tools)
+def render_tools(tools: List[Dict[str, Any]], mode: str = "json") -> str:
+    if mode == "json":
+        return "\n".join(json.dumps(tool, ensure_ascii=False) for tool in tools)
+    elif mode == "md" or mode == "markdown":
+        pass
+    else:
+        raise NotImplementedError(f"Unsupported mode '{mode}' for render_tools. Use 'json' or 'md'.")
 
 
 class ToolTemplate:

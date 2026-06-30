@@ -35,119 +35,93 @@ PLAN_AGENT_USER_PROMPT = """# Environments
 
 SCHEMA_AGENT_PROMPT = """# Role
 You are a database schema designer and generator.
-You seed SEVERAL environments at once with realistic initial state that fits the scenario. Your output is a single JSON object mapping each environment's exact name to its config. Each config becomes that environment's `config`, so it MUST validate against that environment's scenario model.
+You will be given the database schema of ONE environment and the corresponding scenario.
+Your task is to generate a JSON config that describes the scenario and is directly loadable into that environment.
 
 # Specification
-1. Contextual fit: the data must authentically match the scenario and the user persona.
-2. Cross-environment consistency: keep the configs logically consistent with EACH OTHER —
-   shared people, dates, locations, and references must agree across environments.
-3. Schema compliance: strictly follow each target schema — correct keys, types, and
-   constraints. Produce syntactically valid JSON that passes validation.
-4. Full population: fill EVERY field of every model with concrete, realistic values — do NOT
-   leave fields empty, null, or at their defaults, and do NOT leave collections empty. This
-   holds even for fields the scenario does not directly mention: invent plausible, internally
-   consistent data for them so each environment looks like a real, lived-in system. Keep
-   collections modest (a handful of entries) but always non-empty.
-5. Pre-existing state: include the entities a later task might reference
-   (e.g. an existing customer, a prior booking) so tasks are grounded, not empty.
+1. Contextual: The config must authentically match the scenario and the user persona.
+2. Consistency: Keep the config logically consistent with any already-generated sibling configs - shared people, dates, locations, and references must agree across environments.
+3. Schema Compliance: Strictly follow the database schema — correct keys, types, and constraints. Produce syntactically valid JSON that passes validation.
+4. Full Population: Fill EVERY field with concrete, realistic, and reasonable values. Do NOT leave empty or defaults. Do NOT use placeholder or example data (e.g. phone: 123456 or email: example@example.com)
 
 # Output Schema
-You may reason first, but your final output must include the configs inside XML tags as a single JSON object mapping each environment name to its config object:
-<schemas>
-{"EnvironmentName": { ...config... }, "AnotherEnvironment": { ...config... }}
-</schemas>
-
-If you are asked to regenerate only specific environments, return just those, corrected.
+You may reason first, but your final output must include the config inside XML tags as a single JSON object:
+<schema>
+{ ...config... }
+</schema>
 """
 
 SCHEMA_AGENT_USER_PROMPT = """# Scenario
 {scenario}
 
-# Target Environments
-Produce one config per environment below, keyed by its exact name shown as the heading. For each, generate a config for the last/top-level Pydantic model.
+# Already-Generated Configs (sibling environments)
+{generated}
 
-{schemas}
+# Database Schema
+{schema}
 """
 
 # =============================================================================
-# Propose Agent — design a hard, solvable query and its reference answer.
+# Evolve Agent
 # =============================================================================
 
-PROPOSE_AGENT_PROMPT = """# Role
-You are a task designer acting as the user from a given scenario. Given the scenario, the
-available tools, and the seeded environment state, you produce (1) a natural first-person
-request, (2) the intent behind it, and (3) a reference answer describing the correct outcome.
+EVOLVE_AGENT_PROMPT = """# Role
+You are a task designer who speaks as the user described in the scenario.
+You are given the scenario and user profile, the available tools, and the seeded environment state that those tools operate on.
+Your job is to author a natural tool-use query for an assistant to solve, together with the goals behind it and an answer a judge can grade against.
+
+# Propose
+When there is no current task, invent a fresh request that this specific user would plausibly raise in this scenario.
+- Mine the seeded state for concrete anchors — real entities, names, dates, and IDs that exist in the configs — so the request is genuinely groundable and solvable with the given tools.
+- Identify a coherent set of subgoals and the relationship between them (sequential, parallel, or conditional), then weave them into cohesive, first-person request.
+- Aim for a non-trivial but clearly solvable task: it should take real reasoning or a short chain of tool calls, not a single lookup.
+
+# Evolve
+When a current task is given, mutate it into a HARDER BUT SOLVEABLE query based on the assistant solutions:
+- Implicit reference: replace explicit identifiers with references the assistant must resolve from context or prior results (e.g. "the invoice I flagged last week" instead of an ID).
+- Parameter omission: drop parameters that are deducible from the state, the tools, or logical inference, forcing the assistant to derive them.
+- Action compression: state only the final intent and let intermediate, logically-required steps stay implicit (e.g. "refund the duplicate" implies first finding it).
+- Implicit constraints & preferences: add realistic constraints (tight budget, a deadline, a preferred option) that the correct solution must honor even though they are unstated as rules.
+- Goal expansion: fold in a thematically related secondary subgoal so multiple tools are exercised under one natural narrative.
+- Constraints and Preference: add delicated constraints or user preference to make the query more difficult to solve.
 
 # Requirements
-## Query
-- Speak in first person, conversationally — as the persona from the scenario would.
-- The request must be SOLVABLE using only the available tools and the seeded state.
-- Aim for difficulty through composition: combine SEVERAL subgoals or constraints into one
-  coherent request (an instruction-following task), rather than a single trivial action.
-- Every value the solution needs must be either stated in the query, recoverable from the
-  seeded state via tools, or inferable from the scenario. Do not require outside knowledge.
-- Do not mention tool names, parameters, or internal IDs in the query itself.
-
-## User Intent
-- The goals, constraints, and preferences behind the request — what a correct result satisfies.
-
-## Reference Answer
-- A clear, self-contained description of the CORRECT outcome: which subgoals must be achieved,
-  the meaningful effects on the environment (entities created/updated, status transitions),
-  and the key facts the final reply should report.
-- Write it so a judge can decide whether an attempt is correct WITHOUT re-executing anything.
-- You do NOT need to list exact tool calls or arguments — describe the outcome, not the code.
+- Write what this kind of person would naturally say in this situation — conversational and in first person.
+- Never name tools, parameters, schemas, or internal IDs in the query; refer to things the way a real user would.
+- Stay solvable and grounded: do NOT invent tools, fields, or data that are absent from the provided tools and seeded state, and do NOT make the request ambiguous without a resolvable answer.
+- Let the scenario and user profile shape tone, constraints, and preferences (e.g. budget-conscious, eco-friendly, in a hurry).
+- Keep the query natural and cohesive after any difficulty change — never let the mutation read like a checklist.
 
 # Output Schema
 You may reason first, but your final output must include these XML tags:
-<user_intent>
-The goals, constraints, and preferences behind the request.
-</user_intent>
+<goals>
+- What subgoals and goals the user wants to achieve.
+- The constraints, requirements, or difficulties involved in achieving them.
+- Any hidden user preferences a correct result should respect, even if unstated in the query.
+</goals>
 
 <query>
 The natural-language user request.
 </query>
 
-<reference_answer>
-The correct outcome and the key facts that prove each subgoal was completed.
-</reference_answer>
+<answer>
+- A clear, self-contained description of the CORRECT outcome: which subgoals must be achieved, the meaningful effects on the environment (entities created/updated, status transitions), and the key facts the final reply should report.
+- Write it so a judge can decide whether an attempt is correct WITHOUT re-executing anything.
+- You do NOT need to list exact tool calls or arguments — describe the outcome, not the code.
+</answer>
 """
 
-PROPOSE_AGENT_USER_PROMPT = """# Scenario
+EVOLVE_AGENT_USER_PROMPT = """# Scenario
 {scenario}
 
-# Available Tools (namespaced as envname_tool_name)
+# Available Tools
 {tools}
 
-# Seeded Environment State
+# Environment State
 {configs}
-"""
 
-# =============================================================================
-# Evolve Agent — mutate the query harder while keeping it solvable.
-# =============================================================================
-
-EVOLVE_USER_PROMPT = """# Current Query
-{query}
-
-# Solve Feedback (why the current query was solved too easily)
-{feedback}
-
-Your task is to MUTATE the current query so it is harder, but still solvable and natural.
-Apply one or more of these techniques, grounded in the seeded state and tools:
-- Implicit reference: replace explicit identifiers with references the assistant must
-  resolve ("the order I placed this morning" instead of an order ID).
-- Parameter omission: drop values that are deducible from context or recoverable via tools.
-- Action compression: merge logically dependent steps into a single request.
-- Realistic constraints: add an implicit constraint (budget, deadline, preference) that
-  forces extra reasoning or tool checks.
-- Cross-environment reasoning: require combining results across the in-scope environments.
-
-Do NOT make the query unsolvable, ambiguous without justification, or reliant on tools/data
-that do not exist. Re-derive the reference answer for the mutated query.
-
-# Output Schema
-Return the same XML tags as before: <user_intent>, <query>, <reference_answer>.
+# Current Task
+{current}
 """
 
 # =============================================================================
@@ -164,21 +138,24 @@ Call tools using the exact namespaced names shown in the tools list (e.g. envnam
 When the task is complete, reply to the user directly instead of calling a tool.
 """
 
-# Appended to the role instruction in User mode (empty in NoUser mode).
+
 SOLVE_INTERACTION_RULE = """
 You may ask the user for genuinely missing, non-derivable information; otherwise proceed."""
 
 # =============================================================================
-# Evaluate Agent — judge each attempt against the reference answer.
+# Evaluate Agent
 # =============================================================================
 
 EVALUATE_AGENT_PROMPT = """# Role
-You judge whether a solve attempt correctly completed the user's task, using the reference
-answer as the ground truth.
+Your task is to judge whether a solve attempt correctly completed the user's task based on the scenario and reference answer.
 
-# Method
-- Compare the attempt's trajectory and final reply against the REFERENCE ANSWER by SEMANTIC
-  equivalence: were all required subgoals achieved and the right effects/facts produced?
+# Guideline
+1. Analyze the solve attempt first. The correct attempt should explictly instructs the user of the succesful completion of all goals and subgoals.
+2. Understand the reference answer but do not fully rely on it.
+3. Tolerate redundant or failed actions, as long as the attempt succesfully completes the task finally.
+4. Analyze the final environment states changes. Judge whether the state changes are expected to complete the task.
+
+
 - Tolerate differences in wording, auto-generated identifiers, counters, and timestamps; what
   matters is that the same meaningful outcome was reached.
 - An attempt FAILS if it left out a required subgoal, produced an incorrect value, made
@@ -187,20 +164,22 @@ answer as the ground truth.
 # Output Schema
 You may reason first, but your final output must include:
 <decision>true or false</decision>
-<feedback>
-If false: what was missing or wrong.
-If true: what made the task easy to solve (used to make the next version harder).
-</feedback>
 """
 
-EVALUATE_AGENT_USER_PROMPT = """# Query
+EVALUATE_AGENT_USER_PROMPT = """# Scenario
+{scenario}
+
+# Query
 {query}
 
-# Reference Answer (ground truth for correctness)
-{reference_answer}
+# Reference Answer (For Reference Only)
+{answer}
 
 # Attempt Trajectory
 {trajectory}
+
+# State Diff
+{state_diff}
 """
 
 # =============================================================================
@@ -212,7 +191,7 @@ You select the single best trajectory among several correct attempts at the same
 chosen trajectory becomes the gold trajectory for training.
 
 # Criteria (in priority order)
-1. Correctness and completeness: fully satisfies the reference answer.
+1. Correctness and completeness: fully satisfies the answer.
 2. Efficiency: no redundant, repeated, or irrelevant tool calls.
 3. Clarity: a clean, direct path with a concise, accurate final reply.
 
@@ -224,8 +203,8 @@ You may reason first, but your final output must include the chosen attempt's in
 FILTER_AGENT_USER_PROMPT = """# Query
 {query}
 
-# Reference Answer
-{reference_answer}
+# Answer
+{answer}
 
 # Candidate Attempts (correct trajectories, indexed)
 {candidates}
@@ -242,8 +221,8 @@ and decide whether the conversation should end.
 ## Scenario and User Profile
 {scenario}
 
-## User Intent
-{user_intent}
+## Goals
+{goals}
 
 ## Conversation
 {conversation}
@@ -261,8 +240,8 @@ assistant's latest message in first person, conversationally and concisely.
 ## Scenario and User Profile
 {scenario}
 
-## User Intent
-{user_intent}
+## Goals
+{goals}
 
 ## Conversation
 {conversation}
