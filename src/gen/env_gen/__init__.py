@@ -66,7 +66,7 @@ class EnvGenConfig(GenConfig):
     # Pipeline Configuration
     max_retries: int = 3
     max_iterations: int = 20
-    max_turns: int = 15
+    max_agent_turns: int = 15
     mode: EnvGenMode = EnvGenMode.Real
 
     # File Management
@@ -155,7 +155,7 @@ class EnvGen(Gen):
             tools=[write_test, execute_test],
         )
 
-    @retry('research_agent')
+    @retry("research_agent")
     async def research(self, context: EnvGenContext) -> EnvGenState:
         """Analyze current environments, research a direction, and produce a comprehensive report."""
         # Prepare session and prompt
@@ -173,7 +173,7 @@ class EnvGen(Gen):
 
         # Run the agent
         output = await Runner.run(
-            agent, input=prompt, session=session, context=context, max_turns=self.config.max_turns,
+            agent, input=prompt, session=session, context=context, max_turns=self.config.max_agent_turns,
         )
         output_json = await self.log(id=context.id, sub_id="research", agent=agent, output=output)
 
@@ -183,7 +183,7 @@ class EnvGen(Gen):
         context.extra_info["research_report"] = research_report
         return EnvGenState.Drafting
 
-    @retry('draft_agent')
+    @retry("draft_agent")
     async def draft(self, context: EnvGenContext) -> EnvGenState:
         """Generate a sketch from the research report."""
         research_report = context.extra_info.get("research_report")
@@ -199,12 +199,12 @@ class EnvGen(Gen):
 
         # Run the agent
         output = await Runner.run(
-            agent, input=prompt, session=session, context=context, max_turns=self.config.max_turns,
+            agent, input=prompt, session=session, context=context, max_turns=self.config.max_agent_turns,
         )
         output_json = await self.log(id=context.id, sub_id="draft", agent=agent, output=output)
 
         # Validate the agent output
-        assert "sketch" in output_json, "Your final output must include the XML tag <sketch></sketch>."   
+        assert "sketch" in output_json, "Your final output must include the XML tag <sketch></sketch>."
         sketch = output_json["sketch"]
         env_name = sketch["name"]
         rubrics = output_json.get("rubrics", [])
@@ -214,7 +214,7 @@ class EnvGen(Gen):
         context.extra_info["rubrics"] = rubrics
         return EnvGenState.Coding
 
-    @retry('code_agent')
+    @retry("code_agent")
     async def code(self, context: EnvGenContext) -> EnvGenState:
         """Generate the full environment code (schema + tool class) from the sketch."""
         # Prepare session and prompt
@@ -226,13 +226,13 @@ class EnvGen(Gen):
             sketch = json.dumps(context.extra_info["sketch"], ensure_ascii=False, indent=2)
             rubrics = context.extra_info["rubrics"]
             prompt = CODE_AGENT_USER_PROMPT.format(
-                sketch = sketch,
-                design_guidelines = "\n".join(rubrics),
+                sketch=sketch,
+                design_guidelines="\n".join(rubrics),
             )
 
         # Run the agent
         output = await Runner.run(
-            agent, input=prompt, session=session, context=context, max_turns=self.config.max_turns,
+            agent, input=prompt, session=session, context=context, max_turns=self.config.max_agent_turns,
         )
         await self.log(id=context.id, sub_id="code", agent=agent, output=output)
 
@@ -245,13 +245,14 @@ class EnvGen(Gen):
         context.extra_info["code"] = code
         return EnvGenState.Evaluating
 
-    @retry('evaluate_agent')
+    @retry("evaluate_agent")
     async def evaluate(self, context: EnvGenContext) -> EnvGenState:
         """Evaluate the generated code against rubrics and requirements."""
         code = context.extra_info.get("code")
         if not code:
             return EnvGenState.Coding
 
+        # Prepare session and prompt
         agent = self.evaluate_agent
         session = self.context_manager.get_session(agent=agent.name, id=context.id)
         prompt = self.context_manager.get_prompt(agent=agent.name, id=context.id)
@@ -263,7 +264,7 @@ class EnvGen(Gen):
 
         # Run the agent
         output = await Runner.run(
-            agent, input=prompt, session=session, context=context, max_turns=self.config.max_turns,
+            agent, input=prompt, session=session, context=context, max_turns=self.config.max_agent_turns,
         )
         output_json = await self.log(id=context.id, sub_id="evaluate", agent=agent, output=output)
 
@@ -276,7 +277,7 @@ class EnvGen(Gen):
 
         return EnvGenState.Testing
 
-    @retry('test_agent')
+    @retry("test_agent")
     async def test(self, context: EnvGenContext) -> EnvGenState:
         """Generate test cases, run them via execute_python, and judge the environment."""
         code = context.extra_info.get("code")
@@ -292,7 +293,7 @@ class EnvGen(Gen):
 
         # Run the agent
         output = await Runner.run(
-            agent, input=prompt, session=session, context=context, max_turns=self.config.max_turns,
+            agent, input=prompt, session=session, context=context, max_turns=self.config.max_agent_turns,
         )
         output_json = await self.log(id=context.id, sub_id="test", agent=agent, output=output)
 
@@ -359,13 +360,13 @@ class EnvGen(Gen):
         await self.logger.dump_log(context.id, log_filename)
         self.logger.logger.info("💾 Logs dumped to %s", log_filename)
 
-        # 5. Close sessions and drop pending prompts for this request
+        # 5. Close sessions
         self.context_manager.close_session(context.id)
 
     async def gen(self):
         context = EnvGenContext(
-            config = self.config,
-            id = uuid4().hex,
+            config=self.config,
+            id=uuid4().hex,
         )
 
         state = EnvGenState.Researching
@@ -388,5 +389,5 @@ class EnvGen(Gen):
         except Exception as e:
             self.logger.logger.exception("❌ Pipeline aborted, saving generated artifacts and logs", e)
         finally:
-            await self.terminate(context, success = (state==EnvGenState.Terminated))
+            await self.terminate(context, success=(state == EnvGenState.Terminated))
 

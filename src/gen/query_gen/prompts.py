@@ -118,7 +118,7 @@ EVOLVE_AGENT_USER_PROMPT = """# Scenario
 {tools}
 
 # Environment State
-{configs}
+{init_state}
 
 # Current Task
 {current}
@@ -183,10 +183,10 @@ EVALUATE_AGENT_USER_PROMPT = """# Scenario
 """
 
 # =============================================================================
-# Filter Agent — select the best correct trajectory as the gold.
+# Select Agent
 # =============================================================================
 
-FILTER_AGENT_PROMPT = """# Role
+SELECT_AGENT_PROMPT = """# Role
 You select the single best trajectory among several correct attempts at the same task. The
 chosen trajectory becomes the gold trajectory for training.
 
@@ -200,7 +200,7 @@ You may reason first, but your final output must include the chosen attempt's in
 <selection>the integer index of the best attempt</selection>
 """
 
-FILTER_AGENT_USER_PROMPT = """# Query
+SELECT_AGENT_USER_PROMPT = """# Query
 {query}
 
 # Answer

@@ -18,7 +18,7 @@ async def main():
         mode="complex",
         max_retries=3,
         max_iterations=20,
-        max_turns=20,
+        max_agent_turns=20,
 
         # Model Settings
         temperature=1.0,

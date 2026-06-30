@@ -19,14 +19,15 @@ async def main():
         # Pipeline Configuration
         mode=QueryGenMode.NoUser,
         max_retries=3,
-        max_iterations=20,
-        max_turns=15,
+        max_iterations=15,
+        max_agent_turns=15,
+        max_turns=2,
 
         # Environment Sampling
         sample_strategy="naive",
         min_envs=1,
-        max_envs=4,
-        seed=42,
+        max_envs=3,
+        seed=1,
 
         # Solve / Evaluate
         pass_k=4,
