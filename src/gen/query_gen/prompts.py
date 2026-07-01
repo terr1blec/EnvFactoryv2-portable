@@ -111,7 +111,7 @@ The natural-language user request.
 </answer>
 """
 
-EVOLVE_AGENT_USER_PROMPT = """# Scenario
+EVOLVE_PROPOSE_USER_PROMPT = """# Scenario
 {scenario}
 
 # Available Tools
@@ -120,12 +120,21 @@ EVOLVE_AGENT_USER_PROMPT = """# Scenario
 # Environment State
 {init_state}
 
-# Current Task
-{current}
+Design a natural, solvable task this user would plausibly pursue, grounded in the scenario, tools, and the current environment state above.
+"""
+
+EVOLVE_REVISE_USER_PROMPT = """# Selected Trajectories
+{trajectories}
+
+{n_correct}/{n_total} attempts succeeded.
+Please study how the assistant succesfully solved the query and how the failed attempts fell short, then mutate it into a substantially harder BUT still solvable request
+Keep the request natural, cohesive, and in first person.
+The scenario, tools, and environment state are unchanged from before — do NOT restate them.
+Output the same XML tags: <goals>, <query>, <answer>.
 """
 
 # =============================================================================
-# Solve Agent — role instruction; the tool block is injected by the template.
+# Solve Agent
 # =============================================================================
 
 SOLVE_AGENT_PROMPT = """# Role
@@ -211,7 +220,7 @@ SELECT_AGENT_USER_PROMPT = """# Query
 """
 
 # =============================================================================
-# User-mode simulator agents (scaffolding — may use control tokens freely).
+# Simulated User Agent (TODO)
 # =============================================================================
 
 END_CONVERSATION_PROMPT = """# Role

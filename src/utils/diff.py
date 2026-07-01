@@ -38,6 +38,8 @@ def diff_dict(old: Any, new: Any, path: str = "") -> List[str]:
     changes: List[str] = []
 
     if isinstance(old, dict) and isinstance(new, dict):
+        old = {str(k): v for k, v in old.items()}
+        new = {str(k): v for k, v in new.items()}
         for key in sorted(old.keys() | new.keys()):
             child = f"{path}.{key}" if path else str(key)
             if key not in old:

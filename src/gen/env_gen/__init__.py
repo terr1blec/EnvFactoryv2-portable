@@ -340,7 +340,9 @@ class EnvGen(Gen):
                     registry = {}
             except (json.JSONDecodeError, OSError):
                 registry = {}
-            registry[env_name] = str(tool_path)
+            # Store a POSIX-style path so the registry stays portable across OSes
+            # (str(Path) would emit backslashes on Windows).
+            registry[env_name] = tool_path.as_posix()
             config_path.write_text(
                 json.dumps(registry, ensure_ascii=False, indent=2), encoding="utf-8"
             )
@@ -387,7 +389,7 @@ class EnvGen(Gen):
                 elif state == EnvGenState.Terminated:
                     break
         except Exception as e:
-            self.logger.logger.exception("❌ Pipeline aborted, saving generated artifacts and logs", e)
+            self.logger.logger.exception("❌ Pipeline aborted, saving generated artifacts and logs")
         finally:
             await self.terminate(context, success=(state == EnvGenState.Terminated))
 

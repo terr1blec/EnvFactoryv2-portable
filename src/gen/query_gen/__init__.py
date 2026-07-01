@@ -31,7 +31,7 @@ from src.gen.query_gen.instructions import (
 from src.gen.query_gen.prompts import (
     PLAN_AGENT_PROMPT, PLAN_AGENT_USER_PROMPT,
     SCHEMA_AGENT_PROMPT, SCHEMA_AGENT_USER_PROMPT,
-    EVOLVE_AGENT_PROMPT, EVOLVE_AGENT_USER_PROMPT,
+    EVOLVE_AGENT_PROMPT, EVOLVE_PROPOSE_USER_PROMPT, EVOLVE_REVISE_USER_PROMPT,
     SOLVE_AGENT_PROMPT, SOLVE_INTERACTION_RULE,
     EVALUATE_AGENT_PROMPT, EVALUATE_AGENT_USER_PROMPT,
     SELECT_AGENT_PROMPT, SELECT_AGENT_USER_PROMPT,
@@ -222,6 +222,14 @@ class QueryGen(Gen):
     # Helpers
     # ------------------------------------------------------------------
 
+    def _prepare_assistent_context(self, context: QueryGenContext) -> None:
+        """Get assistant tools and system prompt."""
+        tools = self.tool_manager.filter_tools(context.envs)
+        context.assistant_tools = tools
+        interaction_rule = SOLVE_INTERACTION_RULE if self.config.mode == QueryGenMode.User else ""
+        instruction = SOLVE_AGENT_PROMPT.format(interaction_rule=interaction_rule)
+        context.assistant_prompt = self.template.build_system(instruction, tools)
+
     def _render_environments(self, env_names: List[str]) -> str:
         """Render the sampled environments (name, domain, description) for the PlanAgent."""
         sections = []
@@ -231,19 +239,6 @@ class QueryGen(Gen):
             description = (sketch.get("description") or "").strip()
             sections.append(f"## {name} (domain: {domain})\n{description}")
         return "\n\n".join(sections)
-
-    def _build_current_task(self, context: QueryGenContext) -> str:
-        """Render the '# Current Task' block for evolve agent."""
-        turn = context.current_turn
-        if turn is None or not turn.query:
-            if context.turns:
-                return ("The previous task is complete and its effects are already reflected in the "
-                        "environment state above. Design the NEXT task this same user would naturally "
-                        "pursue, continuing the interaction coherently.")
-            return ("There is no current task. Please design a natural and solvable task based on the scenario and environments.")
-        return (f"Current query:\n{turn.query}\n\n"
-                "The solver completed this too easily. Revise the request to be substantially "
-                "harder while keeping it solvable.")
 
     def _render_state_diff(self, init_state: Dict[str, dict], final_state: Dict[str, dict]) -> str:
         """Render the diff between the initial and final environment state."""
@@ -255,7 +250,7 @@ class QueryGen(Gen):
         return "\n\n".join(blocks) if blocks else "No environment state changed."
 
     def _format_trajectory(self, trajectory: List[dict]) -> str:
-        """Render a solve trajectory as a labeled, readable transcript."""
+        """Render one trajectory."""
         lines = []
         for step in trajectory:
             role, content = step["role"], step["content"]
@@ -263,6 +258,20 @@ class QueryGen(Gen):
                 content = json.dumps(content, ensure_ascii=False)
             lines.append(f"[{role}] {content}")
         return "\n".join(lines)
+
+    def _render_trajectories(self, turn: QueryTurn, max_correct: int = 2, max_failed: int = 2) -> str:
+        """Render multiple trajectories."""
+        correct = [a for a in turn.attempts if a.decision][:max_correct]
+        wrong = [a for a in turn.attempts if not a.decision][:max_failed]
+        blocks = [
+            f"## Successful Attempt {i}\n{self._format_trajectory(a.trajectory)}"
+            for i, a in enumerate(correct)
+        ]
+        blocks += [
+            f"## Failed Attempt {i}\n{self._format_trajectory(a.trajectory)}"
+            for i, a in enumerate(wrong)
+        ]
+        return "\n\n".join(blocks) if blocks else "No trajectories."
 
     # ------------------------------------------------------------------
     # States
@@ -291,11 +300,7 @@ class QueryGen(Gen):
                 await self._seed_state(context, env)
 
         # Render assistant system prompt for convenience
-        tools = self.tool_manager.filter_tools(context.envs)
-        context.assistant_tools = tools
-        interaction_rule = SOLVE_INTERACTION_RULE if self.config.mode == QueryGenMode.User else ""
-        instruction = SOLVE_AGENT_PROMPT.format(interaction_rule=interaction_rule)
-        context.assistant_prompt = self.template.build_system(instruction, tools)
+        self._prepare_assistent_context(context)
         return QueryGenState.Evolving
 
     @retry("plan_agent")
@@ -362,15 +367,24 @@ class QueryGen(Gen):
 
         # Prepare prompt and session
         agent = self.evolve_agent
+        turn = context.current_turn
         session = self.context_manager.get_session(agent=agent.name, id=context.id)
         prompt = self.context_manager.get_prompt(agent=agent.name, id=context.id)
         if prompt is None:
-            prompt = EVOLVE_AGENT_USER_PROMPT.format(
-                scenario=context.scenario,
-                tools=render_tools(context.assistant_tools),
-                init_state=json.dumps(context.current_turn.init_state, ensure_ascii=False, indent=2),
-                current=self._build_current_task(context),
-            )
+            if turn.evolve_step == 0:
+                # Propose
+                prompt = EVOLVE_PROPOSE_USER_PROMPT.format(
+                    scenario=context.scenario,
+                    tools=render_tools(context.assistant_tools),
+                    init_state=json.dumps(turn.init_state, ensure_ascii=False, indent=2),
+                )
+            else:
+                # Revise
+                prompt = EVOLVE_REVISE_USER_PROMPT.format(
+                    n_correct=len(turn.correct),
+                    n_total=len(turn.attempts),
+                    trajectories=self._render_trajectories(turn),
+                )
 
         # Run the agent
         output = await Runner.run(
@@ -382,7 +396,6 @@ class QueryGen(Gen):
         assert "goals" in output_json, "Your final output must include the XML tag <goals></goals>."
         assert "query" in output_json, "Your final output must include the XML tag <query></query>."
         assert "answer" in output_json, "Your final output must include the XML tag <answer></answer>."
-        turn = context.current_turn
         turn.goals = output_json["goals"]
         turn.query = output_json["query"]
         turn.answer = output_json["answer"]
@@ -425,14 +438,14 @@ class QueryGen(Gen):
             self.logger.logger.info("🗑️  Task unsolvable and no solvable fallback exists; abandoning sample.")
             return QueryGenState.Terminated
 
-        # Solvable → snapshot this version as the latest solvable fallback.
+        # Snapshot if solveable
         context.best_turn = deepcopy(turn)
 
-        # Accept when hard enough, or when the evolve budget is exhausted.
+        # Route to next state
         if turn.acc <= self.config.accept_threshold or turn.evolve_step >= self.config.max_evolve:
             return QueryGenState.Selecting
 
-        # Too easy and budget remains → evolve the query harder.
+        # Evolve again
         turn.evolve_step += 1
         return QueryGenState.Evolving
 
@@ -472,7 +485,7 @@ class QueryGen(Gen):
                     })
                     tool_responses = []
                     for tc in tool_calls:
-                        server, _ = tc.name.split("_", 1)
+                        server = self.tool_manager.resolve_server(tc.name)
                         tool_responses.append(self.tool_manager.call_tool(get_client(server), tc.name, tc.arguments))
                     trajectory.append({
                         "role": "tool_response",
@@ -571,6 +584,9 @@ class QueryGen(Gen):
             turn.gold_state = gold.final_state
         context.turns.append(turn)
 
+        # Close the whole session
+        self.context_manager.close_session(context.id)
+
         # Route to next state
         if len(context.turns) < self.config.max_turns and gold_k:
             self.logger.logger.info("➡️ Turn %d succeed; starting the next turn.", len(context.turns))
@@ -605,13 +621,29 @@ class QueryGen(Gen):
         # Close session
         self.context_manager.close_session(context.id)
 
-    async def gen(self):
+    async def gen(self, ckpt_path: Optional[str | Path] = None):
         context = QueryGenContext(
             config=self.config,
             id=uuid4().hex,
         )
 
-        state = QueryGenState.Planning
+        # Resume from checkpoint if provided
+        if ckpt_path:
+            try:
+                ckpt = json.loads(Path(ckpt_path).read_text(encoding="utf-8"))
+                context.envs = ckpt["envs"]
+                context.scenario = ckpt["scenario"]
+                context.init_state = ckpt["init_state"]
+                self._prepare_assistent_context(context)
+                self.logger.logger.info(
+                    "📌 Resumed from checkpoint %s | envs: %s", ckpt_path, ", ".join(context.envs)
+                )
+                state = QueryGenState.Evolving
+            except Exception as e:
+                self.logger.logger.error("❌ Failed to resume from checkpoint %s", ckpt_path)
+                state = QueryGenState.Planning
+        else:
+            state = QueryGenState.Planning
         try:
             for iteration in range(self.config.max_turns * self.config.max_iterations):
                 self.logger.logger.info("🔄 Iter: %d | State: %s", iteration, state.value)
@@ -627,6 +659,6 @@ class QueryGen(Gen):
                 elif state == QueryGenState.Terminated:
                     break
         except Exception as e:
-            self.logger.logger.exception("❌ Pipeline aborted, saving artifacts and logs", e)
+            self.logger.logger.exception("❌ Pipeline aborted, saving artifacts and logs")
         finally:
             await self.terminate(context, success=(state == QueryGenState.Terminated))

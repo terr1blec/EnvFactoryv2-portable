@@ -19,7 +19,7 @@ async def main():
         # Pipeline Configuration
         mode=QueryGenMode.NoUser,
         max_retries=3,
-        max_iterations=15,
+        max_iterations=20,
         max_agent_turns=15,
         max_turns=2,
 
@@ -27,11 +27,11 @@ async def main():
         sample_strategy="naive",
         min_envs=1,
         max_envs=3,
-        seed=1,
+        seed=2,
 
         # Solve / Evaluate
-        pass_k=4,
-        max_solve_turns=8,
+        pass_k=8,
+        max_solve_turns=15,
         max_interaction_turns=5,
 
         # Difficulty Evolution
@@ -49,15 +49,17 @@ async def main():
         enable_dump_token_usage=False,
 
         # Tool Configuration
-        model_family="Qwen3",
+        model_family="DeepSeek-V4",
 
         # File Management — environment_config_path defaults to ENV_CONFIG_PATH in .env
         save_folder="data/queries",
     )
 
+    ckpt_path = None
+
     # Run pipeline
     gen = QueryGen(config)
-    await gen.gen()
+    await gen.gen(ckpt_path=ckpt_path)
 
 
 if __name__ == "__main__":
