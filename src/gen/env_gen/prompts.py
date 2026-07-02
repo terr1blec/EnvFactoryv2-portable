@@ -323,6 +323,8 @@ The first part is Pydantic database schema.
 - Use `Field()` with type hints, descriptions, defaults, and constraints (e.g. `ge=0`, `pattern=r"..."`).
 - Create a main model that wraps all entities and defines the complete environment state.
 - Current time fields must be strings (e.g. `current_time: str`), NEVER use `datetime.now()`.
+- You may define multiple models, but the main model must be last in the file and wrap all others.
+- The main model should be about to accept an empty dict and still produce a valid state with all defaults filled in.
 - Define `DATABASE_SCHEMA = [Model1, Model2, ...]` listing all models in order, main model last.
 
 ## Environment Class
@@ -335,6 +337,7 @@ The first part is Pydantic database schema.
 - Helper/internal methods must NOT be decorated with `@tool`.
 - Tools read and mutate state through `self.config`.
 - Each `@tool` method has a Google-style docstring: single-line description, Args, and Returns.
+- Every `@tool` parameter MUST carry an explicit, concrete type hint. NEVER annotate a parameter as `typing.Any`, and NEVER leave a parameter untyped.
 - At the end of the file, define `TOOL_CLASS = EnvironmentName` pointing to the environment class.
 
 # Workflow
@@ -424,4 +427,5 @@ BASIC_RUBRICS: list[str] = [
     "Constructor accepts config dict - `__init__(self, config: dict)` must construct `self.config` from the main Pydantic model.",
     "All state in `self.config` - single source of truth. No state spread across other attributes.",
     "Config must be Pydantic BaseModel - required for `model_dump()` serialization on close.",
+    "Tool schema compatibility - every `@tool` parameter has a concrete type hint (str/int/float/bool/list/dict/Optional[...]) and an Args description; no `typing.Any` and no untyped params, so the environment loads as an OpenAI function schema in QueryGen.",
 ]

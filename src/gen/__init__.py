@@ -108,8 +108,8 @@ class GenConfig:
     # Model configuration
     model_name: str = "deepseek"
     temperature: float = 1.0
-    top_p: float = 0.95
-    presence_penalty: float = 1.5
+    top_p: float = 1.0
+    presence_penalty: float = 0.0
     enable_thinking: bool = True
 
     # Log configuration
@@ -125,17 +125,14 @@ class GenConfig:
 
 
 class GenContextManager:
-    """
-    Context manager for managing agent sessions and prompts.
-    
-    """
+    """Context manager for managing agent sessions and prompts."""
     
     def __init__(self):
         self.prompts: Dict[str, Dict[str, list]] = {}
         self.sessions: Dict[str, Dict[str, SQLiteSession]] = {}
 
     def add_prompt(self, agent: str, id: str, new_prompt: str):
-        """Add new prompt to agent's context."""
+        """Add new prompt to an agent."""
         if agent not in self.prompts:
             self.prompts[agent] = {}
         
@@ -145,18 +142,18 @@ class GenContextManager:
         self.prompts[agent][id].append(new_prompt)
 
     def get_prompt(self, agent: str, id: str) -> Optional[str]:
-        """Pop and return latest prompt from agent's context."""
+        """Pop and return latest prompt from an agent."""
         try:
             return self.prompts[agent][id].pop()
         except (KeyError, IndexError):
             return None
 
     def clear_prompt(self, agent: str, id: str) -> None:
-        """Clear all pending prompts for an agent on a specific request id."""
+        """Clear all pending prompts for an agent."""
         self.prompts.get(agent, {}).pop(id, None)
 
     def get_session(self, agent: str, id: str) -> SQLiteSession:
-        """Get or create session for agent."""
+        """Get or create session for an agent."""
         if agent not in self.sessions:
             self.sessions[agent] = {}
         
@@ -169,7 +166,7 @@ class GenContextManager:
         return session
 
     def close_session(self, id: str):
-        """Close and drop all sessions and prompts associated with a request id."""
+        """Close and drop all sessions and prompts."""
         for agent in list(self.sessions.keys()):
             session = self.sessions[agent].pop(id, None)
             if session is not None:
@@ -180,7 +177,7 @@ class GenContextManager:
 
 
 class Gen(ABC):
-    "Base generation class."
+    """Base generation class."""
 
     def __init__(self, config: GenConfig):
         self.config = config

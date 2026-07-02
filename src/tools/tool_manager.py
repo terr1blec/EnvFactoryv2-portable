@@ -106,6 +106,24 @@ class ToolManager:
                 tools[name] = (schema, method)
         return tools
 
+    @staticmethod
+    def validate_server(tool_class) -> List[str]:
+        """Validate the server by checking tool schemas."""
+        errors: List[str] = []
+        try:
+            instance = tool_class({})
+        except Exception as e:
+            return [f"Cannot instantiate the tool class with an empty config `{{}}`: {e!r}"]
+
+        for name, method in inspect.getmembers(instance, predicate=inspect.ismethod):
+            if not getattr(method, "_is_agent_tool", False):
+                continue
+            try:
+                build_schema_from_fn(method, name)
+            except Exception as e:
+                errors.append(f"- Tool `{name}` cannot be loaded as an agent tool: {e}")
+        return errors
+
     # ------------------------------------------------------------------
     # Tool schemas
     # ------------------------------------------------------------------

@@ -1,7 +1,7 @@
 import asyncio
 import logging
 
-from src.gen.env_gen import EnvGen, EnvGenConfig, EnvGenMode
+from src.gen.env_gen import EnvGen, EnvGenConfig
 
 logger = logging.getLogger(__name__)
 
@@ -11,7 +11,9 @@ async def main():
     config = EnvGenConfig(
         # Model Configuration
         research_model="deepseek",
+        draft_model="deepseek",
         code_model="deepseek",
+        evaluate_model="deepseek",
         test_model="deepseek",
 
         # Pipeline Configuration
@@ -22,8 +24,8 @@ async def main():
 
         # Model Settings
         temperature=1.0,
-        top_p=0.95,
-        presence_penalty=1.5,
+        top_p=1.0,
+        presence_penalty=0,
         enable_thinking=True,
 
         # Logging
@@ -31,7 +33,7 @@ async def main():
         enable_dump_token_usage=False,
 
         # Tool Configuration
-        model_family="Qwen3",
+        model_family="DeepSeek-V4",
 
         # File Management
         research_folder="envs/research",

@@ -11,6 +11,7 @@ from dotenv import load_dotenv
 from agents import Agent, Runner, set_tracing_disabled
 
 from src.gen import Gen, GenConfig
+from src.tools.tool_manager import ToolManager
 from src.utils.code import get_namespace
 from src.utils.decorator import retry
 from src.utils.agent_tools import (
@@ -60,7 +61,9 @@ class EnvGenMode(Enum):
 class EnvGenConfig(GenConfig):
     # Model Configuration
     research_model: str = "deepseek"
+    draft_model: str = "deepseek"
     code_model: str = "deepseek-pro"
+    evaluate_model: str = "deepseek"
     test_model: str = "deepseek"
 
     # Pipeline Configuration
@@ -74,7 +77,7 @@ class EnvGenConfig(GenConfig):
     research_folder: str = "envs/research"
     sketch_folder: str = "envs/sketches"
     tool_folder: str = "envs/tools"
-    environment_config_path: str = "configs/environment_config.json"
+    environment_config_path: str = "config/environment_config.json"
 
     # Extra Info
     research_guidance: str = None
@@ -115,7 +118,9 @@ class EnvGen(Gen):
     def load_models(self):
         """Load models and settings through litellm interface."""
         self.research_model = self._load_model(self.config.research_model)
+        self.draft_model = self._load_model(self.config.draft_model)
         self.code_model = self._load_model(self.config.code_model)
+        self.evaluate_model = self._load_model(self.config.evaluate_model)
         self.test_model = self._load_model(self.config.test_model)
         self.model_settings = self._load_model_setting()
 
@@ -130,7 +135,7 @@ class EnvGen(Gen):
         )
         self.draft_agent = Agent(
             name="DraftAgent",
-            model=self.research_model,
+            model=self.draft_model,
             model_settings=self.model_settings,
             instructions=get_draft_agent_instructions,
         )
@@ -143,7 +148,7 @@ class EnvGen(Gen):
         )
         self.evaluate_agent = Agent(
             name="EvaluateAgent",
-            model=self.test_model,
+            model=self.evaluate_model,
             model_settings=self.model_settings,
             instructions=EVALUATE_AGENT_PROMPT,
         )
@@ -236,12 +241,15 @@ class EnvGen(Gen):
         )
         await self.log(id=context.id, sub_id="code", agent=agent, output=output)
 
-        # Load code implementation
+        # Validate the code implementation
         assert code_path.exists(), "You must call `write_code` with the complete implementation."
         code = code_path.read_text(encoding="utf-8")
         namespace = get_namespace(code)
         assert "DATABASE_SCHEMA" in namespace, "Please define `DATABASE_SCHEMA = [Model1, Model2, ...]` in the end of code."
         assert "TOOL_CLASS" in namespace, "Please define `TOOL_CLASS = EnvName` in the end of code."
+        errors = ToolManager.validate_server(namespace["TOOL_CLASS"])
+        assert not errors, ("Fail to validate the implemented code:\n" + "\n".join(errors))
+
         context.extra_info["code"] = code
         return EnvGenState.Evaluating
 
@@ -366,10 +374,7 @@ class EnvGen(Gen):
         self.context_manager.close_session(context.id)
 
     async def gen(self):
-        context = EnvGenContext(
-            config=self.config,
-            id=uuid4().hex,
-        )
+        context = EnvGenContext(config=self.config, id=uuid4().hex)
 
         state = EnvGenState.Researching
         try:

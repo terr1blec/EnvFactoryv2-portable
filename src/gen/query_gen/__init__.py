@@ -60,9 +60,11 @@ class QueryGenMode(Enum):
 class QueryGenConfig(GenConfig):
     # Model configuration
     plan_model: str = "deepseek"
+    seed_model: str = "deepseek"
     evolve_model: str = "deepseek"
     solve_model: str = "deepseek"
     evaluate_model: str = "deepseek"
+    select_model: str = "deepseek"
     user_model: str = "deepseek"
 
     # Pipeline configuration
@@ -165,9 +167,11 @@ class QueryGen(Gen):
     def load_models(self):
         """Load models and settings through litellm interface."""
         self.plan_model = self._load_model(self.config.plan_model)
+        self.seed_model = self._load_model(self.config.seed_model)
         self.evolve_model = self._load_model(self.config.evolve_model)
         self.solve_model = self._load_model(self.config.solve_model)
         self.evaluate_model = self._load_model(self.config.evaluate_model)
+        self.select_model = self._load_model(self.config.select_model)
         self.user_model = self._load_model(self.config.user_model)
         self.model_settings = self._load_model_setting()
 
@@ -180,9 +184,9 @@ class QueryGen(Gen):
             instructions=PLAN_AGENT_PROMPT,
             tools=[search, batch_search, extract, get_sub_domains, read_sketch],
         )
-        self.schema_agent = Agent(
-            name="SchemaAgent",
-            model=self.plan_model,
+        self.seed_agent = Agent(
+            name="SeedAgent",
+            model=self.seed_model,
             model_settings=self.model_settings,
             instructions=SCHEMA_AGENT_PROMPT,
         )
@@ -206,7 +210,7 @@ class QueryGen(Gen):
         )
         self.select_agent = Agent(
             name="SelectAgent",
-            model=self.evaluate_model,
+            model=self.select_model,
             model_settings=self.model_settings,
             instructions=SELECT_AGENT_PROMPT,
         )
@@ -327,11 +331,11 @@ class QueryGen(Gen):
         assert "scenario" in output_json, "Your final output must include the XML tag <scenario></scenario>."
         context.scenario = output_json["scenario"]
 
-    @retry("schema_agent")
+    @retry("seed_agent")
     async def _seed_state(self, context: QueryGenContext, env: str) -> None:
         """Generate and validate the initial database state for ONE environment."""
         # Prepare session and prompt
-        agent = self.schema_agent
+        agent = self.seed_agent
         session = self.context_manager.get_session(agent=agent.name, id=context.id)
         prompt = self.context_manager.get_prompt(agent=agent.name, id=context.id)
         if prompt is None:
@@ -622,10 +626,7 @@ class QueryGen(Gen):
         self.context_manager.close_session(context.id)
 
     async def gen(self, ckpt_path: Optional[str | Path] = None):
-        context = QueryGenContext(
-            config=self.config,
-            id=uuid4().hex,
-        )
+        context = QueryGenContext(config=self.config, id=uuid4().hex)
 
         # Resume from checkpoint if provided
         if ckpt_path:
@@ -644,6 +645,8 @@ class QueryGen(Gen):
                 state = QueryGenState.Planning
         else:
             state = QueryGenState.Planning
+        
+        # Start the main loop
         try:
             for iteration in range(self.config.max_turns * self.config.max_iterations):
                 self.logger.logger.info("🔄 Iter: %d | State: %s", iteration, state.value)

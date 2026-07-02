@@ -11,9 +11,11 @@ async def main():
     config = QueryGenConfig(
         # Model Configuration
         plan_model="deepseek",
+        seed_model="deepseek",
         evolve_model="deepseek",
         solve_model="deepseek",
         evaluate_model="deepseek",
+        select_model="deepseek",
         user_model="deepseek",
 
         # Pipeline Configuration
@@ -40,8 +42,8 @@ async def main():
 
         # Model Settings
         temperature=1.0,
-        top_p=0.95,
-        presence_penalty=1.5,
+        top_p=1.0,
+        presence_penalty=0,
         enable_thinking=True,
 
         # Logging
@@ -51,8 +53,9 @@ async def main():
         # Tool Configuration
         model_family="DeepSeek-V4",
 
-        # File Management — environment_config_path defaults to ENV_CONFIG_PATH in .env
+        # File Management
         save_folder="data/queries",
+        environment_config_path = "config/environment_config.json",
     )
 
     ckpt_path = None
