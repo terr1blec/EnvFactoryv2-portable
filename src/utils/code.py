@@ -1,13 +1,17 @@
 import ast
 
 
-def get_namespace(code: str) -> dict:
+def check_syntax(code: str) -> None:
     try:
         ast.parse(code)
-        namespace = {}
-        exec(code, namespace)
-        return namespace
     except SyntaxError as e:
         raise SyntaxError(
             f"Syntax error at line {e.lineno}, column {e.offset} for code: {e.text}: {e.msg}"
         ) from e
+
+
+def get_namespace(code: str) -> dict:
+    check_syntax(code)
+    namespace = {}
+    exec(code, namespace)
+    return namespace

@@ -1,4 +1,16 @@
 ### Quick Start
+
+Clone the repo together with the `verl` submodule:
+```
+git clone --recurse-submodules https://github.com/RolandXMR/ToolAgent.git
+cd ToolAgent
+```
+If you already cloned without `--recurse-submodules`, fetch the submodule with:
+```
+git submodule update --init --recursive
+```
+
+Set up the environment:
 ```
 conda create -n toolagent python=3.12
 conda activate toolagent
