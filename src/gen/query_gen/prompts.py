@@ -76,7 +76,7 @@ When there is no current task, invent a fresh request that this specific user wo
 - Identify a coherent set of subgoals and the relationship between them (sequential, parallel, or conditional), then weave them into cohesive, first-person request.
 - Aim for a non-trivial but clearly solvable task: it should take real reasoning or a short chain of tool calls, not a single lookup.
 
-# Evolve
+# Mutate
 When a current task is given, mutate it into a HARDER BUT SOLVEABLE query based on the assistant solutions:
 - Implicit reference: replace explicit identifiers with references the assistant must resolve from context or prior results (e.g. "the invoice I flagged last week" instead of an ID).
 - Parameter omission: drop parameters that are deducible from the state, the tools, or logical inference, forcing the assistant to derive them.
@@ -84,6 +84,12 @@ When a current task is given, mutate it into a HARDER BUT SOLVEABLE query based 
 - Implicit constraints & preferences: add realistic constraints (tight budget, a deadline, a preferred option) that the correct solution must honor even though they are unstated as rules.
 - Goal expansion: fold in a thematically related secondary subgoal so multiple tools are exercised under one natural narrative.
 - Constraints and Preference: add delicated constraints or user preference to make the query more difficult to solve.
+
+# Repair
+When the current task proved UNSOLVABLE (no attempt succeeded), repair it into a SOLVABLE but still HARD task:
+- Diagnose why every attempt failed: a required anchor is missing from the state, a constraint is impossible or self-contradictory, too many steps were compressed away, or the request is ambiguous with no resolvable answer.
+- Fix the specific blocker: restore a groundable anchor, relax or correct the impossible constraint, make an over-compressed step recoverable, or disambiguate — while keeping the task as substantive as the tools and seeded state allow.
+- Do NOT trivialize it into a single lookup; aim for the hardest version that is still genuinely solvable.
 
 # Requirements
 - Write what this kind of person would naturally say in this situation — conversational and in first person.
@@ -123,11 +129,28 @@ EVOLVE_PROPOSE_USER_PROMPT = """# Scenario
 Design a natural, solvable task this user would plausibly pursue, grounded in the scenario, tools, and the current environment state above.
 """
 
-EVOLVE_REVISE_USER_PROMPT = """# Selected Trajectories
+EVOLVE_MUTATE_USER_PROMPT = """# Current Task
+{query}
+
+# Selected Trajectories
 {trajectories}
 
 {n_correct}/{n_total} attempts succeeded.
-Please study how the assistant succesfully solved the query and how the failed attempts fell short, then mutate it into a substantially harder BUT still solvable request
+Please study how the assistant succesfully solved the query and how the failed attempts fell short, then mutate the current task into a substantially harder BUT still solvable request.
+Keep the request natural, cohesive, and in first person.
+The scenario, tools, and environment state are unchanged from before — do NOT restate them.
+Output the same XML tags: <goals>, <query>, <answer>.
+"""
+
+EVOLVE_REPAIR_USER_PROMPT = """# Current Task
+{query}
+
+# Failed Trajectories
+{trajectories}
+
+All {n_total} attempts failed — the current request is UNSOLVABLE as written.
+Study why every attempt fell short, then repair the current task to make it SOLVABLE while keeping it as substantive and hard as possible.
+Relax or clarify whatever made it impossible — a missing anchor, an impossible or self-contradictory constraint, over-compression, or unresolvable ambiguity — but do NOT trivialize it into a single lookup.
 Keep the request natural, cohesive, and in first person.
 The scenario, tools, and environment state are unchanged from before — do NOT restate them.
 Output the same XML tags: <goals>, <query>, <answer>.

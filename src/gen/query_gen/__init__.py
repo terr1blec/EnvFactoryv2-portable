@@ -31,7 +31,7 @@ from src.gen.query_gen.instructions import (
 from src.gen.query_gen.prompts import (
     PLAN_AGENT_PROMPT, PLAN_AGENT_USER_PROMPT,
     SCHEMA_AGENT_PROMPT, SCHEMA_AGENT_USER_PROMPT,
-    EVOLVE_AGENT_PROMPT, EVOLVE_PROPOSE_USER_PROMPT, EVOLVE_REVISE_USER_PROMPT,
+    EVOLVE_AGENT_PROMPT, EVOLVE_PROPOSE_USER_PROMPT, EVOLVE_MUTATE_USER_PROMPT, EVOLVE_REPAIR_USER_PROMPT,
     SOLVE_AGENT_PROMPT, SOLVE_INTERACTION_RULE,
     EVALUATE_AGENT_PROMPT, EVALUATE_AGENT_USER_PROMPT,
     SELECT_AGENT_PROMPT, SELECT_AGENT_USER_PROMPT,
@@ -133,6 +133,8 @@ class QueryTurn:
 
     # Evolve Loop
     evolve_step: int = 0
+    mode: str = "propose"
+    history: List[dict] = field(default_factory=list)
 
     @property
     def correct(self) -> List[QueryAttempt]:
@@ -362,7 +364,7 @@ class QueryGen(Gen):
 
     @retry("evolve_agent")
     async def evolve(self, context: QueryGenContext) -> QueryGenState:
-        """Propose a new query (new turn) or revise the current query (make it harder)."""
+        """Propose a fresh query, mutate the current query harder, or repair it toward solvability."""
         # Start a new turn
         if context.current_turn is None:
             last_state = context.turns[-1].gold_state if context.turns else context.init_state
@@ -377,14 +379,25 @@ class QueryGen(Gen):
         if prompt is None:
             if turn.evolve_step == 0:
                 # Propose
+                turn.mode = "propose"
                 prompt = EVOLVE_PROPOSE_USER_PROMPT.format(
                     scenario=context.scenario,
                     tools=render_tools(context.assistant_tools),
                     init_state=json.dumps(turn.init_state, ensure_ascii=False, indent=2),
                 )
+            elif len(turn.correct) == 0:
+                # Repair
+                turn.mode = "repair"
+                prompt = EVOLVE_REPAIR_USER_PROMPT.format(
+                    query=turn.query,
+                    n_total=len(turn.attempts),
+                    trajectories=self._render_trajectories(turn, max_failed=3),
+                )
             else:
-                # Revise
-                prompt = EVOLVE_REVISE_USER_PROMPT.format(
+                # Mutate
+                turn.mode = "mutate"
+                prompt = EVOLVE_MUTATE_USER_PROMPT.format(
+                    query=turn.query,
                     n_correct=len(turn.correct),
                     n_total=len(turn.attempts),
                     trajectories=self._render_trajectories(turn),
@@ -409,7 +422,7 @@ class QueryGen(Gen):
         """Solve the current turn's query k times independently and judge each attempt."""
         turn = context.current_turn
 
-        # Run the solver and record each attempt (its decision is filled in by the evaluator).
+        # Run the solver and record each attempt
         solutions = await asyncio.gather(
             *(self._solve_one(context, k) for k in range(self.config.pass_k))
         )
@@ -422,7 +435,7 @@ class QueryGen(Gen):
             for trajectory, final_state in solutions
         ]
 
-        # Judge each attempt, then write the decisions back onto the attempts.
+        # Judge each attempt, then write the decisions back onto the attempts
         decisions = await asyncio.gather(
             *(self._evaluate_one(context, k) for k in range(len(turn.attempts)))
         )
@@ -433,20 +446,34 @@ class QueryGen(Gen):
             "🎯 Accuracy: %.2f (%d/%d) | evolve_step %d", turn.acc, len(turn.correct), len(decisions), turn.evolve_step,
         )
 
-        # Fallback if unsolveable
-        if turn.acc == 0.0:
+        # Record this evolve step so the saved sample carries the full accuracy-over-evolution curve.
+        turn.history.append({
+            "evolve_step": turn.evolve_step,
+            "mode": turn.mode,
+            "query": turn.query,
+            "acc": turn.acc,
+            "n_correct": len(turn.correct),
+            "n_total": len(decisions),
+        })
+
+        # Snapshot the hardest solvable version
+        if turn.acc > 0.0 and (context.best_turn is None or turn.acc < context.best_turn.acc):
+            context.best_turn = deepcopy(turn)
+
+        # Evolve budget exhausted
+        if turn.evolve_step >= self.config.max_evolve:
             if context.best_turn is not None:
-                self.logger.logger.info("↩️  Task unsolvable; falling back to the previous solvable version.")
+                # best_turn is an earlier snapshot; carry the complete evolve history onto it.
+                context.best_turn.history = turn.history
+                self.logger.logger.info("🏁 Finish evolving with acc %.2f.", context.best_turn.acc)
                 context.current_turn = context.best_turn
                 return QueryGenState.Selecting
-            self.logger.logger.info("🗑️  Task unsolvable and no solvable fallback exists; abandoning sample.")
+            self.logger.logger.info("🗑️ Finish evolving without a solvable version.")
             return QueryGenState.Terminated
 
-        # Snapshot if solveable
-        context.best_turn = deepcopy(turn)
 
-        # Route to next state
-        if turn.acc <= self.config.accept_threshold or turn.evolve_step >= self.config.max_evolve:
+        # Accept
+        if turn.acc > 0 and turn.acc <= self.config.accept_threshold:
             return QueryGenState.Selecting
 
         # Evolve again
