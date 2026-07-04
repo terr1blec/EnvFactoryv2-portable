@@ -141,6 +141,13 @@ class GenContextManager:
 
         self.prompts[agent][id].append(new_prompt)
 
+    def set_prompt(self, agent: str, id: str, new_prompt: str):
+        """Replace all pending prompts for an agent with a single prompt."""
+        if agent not in self.prompts:
+            self.prompts[agent] = {}
+
+        self.prompts[agent][id] = [new_prompt]
+
     def get_prompt(self, agent: str, id: str) -> Optional[str]:
         """Pop and return latest prompt from an agent."""
         try:
@@ -151,6 +158,12 @@ class GenContextManager:
     def clear_prompt(self, agent: str, id: str) -> None:
         """Clear all pending prompts for an agent."""
         self.prompts.get(agent, {}).pop(id, None)
+
+    def reset_session(self, agent: str, id: str) -> None:
+        """Close and remove one agent session."""
+        session = self.sessions.get(agent, {}).pop(id, None)
+        if session is not None:
+            session.close()
 
     def get_session(self, agent: str, id: str) -> SQLiteSession:
         """Get or create session for an agent."""

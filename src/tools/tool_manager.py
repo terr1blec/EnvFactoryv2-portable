@@ -6,6 +6,7 @@ import json
 import logging
 import os
 import sys
+from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from .tool_schema import OpenAIFunctionToolSchema, build_schema_from_fn
@@ -32,13 +33,23 @@ class ToolManager:
 
     def _load_config(self, config_path: str) -> None:
         """Load tool servers from the environment registry."""
+        config_path = Path(config_path).expanduser().resolve()
+        project_root = config_path.parent.parent
         with open(config_path, "r", encoding="utf-8") as f:
             servers = json.load(f)
 
         for server_name, server_path in servers.items():
-            self._register_server(server_name, server_path)
+            self._register_server(server_name, self._resolve_server_path(server_path, project_root))
 
         logger.info(f"✅ Load {len(self._servers)} / {len(servers)} servers from {config_path}.")
+
+    @staticmethod
+    def _resolve_server_path(server_path: str, project_root: Path) -> str:
+        """Resolve registry paths relative to the project root, not process cwd."""
+        path = Path(server_path).expanduser()
+        if not path.is_absolute():
+            path = project_root / path
+        return str(path.resolve())
 
     def _register_server(self, server_name: str, server_path: str) -> None:
         """Register a tool server and extract its schemas."""

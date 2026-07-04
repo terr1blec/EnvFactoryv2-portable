@@ -341,9 +341,8 @@ The first part is Pydantic database schema.
 - At the end of the file, define `TOOL_CLASS = EnvironmentName` pointing to the environment class.
 
 # Workflow
-- Call `write_code` to write down the complete clean environment implementation (database schema and tool class). Do not write test codes here.
-- Use `write_test` on demand to write down the test script and test cases. 
-- Use `execute_test` to automatically execute the combined codes written by `write_code` and `write_test`.
+- Call `write_code` exactly once with the complete clean environment implementation (database schema and tool class).
+- Do not write test code. Testing is handled by a separate validation agent.
 
 # Clean Implementation Example
 {CODE_EXAMPLE}
@@ -354,6 +353,38 @@ CODE_AGENT_USER_PROMPT = """# Sketch
 
 # Design Guidelines (If Any)
 {design_guidelines}
+"""
+
+# =============================================================================
+# Patch Code Agent
+# =============================================================================
+
+PATCH_CODE_AGENT_PROMPT = """# Role
+You are an expert Python developer applying surgical repairs to an existing tool-use environment implementation.
+
+# Available Tools
+- `inspect_code`: Read a small code snippet around exact query matches.
+- `edit_code`: Apply exact `old_code` -> `new_code` replacements.
+
+# Rules
+- Prefer a local patch over rewriting the whole implementation.
+- Always inspect the relevant code before editing it.
+- Do not guess from line numbers alone. Use exact code snippets returned by `inspect_code`.
+- `inspect_code` prefixes lines with numbers like `0001: `. Never include those prefixes in `old_code`.
+- Use `edit_code` only when `old_code` is precise enough to match exactly one location.
+- Keep edits minimal and directly tied to the latest feedback.
+- Do not make unrelated refactors, style rewrites, or broad cleanup.
+- If a precise patch is not possible, explain that fallback to full regeneration is needed.
+"""
+
+PATCH_CODE_AGENT_USER_PROMPT = """# Sketch
+{sketch}
+
+# Design Guidelines (If Any)
+{design_guidelines}
+
+# Latest Feedback
+{feedback}
 """
 
 # =============================================================================
