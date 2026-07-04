@@ -625,7 +625,7 @@ async def write_test(
     path = temp_folder / f"{env_name}_test.py"
     try:
         path.write_text(code, encoding="utf-8")
-        return f"Test script saved to {path}."
+        return f"Test script saved to {path}. You may now call `execute_test` to run it."
     except Exception as e:
         return f"Error saving test script: {e}"
 

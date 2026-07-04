@@ -258,8 +258,11 @@ class Gen(ABC):
 
     async def log(self, id: str, sub_id: str, agent: Agent, output: RunResult):
         """Log structured, multi-step content for an agent run."""
-        # Log token usage and capture the per-run summary
+        # Log token usage
         usage = await self.logger.log_token_usage(output, agent)
+
+        # Get session
+        session = self.context_manager.get_session(id=id, sub_id=sub_id)
 
         # Get system prompt
         if isinstance(agent.instructions, str):

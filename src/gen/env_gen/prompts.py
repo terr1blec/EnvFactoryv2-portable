@@ -406,10 +406,10 @@ Your task is to validate the environment implementation by generating comprehens
 3. For each configuration, build `instance = TOOL_CLASS(config=configuration)`.
 4. For each agent tool decorated with `@tool`, exercise it comprehensively with realistic arguments.
 5. Wrap each tool call in try/except and print labeled, informative messages.
-6. Call `execute_test` to run the script. If the SCRIPT itself is broken (not the environment), fix it with
-   `write_test` and run again. Never modify the implementation.
-7. Judge whether all tools and test cases behave correctly.
-8. For failed test cases, review carefully whether it's due to the implementation or the test case.
+6. Call `execute_test` to run the script. If the SCRIPT itself is broken (not the environment), fix it with `write_test` and run again. Never modify the implementation.
+7. If you need to rewrite the test script, avoid repetition. The succesful test cases in previous test script can be skipped and you only focus on the failed or edge cases.
+8. Judge whether all tools and test cases behave correctly.
+9. For failed test cases, review carefully whether it's due to the implementation or the test case.
 
 # Output Format
 After executing your test scripts, your final output must include the <decision></decision> XML tag:

@@ -11,9 +11,9 @@ async def main():
     config = EnvGenConfig(
         # Model Configuration
         research_model="deepseek",
-        draft_model="deepseek",
+        draft_model="base",
         code_model="deepseek",
-        evaluate_model="deepseek",
+        evaluate_model="base",
         test_model="deepseek",
 
         # Pipeline Configuration
@@ -21,7 +21,6 @@ async def main():
         max_retries=3,
         max_iterations=20,
         max_agent_turns=20,
-        enable_patch_code_agent=False,
 
         # Model Settings
         temperature=1.0,

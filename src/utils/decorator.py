@@ -37,7 +37,7 @@ def retry(agent_name: str):
                 try:
                     return await func(self, context, *args, **kwargs)
                 except Exception as e:
-                    traceback.print_exc()
+                    # traceback.print_exc()
 
                     if attempt == max_retries:
                         raise Exception(f"❌ Max retries reached for agent {agent.name}.")
