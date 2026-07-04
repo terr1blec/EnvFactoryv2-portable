@@ -440,6 +440,175 @@ async def write_code(
 
 
 @function_tool(timeout=10.0)
+async def inspect_code(
+    ctx: RunContextWrapper,
+    query: Annotated[str, Field(description="Exact keyword, class name, function name, or code fragment to search for.")],
+    before: Annotated[int, Field(description="Number of context lines before each match.", ge=0, le=80)] = 20,
+    after: Annotated[int, Field(description="Number of context lines after each match.", ge=0, le=80)] = 20,
+    max_matches: Annotated[int, Field(description="Maximum number of matches to return.", ge=1, le=20)] = 5,
+) -> str:
+    """Inspect local implementation code around exact query matches.
+
+    Args:
+        query: Exact text to search for.
+        before: Number of context lines before each match.
+        after: Number of context lines after each match.
+        max_matches: Maximum number of matches to return.
+
+    Returns:
+        Matching code snippets with line numbers, or an error message.
+    """
+    context = ctx.context
+    temp_folder = context.config.temp_folder
+    env_name = context.extra_info["env_name"]
+    path = temp_folder / f"{env_name}_code.py"
+
+    if not path.exists():
+        return f"Error: implementation file not found at {path}. Call `write_code` first."
+
+    query = query.strip()
+    if not query:
+        return "Error: query must not be empty."
+
+    try:
+        lines = path.read_text(encoding="utf-8").splitlines()
+    except Exception as e:
+        return f"Error reading implementation: {e}"
+
+    match_lines = [idx for idx, line in enumerate(lines) if query in line]
+    if not match_lines:
+        return f"No matches found for query: {query!r}"
+
+    total_matches = len(match_lines)
+    selected = match_lines[:max_matches]
+    windows: list[tuple[int, int]] = []
+    for idx in selected:
+        start = max(0, idx - before)
+        end = min(len(lines), idx + after + 1)
+        if windows and start <= windows[-1][1]:
+            windows[-1] = (windows[-1][0], max(windows[-1][1], end))
+        else:
+            windows.append((start, end))
+
+    header = f"Found {total_matches} match(es) for {query!r} in {path}."
+    if total_matches > max_matches:
+        header += f" Showing first {max_matches}; narrow the query for a more precise edit."
+
+    chunks = [header]
+    for start, end in windows:
+        snippet = "\n".join(
+            f"{lineno:04d}: {lines[lineno - 1]}"
+            for lineno in range(start + 1, end + 1)
+        )
+        chunks.append(f"<snippet lines=\"{start + 1}-{end}\">\n{snippet}\n</snippet>")
+
+    return "\n\n".join(chunks)
+
+
+@function_tool(timeout=10.0, strict_mode=False)
+async def edit_code(
+    ctx: RunContextWrapper,
+    edits: Annotated[List[Dict[str, str]], Field(
+        description="List of exact replacements. Each item must contain `old_code` and `new_code` strings."
+    )],
+) -> str:
+    """Apply exact local replacements to the implementation code.
+
+    Args:
+        edits: Exact replacement operations, each with old_code and new_code.
+
+    Returns:
+        A compact replacement report, or an error message if no file was changed.
+    """
+    context = ctx.context
+    temp_folder = context.config.temp_folder
+    env_name = context.extra_info["env_name"]
+    path = temp_folder / f"{env_name}_code.py"
+
+    if not path.exists():
+        return f"Error: implementation file not found at {path}. Call `write_code` first."
+
+    if not isinstance(edits, list) or not edits:
+        return "Error: edits must be a non-empty list."
+
+    try:
+        code = path.read_text(encoding="utf-8")
+    except Exception as e:
+        return f"Error reading implementation: {e}"
+
+    planned: list[dict[str, Any]] = []
+    for idx, edit in enumerate(edits, 1):
+        if not isinstance(edit, dict):
+            return f"Error: edit {idx} must be an object with old_code and new_code."
+
+        old_code = edit.get("old_code")
+        new_code = edit.get("new_code")
+        if not isinstance(old_code, str) or not old_code:
+            return f"Error: edit {idx} has empty or invalid old_code."
+        if not isinstance(new_code, str):
+            return f"Error: edit {idx} has invalid new_code."
+        if any(
+            len(line) >= 6 and line[:4].isdigit() and line[4:6] == ": "
+            for line in old_code.splitlines()
+        ):
+            return (
+                f"Error: edit {idx} old_code appears to include inspect_code line-number "
+                "prefixes. Remove prefixes like `0001: ` and retry. No changes were written."
+            )
+
+        count = code.count(old_code)
+        if count == 0:
+            return f"Error: edit {idx} old_code was not found. No changes were written."
+        if count > 1:
+            return f"Error: edit {idx} old_code matched {count} locations. No changes were written."
+
+        start = code.find(old_code)
+        end = start + len(old_code)
+        planned.append({
+            "index": idx,
+            "old_code": old_code,
+            "new_code": new_code,
+            "start": start,
+            "end": end,
+        })
+
+    planned.sort(key=lambda item: item["start"])
+    for prev, current in zip(planned, planned[1:]):
+        if current["start"] < prev["end"]:
+            return (
+                f"Error: edits {prev['index']} and {current['index']} overlap. "
+                "No changes were written."
+            )
+
+    new_parts: list[str] = []
+    cursor = 0
+    report_lines = []
+    for item in planned:
+        new_parts.append(code[cursor:item["start"]])
+        new_parts.append(item["new_code"])
+        cursor = item["end"]
+
+        start_line = code.count("\n", 0, item["start"]) + 1
+        end_line = code.count("\n", 0, item["end"]) + 1
+        old_line_count = item["old_code"].count("\n") + 1
+        new_line_count = item["new_code"].count("\n") + 1 if item["new_code"] else 0
+        report_lines.append(
+            f"edit {item['index']}: replaced lines {start_line}-{end_line} "
+            f"({old_line_count} old line(s) -> {new_line_count} new line(s))"
+        )
+
+    new_parts.append(code[cursor:])
+    new_code = "".join(new_parts)
+
+    try:
+        path.write_text(new_code, encoding="utf-8")
+    except Exception as e:
+        return f"Error writing implementation: {e}"
+
+    return f"Applied {len(planned)} exact edit(s) to {path}.\n" + "\n".join(report_lines)
+
+
+@function_tool(timeout=10.0)
 async def write_test(
     ctx: RunContextWrapper,
     code: Annotated[str, Field(description="The test Python script for testing the implemented code.")],

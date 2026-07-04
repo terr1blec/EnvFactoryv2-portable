@@ -50,7 +50,10 @@ def retry(agent_name: str):
                         raise Exception(f"Max retries reached for agent {agent.name}.")
 
                     err_msg = f"Error attempt: {repr(e)}. Please retry...\n"
-                    self.context_manager.add_prompt(agent.name, context.id, err_msg)
+                    if agent.name == "CodeAgent":
+                        self.context_manager.set_prompt(agent.name, context.id, err_msg)
+                    else:
+                        self.context_manager.add_prompt(agent.name, context.id, err_msg)
 
         return wrapper
     return decorator

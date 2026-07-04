@@ -21,6 +21,7 @@ async def main():
         max_retries=3,
         max_iterations=20,
         max_agent_turns=20,
+        enable_patch_code_agent=False,
 
         # Model Settings
         temperature=1.0,
