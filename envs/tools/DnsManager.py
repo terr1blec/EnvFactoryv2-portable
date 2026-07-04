@@ -1302,7 +1302,21 @@ class DnsManager:
 
         Args:
             check_id: The ID of the health check to update.
-            (other fields are optional updates)
+            ip_address: Endpoint IPv4 address.
+            fully_qualified_domain_name: Endpoint domain name.
+            port: Endpoint port.
+            resource_path: Path for HTTP/HTTPS checks.
+            search_string: String to search in response body.
+            request_interval: Seconds between checks, 10 or 30.
+            failure_threshold: Consecutive failures to mark unhealthy.
+            measure_latency: Whether to record latency data.
+            inverted: Invert pass/fail status.
+            disabled: Whether disabled.
+            enable_sni: Enable SNI for HTTPS.
+            regions: Health checker regions, max 8.
+            insufficient_data_health_status: Fallback status.
+            health_threshold: Threshold for CALCULATED.
+            child_health_checks: Child HC IDs for CALCULATED.
 
         Returns:
             Dictionary with updated health_check.
