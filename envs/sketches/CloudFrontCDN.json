@@ -1,0 +1,1145 @@
+{
+  "name": "CloudFrontCDN",
+  "description": "Models the AWS CloudFront content delivery network. Users create distributions that define how content is cached and served globally, configure origins (HTTP/S servers or S3 buckets) as content sources, set up path-based cache behaviors for routing, enforce geo-restrictions on viewer access, attach SSL/TLS viewer certificates, define custom error responses, and manage cache invalidations. The environment enforces realistic lifecycle rules: distributions transition through 'InProgress' to 'Deployed' status, require ETag-based concurrency control for updates, and must be disabled before deletion. Origins, cache behaviors, origin groups, aliases, and invalidations are all subject to strict quota limits and referential integrity checks.",
+  "domain": "resource",
+  "entities": [
+    {
+      "name": "Distribution",
+      "fields": [
+        {
+          "name": "distribution_id",
+          "type": "string",
+          "description": "Auto-generated unique identifier, format E followed by 13 alphanumeric characters."
+        },
+        {
+          "name": "arn",
+          "type": "string",
+          "description": "Amazon Resource Name, e.g. arn:aws:cloudfront::123456789012:distribution/E1U5RQF7T870K0."
+        },
+        {
+          "name": "caller_reference",
+          "type": "string",
+          "description": "Unique idempotency token (1-128 chars), provided at creation."
+        },
+        {
+          "name": "domain_name",
+          "type": "string",
+          "description": "Auto-generated CloudFront domain, e.g. d111111abcdef8.cloudfront.net."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Deployment status: 'InProgress' (propagating) or 'Deployed' (fully propagated)."
+        },
+        {
+          "name": "enabled",
+          "type": "boolean",
+          "description": "Whether the distribution is enabled and serving requests."
+        },
+        {
+          "name": "comment",
+          "type": "string",
+          "description": "Description of the distribution (max 128 chars)."
+        },
+        {
+          "name": "default_root_object",
+          "type": "string",
+          "description": "Default object for root URL, e.g. 'index.html'. Must not start with '/'."
+        },
+        {
+          "name": "http_version",
+          "type": "string",
+          "description": "HTTP versions supported: 'http1.1', 'http2', 'http3', or 'http2and3'."
+        },
+        {
+          "name": "is_ipv6_enabled",
+          "type": "boolean",
+          "description": "Whether to respond to IPv6 DNS requests."
+        },
+        {
+          "name": "price_class",
+          "type": "string",
+          "description": "Price class determining edge locations: 'PriceClass_100', 'PriceClass_200', or 'PriceClass_All'."
+        },
+        {
+          "name": "web_acl_id",
+          "type": "string",
+          "description": "Optional WAF web ACL identifier/ARN for associating AWS WAF with the distribution."
+        },
+        {
+          "name": "etag",
+          "type": "string",
+          "description": "Auto-generated version identifier for concurrency control. Changes on every update."
+        },
+        {
+          "name": "in_progress_invalidation_batches",
+          "type": "integer",
+          "description": "Count of ongoing invalidation requests for this distribution."
+        },
+        {
+          "name": "last_modified_time",
+          "type": "string",
+          "description": "ISO 8601 timestamp of the last modification."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "ISO 8601 timestamp of distribution creation."
+        }
+      ]
+    },
+    {
+      "name": "Origin",
+      "fields": [
+        {
+          "name": "origin_id",
+          "type": "string",
+          "description": "Unique logical identifier (1-64 chars) referenced by cache behaviors."
+        },
+        {
+          "name": "distribution_id",
+          "type": "string",
+          "description": "Parent distribution ID."
+        },
+        {
+          "name": "domain_name",
+          "type": "string",
+          "description": "Origin server domain name, e.g. 'mybucket.s3.amazonaws.com' or 'api.example.com'."
+        },
+        {
+          "name": "origin_path",
+          "type": "string",
+          "description": "Optional path prefix appended to origin domain. Must start with '/' if set."
+        },
+        {
+          "name": "connection_attempts",
+          "type": "integer",
+          "description": "Number of connection attempts (1-3)."
+        },
+        {
+          "name": "connection_timeout",
+          "type": "integer",
+          "description": "Connection timeout in seconds (1-10)."
+        },
+        {
+          "name": "origin_shield_enabled",
+          "type": "boolean",
+          "description": "Whether Origin Shield regional caching is enabled."
+        },
+        {
+          "name": "origin_shield_region",
+          "type": "string",
+          "description": "AWS region code for Origin Shield. Required if shield is enabled, must be null otherwise."
+        },
+        {
+          "name": "custom_origin_config",
+          "type": "dict",
+          "description": "Configuration for custom HTTP/S origins. Mutually exclusive with s3_origin_config. Fields: http_port (integer, 1-65535), https_port (integer, 1-65535), origin_protocol_policy (string: 'http-only','match-viewer','https-only'), origin_read_timeout (integer, 1-120), origin_keepalive_timeout (integer, 1-300), ip_address_type (string: 'ipv4','ipv6','dualstack'), origin_ssl_protocols (list[string] of 'SSLv3','TLSv1','TLSv1.1','TLSv1.2')."
+        },
+        {
+          "name": "s3_origin_config",
+          "type": "dict",
+          "description": "Configuration for S3 bucket origins. Mutually exclusive with custom_origin_config. Fields: origin_access_identity (string, optional OAI for S3 bucket access)."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "ISO 8601 creation timestamp."
+        }
+      ]
+    },
+    {
+      "name": "CacheBehavior",
+      "fields": [
+        {
+          "name": "cache_behavior_id",
+          "type": "string",
+          "description": "Auto-generated unique identifier."
+        },
+        {
+          "name": "distribution_id",
+          "type": "string",
+          "description": "Parent distribution ID."
+        },
+        {
+          "name": "path_pattern",
+          "type": "string",
+          "description": "URL path pattern (e.g. '/images/*'). Default is always '*' and is immutable."
+        },
+        {
+          "name": "target_origin_id",
+          "type": "string",
+          "description": "Origin ID to route matching requests to. Must reference a valid origin in this distribution."
+        },
+        {
+          "name": "viewer_protocol_policy",
+          "type": "string",
+          "description": "Protocol viewers must use: 'allow-all', 'https-only', or 'redirect-to-https'."
+        },
+        {
+          "name": "allowed_methods",
+          "type": "list",
+          "description": "HTTP methods to forward. Subset of ['GET','HEAD','OPTIONS','PUT','PATCH','POST','DELETE']."
+        },
+        {
+          "name": "cached_methods",
+          "type": "list",
+          "description": "Methods eligible for caching. Subset of allowed_methods, typically ['GET','HEAD']."
+        },
+        {
+          "name": "compress",
+          "type": "boolean",
+          "description": "Enable automatic gzip/brotli compression."
+        },
+        {
+          "name": "default_ttl",
+          "type": "integer",
+          "description": "Default TTL in seconds (0-31536000) when origin provides no Cache-Control header."
+        },
+        {
+          "name": "min_ttl",
+          "type": "integer",
+          "description": "Minimum TTL in seconds (0-31536000). Must be <= default_ttl."
+        },
+        {
+          "name": "max_ttl",
+          "type": "integer",
+          "description": "Maximum TTL in seconds (0-31536000). Must be >= default_ttl."
+        },
+        {
+          "name": "smooth_streaming",
+          "type": "boolean",
+          "description": "Enable Smooth Streaming for Microsoft formats."
+        },
+        {
+          "name": "field_level_encryption_id",
+          "type": "string",
+          "description": "Optional field-level encryption configuration ID."
+        },
+        {
+          "name": "response_headers_policy_id",
+          "type": "string",
+          "description": "Optional response headers policy ID."
+        },
+        {
+          "name": "trusted_key_groups",
+          "type": "list",
+          "description": "List of key group IDs for signed URL/Cookie verification. Max 4 groups."
+        },
+        {
+          "name": "is_default",
+          "type": "boolean",
+          "description": "Whether this is the default cache behavior. Exactly one per distribution must be true."
+        }
+      ]
+    },
+    {
+      "name": "OriginGroup",
+      "fields": [
+        {
+          "name": "origin_group_id",
+          "type": "string",
+          "description": "Auto-generated unique identifier."
+        },
+        {
+          "name": "distribution_id",
+          "type": "string",
+          "description": "Parent distribution ID."
+        },
+        {
+          "name": "origin_group_name",
+          "type": "string",
+          "description": "Logical name (1-64 chars), unique within distribution."
+        },
+        {
+          "name": "primary_origin_id",
+          "type": "string",
+          "description": "ID of the primary origin in the failover pair."
+        },
+        {
+          "name": "secondary_origin_id",
+          "type": "string",
+          "description": "ID of the secondary origin. Must differ from the primary."
+        },
+        {
+          "name": "failover_status_codes",
+          "type": "list",
+          "description": "HTTP status codes that trigger failover. Valid: [400,403,404,416,500,502,503,504]."
+        },
+        {
+          "name": "selection_criteria",
+          "type": "string",
+          "description": "Origin selection method: 'default' or 'media-quality-based'."
+        }
+      ]
+    },
+    {
+      "name": "ViewerCertificate",
+      "fields": [
+        {
+          "name": "distribution_id",
+          "type": "string",
+          "description": "Parent distribution ID."
+        },
+        {
+          "name": "certificate_source",
+          "type": "string",
+          "description": "Source of the certificate: 'cloudfront' (default), 'acm', or 'iam'."
+        },
+        {
+          "name": "acm_certificate_arn",
+          "type": "string",
+          "description": "ARN of the ACM certificate. Required if source is 'acm'. Must be in us-east-1 region."
+        },
+        {
+          "name": "iam_certificate_id",
+          "type": "string",
+          "description": "ID of the IAM certificate. Required if source is 'iam'."
+        },
+        {
+          "name": "cloudfront_default_certificate",
+          "type": "boolean",
+          "description": "Whether to use the CloudFront default certificate. Only allowed when source is 'cloudfront' and no aliases exist."
+        },
+        {
+          "name": "ssl_support_method",
+          "type": "string",
+          "description": "How viewers connect via HTTPS: 'sni-only' (recommended), 'vip' (dedicated IP), or 'static-ip'."
+        },
+        {
+          "name": "minimum_protocol_version",
+          "type": "string",
+          "description": "Minimum SSL/TLS protocol version. Valid: 'SSLv3','TLSv1','TLSv1_2016','TLSv1.1_2016','TLSv1.2_2018','TLSv1.2_2019','TLSv1.2_2021','TLSv1.2_2025','TLSv1.3_2025'."
+        },
+        {
+          "name": "certificate",
+          "type": "string",
+          "description": "Deprecated legacy field."
+        }
+      ]
+    },
+    {
+      "name": "GeoRestriction",
+      "fields": [
+        {
+          "name": "distribution_id",
+          "type": "string",
+          "description": "Parent distribution ID."
+        },
+        {
+          "name": "restriction_type",
+          "type": "string",
+          "description": "Type of geo restriction: 'none', 'whitelist', or 'blacklist'."
+        },
+        {
+          "name": "locations",
+          "type": "list",
+          "description": "ISO 3166-1 alpha-2 country codes in uppercase (e.g. ['US','CA','JP']). Used when restriction_type is not 'none'."
+        }
+      ]
+    },
+    {
+      "name": "CustomErrorResponse",
+      "fields": [
+        {
+          "name": "error_code",
+          "type": "integer",
+          "description": "HTTP status code to handle. Valid: 400, 403, 404, 405, 414, 416, 500, 502, 503, 504."
+        },
+        {
+          "name": "distribution_id",
+          "type": "string",
+          "description": "Parent distribution ID."
+        },
+        {
+          "name": "response_page_path",
+          "type": "string",
+          "description": "Path to the custom error page, must start with '/'. Required if response_code is set."
+        },
+        {
+          "name": "response_code",
+          "type": "integer",
+          "description": "HTTP status code returned to viewer. Valid: 200, 400, 403, 404, 500. Required if response_page_path is set."
+        },
+        {
+          "name": "error_caching_min_ttl",
+          "type": "integer",
+          "description": "Minimum seconds to cache this error response (0-31536000)."
+        }
+      ]
+    },
+    {
+      "name": "Alias",
+      "fields": [
+        {
+          "name": "distribution_id",
+          "type": "string",
+          "description": "Parent distribution ID."
+        },
+        {
+          "name": "cname",
+          "type": "string",
+          "description": "Alternate domain name (CNAME), e.g. 'www.example.com'. Max 255 chars, no wildcards unless at apex."
+        }
+      ]
+    },
+    {
+      "name": "Invalidation",
+      "fields": [
+        {
+          "name": "invalidation_id",
+          "type": "string",
+          "description": "Auto-generated unique identifier."
+        },
+        {
+          "name": "distribution_id",
+          "type": "string",
+          "description": "Parent distribution ID."
+        },
+        {
+          "name": "caller_reference",
+          "type": "string",
+          "description": "Unique idempotency token (1-128 chars). Reuse with same paths returns existing invalidation."
+        },
+        {
+          "name": "paths",
+          "type": "list",
+          "description": "List of object paths to invalidate. Max 150 paths or 1 wildcard. Each path starts with '/' and is <= 8192 bytes."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Processing status: 'InProgress' or 'Completed'."
+        },
+        {
+          "name": "create_time",
+          "type": "string",
+          "description": "ISO 8601 creation timestamp."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "create_distribution",
+      "description": "Creates a new CloudFront distribution. Validates caller_reference uniqueness, origin count (1-100), cache behavior limits (max 75 total), CNAME conflicts, and account distribution quota (max 500). Auto-generates distribution_id, domain_name, and ETag. Sets status to 'InProgress'. If aliases are provided, a viewer certificate (ACM or IAM) must also be specified; otherwise the CloudFront default certificate is used. Returns the created Distribution object with its ETag.",
+      "parameters": [
+        {
+          "name": "caller_reference",
+          "type": "string",
+          "description": "Unique idempotency token (1-128 chars). Reuse with identical config returns the existing distribution.",
+          "default": null
+        },
+        {
+          "name": "comment",
+          "type": "string",
+          "description": "Description (max 128 chars).",
+          "default": ""
+        },
+        {
+          "name": "enabled",
+          "type": "boolean",
+          "description": "Whether the distribution is initially enabled.",
+          "default": null
+        },
+        {
+          "name": "default_root_object",
+          "type": "string",
+          "description": "Default object for root URL, e.g. 'index.html'.",
+          "default": ""
+        },
+        {
+          "name": "http_version",
+          "type": "string",
+          "description": "HTTP versions supported.",
+          "default": "http2"
+        },
+        {
+          "name": "is_ipv6_enabled",
+          "type": "boolean",
+          "description": "IPv6 support.",
+          "default": true
+        },
+        {
+          "name": "price_class",
+          "type": "string",
+          "description": "Price class for edge locations.",
+          "default": "PriceClass_All"
+        },
+        {
+          "name": "web_acl_id",
+          "type": "string",
+          "description": "WAF web ACL ID to associate.",
+          "default": null
+        },
+        {
+          "name": "origins",
+          "type": "list",
+          "description": "List of origin configuration dicts. Each must have 'origin_id' and 'domain_name'. At least 1 required, max 100.",
+          "default": null
+        },
+        {
+          "name": "default_cache_behavior",
+          "type": "dict",
+          "description": "Default cache behavior configuration. 'path_pattern' is forced to '*'. 'target_origin_id' must be a valid origin ID.",
+          "default": null
+        },
+        {
+          "name": "cache_behaviors",
+          "type": "list",
+          "description": "Optional list of additional non-default cache behavior dicts.",
+          "default": []
+        },
+        {
+          "name": "origin_groups",
+          "type": "list",
+          "description": "Optional list of origin group dicts.",
+          "default": []
+        },
+        {
+          "name": "viewer_certificate",
+          "type": "dict",
+          "description": "SSL/TLS certificate configuration. Required if 'aliases' is non-empty.",
+          "default": null
+        },
+        {
+          "name": "aliases",
+          "type": "list",
+          "description": "List of alternate domain name strings (CNAMEs). Max 100.",
+          "default": []
+        },
+        {
+          "name": "geo_restriction",
+          "type": "dict",
+          "description": "Geo restriction dict with 'restriction_type' and 'locations'.",
+          "default": {
+            "restriction_type": "none",
+            "locations": []
+          }
+        },
+        {
+          "name": "custom_error_responses",
+          "type": "list",
+          "description": "List of custom error response dicts.",
+          "default": []
+        }
+      ]
+    },
+    {
+      "name": "get_distribution",
+      "description": "Retrieves the full details of a distribution, including its current ETag. Returns the Distribution object.",
+      "parameters": [
+        {
+          "name": "distribution_id",
+          "type": "string",
+          "description": "The ID of the distribution to retrieve.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "get_distribution_config",
+      "description": "Retrieves the mutable configuration of a distribution, excluding read-only metadata like status and domain_name, plus the current ETag.",
+      "parameters": [
+        {
+          "name": "distribution_id",
+          "type": "string",
+          "description": "The ID of the distribution.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "update_distribution",
+      "description": "Updates an existing distribution's configuration. This is a full replacement of the DistributionConfig. The 'if_match' parameter must equal the latest ETag, otherwise the update fails with 'InvalidIfMatchVersion'. On success, the distribution's status becomes 'InProgress' and a new ETag is generated. Changing 'price_class' triggers a full re-deployment. Returns the updated Distribution object with the new ETag.",
+      "parameters": [
+        {
+          "name": "distribution_id",
+          "type": "string",
+          "description": "The ID of the distribution to update.",
+          "default": null
+        },
+        {
+          "name": "if_match",
+          "type": "string",
+          "description": "The current ETag value obtained from get_distribution.",
+          "default": null
+        },
+        {
+          "name": "distribution_config",
+          "type": "dict",
+          "description": "The complete updated DistributionConfig dict.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "delete_distribution",
+      "description": "Permanently deletes a distribution. The distribution must first be disabled ('enabled' is false) and its status must be 'Deployed'. The 'if_match' parameter must match the current ETag. Fails with 'DistributionNotDisabled' if the distribution is still enabled or its status is 'InProgress'. Returns a confirmation on success.",
+      "parameters": [
+        {
+          "name": "distribution_id",
+          "type": "string",
+          "description": "The ID of the distribution to delete.",
+          "default": null
+        },
+        {
+          "name": "if_match",
+          "type": "string",
+          "description": "The current ETag value.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "enable_distribution",
+      "description": "Convenience method that enables a disabled distribution. Fetches the current config, sets 'enabled' to true, and calls update_distribution internally.",
+      "parameters": [
+        {
+          "name": "distribution_id",
+          "type": "string",
+          "description": "The ID of the distribution to enable.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "disable_distribution",
+      "description": "Convenience method to disable a distribution. This is a necessary prerequisite for deletion. Fetches the current config, sets 'enabled' to false, and calls update_distribution.",
+      "parameters": [
+        {
+          "name": "distribution_id",
+          "type": "string",
+          "description": "The ID of the distribution to disable.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "list_distributions",
+      "description": "Lists all distributions in the account with optional pagination.",
+      "parameters": [
+        {
+          "name": "max_items",
+          "type": "integer",
+          "description": "Maximum number of items to return in the list (1-100).",
+          "default": 20
+        },
+        {
+          "name": "marker",
+          "type": "string",
+          "description": "Pagination marker from a previous list response.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "create_invalidation",
+      "description": "Creates a cache invalidation request to remove objects from CloudFront edge caches. The 'caller_reference' is an idempotency token: reuse with the exact same 'paths' returns the existing invalidation; reuse with different paths fails with 'InvalidationBatchAlreadyExists'. Paths must start with '/'. Wildcard invalidations are limited to 1 per second; non-wildcard to 150 total per second. Starts as 'InProgress' and eventually transitions to 'Completed'. Increments the distribution's 'in_progress_invalidation_batches' count.",
+      "parameters": [
+        {
+          "name": "distribution_id",
+          "type": "string",
+          "description": "The ID of the distribution to invalidate.",
+          "default": null
+        },
+        {
+          "name": "caller_reference",
+          "type": "string",
+          "description": "Unique idempotency token (1-128 chars).",
+          "default": null
+        },
+        {
+          "name": "paths",
+          "type": "list",
+          "description": "List of object paths to invalidate (e.g. '/images/*'). Max 150 items per request.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "get_invalidation",
+      "description": "Retrieves the details and current status of a specific invalidation.",
+      "parameters": [
+        {
+          "name": "distribution_id",
+          "type": "string",
+          "description": "The ID of the parent distribution.",
+          "default": null
+        },
+        {
+          "name": "invalidation_id",
+          "type": "string",
+          "description": "The ID of the invalidation.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "list_invalidations",
+      "description": "Lists all invalidation requests for a given distribution with optional pagination.",
+      "parameters": [
+        {
+          "name": "distribution_id",
+          "type": "string",
+          "description": "The ID of the parent distribution.",
+          "default": null
+        },
+        {
+          "name": "max_items",
+          "type": "integer",
+          "description": "Maximum items to return (1-100).",
+          "default": 20
+        },
+        {
+          "name": "marker",
+          "type": "string",
+          "description": "Pagination marker.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "add_origin",
+      "description": "Adds a new origin to an existing distribution. Handles the full update_distribution lifecycle internally. Fails if the distribution already has 100 origins. Both 'custom_origin_config' and 's3_origin_config' cannot be set simultaneously.",
+      "parameters": [
+        {
+          "name": "distribution_id",
+          "type": "string",
+          "description": "Parent distribution ID.",
+          "default": null
+        },
+        {
+          "name": "domain_name",
+          "type": "string",
+          "description": "Origin server domain name.",
+          "default": null
+        },
+        {
+          "name": "origin_id",
+          "type": "string",
+          "description": "Unique ID for this origin within the distribution.",
+          "default": null
+        },
+        {
+          "name": "origin_path",
+          "type": "string",
+          "description": "Optional path prefix. Must start with '/'.",
+          "default": ""
+        },
+        {
+          "name": "connection_attempts",
+          "type": "integer",
+          "description": "Connection attempts (1-3).",
+          "default": 3
+        },
+        {
+          "name": "connection_timeout",
+          "type": "integer",
+          "description": "Connection timeout in seconds (1-10).",
+          "default": 10
+        },
+        {
+          "name": "origin_shield_enabled",
+          "type": "boolean",
+          "description": "Enable Origin Shield.",
+          "default": false
+        },
+        {
+          "name": "origin_shield_region",
+          "type": "string",
+          "description": "AWS region for Origin Shield. Required if shield is enabled.",
+          "default": null
+        },
+        {
+          "name": "custom_origin_config",
+          "type": "dict",
+          "description": "Custom HTTP/S origin configuration.",
+          "default": null
+        },
+        {
+          "name": "s3_origin_config",
+          "type": "dict",
+          "description": "S3 origin configuration.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "update_origin",
+      "description": "Updates an existing origin's configuration. Fetches the current distribution, locates the origin by 'origin_id', replaces its configuration, and calls update_distribution.",
+      "parameters": [
+        {
+          "name": "distribution_id",
+          "type": "string",
+          "description": "Parent distribution ID.",
+          "default": null
+        },
+        {
+          "name": "origin_id",
+          "type": "string",
+          "description": "The ID of the origin to update.",
+          "default": null
+        },
+        {
+          "name": "domain_name",
+          "type": "string",
+          "description": "Updated origin server domain name.",
+          "default": null
+        },
+        {
+          "name": "origin_path",
+          "type": "string",
+          "description": "Updated path.",
+          "default": null
+        },
+        {
+          "name": "connection_attempts",
+          "type": "integer",
+          "description": "Updated connection attempts.",
+          "default": null
+        },
+        {
+          "name": "connection_timeout",
+          "type": "integer",
+          "description": "Updated timeout.",
+          "default": null
+        },
+        {
+          "name": "origin_shield_enabled",
+          "type": "boolean",
+          "description": "Updated shield status.",
+          "default": null
+        },
+        {
+          "name": "origin_shield_region",
+          "type": "string",
+          "description": "Updated shield region.",
+          "default": null
+        },
+        {
+          "name": "custom_origin_config",
+          "type": "dict",
+          "description": "Updated custom origin config.",
+          "default": null
+        },
+        {
+          "name": "s3_origin_config",
+          "type": "dict",
+          "description": "Updated S3 origin config.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "remove_origin",
+      "description": "Removes an origin from a distribution. Fails if the origin is referenced by any cache behavior's 'target_origin_id' or as a member of any origin group. Handles the update_distribution lifecycle internally.",
+      "parameters": [
+        {
+          "name": "distribution_id",
+          "type": "string",
+          "description": "Parent distribution ID.",
+          "default": null
+        },
+        {
+          "name": "origin_id",
+          "type": "string",
+          "description": "The ID of the origin to remove.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "add_cache_behavior",
+      "description": "Adds a non-default cache behavior to a distribution. The path pattern must not already exist and must differ from '*'. Total behaviors cannot exceed 75 (including the default). Fails if 'target_origin_id' is not valid. Acts via the full update_distribution cycle.",
+      "parameters": [
+        {
+          "name": "distribution_id",
+          "type": "string",
+          "description": "Parent distribution ID.",
+          "default": null
+        },
+        {
+          "name": "path_pattern",
+          "type": "string",
+          "description": "URL path pattern, e.g. '/api/*'.",
+          "default": null
+        },
+        {
+          "name": "target_origin_id",
+          "type": "string",
+          "description": "Origin ID to route matching requests to.",
+          "default": null
+        },
+        {
+          "name": "viewer_protocol_policy",
+          "type": "string",
+          "description": "Viewer protocol policy.",
+          "default": "redirect-to-https"
+        },
+        {
+          "name": "allowed_methods",
+          "type": "list",
+          "description": "HTTP methods to forward.",
+          "default": [
+            "GET",
+            "HEAD"
+          ]
+        },
+        {
+          "name": "cached_methods",
+          "type": "list",
+          "description": "Methods eligible for caching.",
+          "default": [
+            "GET",
+            "HEAD"
+          ]
+        },
+        {
+          "name": "compress",
+          "type": "boolean",
+          "description": "Enable compression.",
+          "default": false
+        },
+        {
+          "name": "default_ttl",
+          "type": "integer",
+          "description": "Default TTL in seconds.",
+          "default": 86400
+        },
+        {
+          "name": "min_ttl",
+          "type": "integer",
+          "description": "Minimum TTL in seconds.",
+          "default": 0
+        },
+        {
+          "name": "max_ttl",
+          "type": "integer",
+          "description": "Maximum TTL in seconds.",
+          "default": 31536000
+        },
+        {
+          "name": "trusted_key_groups",
+          "type": "list",
+          "description": "Key group IDs for signed URL verification.",
+          "default": []
+        }
+      ]
+    },
+    {
+      "name": "update_cache_behavior",
+      "description": "Updates a non-default cache behavior identified by its path_pattern. Acts via the full update_distribution cycle.",
+      "parameters": [
+        {
+          "name": "distribution_id",
+          "type": "string",
+          "description": "Parent distribution ID.",
+          "default": null
+        },
+        {
+          "name": "path_pattern",
+          "type": "string",
+          "description": "The path pattern of the behavior to update.",
+          "default": null
+        },
+        {
+          "name": "target_origin_id",
+          "type": "string",
+          "description": "Updated target origin ID.",
+          "default": null
+        },
+        {
+          "name": "viewer_protocol_policy",
+          "type": "string",
+          "description": "Updated protocol policy.",
+          "default": null
+        },
+        {
+          "name": "allowed_methods",
+          "type": "list",
+          "description": "Updated allowed methods.",
+          "default": null
+        },
+        {
+          "name": "cached_methods",
+          "type": "list",
+          "description": "Updated cached methods.",
+          "default": null
+        },
+        {
+          "name": "compress",
+          "type": "boolean",
+          "description": "Updated compression flag.",
+          "default": null
+        },
+        {
+          "name": "default_ttl",
+          "type": "integer",
+          "description": "Updated default TTL.",
+          "default": null
+        },
+        {
+          "name": "min_ttl",
+          "type": "integer",
+          "description": "Updated min TTL.",
+          "default": null
+        },
+        {
+          "name": "max_ttl",
+          "type": "integer",
+          "description": "Updated max TTL.",
+          "default": null
+        },
+        {
+          "name": "trusted_key_groups",
+          "type": "list",
+          "description": "Updated trusted key groups.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "remove_cache_behavior",
+      "description": "Removes a non-default cache behavior identified by its path_pattern. The default '*' behavior cannot be removed. Acts via the full update_distribution cycle.",
+      "parameters": [
+        {
+          "name": "distribution_id",
+          "type": "string",
+          "description": "Parent distribution ID.",
+          "default": null
+        },
+        {
+          "name": "path_pattern",
+          "type": "string",
+          "description": "The path pattern of the behavior to remove.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "add_origin_group",
+      "description": "Adds an origin failover group to a distribution. Both primary and secondary origins must exist in the distribution and be different. Maximum 10 origin groups per distribution. Acts via the full update_distribution cycle.",
+      "parameters": [
+        {
+          "name": "distribution_id",
+          "type": "string",
+          "description": "Parent distribution ID.",
+          "default": null
+        },
+        {
+          "name": "origin_group_name",
+          "type": "string",
+          "description": "Unique name for the group within the distribution.",
+          "default": null
+        },
+        {
+          "name": "primary_origin_id",
+          "type": "string",
+          "description": "ID of the primary origin.",
+          "default": null
+        },
+        {
+          "name": "secondary_origin_id",
+          "type": "string",
+          "description": "ID of the secondary origin.",
+          "default": null
+        },
+        {
+          "name": "failover_status_codes",
+          "type": "list",
+          "description": "HTTP status codes that trigger failover. Valid codes are 400, 403, 404, 416, 500, 502, 503, 504.",
+          "default": [
+            500,
+            502,
+            503,
+            504
+          ]
+        },
+        {
+          "name": "selection_criteria",
+          "type": "string",
+          "description": "Origin selection method.",
+          "default": "default"
+        }
+      ]
+    },
+    {
+      "name": "configure_geo_restriction",
+      "description": "Configures or updates the geo-restriction settings for a distribution. Can be set to none, whitelist, or blacklist. The 'locations' list is an array of uppercase ISO 3166-1 alpha-2 country codes. Acts via the full update_distribution cycle.",
+      "parameters": [
+        {
+          "name": "distribution_id",
+          "type": "string",
+          "description": "Parent distribution ID.",
+          "default": null
+        },
+        {
+          "name": "restriction_type",
+          "type": "string",
+          "description": "Geo restriction type: 'none', 'whitelist', or 'blacklist'.",
+          "default": null
+        },
+        {
+          "name": "locations",
+          "type": "list",
+          "description": "List of country codes, e.g. ['US','CA']. Required if type is not 'none'.",
+          "default": []
+        }
+      ]
+    },
+    {
+      "name": "configure_custom_error_response",
+      "description": "Adds or updates a custom error response for a given HTTP error code. If 'response_page_path' is provided, the path must be set and start with '/', and a corresponding 'response_code' must be provided. Valid error codes are 400, 403, 404, 405, 414, 416, 500, 502, 503, 504. Acts via the full update_distribution cycle.",
+      "parameters": [
+        {
+          "name": "distribution_id",
+          "type": "string",
+          "description": "Parent distribution ID.",
+          "default": null
+        },
+        {
+          "name": "error_code",
+          "type": "integer",
+          "description": "HTTP error code to configure.",
+          "default": null
+        },
+        {
+          "name": "response_page_path",
+          "type": "string",
+          "description": "Path to the custom error page.",
+          "default": null
+        },
+        {
+          "name": "response_code",
+          "type": "integer",
+          "description": "HTTP status code to return to the viewer. Valid: 200, 400, 403, 404, 500.",
+          "default": null
+        },
+        {
+          "name": "error_caching_min_ttl",
+          "type": "integer",
+          "description": "Minimum seconds to cache the error.",
+          "default": 300
+        }
+      ]
+    },
+    {
+      "name": "list_available_price_classes",
+      "description": "Returns the list of valid price class options: 'PriceClass_100', 'PriceClass_200', 'PriceClass_All'.",
+      "parameters": []
+    },
+    {
+      "name": "get_distribution_status",
+      "description": "Returns only the current deployment status ('InProgress' or 'Deployed') for a specific distribution.",
+      "parameters": [
+        {
+          "name": "distribution_id",
+          "type": "string",
+          "description": "The ID of the distribution.",
+          "default": null
+        }
+      ]
+    }
+  ]
+}

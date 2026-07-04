@@ -1,0 +1,965 @@
+{
+  "name": "DnsManager",
+  "description": "A DNS management environment modeled on AWS Route 53. Users manage domain name resolution through hosted zones, resource record sets with 8 routing policies, health checks of 7 types, DNSSEC signing with key-signing keys, and CIDR collections for IP-based routing. All record changes use transactional change batches with propagation tracking. The environment enforces real-world DNS constraints including CNAME exclusivity, zone apex restrictions, routing policy requirements, and cross-entity dependency validation.",
+  "domain": "ip",
+  "entities": [
+    {
+      "name": "HostedZone",
+      "fields": [
+        {
+          "name": "hosted_zone_id",
+          "type": "string",
+          "description": "Auto-generated unique identifier, format Z[0-9A-Z]{13}"
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Fully qualified domain name, e.g. example.com. Max 1024 chars. Trailing dot optional."
+        },
+        {
+          "name": "caller_reference",
+          "type": "string",
+          "description": "Unique idempotency token provided at creation. 1-128 chars."
+        },
+        {
+          "name": "comment",
+          "type": "string",
+          "description": "Optional description, max 256 chars."
+        },
+        {
+          "name": "is_private",
+          "type": "boolean",
+          "description": "Whether this is a private hosted zone associated with a VPC."
+        },
+        {
+          "name": "vpc_id",
+          "type": "string",
+          "description": "Associated VPC ID, required if is_private=true. Format vpc-xxxxxxxx."
+        },
+        {
+          "name": "resource_record_set_count",
+          "type": "integer",
+          "description": "Total count of record sets in this zone, always >= 2 (NS + SOA)."
+        },
+        {
+          "name": "state",
+          "type": "string",
+          "description": "Propagation status: pending or insync."
+        },
+        {
+          "name": "dnssec_enabled",
+          "type": "boolean",
+          "description": "Whether DNSSEC signing is currently active on this zone."
+        },
+        {
+          "name": "name_servers",
+          "type": "list[string]",
+          "description": "List of authoritative name servers (exactly 4 for public zones)."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "ISO 8601 creation timestamp."
+        }
+      ]
+    },
+    {
+      "name": "ResourceRecordSet",
+      "fields": [
+        {
+          "name": "record_set_id",
+          "type": "string",
+          "description": "Auto-generated unique identifier."
+        },
+        {
+          "name": "hosted_zone_id",
+          "type": "string",
+          "description": "FK to HostedZone. Parent zone containing this record."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Domain or subdomain name, max 1024 chars. FQDN or relative to zone."
+        },
+        {
+          "name": "type",
+          "type": "string",
+          "description": "DNS record type: A, AAAA, CAA, CNAME, DS, HTTPS, MX, NAPTR, NS, PTR, SOA, SPF, SRV, SSHFP, SVCB, TLSA, TXT."
+        },
+        {
+          "name": "ttl",
+          "type": "integer",
+          "description": "Time-to-live in seconds, 0 to 2147483647."
+        },
+        {
+          "name": "values",
+          "type": "list[string]",
+          "description": "Record values, max 400 elements. Format depends on type."
+        },
+        {
+          "name": "set_identifier",
+          "type": "string",
+          "description": "Required for non-simple routing policies. 1-128 chars, unique per name+type group."
+        },
+        {
+          "name": "routing_policy",
+          "type": "string",
+          "description": "Routing policy: simple, weighted, failover, geolocation, latency, multivalue, ip_based, or geoproximity."
+        },
+        {
+          "name": "weight",
+          "type": "integer",
+          "description": "Traffic weight 0-255. Only applicable for weighted routing policy."
+        },
+        {
+          "name": "failover_mode",
+          "type": "string",
+          "description": "PRIMARY or SECONDARY. Only applicable for failover routing policy."
+        },
+        {
+          "name": "geo_continent",
+          "type": "string",
+          "description": "Two-letter continent code (AF, AN, AS, EU, NA, OC, SA). Only for geolocation."
+        },
+        {
+          "name": "geo_country",
+          "type": "string",
+          "description": "Two-letter ISO 3166-1 alpha-2 country code. Only for geolocation."
+        },
+        {
+          "name": "geo_subdivision",
+          "type": "string",
+          "description": "Subdivision code (state/province). Only for geolocation."
+        },
+        {
+          "name": "geo_region",
+          "type": "string",
+          "description": "AWS region code, e.g. us-east-1. Only for latency routing."
+        },
+        {
+          "name": "geo_bias",
+          "type": "integer",
+          "description": "Bias from -99 to 99 to shift traffic. Only for geoproximity."
+        },
+        {
+          "name": "geo_coordinates",
+          "type": "string",
+          "description": "Coordinates as lat,lon in decimal degrees. Only for geoproximity."
+        },
+        {
+          "name": "cidr_collection_id",
+          "type": "string",
+          "description": "FK to CidrCollection. Only for ip_based routing."
+        },
+        {
+          "name": "cidr_location_name",
+          "type": "string",
+          "description": "Location name within the CIDR collection. Only for ip_based."
+        },
+        {
+          "name": "is_alias",
+          "type": "boolean",
+          "description": "Whether this record is an alias pointing to an AWS resource."
+        },
+        {
+          "name": "alias_target_hosted_zone_id",
+          "type": "string",
+          "description": "Target hosted zone ID for alias records. Only when is_alias=true."
+        },
+        {
+          "name": "alias_target_dns_name",
+          "type": "string",
+          "description": "Target DNS name for alias records. Only when is_alias=true."
+        },
+        {
+          "name": "evaluate_target_health",
+          "type": "boolean",
+          "description": "Whether to evaluate the health of the alias target. Only when is_alias=true."
+        },
+        {
+          "name": "multi_value_answer",
+          "type": "boolean",
+          "description": "Enable multivalue answer. Only for multivalue routing policy."
+        },
+        {
+          "name": "health_check_id",
+          "type": "string",
+          "description": "FK to HealthCheck. Optional associated health check."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "ISO 8601 creation timestamp."
+        }
+      ]
+    },
+    {
+      "name": "HealthCheck",
+      "fields": [
+        {
+          "name": "health_check_id",
+          "type": "string",
+          "description": "Auto-generated unique identifier, format [0-9a-f]{12,}."
+        },
+        {
+          "name": "caller_reference",
+          "type": "string",
+          "description": "Unique idempotency token. 1-64 chars."
+        },
+        {
+          "name": "type",
+          "type": "string",
+          "description": "Health check type: HTTP, HTTPS, HTTP_STR_MATCH, HTTPS_STR_MATCH, TCP, CLOUDWATCH_METRIC, CALCULATED."
+        },
+        {
+          "name": "ip_address",
+          "type": "string",
+          "description": "Endpoint IPv4 address (dotted decimal). Required for HTTP/HTTPS/TCP types unless FQDN provided."
+        },
+        {
+          "name": "fully_qualified_domain_name",
+          "type": "string",
+          "description": "Endpoint domain name, max 255 chars."
+        },
+        {
+          "name": "port",
+          "type": "integer",
+          "description": "Endpoint port, 1-65535. Default 80 for HTTP, 443 for HTTPS."
+        },
+        {
+          "name": "resource_path",
+          "type": "string",
+          "description": "Path for HTTP/HTTPS checks, max 255 chars, must start with /. Default /."
+        },
+        {
+          "name": "search_string",
+          "type": "string",
+          "description": "String to search in response body, max 255 chars. Only for HTTP_STR_MATCH and HTTPS_STR_MATCH."
+        },
+        {
+          "name": "request_interval",
+          "type": "integer",
+          "description": "Seconds between checks, must be 10 or 30."
+        },
+        {
+          "name": "failure_threshold",
+          "type": "integer",
+          "description": "Consecutive failures to mark unhealthy, 1-10."
+        },
+        {
+          "name": "measure_latency",
+          "type": "boolean",
+          "description": "Whether to record latency data."
+        },
+        {
+          "name": "inverted",
+          "type": "boolean",
+          "description": "Invert pass/fail status."
+        },
+        {
+          "name": "disabled",
+          "type": "boolean",
+          "description": "Whether the health check is currently disabled."
+        },
+        {
+          "name": "enable_sni",
+          "type": "boolean",
+          "description": "Enable SNI for HTTPS checks."
+        },
+        {
+          "name": "regions",
+          "type": "list[string]",
+          "description": "Health checker regions, max 8. Valid region codes from supported list."
+        },
+        {
+          "name": "insufficient_data_health_status",
+          "type": "string",
+          "description": "Status when insufficient data: Healthy, Unhealthy, or LastKnownStatus."
+        },
+        {
+          "name": "health_threshold",
+          "type": "integer",
+          "description": "Number of child health checks that must be healthy, 1-255. Only for CALCULATED type."
+        },
+        {
+          "name": "child_health_checks",
+          "type": "list[string]",
+          "description": "IDs of child health checks, max 255. Only for CALCULATED type."
+        },
+        {
+          "name": "cloudwatch_alarm_name",
+          "type": "string",
+          "description": "CloudWatch alarm name. Only for CLOUDWATCH_METRIC type."
+        },
+        {
+          "name": "cloudwatch_alarm_region",
+          "type": "string",
+          "description": "CloudWatch alarm region. Only for CLOUDWATCH_METRIC type."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Incrementing version number, updated on each modification."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "ISO 8601 creation timestamp."
+        }
+      ]
+    },
+    {
+      "name": "KeySigningKey",
+      "fields": [
+        {
+          "name": "key_signing_key_id",
+          "type": "string",
+          "description": "Auto-generated unique identifier."
+        },
+        {
+          "name": "hosted_zone_id",
+          "type": "string",
+          "description": "FK to HostedZone. Parent zone for this KSK."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "KSK name, 3-128 chars, alphanumeric and hyphens only."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "KSK status: active, inactive, action_needed, or internal_failure."
+        },
+        {
+          "name": "key_algorithm",
+          "type": "integer",
+          "description": "DNSSEC signing algorithm: 13 for ECC, 8 for RSA."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "ISO 8601 creation timestamp."
+        }
+      ]
+    },
+    {
+      "name": "CidrCollection",
+      "fields": [
+        {
+          "name": "collection_id",
+          "type": "string",
+          "description": "Auto-generated unique identifier."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Collection name, 1-64 chars."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "ISO 8601 creation timestamp."
+        }
+      ]
+    },
+    {
+      "name": "CidrBlock",
+      "fields": [
+        {
+          "name": "block_id",
+          "type": "string",
+          "description": "Auto-generated unique identifier."
+        },
+        {
+          "name": "collection_id",
+          "type": "string",
+          "description": "FK to CidrCollection. Parent collection."
+        },
+        {
+          "name": "location_name",
+          "type": "string",
+          "description": "Location name within the collection, 1-64 chars."
+        },
+        {
+          "name": "cidr",
+          "type": "string",
+          "description": "CIDR notation, e.g. 203.0.113.0/24."
+        }
+      ]
+    },
+    {
+      "name": "ChangeInfo",
+      "fields": [
+        {
+          "name": "change_id",
+          "type": "string",
+          "description": "Auto-generated unique identifier, format /change/C1PA6795UKMFR9."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Propagation status: pending or insync."
+        },
+        {
+          "name": "comment",
+          "type": "string",
+          "description": "Optional comment, max 256 chars."
+        },
+        {
+          "name": "submitted_at",
+          "type": "string",
+          "description": "ISO 8601 submission timestamp."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "create_hosted_zone",
+      "description": "Creates a hosted zone container for DNS records for a domain. For public zones, auto-generates NS record (4 name servers) and SOA record. Initial state is pending, transitioning to insync after propagation. For private zones, associates with the specified VPC. Returns the created HostedZone with ChangeInfo and name servers. Fails if the caller_reference is reused (HostedZoneAlreadyExists), the domain is a TLD (InvalidDomainName), account limit reached (TooManyHostedZones), or delegation set issues.",
+      "parameters": [
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Domain name, e.g. example.com. Max 1024 chars.",
+          "default": null
+        },
+        {
+          "name": "caller_reference",
+          "type": "string",
+          "description": "Unique idempotency token, 1-128 chars.",
+          "default": null
+        },
+        {
+          "name": "comment",
+          "type": "string",
+          "description": "Optional description, max 256 chars.",
+          "default": ""
+        },
+        {
+          "name": "is_private",
+          "type": "boolean",
+          "description": "Whether to create a private hosted zone.",
+          "default": false
+        },
+        {
+          "name": "vpc_id",
+          "type": "string",
+          "description": "VPC ID, required if is_private=true. Format vpc-xxxxxxxx.",
+          "default": null
+        },
+        {
+          "name": "delegation_set_id",
+          "type": "string",
+          "description": "Optional reusable delegation set ID for custom name servers.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "delete_hosted_zone",
+      "description": "Deletes a hosted zone. Fails with HostedZoneNotEmpty if the zone contains any record sets other than the auto-created NS and SOA records. Fails with PriorRequestNotComplete if another change is in progress for this zone. Returns ChangeInfo on success.",
+      "parameters": [
+        {
+          "name": "hosted_zone_id",
+          "type": "string",
+          "description": "The ID of the hosted zone to delete.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "get_hosted_zone",
+      "description": "Retrieves full details of a hosted zone including name servers and VPC association (if private). Returns the HostedZone object.",
+      "parameters": [
+        {
+          "name": "hosted_zone_id",
+          "type": "string",
+          "description": "The ID of the hosted zone to retrieve.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "list_hosted_zones",
+      "description": "Lists hosted zones in the account with pagination support. Returns a list of HostedZone objects.",
+      "parameters": [
+        {
+          "name": "max_items",
+          "type": "integer",
+          "description": "Maximum number of zones to return.",
+          "default": 100
+        },
+        {
+          "name": "marker",
+          "type": "string",
+          "description": "Pagination marker from previous response.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "change_resource_record_sets",
+      "description": "Submits a transactional batch of changes (CREATE, DELETE, or UPSERT) to resource record sets in a hosted zone. All changes in the batch succeed or fail together. Validates all record constraints: CNAME rules, value formats per type, routing policy requirements, SetIdentifier uniqueness, health check existence. Enforces batch limits (1000 ResourceRecord elements, 32000 chars of value data, with double-counting for UPSERT). Returns ChangeInfo with status pending. Fails with PriorRequestNotComplete if another change is in progress on the same zone. Fails with InvalidChangeBatch listing specific validation errors.",
+      "parameters": [
+        {
+          "name": "hosted_zone_id",
+          "type": "string",
+          "description": "The ID of the hosted zone to modify.",
+          "default": null
+        },
+        {
+          "name": "changes",
+          "type": "list[dict]",
+          "description": "List of change objects, each with action (CREATE/DELETE/UPSERT) and record_set spec.",
+          "default": null
+        },
+        {
+          "name": "comment",
+          "type": "string",
+          "description": "Optional comment for the change batch, max 256 chars.",
+          "default": ""
+        }
+      ]
+    },
+    {
+      "name": "list_resource_record_sets",
+      "description": "Lists resource record sets in a hosted zone with pagination support by name, type, and identifier. Returns a list of ResourceRecordSet objects.",
+      "parameters": [
+        {
+          "name": "hosted_zone_id",
+          "type": "string",
+          "description": "The ID of the hosted zone to list records from.",
+          "default": null
+        },
+        {
+          "name": "max_items",
+          "type": "integer",
+          "description": "Maximum number of record sets to return.",
+          "default": 100
+        },
+        {
+          "name": "start_record_name",
+          "type": "string",
+          "description": "Pagination start point by record name.",
+          "default": null
+        },
+        {
+          "name": "start_record_type",
+          "type": "string",
+          "description": "Pagination start point by record type.",
+          "default": null
+        },
+        {
+          "name": "start_record_identifier",
+          "type": "string",
+          "description": "Pagination start point by set identifier.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "create_health_check",
+      "description": "Creates a health check for monitoring endpoint health. Supports 7 types: HTTP, HTTPS, HTTP_STR_MATCH, HTTPS_STR_MATCH, TCP, CLOUDWATCH_METRIC, and CALCULATED. For CALCULATED type, validates that all child health checks exist and detects circular dependencies. Rate limited to 1 request per 2 seconds. Account limit of 200 active health checks. Returns the created HealthCheck object. Fails with HealthCheckAlreadyExists if caller_reference is reused with different settings, or TooManyHealthChecks if account limit reached.",
+      "parameters": [
+        {
+          "name": "caller_reference",
+          "type": "string",
+          "description": "Unique idempotency token, 1-64 chars.",
+          "default": null
+        },
+        {
+          "name": "type",
+          "type": "string",
+          "description": "Health check type: HTTP, HTTPS, HTTP_STR_MATCH, HTTPS_STR_MATCH, TCP, CLOUDWATCH_METRIC, or CALCULATED.",
+          "default": null
+        },
+        {
+          "name": "ip_address",
+          "type": "string",
+          "description": "Endpoint IPv4 address. Required for HTTP/HTTPS/TCP unless FQDN provided.",
+          "default": null
+        },
+        {
+          "name": "fully_qualified_domain_name",
+          "type": "string",
+          "description": "Endpoint domain name, max 255 chars.",
+          "default": null
+        },
+        {
+          "name": "port",
+          "type": "integer",
+          "description": "Endpoint port, 1-65535.",
+          "default": null
+        },
+        {
+          "name": "resource_path",
+          "type": "string",
+          "description": "Path for HTTP/HTTPS checks, starts with /.",
+          "default": "/"
+        },
+        {
+          "name": "search_string",
+          "type": "string",
+          "description": "String to search in response body for HTTP_STR_MATCH and HTTPS_STR_MATCH.",
+          "default": null
+        },
+        {
+          "name": "request_interval",
+          "type": "integer",
+          "description": "Seconds between checks, 10 or 30.",
+          "default": 30
+        },
+        {
+          "name": "failure_threshold",
+          "type": "integer",
+          "description": "Consecutive failures to mark unhealthy, 1-10.",
+          "default": 3
+        },
+        {
+          "name": "measure_latency",
+          "type": "boolean",
+          "description": "Whether to record latency data.",
+          "default": false
+        },
+        {
+          "name": "inverted",
+          "type": "boolean",
+          "description": "Invert pass/fail status.",
+          "default": false
+        },
+        {
+          "name": "disabled",
+          "type": "boolean",
+          "description": "Whether to start the health check in disabled state.",
+          "default": false
+        },
+        {
+          "name": "enable_sni",
+          "type": "boolean",
+          "description": "Enable SNI for HTTPS checks.",
+          "default": true
+        },
+        {
+          "name": "regions",
+          "type": "list[string]",
+          "description": "Health checker regions, max 8.",
+          "default": []
+        },
+        {
+          "name": "insufficient_data_health_status",
+          "type": "string",
+          "description": "Status when data is insufficient: Healthy, Unhealthy, or LastKnownStatus.",
+          "default": "LastKnownStatus"
+        },
+        {
+          "name": "health_threshold",
+          "type": "integer",
+          "description": "Number of child checks that must be healthy for CALCULATED type.",
+          "default": null
+        },
+        {
+          "name": "child_health_checks",
+          "type": "list[string]",
+          "description": "IDs of child health checks for CALCULATED type, max 255.",
+          "default": []
+        },
+        {
+          "name": "cloudwatch_alarm_name",
+          "type": "string",
+          "description": "CloudWatch alarm name for CLOUDWATCH_METRIC type.",
+          "default": null
+        },
+        {
+          "name": "cloudwatch_alarm_region",
+          "type": "string",
+          "description": "CloudWatch alarm region for CLOUDWATCH_METRIC type.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "update_health_check",
+      "description": "Updates mutable settings of an existing health check. Increments the version number. Cannot change the health check type or swap between CALCULATED and non-CALCULATED types. Only provided fields are updated; omitted fields retain current values. Returns the updated HealthCheck. Fails with NoSuchHealthCheck or InvalidInput.",
+      "parameters": [
+        {
+          "name": "health_check_id",
+          "type": "string",
+          "description": "The ID of the health check to update.",
+          "default": null
+        },
+        {
+          "name": "ip_address",
+          "type": "string",
+          "description": "New endpoint IPv4 address.",
+          "default": null
+        },
+        {
+          "name": "fully_qualified_domain_name",
+          "type": "string",
+          "description": "New endpoint domain name.",
+          "default": null
+        },
+        {
+          "name": "port",
+          "type": "integer",
+          "description": "New endpoint port.",
+          "default": null
+        },
+        {
+          "name": "resource_path",
+          "type": "string",
+          "description": "New resource path.",
+          "default": null
+        },
+        {
+          "name": "search_string",
+          "type": "string",
+          "description": "New search string.",
+          "default": null
+        },
+        {
+          "name": "request_interval",
+          "type": "integer",
+          "description": "New request interval, 10 or 30.",
+          "default": null
+        },
+        {
+          "name": "failure_threshold",
+          "type": "integer",
+          "description": "New failure threshold, 1-10.",
+          "default": null
+        },
+        {
+          "name": "measure_latency",
+          "type": "boolean",
+          "description": "New measure latency setting.",
+          "default": null
+        },
+        {
+          "name": "inverted",
+          "type": "boolean",
+          "description": "New inverted setting.",
+          "default": null
+        },
+        {
+          "name": "disabled",
+          "type": "boolean",
+          "description": "New disabled state.",
+          "default": null
+        },
+        {
+          "name": "enable_sni",
+          "type": "boolean",
+          "description": "New SNI setting.",
+          "default": null
+        },
+        {
+          "name": "regions",
+          "type": "list[string]",
+          "description": "New health checker regions, max 8.",
+          "default": null
+        },
+        {
+          "name": "insufficient_data_health_status",
+          "type": "string",
+          "description": "New fallback status.",
+          "default": null
+        },
+        {
+          "name": "health_threshold",
+          "type": "integer",
+          "description": "New health threshold for CALCULATED type.",
+          "default": null
+        },
+        {
+          "name": "child_health_checks",
+          "type": "list[string]",
+          "description": "New list of child health check IDs.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "delete_health_check",
+      "description": "Deletes a health check. Fails with HealthCheckInUse if the health check is currently referenced by any resource record set. Returns success confirmation. Fails with NoSuchHealthCheck if not found.",
+      "parameters": [
+        {
+          "name": "health_check_id",
+          "type": "string",
+          "description": "The ID of the health check to delete.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "get_health_check_status",
+      "description": "Retrieves the current health status of a health check from each configured health checker region. Returns a list of observations with IP address, region, status description, and check time. Not supported for CALCULATED health checks (fails with InvalidInput).",
+      "parameters": [
+        {
+          "name": "health_check_id",
+          "type": "string",
+          "description": "The ID of the health check to query.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "list_health_checks",
+      "description": "Lists all health checks in the account with pagination. Returns a list of HealthCheck objects.",
+      "parameters": [
+        {
+          "name": "max_items",
+          "type": "integer",
+          "description": "Maximum number of health checks to return.",
+          "default": 100
+        },
+        {
+          "name": "marker",
+          "type": "string",
+          "description": "Pagination marker from previous response.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "enable_hosted_zone_dnssec",
+      "description": "Enables DNSSEC signing for a hosted zone. Requires at least one KeySigningKey with ACTIVE status in the zone. The zone must use Route53 name servers (not third-party DNS). Returns ChangeInfo. Fails with DNSSECNotFound if no KSKs exist, KeySigningKeyWithActiveStatusNotFound if no active KSK, or HostedZonePartiallyDelegated if zone uses non-Route53 name servers.",
+      "parameters": [
+        {
+          "name": "hosted_zone_id",
+          "type": "string",
+          "description": "The ID of the hosted zone to enable DNSSEC on.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "disable_hosted_zone_dnssec",
+      "description": "Disables DNSSEC signing for a hosted zone. Does not delete any KeySigningKeys. Returns ChangeInfo.",
+      "parameters": [
+        {
+          "name": "hosted_zone_id",
+          "type": "string",
+          "description": "The ID of the hosted zone to disable DNSSEC on.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "create_key_signing_key",
+      "description": "Creates a new KeySigningKey for DNSSEC signing in a hosted zone. The KSK starts with ACTIVE status. Maximum 2 KSKs per hosted zone. Returns the created KeySigningKey and ChangeInfo. Fails with TooManyKeySigningKeys if 2 already exist.",
+      "parameters": [
+        {
+          "name": "hosted_zone_id",
+          "type": "string",
+          "description": "The ID of the hosted zone.",
+          "default": null
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "KSK name, 3-128 chars, alphanumeric and hyphens only.",
+          "default": null
+        },
+        {
+          "name": "key_algorithm",
+          "type": "integer",
+          "description": "Signing algorithm: 13 for ECC, 8 for RSA.",
+          "default": 13
+        }
+      ]
+    },
+    {
+      "name": "deactivate_key_signing_key",
+      "description": "Changes a KeySigningKey status from ACTIVE to INACTIVE. Required before deleting a KSK. Fails with InvalidKeySigningKeyStatus if KSK is already inactive or in a failure state.",
+      "parameters": [
+        {
+          "name": "hosted_zone_id",
+          "type": "string",
+          "description": "The ID of the parent hosted zone.",
+          "default": null
+        },
+        {
+          "name": "key_signing_key_id",
+          "type": "string",
+          "description": "The ID of the KSK to deactivate.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "delete_key_signing_key",
+      "description": "Deletes a KeySigningKey. The KSK must be in INACTIVE status before deletion. Fails with InvalidKeySigningKeyStatus if KSK is still ACTIVE.",
+      "parameters": [
+        {
+          "name": "hosted_zone_id",
+          "type": "string",
+          "description": "The ID of the parent hosted zone.",
+          "default": null
+        },
+        {
+          "name": "key_signing_key_id",
+          "type": "string",
+          "description": "The ID of the KSK to delete.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "create_cidr_collection",
+      "description": "Creates a CIDR collection for IP-based routing. Maximum 5 collections per account. Returns the created CidrCollection. Fails with TooManyCidrCollections if limit reached.",
+      "parameters": [
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Collection name, 1-64 chars.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "change_cidr_collection",
+      "description": "Adds or removes CIDR blocks from a CIDR collection. Each change specifies action (PUT or DELETE_IF_EXISTS), location_name, and cidr_list. Maximum 1000 CIDR blocks per collection. Returns the updated collection state.",
+      "parameters": [
+        {
+          "name": "collection_id",
+          "type": "string",
+          "description": "The ID of the collection to modify.",
+          "default": null
+        },
+        {
+          "name": "changes",
+          "type": "list[dict]",
+          "description": "List of changes with action, location_name, and cidr_list.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "list_cidr_collections",
+      "description": "Lists CIDR collections in the account with pagination. Returns a list of CidrCollection objects.",
+      "parameters": [
+        {
+          "name": "max_items",
+          "type": "integer",
+          "description": "Maximum number of collections to return.",
+          "default": 100
+        }
+      ]
+    },
+    {
+      "name": "get_change",
+      "description": "Retrieves the current status of a change operation. Returns ChangeInfo with status (pending or insync). Used to track propagation of record set changes and DNSSEC operations.",
+      "parameters": [
+        {
+          "name": "change_id",
+          "type": "string",
+          "description": "The change ID, format /change/C1PA6795UKMFR9.",
+          "default": null
+        }
+      ]
+    }
+  ]
+}

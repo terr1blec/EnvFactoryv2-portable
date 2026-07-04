@@ -1,0 +1,1230 @@
+{
+  "name": "PaymentGate",
+  "description": "A payment processing environment based on the Stripe API. Supports full payment lifecycle: customers, payment intents, charges, refunds, disputes, fraud review, and balance tracking. Enforces financial rules, state-machine transitions, timed expirations, and risk-based actions.",
+  "domain": "finance",
+  "entities": [
+    {
+      "name": "Customer",
+      "fields": [
+        {
+          "name": "customer_id",
+          "type": "string",
+          "description": "Unique identifier (prefix cus_)"
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Full name or business name (max 256 chars)"
+        },
+        {
+          "name": "email",
+          "type": "string",
+          "description": "Email address (max 512 chars)"
+        },
+        {
+          "name": "phone",
+          "type": "string",
+          "description": "Phone number (max 20 chars)"
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "Arbitrary description (max 512 chars)"
+        },
+        {
+          "name": "address",
+          "type": "dict",
+          "description": "Billing address {line1, line2, city, state, postal_code, country}"
+        },
+        {
+          "name": "shipping",
+          "type": "dict",
+          "description": "Shipping info {name, phone, address}"
+        },
+        {
+          "name": "balance",
+          "type": "integer",
+          "description": "Account balance in smallest currency unit (negative = credit)"
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "Default currency (ISO 4217)"
+        },
+        {
+          "name": "metadata",
+          "type": "dict",
+          "description": "Key-value pairs (max 20 keys)"
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "ISO 8601 timestamp"
+        }
+      ]
+    },
+    {
+      "name": "PaymentIntent",
+      "fields": [
+        {
+          "name": "payment_intent_id",
+          "type": "string",
+          "description": "Unique identifier (prefix pi_)"
+        },
+        {
+          "name": "customer_id",
+          "type": "string",
+          "description": "ID of the customer (nullable)"
+        },
+        {
+          "name": "amount",
+          "type": "integer",
+          "description": "Amount in smallest currency unit"
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "Three-letter ISO 4217 code"
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Current state: requires_payment_method, requires_confirmation, requires_action, processing, requires_capture, succeeded, canceled"
+        },
+        {
+          "name": "capture_method",
+          "type": "string",
+          "description": "automatic or manual"
+        },
+        {
+          "name": "confirmation_method",
+          "type": "string",
+          "description": "automatic or manual"
+        },
+        {
+          "name": "payment_method",
+          "type": "string",
+          "description": "Identifier of attached payment method (nullable)"
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "Description shown in dashboard"
+        },
+        {
+          "name": "statement_descriptor",
+          "type": "string",
+          "description": "Text on bank statement (max 22 chars, no special chars)"
+        },
+        {
+          "name": "statement_descriptor_suffix",
+          "type": "string",
+          "description": "Suffix appended to account prefix"
+        },
+        {
+          "name": "metadata",
+          "type": "dict",
+          "description": "Key-value pairs (max 20 keys)"
+        },
+        {
+          "name": "setup_future_usage",
+          "type": "string",
+          "description": "on_session, off_session, or null"
+        },
+        {
+          "name": "receipt_email",
+          "type": "string",
+          "description": "Email for receipt"
+        },
+        {
+          "name": "shipping",
+          "type": "dict",
+          "description": "Shipping info {name, phone, address, carrier, tracking_number}"
+        },
+        {
+          "name": "next_action",
+          "type": "dict",
+          "description": "Next step required (e.g., 3D Secure)"
+        },
+        {
+          "name": "last_payment_error",
+          "type": "dict",
+          "description": "Error details if payment failed"
+        },
+        {
+          "name": "cancellation_reason",
+          "type": "string",
+          "description": "Reason for cancellation: duplicate, fraudulent, requested_by_customer, abandoned, etc."
+        },
+        {
+          "name": "amount_capturable",
+          "type": "integer",
+          "description": "Remaining amount to be captured (only in requires_capture state)"
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "ISO 8601 timestamp"
+        },
+        {
+          "name": "client_secret",
+          "type": "string",
+          "description": "Secret key for client-side confirmation"
+        }
+      ]
+    },
+    {
+      "name": "Charge",
+      "fields": [
+        {
+          "name": "charge_id",
+          "type": "string",
+          "description": "Unique identifier (prefix ch_)"
+        },
+        {
+          "name": "payment_intent_id",
+          "type": "string",
+          "description": "Parent PaymentIntent ID (nullable)"
+        },
+        {
+          "name": "customer_id",
+          "type": "string",
+          "description": "Customer charged (nullable)"
+        },
+        {
+          "name": "amount",
+          "type": "integer",
+          "description": "Intended collection amount"
+        },
+        {
+          "name": "amount_captured",
+          "type": "integer",
+          "description": "Amount actually captured"
+        },
+        {
+          "name": "amount_refunded",
+          "type": "integer",
+          "description": "Amount refunded so far"
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "ISO 4217 currency code"
+        },
+        {
+          "name": "captured",
+          "type": "boolean",
+          "description": "Whether the charge has been captured"
+        },
+        {
+          "name": "refunded",
+          "type": "boolean",
+          "description": "Whether fully refunded"
+        },
+        {
+          "name": "disputed",
+          "type": "boolean",
+          "description": "Whether the charge is/was disputed"
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Payment outcome: succeeded, pending, failed"
+        },
+        {
+          "name": "paid",
+          "type": "boolean",
+          "description": "Whether payment succeeded"
+        },
+        {
+          "name": "failure_code",
+          "type": "string",
+          "description": "Reason for failure (nullable)"
+        },
+        {
+          "name": "failure_message",
+          "type": "string",
+          "description": "Human-readable failure description"
+        },
+        {
+          "name": "outcome",
+          "type": "dict",
+          "description": "Risk assessment and network result {network_status, reason, risk_level, risk_score, seller_message, type}"
+        },
+        {
+          "name": "billing_details",
+          "type": "dict",
+          "description": "Billing info at time of transaction"
+        },
+        {
+          "name": "payment_method_details",
+          "type": "dict",
+          "description": "Payment method details at time of charge"
+        },
+        {
+          "name": "statement_descriptor",
+          "type": "string",
+          "description": "Statement descriptor used (nullable)"
+        },
+        {
+          "name": "receipt_email",
+          "type": "string",
+          "description": "Receipt destination (nullable)"
+        },
+        {
+          "name": "receipt_url",
+          "type": "string",
+          "description": "Link to hosted receipt (nullable)"
+        },
+        {
+          "name": "metadata",
+          "type": "dict",
+          "description": "Copied from PaymentIntent at creation"
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "ISO 8601 timestamp"
+        }
+      ]
+    },
+    {
+      "name": "Refund",
+      "fields": [
+        {
+          "name": "refund_id",
+          "type": "string",
+          "description": "Unique identifier (prefix re_)"
+        },
+        {
+          "name": "charge_id",
+          "type": "string",
+          "description": "Charge being refunded (nullable)"
+        },
+        {
+          "name": "payment_intent_id",
+          "type": "string",
+          "description": "PaymentIntent being refunded (nullable)"
+        },
+        {
+          "name": "amount",
+          "type": "integer",
+          "description": "Refund amount in smallest currency unit"
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "Currency (must match charge)"
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Current status: pending, requires_action, succeeded, failed, canceled"
+        },
+        {
+          "name": "reason",
+          "type": "string",
+          "description": "Reason: duplicate, fraudulent, requested_by_customer, or null"
+        },
+        {
+          "name": "failure_reason",
+          "type": "string",
+          "description": "Why refund failed (nullable)"
+        },
+        {
+          "name": "metadata",
+          "type": "dict",
+          "description": "Key-value pairs"
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "ISO 8601 timestamp"
+        }
+      ]
+    },
+    {
+      "name": "Dispute",
+      "fields": [
+        {
+          "name": "dispute_id",
+          "type": "string",
+          "description": "Unique identifier (prefix du_)"
+        },
+        {
+          "name": "charge_id",
+          "type": "string",
+          "description": "The disputed charge ID"
+        },
+        {
+          "name": "payment_intent_id",
+          "type": "string",
+          "description": "Parent PaymentIntent ID (nullable)"
+        },
+        {
+          "name": "amount",
+          "type": "integer",
+          "description": "Disputed amount"
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "ISO 4217 currency code"
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "warning_needs_response, warning_under_review, warning_closed, needs_response, under_review, won, lost, prevented"
+        },
+        {
+          "name": "reason",
+          "type": "string",
+          "description": "Reason code from issuer"
+        },
+        {
+          "name": "evidence",
+          "type": "dict",
+          "description": "Evidence submission fields (25+ subfields)"
+        },
+        {
+          "name": "evidence_details",
+          "type": "dict",
+          "description": "Evidence submission status {due_by, has_evidence, past_due, submission_count}"
+        },
+        {
+          "name": "is_charge_refundable",
+          "type": "boolean",
+          "description": "Whether the charge can still be refunded"
+        },
+        {
+          "name": "metadata",
+          "type": "dict",
+          "description": "Key-value pairs"
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "ISO 8601 timestamp"
+        }
+      ]
+    },
+    {
+      "name": "Review",
+      "fields": [
+        {
+          "name": "review_id",
+          "type": "string",
+          "description": "Unique identifier (prefix prv_)"
+        },
+        {
+          "name": "charge_id",
+          "type": "string",
+          "description": "Associated charge ID (nullable)"
+        },
+        {
+          "name": "payment_intent_id",
+          "type": "string",
+          "description": "Associated PaymentIntent ID"
+        },
+        {
+          "name": "open",
+          "type": "boolean",
+          "description": "Whether review still needs action"
+        },
+        {
+          "name": "reason",
+          "type": "string",
+          "description": "Why review is open/closed"
+        },
+        {
+          "name": "closed_reason",
+          "type": "string",
+          "description": "How the review was resolved (nullable)"
+        },
+        {
+          "name": "billing_zip",
+          "type": "string",
+          "description": "Billing postal code from the payment (nullable)"
+        },
+        {
+          "name": "ip_address",
+          "type": "string",
+          "description": "Customer IP address (nullable)"
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "ISO 8601 timestamp"
+        }
+      ]
+    },
+    {
+      "name": "BalanceTransaction",
+      "fields": [
+        {
+          "name": "balance_transaction_id",
+          "type": "string",
+          "description": "Unique identifier (prefix txn_)"
+        },
+        {
+          "name": "amount",
+          "type": "integer",
+          "description": "Gross amount in smallest currency unit (positive=inflow, negative=outflow)"
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "ISO 4217 currency code"
+        },
+        {
+          "name": "net",
+          "type": "integer",
+          "description": "Net impact = amount - fee"
+        },
+        {
+          "name": "fee",
+          "type": "integer",
+          "description": "Fees paid (>= 0)"
+        },
+        {
+          "name": "fee_details",
+          "type": "list",
+          "description": "Breakdown of fees as list of {amount, type, description}"
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "available or pending"
+        },
+        {
+          "name": "type",
+          "type": "string",
+          "description": "Transaction type (charge, refund, dispute, etc.)"
+        },
+        {
+          "name": "source",
+          "type": "string",
+          "description": "ID of the source object (nullable)"
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "Human-readable description (nullable)"
+        },
+        {
+          "name": "available_on",
+          "type": "string",
+          "description": "Date funds become available for payout (ISO 8601)"
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "ISO 8601 timestamp"
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "create_customer",
+      "description": "Creates a new customer record. Returns the Customer object with auto-generated customer_id and created_at.",
+      "parameters": [
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Full name or business name",
+          "default": null
+        },
+        {
+          "name": "email",
+          "type": "string",
+          "description": "Email address",
+          "default": null
+        },
+        {
+          "name": "phone",
+          "type": "string",
+          "description": "Phone number",
+          "default": null
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "Arbitrary description",
+          "default": null
+        },
+        {
+          "name": "address",
+          "type": "dict",
+          "description": "Billing address",
+          "default": null
+        },
+        {
+          "name": "shipping",
+          "type": "dict",
+          "description": "Shipping information",
+          "default": null
+        },
+        {
+          "name": "metadata",
+          "type": "dict",
+          "description": "Key-value pairs (max 20 keys)",
+          "default": {}
+        }
+      ]
+    },
+    {
+      "name": "update_customer",
+      "description": "Updates mutable fields on an existing customer. Only provided fields are changed. Returns the updated Customer object.",
+      "parameters": [
+        {
+          "name": "customer_id",
+          "type": "string",
+          "description": "ID of the customer to update",
+          "default": null
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Full name or business name",
+          "default": null
+        },
+        {
+          "name": "email",
+          "type": "string",
+          "description": "Email address",
+          "default": null
+        },
+        {
+          "name": "phone",
+          "type": "string",
+          "description": "Phone number",
+          "default": null
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "Arbitrary description",
+          "default": null
+        },
+        {
+          "name": "address",
+          "type": "dict",
+          "description": "Billing address",
+          "default": null
+        },
+        {
+          "name": "shipping",
+          "type": "dict",
+          "description": "Shipping information",
+          "default": null
+        },
+        {
+          "name": "metadata",
+          "type": "dict",
+          "description": "Key-value pairs (max 20 keys)",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "retrieve_customer",
+      "description": "Fetches a single customer by ID. Returns the Customer object.",
+      "parameters": [
+        {
+          "name": "customer_id",
+          "type": "string",
+          "description": "ID of the customer to retrieve",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "list_customers",
+      "description": "Lists customers with cursor-based pagination, most recent first. Returns {data: [Customer...], has_more: boolean}.",
+      "parameters": [
+        {
+          "name": "limit",
+          "type": "integer",
+          "description": "Maximum number of customers to return (1-100)",
+          "default": 10
+        },
+        {
+          "name": "starting_after",
+          "type": "string",
+          "description": "Customer ID to start after (cursor)",
+          "default": null
+        },
+        {
+          "name": "ending_before",
+          "type": "string",
+          "description": "Customer ID to end before (cursor)",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "delete_customer",
+      "description": "Permanently deletes a customer. Does not delete associated charges or refunds. Returns {deleted: true, customer_id}.",
+      "parameters": [
+        {
+          "name": "customer_id",
+          "type": "string",
+          "description": "ID of the customer to delete",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "create_payment_intent",
+      "description": "Creates a new PaymentIntent in requires_payment_method status. Validates amount constraints. Generates client_secret. Returns the PaymentIntent object.",
+      "parameters": [
+        {
+          "name": "amount",
+          "type": "integer",
+          "description": "Amount in smallest currency unit (must be >= minimum for currency)",
+          "default": null
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "Three-letter ISO 4217 currency code",
+          "default": null
+        },
+        {
+          "name": "customer_id",
+          "type": "string",
+          "description": "ID of the customer",
+          "default": null
+        },
+        {
+          "name": "capture_method",
+          "type": "string",
+          "description": "automatic or manual",
+          "default": "automatic"
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "Description shown in dashboard",
+          "default": null
+        },
+        {
+          "name": "statement_descriptor",
+          "type": "string",
+          "description": "Text on bank statement (max 22 chars)",
+          "default": null
+        },
+        {
+          "name": "statement_descriptor_suffix",
+          "type": "string",
+          "description": "Suffix appended to account prefix",
+          "default": null
+        },
+        {
+          "name": "metadata",
+          "type": "dict",
+          "description": "Key-value pairs (max 20 keys)",
+          "default": {}
+        },
+        {
+          "name": "receipt_email",
+          "type": "string",
+          "description": "Email for receipt",
+          "default": null
+        },
+        {
+          "name": "shipping",
+          "type": "dict",
+          "description": "Shipping info",
+          "default": null
+        },
+        {
+          "name": "setup_future_usage",
+          "type": "string",
+          "description": "on_session, off_session, or null",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "update_payment_intent",
+      "description": "Updates mutable fields on a PaymentIntent. Cannot change amount if already confirmed. Cannot update if status is succeeded, processing, or canceled. Returns the updated PaymentIntent object.",
+      "parameters": [
+        {
+          "name": "payment_intent_id",
+          "type": "string",
+          "description": "ID of the PaymentIntent to update",
+          "default": null
+        },
+        {
+          "name": "amount",
+          "type": "integer",
+          "description": "New amount in smallest currency unit",
+          "default": null
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "New currency code",
+          "default": null
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "Description shown in dashboard",
+          "default": null
+        },
+        {
+          "name": "statement_descriptor",
+          "type": "string",
+          "description": "Text on bank statement",
+          "default": null
+        },
+        {
+          "name": "statement_descriptor_suffix",
+          "type": "string",
+          "description": "Suffix",
+          "default": null
+        },
+        {
+          "name": "metadata",
+          "type": "dict",
+          "description": "Key-value pairs",
+          "default": null
+        },
+        {
+          "name": "receipt_email",
+          "type": "string",
+          "description": "Email for receipt",
+          "default": null
+        },
+        {
+          "name": "shipping",
+          "type": "dict",
+          "description": "Shipping info",
+          "default": null
+        },
+        {
+          "name": "setup_future_usage",
+          "type": "string",
+          "description": "on_session, off_session, or null",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "confirm_payment_intent",
+      "description": "Confirms the PaymentIntent. If payment_method is provided, attaches it first. Validates the payment method. On success with automatic capture, creates a Charge and transitions to succeeded. With manual capture, transitions to requires_capture. If 3DS needed, transitions to requires_action. On failure, sets status to requires_payment_method with last_payment_error. Risk scoring may block or flag the payment. Returns the PaymentIntent object.",
+      "parameters": [
+        {
+          "name": "payment_intent_id",
+          "type": "string",
+          "description": "ID of the PaymentIntent to confirm",
+          "default": null
+        },
+        {
+          "name": "payment_method",
+          "type": "string",
+          "description": "Payment method ID to attach",
+          "default": null
+        },
+        {
+          "name": "return_url",
+          "type": "string",
+          "description": "URL to redirect after authentication",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "capture_payment_intent",
+      "description": "Captures funds from an authorized but uncaptured PaymentIntent. Status must be requires_capture. Partial capture allowed via amount_to_capture. Returns the PaymentIntent with status succeeded.",
+      "parameters": [
+        {
+          "name": "payment_intent_id",
+          "type": "string",
+          "description": "ID of the PaymentIntent to capture",
+          "default": null
+        },
+        {
+          "name": "amount_to_capture",
+          "type": "integer",
+          "description": "Amount to capture (must be <= amount_capturable)",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "retrieve_payment_intent",
+      "description": "Fetches a single PaymentIntent by ID. Returns the PaymentIntent object.",
+      "parameters": [
+        {
+          "name": "payment_intent_id",
+          "type": "string",
+          "description": "ID of the PaymentIntent to retrieve",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "list_payment_intents",
+      "description": "Lists PaymentIntents, optionally filtered by customer. Returns {data: [PaymentIntent...], has_more: boolean}.",
+      "parameters": [
+        {
+          "name": "customer_id",
+          "type": "string",
+          "description": "Filter by customer ID",
+          "default": null
+        },
+        {
+          "name": "limit",
+          "type": "integer",
+          "description": "Maximum number to return (1-100)",
+          "default": 10
+        },
+        {
+          "name": "starting_after",
+          "type": "string",
+          "description": "Cursor for pagination",
+          "default": null
+        },
+        {
+          "name": "ending_before",
+          "type": "string",
+          "description": "Cursor for pagination",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "cancel_payment_intent",
+      "description": "Cancels a PaymentIntent. Can only be canceled from requires_payment_method, requires_confirmation, or requires_action states. Irreversible. Returns the PaymentIntent with status canceled.",
+      "parameters": [
+        {
+          "name": "payment_intent_id",
+          "type": "string",
+          "description": "ID of the PaymentIntent to cancel",
+          "default": null
+        },
+        {
+          "name": "cancellation_reason",
+          "type": "string",
+          "description": "Reason: duplicate, fraudulent, requested_by_customer, abandoned",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "create_refund",
+      "description": "Creates a refund against a charge or PaymentIntent. If no amount specified, refunds the full remaining amount. Multiple partial refunds allowed until fully refunded. Fraudulent reason adds card/email to block list. Returns the Refund object.",
+      "parameters": [
+        {
+          "name": "charge_id",
+          "type": "string",
+          "description": "ID of the charge to refund (mutually exclusive with payment_intent_id)",
+          "default": null
+        },
+        {
+          "name": "payment_intent_id",
+          "type": "string",
+          "description": "ID of the PaymentIntent to refund (mutually exclusive with charge_id)",
+          "default": null
+        },
+        {
+          "name": "amount",
+          "type": "integer",
+          "description": "Refund amount in smallest currency unit (partial refund)",
+          "default": null
+        },
+        {
+          "name": "reason",
+          "type": "string",
+          "description": "Reason: duplicate, fraudulent, requested_by_customer",
+          "default": null
+        },
+        {
+          "name": "metadata",
+          "type": "dict",
+          "description": "Key-value pairs",
+          "default": {}
+        }
+      ]
+    },
+    {
+      "name": "update_refund",
+      "description": "Updates metadata on a pending or existing refund. Returns the updated Refund object.",
+      "parameters": [
+        {
+          "name": "refund_id",
+          "type": "string",
+          "description": "ID of the refund to update",
+          "default": null
+        },
+        {
+          "name": "metadata",
+          "type": "dict",
+          "description": "Key-value pairs",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "retrieve_refund",
+      "description": "Fetches a single refund by ID. Returns the Refund object.",
+      "parameters": [
+        {
+          "name": "refund_id",
+          "type": "string",
+          "description": "ID of the refund to retrieve",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "list_refunds",
+      "description": "Lists refunds, optionally filtered by charge or PaymentIntent. Returns {data: [Refund...], has_more: boolean}.",
+      "parameters": [
+        {
+          "name": "charge_id",
+          "type": "string",
+          "description": "Filter by charge ID",
+          "default": null
+        },
+        {
+          "name": "payment_intent_id",
+          "type": "string",
+          "description": "Filter by PaymentIntent ID",
+          "default": null
+        },
+        {
+          "name": "limit",
+          "type": "integer",
+          "description": "Maximum number to return (1-100)",
+          "default": 10
+        },
+        {
+          "name": "starting_after",
+          "type": "string",
+          "description": "Cursor for pagination",
+          "default": null
+        },
+        {
+          "name": "ending_before",
+          "type": "string",
+          "description": "Cursor for pagination",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "cancel_refund",
+      "description": "Cancels a refund that is still in pending status. Cannot cancel a succeeded or failed refund. Returns the Refund with status canceled.",
+      "parameters": [
+        {
+          "name": "refund_id",
+          "type": "string",
+          "description": "ID of the refund to cancel",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "retrieve_dispute",
+      "description": "Fetches a single dispute by ID. Returns the Dispute object with evidence_details.",
+      "parameters": [
+        {
+          "name": "dispute_id",
+          "type": "string",
+          "description": "ID of the dispute to retrieve",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "update_dispute",
+      "description": "Updates evidence on a dispute. If submit=true, immediately submits evidence to the bank for review. Total evidence characters <= 150,000. Returns the updated Dispute object.",
+      "parameters": [
+        {
+          "name": "dispute_id",
+          "type": "string",
+          "description": "ID of the dispute to update",
+          "default": null
+        },
+        {
+          "name": "evidence",
+          "type": "dict",
+          "description": "Evidence fields (product_description, receipt, etc.)",
+          "default": null
+        },
+        {
+          "name": "metadata",
+          "type": "dict",
+          "description": "Key-value pairs",
+          "default": null
+        },
+        {
+          "name": "submit",
+          "type": "boolean",
+          "description": "If true, submits evidence to the bank",
+          "default": false
+        }
+      ]
+    },
+    {
+      "name": "list_disputes",
+      "description": "Lists disputes, optionally filtered by charge or PaymentIntent. Returns {data: [Dispute...], has_more: boolean}.",
+      "parameters": [
+        {
+          "name": "charge_id",
+          "type": "string",
+          "description": "Filter by charge ID",
+          "default": null
+        },
+        {
+          "name": "payment_intent_id",
+          "type": "string",
+          "description": "Filter by PaymentIntent ID",
+          "default": null
+        },
+        {
+          "name": "limit",
+          "type": "integer",
+          "description": "Maximum number to return (1-100)",
+          "default": 10
+        },
+        {
+          "name": "starting_after",
+          "type": "string",
+          "description": "Cursor for pagination",
+          "default": null
+        },
+        {
+          "name": "ending_before",
+          "type": "string",
+          "description": "Cursor for pagination",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "close_dispute",
+      "description": "Accepts the dispute (merchant concedes). Status changes from needs_response to lost. Returns the Dispute object with status lost.",
+      "parameters": [
+        {
+          "name": "dispute_id",
+          "type": "string",
+          "description": "ID of the dispute to close",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "retrieve_balance",
+      "description": "Returns the current account balance with available and pending amounts per currency.",
+      "parameters": []
+    },
+    {
+      "name": "list_balance_transactions",
+      "description": "Lists balance transactions (ledger entries). Returns {data: [BalanceTransaction...], has_more: boolean}.",
+      "parameters": [
+        {
+          "name": "type",
+          "type": "string",
+          "description": "Filter by transaction type (charge, refund, dispute, etc.)",
+          "default": null
+        },
+        {
+          "name": "payout_id",
+          "type": "string",
+          "description": "Filter by payout ID",
+          "default": null
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "Filter by currency code",
+          "default": null
+        },
+        {
+          "name": "limit",
+          "type": "integer",
+          "description": "Maximum number to return (1-100)",
+          "default": 10
+        },
+        {
+          "name": "starting_after",
+          "type": "string",
+          "description": "Cursor for pagination",
+          "default": null
+        },
+        {
+          "name": "ending_before",
+          "type": "string",
+          "description": "Cursor for pagination",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "retrieve_balance_transaction",
+      "description": "Fetches a single balance transaction by ID. Returns the BalanceTransaction object.",
+      "parameters": [
+        {
+          "name": "balance_transaction_id",
+          "type": "string",
+          "description": "ID of the balance transaction to retrieve",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "list_reviews",
+      "description": "Lists all open reviews (payments flagged for manual review due to elevated risk). Returns {data: [Review...], has_more: boolean}.",
+      "parameters": [
+        {
+          "name": "limit",
+          "type": "integer",
+          "description": "Maximum number to return (1-100)",
+          "default": 10
+        },
+        {
+          "name": "starting_after",
+          "type": "string",
+          "description": "Cursor for pagination",
+          "default": null
+        },
+        {
+          "name": "ending_before",
+          "type": "string",
+          "description": "Cursor for pagination",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "retrieve_review",
+      "description": "Fetches a single review by ID. Returns the Review object.",
+      "parameters": [
+        {
+          "name": "review_id",
+          "type": "string",
+          "description": "ID of the review to retrieve",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "approve_review",
+      "description": "Approves the review, closing it and removing it from the open list. The associated charge proceeds normally (funds become available). Returns the approved Review object.",
+      "parameters": [
+        {
+          "name": "review_id",
+          "type": "string",
+          "description": "ID of the review to approve",
+          "default": null
+        }
+      ]
+    }
+  ]
+}
