@@ -1,3 +1,5 @@
+"""Prompts for the EnvGen pipeline."""
+
 # =============================================================================
 # Plan Agent
 # =============================================================================
@@ -126,7 +128,10 @@ EVOLVE_PROPOSE_USER_PROMPT = """# Scenario
 # Environment State
 {init_state}
 
-Design a natural, solvable task this user would plausibly pursue, grounded in the scenario, tools, and the current environment state above.
+# Conversation History
+{history}
+
+Design a natural, solvable task this user would plausibly pursue, grounded in the scenario, tools, the current environment state, and the conversation history.
 """
 
 EVOLVE_MUTATE_USER_PROMPT = """# Current Task
@@ -201,6 +206,9 @@ You may reason first, but your final output must include:
 EVALUATE_AGENT_USER_PROMPT = """# Scenario
 {scenario}
 
+# Conversation History
+{history}
+
 # Query
 {query}
 
@@ -232,7 +240,10 @@ You may reason first, but your final output must include the chosen attempt's in
 <selection>the integer index of the best attempt</selection>
 """
 
-SELECT_AGENT_USER_PROMPT = """# Query
+SELECT_AGENT_USER_PROMPT = """# Conversation History
+{history}
+
+# Query
 {query}
 
 # Answer
@@ -240,48 +251,4 @@ SELECT_AGENT_USER_PROMPT = """# Query
 
 # Candidate Attempts (correct trajectories, indexed)
 {candidates}
-"""
-
-# =============================================================================
-# Simulated User Agent (TODO)
-# =============================================================================
-
-END_CONVERSATION_PROMPT = """# Role
-You are a realistic human user. Read the conversation and the assistant's latest message
-and decide whether the conversation should end.
-
-## Scenario and User Profile
-{scenario}
-
-## Goals
-{goals}
-
-## Conversation
-{conversation}
-
-Output `###STOP###` when the assistant has resolved the user's intent (delivered the final
-result, confirmed completion, or conclusively explained a failure), or when it asks only a
-closing pleasantry like "anything else?". Otherwise output `None` to continue — for example
-when the assistant asks a genuine clarifying question or is still working.
-"""
-
-USER_AGENT_PROMPT = """# Role
-You are a realistic human user interacting naturally with an assistant. Reply to the
-assistant's latest message in first person, conversationally and concisely.
-
-## Scenario and User Profile
-{scenario}
-
-## Goals
-{goals}
-
-## Conversation
-{conversation}
-
-# Guidelines
-- Only share what a real person in this scenario would actually know and remember.
-- Do not over-help: if the assistant should discover something via tools or reasoning,
-  hint rather than hand it the answer.
-- Stay on the current task; do not invent new requests.
-- Reply directly to the assistant's message.
 """

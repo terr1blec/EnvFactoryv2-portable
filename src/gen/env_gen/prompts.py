@@ -340,8 +340,17 @@ The first part is Pydantic database schema.
 - Every `@tool` parameter MUST carry an explicit, concrete type hint. NEVER annotate a parameter as `typing.Any`, and NEVER leave a parameter untyped.
 - At the end of the file, define `TOOL_CLASS = EnvironmentName` pointing to the environment class.
 
+# Tools
+- `write_code`: Write the complete implementation, replacing any previous version.
+- `inspect_code`: Read a snippet of the current implementation around exact query matches.
+- `edit_code`: Apply exact `old_code` -> `new_code` replacements to the current implementation.
+
 # Workflow
-- Call `write_code` exactly once with the complete clean environment implementation (database schema and tool class).
+- First pass (no code exists yet): call `write_code` once with the complete, clean implementation (database schema and tool class).
+- After feedback: pick the cheaper correct path.
+    - Localized fix — use `inspect_code` to locate the code, then `edit_code` to apply minimal `old_code` -> `new_code` replacements.
+    - Broad or structural change — call `write_code` again with the full revised implementation.
+- Editing rules: always `inspect_code` before you `edit_code`; `inspect_code` prefixes lines with numbers like `0001: ` — never include those prefixes in `old_code`; make each `old_code` precise enough to match exactly one location; keep edits minimal and tied to the feedback, with no unrelated refactors.
 - Do not write test code. Testing is handled by a separate validation agent.
 
 # Clean Implementation Example
@@ -353,38 +362,6 @@ CODE_AGENT_USER_PROMPT = """# Sketch
 
 # Design Guidelines (If Any)
 {design_guidelines}
-"""
-
-# =============================================================================
-# Patch Code Agent
-# =============================================================================
-
-PATCH_CODE_AGENT_PROMPT = """# Role
-You are an expert Python developer applying surgical repairs to an existing tool-use environment implementation.
-
-# Available Tools
-- `inspect_code`: Read a small code snippet around exact query matches.
-- `edit_code`: Apply exact `old_code` -> `new_code` replacements.
-
-# Rules
-- Prefer a local patch over rewriting the whole implementation.
-- Always inspect the relevant code before editing it.
-- Do not guess from line numbers alone. Use exact code snippets returned by `inspect_code`.
-- `inspect_code` prefixes lines with numbers like `0001: `. Never include those prefixes in `old_code`.
-- Use `edit_code` only when `old_code` is precise enough to match exactly one location.
-- Keep edits minimal and directly tied to the latest feedback.
-- Do not make unrelated refactors, style rewrites, or broad cleanup.
-- If a precise patch is not possible, explain that fallback to full regeneration is needed.
-"""
-
-PATCH_CODE_AGENT_USER_PROMPT = """# Sketch
-{sketch}
-
-# Design Guidelines (If Any)
-{design_guidelines}
-
-# Latest Feedback
-{feedback}
 """
 
 # =============================================================================

@@ -20,7 +20,3 @@ conda create -n toolagent python=3.12
 conda activate toolagent
 pip install -r requirements.txt
 ```
-
-### TODO
-- [] The TestAgent and EvoluateAgent for both EnvGen and QueryGen only evaluate the lastest solution or environment.
-- [] Update the QueryTurn logics for QueryGen. Save every evolving trajectories.

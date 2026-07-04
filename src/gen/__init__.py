@@ -125,68 +125,47 @@ class GenConfig:
 
 
 class GenContextManager:
-    """Context manager for managing agent sessions and prompts."""
-    
+    """Manage agent sessions and prompt queues, keyed by f"{id}:{sub_id}"."""
+
     def __init__(self):
-        self.prompts: Dict[str, Dict[str, list]] = {}
-        self.sessions: Dict[str, Dict[str, SQLiteSession]] = {}
+        self.prompts: Dict[str, list] = {}
+        self.sessions: Dict[str, SQLiteSession] = {}
 
-    def add_prompt(self, agent: str, id: str, new_prompt: str):
-        """Add new prompt to an agent."""
-        if agent not in self.prompts:
-            self.prompts[agent] = {}
-        
-        if id not in self.prompts[agent]:
-            self.prompts[agent][id] = []
+    @staticmethod
+    def _key(id: str, sub_id: str) -> str:
+        return f"{id}:{sub_id}"
 
-        self.prompts[agent][id].append(new_prompt)
+    def set_prompt(self, id: str, sub_id: str, new_prompt: str):
+        """Deposit the pending prompt for a session (the mailbox holds at most one)."""
+        self.prompts[self._key(id, sub_id)] = [new_prompt]
 
-    def set_prompt(self, agent: str, id: str, new_prompt: str):
-        """Replace all pending prompts for an agent with a single prompt."""
-        if agent not in self.prompts:
-            self.prompts[agent] = {}
-
-        self.prompts[agent][id] = [new_prompt]
-
-    def get_prompt(self, agent: str, id: str) -> Optional[str]:
-        """Pop and return latest prompt from an agent."""
+    def get_prompt(self, id: str, sub_id: str) -> Optional[str]:
+        """Pop and return the latest pending prompt, or None."""
         try:
-            return self.prompts[agent][id].pop()
+            return self.prompts[self._key(id, sub_id)].pop()
         except (KeyError, IndexError):
             return None
 
-    def clear_prompt(self, agent: str, id: str) -> None:
-        """Clear all pending prompts for an agent."""
-        self.prompts.get(agent, {}).pop(id, None)
+    def get_session(self, id: str, sub_id: str) -> SQLiteSession:
+        """Get or create a session."""
+        key = self._key(id, sub_id)
+        if key not in self.sessions:
+            self.sessions[key] = SQLiteSession(session_id=key)
+        return self.sessions[key]
 
-    def reset_session(self, agent: str, id: str) -> None:
-        """Close and remove one agent session."""
-        session = self.sessions.get(agent, {}).pop(id, None)
-        if session is not None:
-            session.close()
-
-    def get_session(self, agent: str, id: str) -> SQLiteSession:
-        """Get or create session for an agent."""
-        if agent not in self.sessions:
-            self.sessions[agent] = {}
-        
-        if id in self.sessions[agent]:
-            session = self.sessions[agent][id]
+    def close_session(self, id: str, sub_id: Optional[str] = None):
+        """Close one session (with sub_id) or every session under id (without sub_id)."""
+        if sub_id is not None:
+            targets = {self._key(id, sub_id)}
         else:
-            session = SQLiteSession(session_id=id)
-            self.sessions[agent][id] = session
+            prefix = f"{id}:"
+            targets = {k for k in (*self.sessions, *self.prompts) if k == id or k.startswith(prefix)}
 
-        return session
-
-    def close_session(self, id: str):
-        """Close and drop all sessions and prompts."""
-        for agent in list(self.sessions.keys()):
-            session = self.sessions[agent].pop(id, None)
+        for key in targets:
+            session = self.sessions.pop(key, None)
             if session is not None:
                 session.close()
-
-        for agent in list(self.prompts.keys()):
-            self.prompts[agent].pop(id, None)
+            self.prompts.pop(key, None)
 
 
 class Gen(ABC):

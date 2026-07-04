@@ -17,16 +17,8 @@ def tool(func: Callable) -> Callable:
 def retry(agent_name: str):
     """Enable a decorated async method retry on exception.
 
-    On each failed attempt it prints the traceback and appends an error message
-    to the agent's context via add_prompt so the next attempt can see it. When
-    all attempts are exhausted it raises `MaxRetriesExceeded`, chaining the last
-    underlying exception as the cause.
-
     Args:
-        agent_name: Name of the attribute on self that holds the agent (e.g. 'search_agent')
-
-    Raises:
-        MaxRetriesExceeded: when every attempt fails.
+        agent_name: Name of the agent to retry.
 
     Example:
         @retry('search_agent')
@@ -39,6 +31,7 @@ def retry(agent_name: str):
         async def wrapper(self, context, *args, **kwargs):
             max_retries = self.config.max_retries
             agent = getattr(self, agent_name)
+            sub_id = kwargs.get("sub_id", agent.name)
 
             for attempt in range(max_retries + 1):
                 try:
@@ -47,13 +40,10 @@ def retry(agent_name: str):
                     traceback.print_exc()
 
                     if attempt == max_retries:
-                        raise Exception(f"Max retries reached for agent {agent.name}.")
+                        raise Exception(f"❌ Max retries reached for agent {agent.name}.")
 
-                    err_msg = f"Error attempt: {repr(e)}. Please retry...\n"
-                    if agent.name == "CodeAgent":
-                        self.context_manager.set_prompt(agent.name, context.id, err_msg)
-                    else:
-                        self.context_manager.add_prompt(agent.name, context.id, err_msg)
+                    err_msg = f"⚠️ Error attempt: {repr(e)}. Please retry...\n"
+                    self.context_manager.set_prompt(context.id, sub_id, err_msg)
 
         return wrapper
     return decorator

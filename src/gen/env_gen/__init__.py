@@ -22,7 +22,6 @@ from src.gen.env_gen.prompts import (
     RESEARCH_AGENT_USER_PROMPT,
     DRAFT_AGENT_USER_PROMPT,
     CODE_AGENT_PROMPT, CODE_AGENT_USER_PROMPT,
-    PATCH_CODE_AGENT_PROMPT, PATCH_CODE_AGENT_USER_PROMPT,
     BASIC_RUBRICS,
     EVALUATE_AGENT_PROMPT, EVALUATE_AGENT_USER_PROMPT,
     TEST_AGENT_PROMPT, TEST_AGENT_USER_PROMPT,
@@ -71,7 +70,6 @@ class EnvGenConfig(GenConfig):
     max_retries: int = 3
     max_iterations: int = 20
     max_agent_turns: int = 15
-    enable_patch_code_agent: bool = False
     mode: EnvGenMode = EnvGenMode.Real
 
     # File Management
@@ -146,14 +144,7 @@ class EnvGen(Gen):
             model=self.code_model,
             model_settings=self.model_settings,
             instructions=CODE_AGENT_PROMPT,
-            tools=[write_code],
-        )
-        self.patch_code_agent = Agent(
-            name="PatchCodeAgent",
-            model=self.code_model,
-            model_settings=self.model_settings,
-            instructions=PATCH_CODE_AGENT_PROMPT,
-            tools=[inspect_code, edit_code],
+            tools=[write_code, inspect_code, edit_code],
         )
         self.evaluate_agent = Agent(
             name="EvaluateAgent",
@@ -174,8 +165,8 @@ class EnvGen(Gen):
         """Analyze current environments, research a direction, and produce a comprehensive report."""
         # Prepare session and prompt
         agent = self.research_agent
-        session = self.context_manager.get_session(agent=agent.name, id=context.id)
-        prompt = self.context_manager.get_prompt(agent=agent.name, id=context.id)
+        session = self.context_manager.get_session(id=context.id, sub_id=agent.name)
+        prompt = self.context_manager.get_prompt(id=context.id, sub_id=agent.name)
         if prompt is None:
             current_sketches = load_sketches_from_config(self.config.environment_config_path, self.config.sketch_folder)
             available_domains = ", ".join(AVAILABLE_DOMAINS)
@@ -206,8 +197,8 @@ class EnvGen(Gen):
 
         # Prepare session and prompt
         agent = self.draft_agent
-        session = self.context_manager.get_session(agent=agent.name, id=context.id)
-        prompt = self.context_manager.get_prompt(agent=agent.name, id=context.id)
+        session = self.context_manager.get_session(id=context.id, sub_id=agent.name)
+        prompt = self.context_manager.get_prompt(id=context.id, sub_id=agent.name)
         if prompt is None:
             prompt = DRAFT_AGENT_USER_PROMPT.format(research_report=research_report)
 
@@ -228,77 +219,21 @@ class EnvGen(Gen):
         context.extra_info["rubrics"] = rubrics
         return EnvGenState.Coding
 
-    def _get_code_prompt(self, context: EnvGenContext, feedback: str | None = None) -> str:
-        sketch = json.dumps(context.extra_info["sketch"], ensure_ascii=False, indent=2)
-        rubrics = context.extra_info["rubrics"]
-        prompt = CODE_AGENT_USER_PROMPT.format(
-            sketch=sketch,
-            design_guidelines="\n".join(rubrics),
-        )
-        if feedback:
-            prompt += f"\n\n# Latest Feedback\n{feedback.strip()}\n"
-        return prompt
-
-    def _validate_code_path(self, code_path: Path) -> str:
-        assert code_path.exists(), "You must call `write_code` with the complete implementation."
-        code = code_path.read_text(encoding="utf-8")
-        namespace = get_namespace(code)
-        assert "DATABASE_SCHEMA" in namespace, "Please define `DATABASE_SCHEMA = [Model1, Model2, ...]` in the end of code."
-        assert "TOOL_CLASS" in namespace, "Please define `TOOL_CLASS = EnvName` in the end of code."
-        errors = ToolManager.validate_server(namespace["TOOL_CLASS"])
-        assert not errors, ("Fail to validate the implemented code:\n" + "\n".join(errors))
-        return code
-
-    async def _patch_code(self, context: EnvGenContext, code_path: Path, feedback: str) -> None:
-        agent = self.patch_code_agent
-        before = code_path.read_text(encoding="utf-8")
-        self.context_manager.clear_prompt(agent=agent.name, id=context.id)
-        self.context_manager.reset_session(agent=agent.name, id=context.id)
-        session = self.context_manager.get_session(agent=agent.name, id=context.id)
-
-        sketch = json.dumps(context.extra_info["sketch"], ensure_ascii=False, indent=2)
-        rubrics = context.extra_info["rubrics"]
-        prompt = PATCH_CODE_AGENT_USER_PROMPT.format(
-            sketch=sketch,
-            design_guidelines="\n".join(rubrics),
-            feedback=feedback.strip(),
-        )
-
-        output = await Runner.run(
-            agent, input=prompt, session=session, context=context, max_turns=self.config.max_agent_turns,
-        )
-        await self.log(id=context.id, sub_id="patch_code", agent=agent, output=output)
-
-        after = code_path.read_text(encoding="utf-8")
-        assert after != before, "PatchCodeAgent did not modify the implementation."
-
     @retry("code_agent")
     async def code(self, context: EnvGenContext) -> EnvGenState:
-        """Generate the full environment code (schema + tool class) from the sketch."""
+        """Generate or revise the environment code (schema + tool class) from the sketch."""
         # Prepare session and prompt
         agent = self.code_agent
         code_path = self.config.temp_folder / f"{context.extra_info['env_name']}_code.py"
-        feedback = self.context_manager.get_prompt(agent=agent.name, id=context.id)
-        self.context_manager.clear_prompt(agent=agent.name, id=context.id)
-
-        if self.config.enable_patch_code_agent and feedback and code_path.exists():
-            try:
-                await self._patch_code(context, code_path, feedback)
-                context.extra_info["code"] = self._validate_code_path(code_path)
-                return EnvGenState.Evaluating
-            except Exception as e:
-                self.logger.logger.warning(
-                    "PatchCodeAgent failed; falling back to full CodeAgent regeneration: %r", e
-                )
-                feedback = (
-                    f"{feedback.strip()}\n\n"
-                    f"Patch attempt failed, so regenerate the full implementation. Patch error: {repr(e)}"
-                )
-
-        self.context_manager.reset_session(agent=agent.name, id=context.id)
-        session = self.context_manager.get_session(agent=agent.name, id=context.id)
-
-        prompt = self._get_code_prompt(context, feedback)
+        session = self.context_manager.get_session(id=context.id, sub_id=agent.name)
+        prompt = self.context_manager.get_prompt(id=context.id, sub_id=agent.name)
+        if prompt is None:
+            sketch = json.dumps(context.extra_info["sketch"], ensure_ascii=False, indent=2)
+            rubrics = context.extra_info["rubrics"]
+            prompt = CODE_AGENT_USER_PROMPT.format(
+                sketch=sketch,
+                design_guidelines="\n".join(rubrics),
+            )
 
         # Run the agent
         output = await Runner.run(
@@ -307,7 +242,15 @@ class EnvGen(Gen):
         await self.log(id=context.id, sub_id="code", agent=agent, output=output)
 
         # Validate the code implementation
-        context.extra_info["code"] = self._validate_code_path(code_path)
+        assert code_path.exists(), "You must call `write_code` with the complete implementation."
+        code = code_path.read_text(encoding="utf-8")
+        namespace = get_namespace(code)
+        assert "DATABASE_SCHEMA" in namespace, "Please define `DATABASE_SCHEMA = [Model1, Model2, ...]` in the end of code."
+        assert "TOOL_CLASS" in namespace, "Please define `TOOL_CLASS = EnvName` in the end of code."
+        errors = ToolManager.validate_server(namespace["TOOL_CLASS"])
+        assert not errors, ("Fail to validate the implemented code:\n" + "\n".join(errors))
+
+        context.extra_info["code"] = code
         return EnvGenState.Evaluating
 
     @retry("evaluate_agent")
@@ -319,13 +262,13 @@ class EnvGen(Gen):
 
         # Prepare session and prompt
         agent = self.evaluate_agent
-        self.context_manager.clear_prompt(agent=agent.name, id=context.id)
-        self.context_manager.reset_session(agent=agent.name, id=context.id)
-        session = self.context_manager.get_session(agent=agent.name, id=context.id)
-        draft_rubrics = [r for r in context.extra_info.get("rubrics", []) if isinstance(r, str) and r.strip()]
-        rubrics = BASIC_RUBRICS + draft_rubrics
-        rubrics_text = "\n".join(f"{i}. {item}" for i, item in enumerate(rubrics, 1))
-        prompt = EVALUATE_AGENT_USER_PROMPT.format(code=code, rubrics=rubrics_text)
+        session = self.context_manager.get_session(id=context.id, sub_id=agent.name)
+        prompt = self.context_manager.get_prompt(id=context.id, sub_id=agent.name)
+        if prompt is None:
+            draft_rubrics = [r for r in context.extra_info.get("rubrics", []) if isinstance(r, str) and r.strip()]
+            rubrics = BASIC_RUBRICS + draft_rubrics
+            rubrics_text = "\n".join(f"{i}. {item}" for i, item in enumerate(rubrics, 1))
+            prompt = EVALUATE_AGENT_USER_PROMPT.format(code=code, rubrics=rubrics_text)
 
         # Run the agent
         output = await Runner.run(
@@ -337,22 +280,26 @@ class EnvGen(Gen):
         assert "decision" in output_json, "Your final output must include the XML tag <decision></decision>."
         if not output_json["decision"]:
             assert "feedback" in output_json, "Your final output must include the XML tag <feedback></feedback> when decision is false."
-            self.context_manager.set_prompt(self.code_agent.name, context.id, output_json["feedback"])
-            return EnvGenState.Coding
+            self.context_manager.set_prompt(id=context.id, sub_id=self.code_agent.name, new_prompt=output_json["feedback"])
+            next_state = EnvGenState.Coding
+        else:
+            next_state = EnvGenState.Testing
 
-        return EnvGenState.Testing
+        # Reset so that the next code version is evaluated fresh
+        self.context_manager.close_session(id=context.id, sub_id=agent.name)
+        return next_state
 
     @retry("test_agent")
     async def test(self, context: EnvGenContext) -> EnvGenState:
-        """Generate test cases, run them via execute_python, and judge the environment."""
+        """Generate test cases, run them via execute_test, and judge the environment."""
         code = context.extra_info.get("code")
         if not code:
             return EnvGenState.Coding
 
         # Prepare session and prompt
         agent = self.test_agent
-        session = self.context_manager.get_session(agent=agent.name, id=context.id)
-        prompt = self.context_manager.get_prompt(agent=agent.name, id=context.id)
+        session = self.context_manager.get_session(id=context.id, sub_id=agent.name)
+        prompt = self.context_manager.get_prompt(id=context.id, sub_id=agent.name)
         if prompt is None:
             prompt = TEST_AGENT_USER_PROMPT.format(code=code)
 
@@ -366,10 +313,14 @@ class EnvGen(Gen):
         assert "decision" in output_json, "Your final output must include the XML tag <decision></decision>."
         if not output_json["decision"]:
             assert "feedback" in output_json, "Your final output must include the XML tag <feedback></feedback> when decision is false."
-            self.context_manager.set_prompt(self.code_agent.name, context.id, output_json["feedback"])
-            return EnvGenState.Coding
+            self.context_manager.set_prompt(id=context.id, sub_id=self.code_agent.name, new_prompt=output_json["feedback"])
+            next_state = EnvGenState.Coding
+        else:
+            next_state = EnvGenState.Terminated
 
-        return EnvGenState.Terminated
+        # Reset so that the next code version is evaluated fresh
+        self.context_manager.close_session(id=context.id, sub_id=agent.name)
+        return next_state
 
     async def terminate(self, context: EnvGenContext, success: bool = False) -> None:
         """Persist final artifacts, dump the run log, and close sessions."""

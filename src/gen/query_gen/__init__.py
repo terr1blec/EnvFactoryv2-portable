@@ -24,10 +24,8 @@ from src.utils.sketch import load_sketch
 from src.utils.agent_tools import (
     search, batch_search, extract, get_sub_domains, read_sketch,
 )
-from src.gen.query_gen.instructions import (
-    get_solve_agent_instructions,
-    get_user_agent_instructions,
-)
+from src.gen.query_gen.instructions import get_solve_agent_instructions
+from src.gen.query_gen.query import Turn, Task, Attempt
 from src.gen.query_gen.prompts import (
     PLAN_AGENT_PROMPT, PLAN_AGENT_USER_PROMPT,
     SCHEMA_AGENT_PROMPT, SCHEMA_AGENT_USER_PROMPT,
@@ -47,7 +45,6 @@ class QueryGenState(Enum):
     Planning = "plan"
     Evolving = "evolve"
     Solving = "solve"
-    Selecting = "select"
     Terminated = "terminate"
 
 
@@ -106,43 +103,6 @@ class QueryGenConfig(GenConfig):
 
 
 @dataclass
-class QueryAttempt:
-    """One pass_k attempt at a turn's query, together with its judgement."""
-    trajectory: List[dict] = field(default_factory=list)
-    final_state: Dict[str, dict] = field(default_factory=dict)
-    state_diff: str = ""
-    decision: bool = False
-
-
-@dataclass
-class QueryTurn:
-    init_state: Dict[str, dict] = field(default_factory=dict)
-
-    # Query
-    query: str = ""
-    goals: str = ""
-    answer: str = ""
-
-    # Pass_k attempts
-    attempts: List[QueryAttempt] = field(default_factory=list)
-    acc: float = 0.0
-
-    # Gold attempt
-    gold_trajectory: Optional[List[dict]] = None
-    gold_state: Dict[str, dict] = field(default_factory=dict)
-
-    # Evolve Loop
-    evolve_step: int = 0
-    mode: str = "propose"
-    history: List[dict] = field(default_factory=list)
-
-    @property
-    def correct(self) -> List[QueryAttempt]:
-        """The attempts judged correct."""
-        return [a for a in self.attempts if a.decision]
-
-
-@dataclass
 class QueryGenContext:
     config: QueryGenConfig
     id: str
@@ -155,9 +115,11 @@ class QueryGenContext:
     assistant_prompt: str = ""
 
     # Turns
-    turns: List[QueryTurn] = field(default_factory=list)
-    current_turn: Optional[QueryTurn] = None
-    best_turn: Optional[QueryTurn] = None  # Fallback to best_turn if current_turn is unsolveable
+    turns: List[Turn] = field(default_factory=list)
+    current_turn: Optional[Turn] = None
+
+    # Memory
+    assistant_memory: List = field(default_factory=list)
 
 
 class QueryGen(Gen):
@@ -216,17 +178,6 @@ class QueryGen(Gen):
             model_settings=self.model_settings,
             instructions=SELECT_AGENT_PROMPT,
         )
-        # User-mode simulator agents (scaffolding; unused in NoUser mode).
-        self.user_agent = Agent(
-            name="UserAgent",
-            model=self.user_model,
-            model_settings=self.model_settings,
-            instructions=get_user_agent_instructions,
-        )
-
-    # ------------------------------------------------------------------
-    # Helpers
-    # ------------------------------------------------------------------
 
     def _prepare_assistent_context(self, context: QueryGenContext) -> None:
         """Get assistant tools and system prompt."""
@@ -256,32 +207,38 @@ class QueryGen(Gen):
         return "\n\n".join(blocks) if blocks else "No environment state changed."
 
     def _format_trajectory(self, trajectory: List[dict]) -> str:
-        """Render one trajectory."""
+        """Render one trajectory, skipping the leading task query."""
         lines = []
-        for step in trajectory:
+        trajectory = trajectory[1:] if trajectory[0]["role"] == "user" else trajectory
+        for i, step in enumerate(trajectory):
             role, content = step["role"], step["content"]
             if role in ("tool_call", "tool_response"):
                 content = json.dumps(content, ensure_ascii=False)
-            lines.append(f"[{role}] {content}")
+            lines.append(f"- {i+1}. [{role}] {content}")
         return "\n".join(lines)
 
-    def _render_trajectories(self, turn: QueryTurn, max_correct: int = 2, max_failed: int = 2) -> str:
-        """Render multiple trajectories."""
-        correct = [a for a in turn.attempts if a.decision][:max_correct]
-        wrong = [a for a in turn.attempts if not a.decision][:max_failed]
+    def _render_trajectories(self, task: Task, max_correct: int = 2, max_failed: int = 2) -> str:
+        """Render trajectories for a task."""
+        successful = task.successful_attempts[:max_correct]
+        failed = [a for a in task.attempts if not a.success][:max_failed]
         blocks = [
-            f"## Successful Attempt {i}\n{self._format_trajectory(a.trajectory)}"
-            for i, a in enumerate(correct)
+            f"## Successful Attempt {i+1}\n{self._format_trajectory(a.trajectory)}\n"
+            for i, a in enumerate(successful)
         ]
         blocks += [
-            f"## Failed Attempt {i}\n{self._format_trajectory(a.trajectory)}"
-            for i, a in enumerate(wrong)
+            f"## Failed Attempt {i+1}\n{self._format_trajectory(a.trajectory)}"
+            for i, a in enumerate(failed)
         ]
         return "\n\n".join(blocks) if blocks else "No trajectories."
 
-    # ------------------------------------------------------------------
-    # States
-    # ------------------------------------------------------------------
+    def _render_history(self, context: QueryGenContext) -> str:
+        """Render conversation history."""
+        blocks = [
+            f"## Turn {i+1}\n- [user] {turn.best_task.query}\n"
+            f"{self._format_trajectory(turn.best_task.best_attempt.trajectory)}"
+            for i, turn in enumerate(context.turns)
+        ]
+        return "\n\n".join(blocks) if blocks else "None"
 
     async def plan(self, context: QueryGenContext) -> QueryGenState:
         """Sample environments, plan a cohesive scenario, and seed each environment's config."""
@@ -317,8 +274,8 @@ class QueryGen(Gen):
 
         # Prepare session and prompt
         agent = self.plan_agent
-        session = self.context_manager.get_session(agent=agent.name, id=context.id)
-        prompt = self.context_manager.get_prompt(agent=agent.name, id=context.id)
+        session = self.context_manager.get_session(id=context.id, sub_id=agent.name)
+        prompt = self.context_manager.get_prompt(id=context.id, sub_id=agent.name)
         if prompt is None:
             environments = self._render_environments(context.envs)
             prompt = PLAN_AGENT_USER_PROMPT.format(environments=environments)
@@ -338,8 +295,8 @@ class QueryGen(Gen):
         """Generate and validate the initial database state for ONE environment."""
         # Prepare session and prompt
         agent = self.seed_agent
-        session = self.context_manager.get_session(agent=agent.name, id=context.id)
-        prompt = self.context_manager.get_prompt(agent=agent.name, id=context.id)
+        session = self.context_manager.get_session(id=context.id, sub_id=agent.name)
+        prompt = self.context_manager.get_prompt(id=context.id, sub_id=agent.name)
         if prompt is None:
             seeded = context.init_state
             prompt = SCHEMA_AGENT_USER_PROMPT.format(
@@ -367,40 +324,44 @@ class QueryGen(Gen):
         """Propose a fresh query, mutate the current query harder, or repair it toward solvability."""
         # Start a new turn
         if context.current_turn is None:
-            last_state = context.turns[-1].gold_state if context.turns else context.init_state
-            context.current_turn = QueryTurn(init_state=deepcopy(last_state))
-            context.best_turn = None
+            last_state = context.turns[-1].final_state if context.turns else context.init_state
+            context.current_turn = Turn(init_state=deepcopy(last_state))
+
+        turn = context.current_turn
+        task = turn.current_task
+
+        # Evolve the current task
+        if task is None:
+            mode, evolve_step = "propose", 0
+        elif task.solvable == 0:
+            mode, evolve_step = "repair", task.evolve_step + 1
+        else:
+            mode, evolve_step = "mutate", task.evolve_step + 1
 
         # Prepare prompt and session
         agent = self.evolve_agent
-        turn = context.current_turn
-        session = self.context_manager.get_session(agent=agent.name, id=context.id)
-        prompt = self.context_manager.get_prompt(agent=agent.name, id=context.id)
+        session = self.context_manager.get_session(id=context.id, sub_id=agent.name)
+        prompt = self.context_manager.get_prompt(id=context.id, sub_id=agent.name)
         if prompt is None:
-            if turn.evolve_step == 0:
-                # Propose
-                turn.mode = "propose"
+            if mode == "propose":
                 prompt = EVOLVE_PROPOSE_USER_PROMPT.format(
                     scenario=context.scenario,
                     tools=render_tools(context.assistant_tools),
                     init_state=json.dumps(turn.init_state, ensure_ascii=False, indent=2),
+                    history=self._render_history(context),
                 )
-            elif len(turn.correct) == 0:
-                # Repair
-                turn.mode = "repair"
+            elif mode == "repair":
                 prompt = EVOLVE_REPAIR_USER_PROMPT.format(
-                    query=turn.query,
-                    n_total=len(turn.attempts),
-                    trajectories=self._render_trajectories(turn, max_failed=3),
+                    query=task.query,
+                    n_total=len(task.attempts),
+                    trajectories=self._render_trajectories(task, max_failed=3),
                 )
             else:
-                # Mutate
-                turn.mode = "mutate"
                 prompt = EVOLVE_MUTATE_USER_PROMPT.format(
-                    query=turn.query,
-                    n_correct=len(turn.correct),
-                    n_total=len(turn.attempts),
-                    trajectories=self._render_trajectories(turn),
+                    query=task.query,
+                    n_correct=len(task.successful_attempts),
+                    n_total=len(task.attempts),
+                    trajectories=self._render_trajectories(task),
                 )
 
         # Run the agent
@@ -413,84 +374,107 @@ class QueryGen(Gen):
         assert "goals" in output_json, "Your final output must include the XML tag <goals></goals>."
         assert "query" in output_json, "Your final output must include the XML tag <query></query>."
         assert "answer" in output_json, "Your final output must include the XML tag <answer></answer>."
-        turn.goals = output_json["goals"]
-        turn.query = output_json["query"]
-        turn.answer = output_json["answer"]
+
+        # Record
+        turn.tasks.append(Task(
+            query=output_json["query"],
+            goals=output_json["goals"],
+            answer=output_json["answer"],
+            evolve_step=evolve_step,
+            mode=mode,
+        ))
         return QueryGenState.Solving
 
     async def solve(self, context: QueryGenContext) -> QueryGenState:
-        """Solve the current turn's query k times independently and judge each attempt."""
+        """Solve the current task k times, judge each attempt, and select a gold attempt if solvable."""
         turn = context.current_turn
+        task = turn.current_task
 
-        # Run the solver and record each attempt
-        solutions = await asyncio.gather(
+        # Solve the task
+        results = await asyncio.gather(
             *(self._solve_one(context, k) for k in range(self.config.pass_k))
         )
-        turn.attempts = [
-            QueryAttempt(
+        task.attempts = [
+            Attempt(
                 trajectory=trajectory,
                 final_state=final_state,
                 state_diff=self._render_state_diff(turn.init_state, final_state),
             )
-            for trajectory, final_state in solutions
+            for trajectory, final_state in results
         ]
 
-        # Judge each attempt, then write the decisions back onto the attempts
+        # Judge each attempt
         decisions = await asyncio.gather(
-            *(self._evaluate_one(context, k) for k in range(len(turn.attempts)))
+            *(self._evaluate_one(context, k, sub_id=f"{self.evaluate_agent.name}:{task.evolve_step}:{k}")
+              for k in range(len(task.attempts))),
+            return_exceptions=True,
         )
-        for attempt, decision in zip(turn.attempts, decisions):
-            attempt.decision = decision
-        turn.acc = sum(decisions) / len(decisions) if decisions else 0.0
+        for attempt, decision in zip(task.attempts, decisions):
+            attempt.success = False if isinstance(decision, Exception) else decision
+
+        task.acc = sum(a.success for a in task.attempts) / len(task.attempts) if task.attempts else 0.0
         self.logger.logger.info(
-            "🎯 Accuracy: %.2f (%d/%d) | evolve_step %d", turn.acc, len(turn.correct), len(decisions), turn.evolve_step,
+            "🎯 Accuracy: %.2f (%d/%d) | Evolve Step %d",
+            task.acc, len(task.successful_attempts), len(task.attempts), task.evolve_step,
         )
 
-        # Record this evolve step so the saved sample carries the full accuracy-over-evolution curve.
-        turn.history.append({
-            "evolve_step": turn.evolve_step,
-            "mode": turn.mode,
-            "query": turn.query,
-            "acc": turn.acc,
-            "n_correct": len(turn.correct),
-            "n_total": len(decisions),
-        })
-
-        # Snapshot the hardest solvable version
-        if turn.acc > 0.0 and (context.best_turn is None or turn.acc < context.best_turn.acc):
-            context.best_turn = deepcopy(turn)
-
-        # Evolve budget exhausted
-        if turn.evolve_step >= self.config.max_evolve:
-            if context.best_turn is not None:
-                # best_turn is an earlier snapshot; carry the complete evolve history onto it.
-                context.best_turn.history = turn.history
-                self.logger.logger.info("🏁 Finish evolving with acc %.2f.", context.best_turn.acc)
-                context.current_turn = context.best_turn
-                return QueryGenState.Selecting
-            self.logger.logger.info("🗑️ Finish evolving without a solvable version.")
-            return QueryGenState.Terminated
-
-
-        # Accept
-        if turn.acc > 0 and turn.acc <= self.config.accept_threshold:
-            return QueryGenState.Selecting
+        # Select the best attempt if solvable
+        if task.solvable:
+            select_sub_id = f"{self.select_agent.name}:{task.evolve_step}"
+            try:
+                await self._select_one(context, sub_id=select_sub_id)
+            except Exception as e:
+                self.logger.logger.warning("⚠️ Select fell back to the first correct attempt: %s", e)
+            if task.best_attempt is None:
+                task.best_attempt = next(a for a in task.attempts if a.success)
+            if turn.best_task is None or task.acc < turn.best_task.acc:
+                turn.best_task = task
 
         # Evolve again
-        turn.evolve_step += 1
-        return QueryGenState.Evolving
+        accepted = 0.0 < task.acc <= self.config.accept_threshold
+        if not (task.evolve_step >= self.config.max_evolve or accepted):
+            return QueryGenState.Evolving
+
+        # Discard the unsolvable turn
+        if turn.best_task is None:
+            self.logger.logger.info("🗑️ Finish evolving without a solvable task.")
+            return QueryGenState.Terminated
+
+        # Commit the finished turn
+        self.logger.logger.info("🏁 Finish evolving with best acc %.2f.", turn.best_task.acc)
+        turn.final_state = turn.best_task.best_attempt.final_state
+        context.turns.append(turn)
+
+        # Record the gold attempt's trajectory as assistant memory for the next turn
+        gold_task = turn.best_task
+        k_gold = next(k for k, a in enumerate(gold_task.attempts) if a is gold_task.best_attempt)
+        gold_sub_id = f"{self.solve_agent.name}:{gold_task.evolve_step}:{k_gold}"
+        gold_session = self.context_manager.get_session(id=context.id, sub_id=gold_sub_id)
+        context.assistant_memory = await gold_session.get_items()
+
+        # Route
+        self.context_manager.close_session(context.id)
+        if len(context.turns) < self.config.max_turns:
+            self.logger.logger.info("➡️ Turn %d succeed; starting the next turn.", len(context.turns))
+            context.current_turn = None
+            return QueryGenState.Evolving
+        return QueryGenState.Terminated
 
     async def _solve_one(self, context: QueryGenContext, k: int) -> Tuple[List[dict], Dict[str, dict]]:
-        """Tool Agentic Loop."""
+        """Solve the task with tool agentic loop."""
         agent = self.solve_agent
-        sid = f"{context.id}:solve:{k}"
-        session = self.context_manager.get_session(agent=agent.name, id=sid)
+        sub_id = f"{agent.name}:{context.current_turn.current_task.evolve_step}:{k}"
+        session = self.context_manager.get_session(id=context.id, sub_id=sub_id)
         init_state = context.current_turn.init_state
-        query = context.current_turn.query
+        query = context.current_turn.current_task.query
         prompt = query
         trajectory = [{"role": "user", "content": query}]
         client_ids = {}
         final_state = {}
+
+        # Carry the assistant memory
+        if context.assistant_memory:
+            await session.add_items(context.assistant_memory)
 
         def get_client(env: str) -> str:
             client_id = client_ids.get(env)
@@ -532,99 +516,78 @@ class QueryGen(Gen):
         except Exception as e:
             self.logger.logger.warning("❌ Solve attempt %d failed: %s", k, e)
         finally:
-            # close_client returns each client's final state; capture it before discarding.
             for env, client_id in client_ids.items():
                 final_state[env] = self.tool_manager.close_client(client_id)
-            self.context_manager.close_session(sid)
 
         return trajectory, final_state
 
-    async def _evaluate_one(self, context: QueryGenContext, k: int) -> bool:
-        """Judge the k-th solve attempt of the current turn; return whether it succeeded."""
+    @retry("evaluate_agent")
+    async def _evaluate_one(self, context: QueryGenContext, k: int, *, sub_id: str) -> bool:
+        """Judge the k-th attempt of the current task."""
         # Prepare session and prompt
-        turn = context.current_turn
-        attempt = turn.attempts[k]
+        task = context.current_turn.current_task
+        attempt = task.attempts[k]
         agent = self.evaluate_agent
-        sid = f"{context.id}:eval:{k}"
-        session = self.context_manager.get_session(agent=agent.name, id=sid)
-        prompt = EVALUATE_AGENT_USER_PROMPT.format(
-            scenario=context.scenario,
-            query=turn.query,
-            answer=turn.answer,
-            trajectory=self._format_trajectory(attempt.trajectory),
-            state_diff=attempt.state_diff,
-        )
+        session = self.context_manager.get_session(id=context.id, sub_id=sub_id)
+        prompt = self.context_manager.get_prompt(id=context.id, sub_id=sub_id)
+        if prompt is None:
+            prompt = EVALUATE_AGENT_USER_PROMPT.format(
+                scenario=context.scenario,
+                history=self._render_history(context),
+                query=task.query,
+                answer=task.answer,
+                trajectory=self._format_trajectory(attempt.trajectory),
+                state_diff=attempt.state_diff,
+            )
 
-        try:
-            for retry_idx in range(self.config.max_retries + 1):
-                try:
-                    output = await Runner.run(
-                        agent, input=prompt, session=session, context=context, max_turns=self.config.max_agent_turns,
-                    )
-                    output_json = await self.log(id=context.id, sub_id=f"eval:{k}", agent=agent, output=output)
-                    assert "decision" in output_json, "Your final output must include the XML tag <decision></decision>."
-                    return output_json["decision"]
-                except Exception as e:
-                    self.logger.logger.warning("Evaluate attempt %d retry %d: %s", k, retry_idx, e)
-                    prompt = f"Error: {e!r}. Please retry and include <decision>true|false</decision>."
-            return False
-        finally:
-            self.context_manager.close_session(sid)
+        # Run the agent
+        output = await Runner.run(
+            agent, input=prompt, session=session, context=context, max_turns=self.config.max_agent_turns,
+        )
+        output_json = await self.log(id=context.id, sub_id=f"eval:{k}", agent=agent, output=output)
+
+        # Validate the agent output
+        assert "decision" in output_json, "Your final output must include the XML tag <decision></decision>."
+        return output_json["decision"]
 
     @retry("select_agent")
-    async def select(self, context: QueryGenContext) -> QueryGenState:
-        """Select the gold attempt."""
-        turn = context.current_turn
-        correct_idx = [k for k, a in enumerate(turn.attempts) if a.decision]
+    async def _select_one(self, context: QueryGenContext, *, sub_id: str) -> None:
+        """Pick the gold attempt among the successful ones for the current task."""
+        task = context.current_turn.current_task
+        correct_idx = [k for k, a in enumerate(task.attempts) if a.success]
 
-        if len(correct_idx) == 0:
-            gold_k = None
-        elif len(correct_idx) == 1:
-            gold_k = correct_idx[0]
-        else:
-            # Prepare prompt and session
-            agent = self.select_agent
-            session = self.context_manager.get_session(agent=agent.name, id=context.id)
-            prompt = self.context_manager.get_prompt(agent=agent.name, id=context.id)
-            if prompt is None:
-                candidates = "\n\n".join(
-                    f"## Attempt {i}\n{self._format_trajectory(turn.attempts[k].trajectory)}"
-                    for i, k in enumerate(correct_idx)
-                )
-                prompt = SELECT_AGENT_USER_PROMPT.format(
-                    query=turn.query,
-                    answer=turn.answer,
-                    candidates=candidates,
-                )
+        # Skip the failed task
+        if len(correct_idx) <= 1:
+            task.best_attempt = task.attempts[correct_idx[0]] if correct_idx else None
+            return
 
-            # Run the agent
-            output = await Runner.run(
-                agent, input=prompt, session=session, context=context, max_turns=self.config.max_agent_turns,
+        # Select the best among the successful attempts
+        agent = self.select_agent
+        session = self.context_manager.get_session(id=context.id, sub_id=sub_id)
+        prompt = self.context_manager.get_prompt(id=context.id, sub_id=sub_id)
+        if prompt is None:
+            candidates = "\n\n".join(
+                f"## Attempt {i}\n{self._format_trajectory(task.attempts[k].trajectory)}"
+                for i, k in enumerate(correct_idx)
             )
-            output_json = await self.log(id=context.id, sub_id="select", agent=agent, output=output)
+            prompt = SELECT_AGENT_USER_PROMPT.format(
+                history=self._render_history(context),
+                query=task.query,
+                answer=task.answer,
+                candidates=candidates,
+            )
 
-            # Validate the agent output
-            assert "selection" in output_json, "Your final output must include the XML tag <selection></selection>."
-            selected_idx = int(output_json["selection"])
-            gold_k = correct_idx[selected_idx]
+        # Run the agent
+        output = await Runner.run(
+            agent, input=prompt, session=session, context=context, max_turns=self.config.max_agent_turns,
+        )
+        output_json = await self.log(id=context.id, sub_id=f"select:{task.evolve_step}", agent=agent, output=output)
 
-        # Record the gold attempt
-        if gold_k is not None:
-            gold = turn.attempts[gold_k]
-            turn.gold_trajectory = gold.trajectory
-            turn.gold_state = gold.final_state
-        context.turns.append(turn)
-
-        # Close the whole session
-        self.context_manager.close_session(context.id)
-
-        # Route to next state
-        if len(context.turns) < self.config.max_turns and gold_k:
-            self.logger.logger.info("➡️ Turn %d succeed; starting the next turn.", len(context.turns))
-            context.current_turn = None
-            context.best_turn = None
-            return QueryGenState.Evolving
-        return QueryGenState.Terminated
+        # Validate the agent output
+        assert "selection" in output_json, "Your final output must include the XML tag <selection></selection>."
+        selected_idx = int(output_json["selection"])
+        assert 0 <= selected_idx < len(correct_idx), f"<selection> must be an integer in [0, {len(correct_idx) - 1}]."
+        task.best_attempt = task.attempts[correct_idx[selected_idx]]
 
     async def terminate(self, context: QueryGenContext, success: bool = False) -> None:
         """Persist final artifacts, dump the run log, and close sessions."""
@@ -684,8 +647,6 @@ class QueryGen(Gen):
                     state = await self.evolve(context)
                 elif state == QueryGenState.Solving:
                     state = await self.solve(context)
-                elif state == QueryGenState.Selecting:
-                    state = await self.select(context)
                 elif state == QueryGenState.Terminated:
                     break
         except Exception as e:
