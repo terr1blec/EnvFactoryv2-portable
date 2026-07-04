@@ -1,0 +1,676 @@
+{
+  "name": "CarRental",
+  "description": "A car rental booking platform connected to a Global Distribution System. Users search for available vehicles at pickup locations, compare rental offers from multiple vendors with full price breakdowns, select optional extras (insurance, equipment, additional drivers), create bookings, manage existing reservations, and cancel with penalty calculations.",
+  "domain": "travel",
+  "entities": [
+    {
+      "name": "Location",
+      "fields": [
+        {
+          "name": "location_id",
+          "type": "integer",
+          "description": "Internal location identifier"
+        },
+        {
+          "name": "location_code",
+          "type": "string",
+          "description": "Supplier's location code (e.g., LAS01)"
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Location name"
+        },
+        {
+          "name": "city",
+          "type": "string",
+          "description": "City"
+        },
+        {
+          "name": "country_code",
+          "type": "string",
+          "description": "ISO 3166-1 alpha-2 country code"
+        },
+        {
+          "name": "location_type",
+          "type": "string",
+          "description": "AIRPORT, CITY, RAIL_STATION, or HOTEL"
+        },
+        {
+          "name": "airport_code",
+          "type": "string",
+          "description": "IATA airport code if applicable"
+        },
+        {
+          "name": "vendor_code",
+          "type": "string",
+          "description": "FK to Vendor"
+        },
+        {
+          "name": "is_active",
+          "type": "boolean",
+          "description": "Whether the location is active"
+        }
+      ]
+    },
+    {
+      "name": "Vendor",
+      "fields": [
+        {
+          "name": "vendor_code",
+          "type": "string",
+          "description": "2-3 character vendor code (e.g., ZI for Avis)"
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Full vendor name"
+        },
+        {
+          "name": "is_active",
+          "type": "boolean",
+          "description": "Whether the vendor is bookable"
+        }
+      ]
+    },
+    {
+      "name": "VehicleClass",
+      "fields": [
+        {
+          "name": "acriss_code",
+          "type": "string",
+          "description": "4-character ACRISS classification code"
+        },
+        {
+          "name": "category",
+          "type": "string",
+          "description": "First character of ACRISS code (size/class)"
+        },
+        {
+          "name": "vehicle_type",
+          "type": "string",
+          "description": "Second character of ACRISS code (body style)"
+        },
+        {
+          "name": "transmission_drive",
+          "type": "string",
+          "description": "Third character of ACRISS code"
+        },
+        {
+          "name": "fuel_ac",
+          "type": "string",
+          "description": "Fourth character of ACRISS code (fuel/AC)"
+        },
+        {
+          "name": "typical_passengers",
+          "type": "integer",
+          "description": "Maximum passenger capacity"
+        },
+        {
+          "name": "typical_large_bags",
+          "type": "integer",
+          "description": "Large suitcase capacity"
+        },
+        {
+          "name": "typical_small_bags",
+          "type": "integer",
+          "description": "Small suitcase capacity"
+        },
+        {
+          "name": "is_elite",
+          "type": "boolean",
+          "description": "Whether the category is an elite variant"
+        }
+      ]
+    },
+    {
+      "name": "InsuranceOption",
+      "fields": [
+        {
+          "name": "insurance_code",
+          "type": "string",
+          "description": "Insurance code (e.g., CDW, LDW, SLI)"
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Human-readable name"
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "What it covers"
+        },
+        {
+          "name": "default_deductible",
+          "type": "float",
+          "description": "Standard excess amount in cents"
+        },
+        {
+          "name": "trip_rate",
+          "type": "float",
+          "description": "Cost per rental in cents"
+        },
+        {
+          "name": "is_included_in_rate",
+          "type": "boolean",
+          "description": "Whether it's automatically included"
+        }
+      ]
+    },
+    {
+      "name": "EquipmentExtra",
+      "fields": [
+        {
+          "name": "equipment_code",
+          "type": "string",
+          "description": "ACRISS equipment code (e.g., CSB, NAV)"
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Descriptive name"
+        },
+        {
+          "name": "daily_price",
+          "type": "float",
+          "description": "Cost per day or per rental in cents"
+        },
+        {
+          "name": "price_type",
+          "type": "string",
+          "description": "PER_DAY, PER_RENTAL, or FLAT"
+        },
+        {
+          "name": "max_quantity_per_booking",
+          "type": "integer",
+          "description": "Maximum units per booking"
+        }
+      ]
+    },
+    {
+      "name": "RentalOffer",
+      "fields": [
+        {
+          "name": "offer_id",
+          "type": "string",
+          "description": "UUID unique offer identifier"
+        },
+        {
+          "name": "vehicle_class_code",
+          "type": "string",
+          "description": "FK to VehicleClass (acriss_code)"
+        },
+        {
+          "name": "vendor_code",
+          "type": "string",
+          "description": "FK to Vendor"
+        },
+        {
+          "name": "pickup_location_id",
+          "type": "integer",
+          "description": "FK to Location (pickup depot)"
+        },
+        {
+          "name": "dropoff_location_id",
+          "type": "integer",
+          "description": "FK to Location (dropoff depot)"
+        },
+        {
+          "name": "pickup_datetime",
+          "type": "string",
+          "description": "ISO 8601 pickup time"
+        },
+        {
+          "name": "dropoff_datetime",
+          "type": "string",
+          "description": "ISO 8601 dropoff time"
+        },
+        {
+          "name": "daily_rate",
+          "type": "float",
+          "description": "Base daily rate in cents"
+        },
+        {
+          "name": "total_base_rate",
+          "type": "float",
+          "description": "Base rate × rental days in cents"
+        },
+        {
+          "name": "total_taxes_fees",
+          "type": "float",
+          "description": "Mandatory taxes, airport fees, surcharges in cents"
+        },
+        {
+          "name": "total_inclusive",
+          "type": "float",
+          "description": "Total payable including taxes/fees in cents"
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "ISO 4217 currency code"
+        },
+        {
+          "name": "fuel_policy",
+          "type": "string",
+          "description": "FULL_TO_FULL, FULL_TO_EMPTY, SAME_TO_SAME, PREPAID"
+        },
+        {
+          "name": "offer_token",
+          "type": "string",
+          "description": "Opaque token required for booking"
+        },
+        {
+          "name": "expires_at",
+          "type": "string",
+          "description": "ISO 8601 offer validity deadline"
+        }
+      ]
+    },
+    {
+      "name": "Driver",
+      "fields": [
+        {
+          "name": "driver_id",
+          "type": "string",
+          "description": "UUID driver identifier"
+        },
+        {
+          "name": "first_name",
+          "type": "string",
+          "description": "Given name"
+        },
+        {
+          "name": "last_name",
+          "type": "string",
+          "description": "Surname"
+        },
+        {
+          "name": "date_of_birth",
+          "type": "string",
+          "description": "YYYY-MM-DD date of birth"
+        },
+        {
+          "name": "driver_license_number",
+          "type": "string",
+          "description": "Driver's license number"
+        },
+        {
+          "name": "driver_license_country",
+          "type": "string",
+          "description": "ISO 3166-1 alpha-2 country"
+        },
+        {
+          "name": "is_primary",
+          "type": "boolean",
+          "description": "Whether this is the primary driver"
+        }
+      ]
+    },
+    {
+      "name": "Booking",
+      "fields": [
+        {
+          "name": "booking_id",
+          "type": "string",
+          "description": "UUID booking identifier"
+        },
+        {
+          "name": "booking_reference",
+          "type": "string",
+          "description": "8-character alphanumeric locator"
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "RESERVED, CONFIRMED, ACTIVE, COMPLETED, CANCELLED, NO_SHOW"
+        },
+        {
+          "name": "offer_id",
+          "type": "string",
+          "description": "FK to RentalOffer"
+        },
+        {
+          "name": "vendor_code",
+          "type": "string",
+          "description": "FK to Vendor"
+        },
+        {
+          "name": "pickup_datetime",
+          "type": "string",
+          "description": "Confirmed pickup time"
+        },
+        {
+          "name": "dropoff_datetime",
+          "type": "string",
+          "description": "Confirmed dropoff time"
+        },
+        {
+          "name": "primary_driver_id",
+          "type": "string",
+          "description": "FK to Driver (primary renter)"
+        },
+        {
+          "name": "additional_driver_ids",
+          "type": "list",
+          "description": "List of FK strings to Driver, max 2"
+        },
+        {
+          "name": "total_gross",
+          "type": "float",
+          "description": "Grand total payable in cents"
+        },
+        {
+          "name": "amount_paid",
+          "type": "float",
+          "description": "Amount already paid in cents"
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "ISO 4217 currency"
+        },
+        {
+          "name": "payment_method",
+          "type": "string",
+          "description": "PREPAID or PAY_LATER"
+        },
+        {
+          "name": "security_deposit_hold",
+          "type": "float",
+          "description": "Credit card authorization amount"
+        }
+      ]
+    },
+    {
+      "name": "CancellationQuote",
+      "fields": [
+        {
+          "name": "quote_id",
+          "type": "string",
+          "description": "UUID quote identifier"
+        },
+        {
+          "name": "booking_id",
+          "type": "string",
+          "description": "FK to Booking"
+        },
+        {
+          "name": "cancellation_fee",
+          "type": "float",
+          "description": "Total penalty charged in cents"
+        },
+        {
+          "name": "refund_amount",
+          "type": "float",
+          "description": "Amount to be refunded in cents"
+        },
+        {
+          "name": "penalty_tier_applied",
+          "type": "string",
+          "description": "Which penalty tier was used"
+        },
+        {
+          "name": "expires_at",
+          "type": "string",
+          "description": "ISO 8601 quote validity deadline"
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "search_vehicles",
+      "description": "Search for available rental vehicles at a location for given dates. Validates coordinates, computes rental days, applies driver age surcharges, and returns a list of RentalOffer objects with pricing, policies, and available extras.",
+      "parameters": [
+        {
+          "name": "pickup_location",
+          "type": "string",
+          "description": "Location code (airport IATA, city code, or location_id)",
+          "default": null
+        },
+        {
+          "name": "dropoff_location",
+          "type": "string",
+          "description": "Dropoff location (for one-way rentals)",
+          "default": "same as pickup"
+        },
+        {
+          "name": "pickup_datetime",
+          "type": "string",
+          "description": "Pickup date and time (ISO 8601)",
+          "default": null
+        },
+        {
+          "name": "dropoff_datetime",
+          "type": "string",
+          "description": "Dropoff date and time (ISO 8601)",
+          "default": null
+        },
+        {
+          "name": "driver_age",
+          "type": "integer",
+          "description": "Age of primary driver",
+          "default": 30
+        },
+        {
+          "name": "vendor_codes",
+          "type": "list",
+          "description": "Filter to specific vendors (max 5)",
+          "default": null
+        },
+        {
+          "name": "acriss_category",
+          "type": "string",
+          "description": "Filter by vehicle category (first ACRISS char)",
+          "default": null
+        },
+        {
+          "name": "max_daily_rate",
+          "type": "integer",
+          "description": "Maximum daily rate in cents",
+          "default": null
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "Currency for pricing",
+          "default": "USD"
+        },
+        {
+          "name": "max_results",
+          "type": "integer",
+          "description": "Max offers to return (1-200)",
+          "default": 50
+        }
+      ]
+    },
+    {
+      "name": "get_vehicle_details",
+      "description": "Get full details and policies for a specific offer. Returns enriched data including location hours, all optional extras with prices, supplemental insurance options, detailed cancellation penalty tiers, and security deposit amount.",
+      "parameters": [
+        {
+          "name": "offer_id",
+          "type": "string",
+          "description": "Offer from search_vehicles",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "check_rate",
+      "description": "Re-validate pricing and availability before booking. Mandatory if is_recheck_required is true. Re-validates inventory (simulated 10% chance sellout) and recalculates price with ±5% fluctuation (15% probability).",
+      "parameters": [
+        {
+          "name": "offer_id",
+          "type": "string",
+          "description": "Offer to re-check",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "create_booking",
+      "description": "Reserve the vehicle and create a confirmed booking. Validates offer expiry, price tolerance, driver age restrictions, additional driver limits, equipment availability, and insurance rules. Computes total including young driver surcharge and one-way drop fee. Generates booking reference and decrements inventory.",
+      "parameters": [
+        {
+          "name": "offer_id",
+          "type": "string",
+          "description": "Valid, non-expired offer",
+          "default": null
+        },
+        {
+          "name": "primary_driver",
+          "type": "dict",
+          "description": "Primary renter details (first_name, last_name, date_of_birth, etc.)",
+          "default": null
+        },
+        {
+          "name": "additional_drivers",
+          "type": "list",
+          "description": "Additional driver details (max 2)",
+          "default": []
+        },
+        {
+          "name": "insurance_selections",
+          "type": "list",
+          "description": "Selected supplemental insurance codes",
+          "default": []
+        },
+        {
+          "name": "equipment_selections",
+          "type": "list",
+          "description": "Selected extras: [{equipment_code, quantity}]",
+          "default": []
+        },
+        {
+          "name": "payment_type",
+          "type": "string",
+          "description": "PREPAID or PAY_LATER",
+          "default": "PAY_LATER"
+        },
+        {
+          "name": "tolerance",
+          "type": "float",
+          "description": "Acceptable price increase % (0.0-10.0)",
+          "default": 2.0
+        }
+      ]
+    },
+    {
+      "name": "get_booking",
+      "description": "Retrieve full booking details by booking reference or UUID.",
+      "parameters": [
+        {
+          "name": "booking_reference",
+          "type": "string",
+          "description": "Booking reference code or UUID",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "list_bookings",
+      "description": "List bookings with optional filters (status, vendor, pickup location, date ranges). Supports pagination.",
+      "parameters": [
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Filter by status",
+          "default": null
+        },
+        {
+          "name": "vendor_code",
+          "type": "string",
+          "description": "Filter by vendor",
+          "default": null
+        },
+        {
+          "name": "pickup_date_from",
+          "type": "string",
+          "description": "Min pickup date (YYYY-MM-DD)",
+          "default": null
+        },
+        {
+          "name": "pickup_date_to",
+          "type": "string",
+          "description": "Max pickup date (YYYY-MM-DD)",
+          "default": null
+        },
+        {
+          "name": "from",
+          "type": "integer",
+          "description": "Pagination start index",
+          "default": 1
+        },
+        {
+          "name": "to",
+          "type": "integer",
+          "description": "Pagination end index (max 100)",
+          "default": 20
+        }
+      ]
+    },
+    {
+      "name": "modify_booking",
+      "description": "Modify a booking (dates, location, equipment, insurance). Cannot change driver. Supports SIMULATION mode to preview price impact before applying updates. Changes must be at least 24 hours before pickup.",
+      "parameters": [
+        {
+          "name": "booking_reference",
+          "type": "string",
+          "description": "Booking to modify",
+          "default": null
+        },
+        {
+          "name": "mode",
+          "type": "string",
+          "description": "SIMULATION or UPDATE",
+          "default": "SIMULATION"
+        },
+        {
+          "name": "changes",
+          "type": "dict",
+          "description": "Fields to change: {pickup_datetime?, dropoff_datetime?, pickup_location?, dropoff_location?, insurance_selections?, equipment_selections?}",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "cancel_booking",
+      "description": "Cancel a booking and process refund. Calculates penalty based on cancellation policy tiers (time until pickup, payment type). Supports SIMULATION mode to preview fee before confirming. Cancellation quotes expire in 15 minutes.",
+      "parameters": [
+        {
+          "name": "booking_reference",
+          "type": "string",
+          "description": "Booking to cancel",
+          "default": null
+        },
+        {
+          "name": "mode",
+          "type": "string",
+          "description": "SIMULATION or CANCELLATION",
+          "default": "SIMULATION"
+        },
+        {
+          "name": "confirm",
+          "type": "boolean",
+          "description": "Must be true for CANCELLATION mode",
+          "default": false
+        }
+      ]
+    },
+    {
+      "name": "get_supplier_confirmation",
+      "description": "Retrieve the vendor's confirmation number (simulated async). Returns PENDING, CONFIRMED, or FAILED status.",
+      "parameters": [
+        {
+          "name": "booking_reference",
+          "type": "string",
+          "description": "Booking UUID or reference",
+          "default": null
+        }
+      ]
+    }
+  ]
+}

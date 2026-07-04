@@ -1,0 +1,1010 @@
+{
+  "name": "ActivityBooking",
+  "description": "Simulates a tours and activities marketplace (Viator/GetYourGuide) where users search activities, check real-time availability, create bookings with age‑band pricing, and manage cancellations with policy‑based penalties.",
+  "domain": "travel",
+  "entities": [
+    {
+      "name": "Destination",
+      "fields": [
+        {
+          "name": "destination_code",
+          "type": "string",
+          "description": "3‑letter code e.g. PAR"
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Display name like Paris"
+        },
+        {
+          "name": "country_code",
+          "type": "string",
+          "description": "ISO 3166‑1 alpha‑2"
+        },
+        {
+          "name": "timezone",
+          "type": "string",
+          "description": "IANA timezone"
+        },
+        {
+          "name": "latitude",
+          "type": "float",
+          "description": "Centre latitude"
+        },
+        {
+          "name": "longitude",
+          "type": "float",
+          "description": "Centre longitude"
+        },
+        {
+          "name": "is_active",
+          "type": "boolean",
+          "description": "Whether searchable"
+        }
+      ]
+    },
+    {
+      "name": "Supplier",
+      "fields": [
+        {
+          "name": "supplier_code",
+          "type": "string",
+          "description": "Pattern SUP\\d{4}"
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Company name"
+        },
+        {
+          "name": "contact_email",
+          "type": "string",
+          "description": "Nullable"
+        },
+        {
+          "name": "phone",
+          "type": "string",
+          "description": "Nullable"
+        },
+        {
+          "name": "cancellation_notification_email",
+          "type": "string",
+          "description": "Nullable"
+        },
+        {
+          "name": "is_active",
+          "type": "boolean",
+          "description": "Global activity flag"
+        }
+      ]
+    },
+    {
+      "name": "Activity",
+      "fields": [
+        {
+          "name": "activity_code",
+          "type": "string",
+          "description": "Unique 6‑12 char code"
+        },
+        {
+          "name": "supplier_code",
+          "type": "string",
+          "description": "FK to Supplier"
+        },
+        {
+          "name": "destination_code",
+          "type": "string",
+          "description": "FK to Destination"
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Public title"
+        },
+        {
+          "name": "short_description",
+          "type": "string",
+          "description": "Teaser text"
+        },
+        {
+          "name": "duration_minutes",
+          "type": "integer",
+          "description": "1‑43200"
+        },
+        {
+          "name": "pricing_type",
+          "type": "string",
+          "description": "PER_PERSON or UNIT"
+        },
+        {
+          "name": "unit_type",
+          "type": "string",
+          "description": "Nullable; e.g. GROUP, BOAT"
+        },
+        {
+          "name": "min_travelers_per_booking",
+          "type": "integer",
+          "description": "1‑999"
+        },
+        {
+          "name": "max_travelers_per_booking",
+          "type": "integer",
+          "description": "1‑999"
+        },
+        {
+          "name": "requires_adult_for_booking",
+          "type": "boolean",
+          "description": "Whether adult/senior needed"
+        },
+        {
+          "name": "confirmation_type",
+          "type": "string",
+          "description": "INSTANT, MANUAL, or INSTANT_THEN_MANUAL"
+        },
+        {
+          "name": "cancellation_policy_type",
+          "type": "string",
+          "description": "STANDARD, CUSTOM, ALL_SALES_FINAL"
+        },
+        {
+          "name": "cancel_if_bad_weather",
+          "type": "boolean",
+          "description": "Weather refund flag"
+        },
+        {
+          "name": "cancel_if_insufficient_travelers",
+          "type": "boolean",
+          "description": "Low numbers refund flag"
+        },
+        {
+          "name": "meeting_point",
+          "type": "string",
+          "description": "Nullable meeting location"
+        },
+        {
+          "name": "is_active",
+          "type": "boolean",
+          "description": "Whether bookable"
+        }
+      ]
+    },
+    {
+      "name": "ProductOption",
+      "fields": [
+        {
+          "name": "option_code",
+          "type": "string",
+          "description": "Unique code e.g. OPTENGLISH"
+        },
+        {
+          "name": "activity_code",
+          "type": "string",
+          "description": "FK to Activity"
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Variant name"
+        },
+        {
+          "name": "language",
+          "type": "string",
+          "description": "BCP 47 tag, nullable"
+        },
+        {
+          "name": "default_option",
+          "type": "boolean",
+          "description": "Is default?"
+        },
+        {
+          "name": "is_active",
+          "type": "boolean",
+          "description": "Sellable flag"
+        }
+      ]
+    },
+    {
+      "name": "TicketType",
+      "fields": [
+        {
+          "name": "ticket_type_id",
+          "type": "string",
+          "description": "UUID"
+        },
+        {
+          "name": "option_code",
+          "type": "string",
+          "description": "FK to ProductOption"
+        },
+        {
+          "name": "age_band",
+          "type": "string",
+          "description": "ADULT, CHILD, etc."
+        },
+        {
+          "name": "start_age",
+          "type": "integer",
+          "description": "Inclusive min age"
+        },
+        {
+          "name": "end_age",
+          "type": "integer",
+          "description": "Inclusive max age"
+        },
+        {
+          "name": "price_cents",
+          "type": "integer",
+          "description": "Unit price in cents"
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "ISO 4217"
+        },
+        {
+          "name": "min_travelers_per_booking",
+          "type": "integer",
+          "description": "Minimum pax from this band"
+        },
+        {
+          "name": "max_travelers_per_booking",
+          "type": "integer",
+          "description": "Maximum pax from this band"
+        },
+        {
+          "name": "requires_adult_for_booking",
+          "type": "boolean",
+          "description": "Adult/senior required for band"
+        }
+      ]
+    },
+    {
+      "name": "AvailabilitySlot",
+      "fields": [
+        {
+          "name": "slot_id",
+          "type": "string",
+          "description": "UUID"
+        },
+        {
+          "name": "option_code",
+          "type": "string",
+          "description": "FK to ProductOption"
+        },
+        {
+          "name": "local_date",
+          "type": "string",
+          "description": "YYYY-MM-DD"
+        },
+        {
+          "name": "start_time",
+          "type": "string",
+          "description": "HH:MM format"
+        },
+        {
+          "name": "end_time",
+          "type": "string",
+          "description": "HH:MM format"
+        },
+        {
+          "name": "total_capacity",
+          "type": "integer",
+          "description": "Total spots"
+        },
+        {
+          "name": "remaining_capacity",
+          "type": "integer",
+          "description": "Spots left"
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "AVAILABLE, FREESALE, SOLD_OUT, etc."
+        },
+        {
+          "name": "utc_cutoff_at",
+          "type": "string",
+          "description": "ISO 8601 cutoff, nullable"
+        }
+      ]
+    },
+    {
+      "name": "ActivityOffer",
+      "fields": [
+        {
+          "name": "offer_id",
+          "type": "string",
+          "description": "UUID"
+        },
+        {
+          "name": "activity_code",
+          "type": "string",
+          "description": "FK to Activity"
+        },
+        {
+          "name": "option_code",
+          "type": "string",
+          "description": "FK to ProductOption"
+        },
+        {
+          "name": "slot_id",
+          "type": "string",
+          "description": "FK to AvailabilitySlot"
+        },
+        {
+          "name": "ticket_breakdown",
+          "type": "list",
+          "description": "List of dicts with ticket_type_id, quantity, unit_price_cents"
+        },
+        {
+          "name": "total_price_cents",
+          "type": "integer",
+          "description": "Sum of ticket subtotals"
+        },
+        {
+          "name": "total_tax_cents",
+          "type": "integer",
+          "description": "Taxes and fees"
+        },
+        {
+          "name": "total_gross_cents",
+          "type": "integer",
+          "description": "Total + tax"
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "ISO 4217"
+        },
+        {
+          "name": "extra_charges_cents",
+          "type": "integer",
+          "description": "Pay‑in‑destination"
+        },
+        {
+          "name": "cancellation_policy_summary",
+          "type": "dict",
+          "description": "Policy tiers info"
+        },
+        {
+          "name": "expires_at",
+          "type": "string",
+          "description": "ISO 8601 offer expiry"
+        },
+        {
+          "name": "offer_token",
+          "type": "string",
+          "description": "Opaque token for booking"
+        }
+      ]
+    },
+    {
+      "name": "Traveller",
+      "fields": [
+        {
+          "name": "traveller_id",
+          "type": "string",
+          "description": "UUID"
+        },
+        {
+          "name": "booking_id",
+          "type": "string",
+          "description": "FK to Booking"
+        },
+        {
+          "name": "first_name",
+          "type": "string",
+          "description": "Given name"
+        },
+        {
+          "name": "last_name",
+          "type": "string",
+          "description": "Surname"
+        },
+        {
+          "name": "age",
+          "type": "integer",
+          "description": "0‑120"
+        },
+        {
+          "name": "ticket_type_id",
+          "type": "string",
+          "description": "FK to TicketType"
+        },
+        {
+          "name": "passport_number",
+          "type": "string",
+          "description": "Nullable"
+        },
+        {
+          "name": "nationality",
+          "type": "string",
+          "description": "ISO alpha‑2, nullable"
+        },
+        {
+          "name": "contact_email",
+          "type": "string",
+          "description": "For CLC, nullable"
+        },
+        {
+          "name": "contact_phone",
+          "type": "string",
+          "description": "Nullable"
+        }
+      ]
+    },
+    {
+      "name": "Booking",
+      "fields": [
+        {
+          "name": "booking_id",
+          "type": "string",
+          "description": "UUID"
+        },
+        {
+          "name": "booking_reference",
+          "type": "string",
+          "description": "Public ref BR-XXXXXXXXX"
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "PENDING, ON_HOLD, CONFIRMED, CANCELLED, REDEEMED, EXPIRED, FAILED"
+        },
+        {
+          "name": "activity_code",
+          "type": "string",
+          "description": "FK to Activity"
+        },
+        {
+          "name": "option_code",
+          "type": "string",
+          "description": "FK to ProductOption"
+        },
+        {
+          "name": "slot_id",
+          "type": "string",
+          "description": "FK to AvailabilitySlot"
+        },
+        {
+          "name": "offer_token",
+          "type": "string",
+          "description": "Token used at creation"
+        },
+        {
+          "name": "supplier_reference",
+          "type": "string",
+          "description": "Nullable supplier confirmation code"
+        },
+        {
+          "name": "total_price_cents",
+          "type": "integer",
+          "description": "Final total paid"
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "ISO 4217"
+        },
+        {
+          "name": "contact_full_name",
+          "type": "string",
+          "description": "Primary contact name"
+        },
+        {
+          "name": "contact_email",
+          "type": "string",
+          "description": "Primary contact email"
+        },
+        {
+          "name": "contact_phone",
+          "type": "string",
+          "description": "Nullable"
+        },
+        {
+          "name": "special_requirements",
+          "type": "string",
+          "description": "Nullable, max 2000 chars"
+        },
+        {
+          "name": "cancellation_reason",
+          "type": "string",
+          "description": "Nullable"
+        },
+        {
+          "name": "refund_amount_cents",
+          "type": "integer",
+          "description": "Nullable"
+        },
+        {
+          "name": "voucher_qr_code",
+          "type": "string",
+          "description": "Nullable"
+        },
+        {
+          "name": "voucher_document_url",
+          "type": "string",
+          "description": "Nullable"
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "ISO 8601"
+        }
+      ]
+    },
+    {
+      "name": "CancellationPolicyTier",
+      "fields": [
+        {
+          "name": "tier_id",
+          "type": "string",
+          "description": "UUID"
+        },
+        {
+          "name": "activity_code",
+          "type": "string",
+          "description": "FK to Activity"
+        },
+        {
+          "name": "from_days_before",
+          "type": "integer",
+          "description": "Nullable tier start"
+        },
+        {
+          "name": "to_days_before",
+          "type": "integer",
+          "description": "Nullable tier end"
+        },
+        {
+          "name": "refund_percent",
+          "type": "float",
+          "description": "0‑100"
+        }
+      ]
+    },
+    {
+      "name": "CancellationQuote",
+      "fields": [
+        {
+          "name": "quote_id",
+          "type": "string",
+          "description": "UUID"
+        },
+        {
+          "name": "booking_id",
+          "type": "string",
+          "description": "FK to Booking"
+        },
+        {
+          "name": "refund_amount_cents",
+          "type": "integer",
+          "description": "Estimated refund"
+        },
+        {
+          "name": "penalty_amount_cents",
+          "type": "integer",
+          "description": "Fee deducted"
+        },
+        {
+          "name": "tier_applied",
+          "type": "string",
+          "description": "Description of policy tier"
+        },
+        {
+          "name": "expires_at",
+          "type": "string",
+          "description": "ISO 8601 (15 min validity)"
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "search_activities",
+      "description": "Searches for bookable activities at a destination. Returns a summary list with from‑prices (lowest per‑person price for minimum bookable group). No per‑slot availability.",
+      "parameters": [
+        {
+          "name": "destination_code",
+          "type": "string",
+          "description": "3‑letter destination code",
+          "default": null
+        },
+        {
+          "name": "check_in",
+          "type": "string",
+          "description": "Start date YYYY-MM-DD",
+          "default": null
+        },
+        {
+          "name": "check_out",
+          "type": "string",
+          "description": "End date (optional)",
+          "default": null
+        },
+        {
+          "name": "travellers",
+          "type": "dict",
+          "description": "{adults, children, infants, seniors, youths}",
+          "default": null
+        },
+        {
+          "name": "activity_codes",
+          "type": "list",
+          "description": "Filter to specific activities",
+          "default": null
+        },
+        {
+          "name": "tags",
+          "type": "list",
+          "description": "Filter by category tags",
+          "default": null
+        },
+        {
+          "name": "min_rating",
+          "type": "float",
+          "description": "Minimum rating 1.0-5.0",
+          "default": null
+        },
+        {
+          "name": "max_price_cents",
+          "type": "integer",
+          "description": "Maximum total price",
+          "default": null
+        },
+        {
+          "name": "duration_min",
+          "type": "integer",
+          "description": "Minimum duration in minutes",
+          "default": null
+        },
+        {
+          "name": "duration_max",
+          "type": "integer",
+          "description": "Maximum duration in minutes",
+          "default": null
+        },
+        {
+          "name": "confirmation_type",
+          "type": "string",
+          "description": "INSTANT, MANUAL, or null",
+          "default": null
+        },
+        {
+          "name": "sort_by",
+          "type": "string",
+          "description": "PRICE, RATING, DURATION",
+          "default": "PRICE"
+        },
+        {
+          "name": "sort_order",
+          "type": "string",
+          "description": "ASCENDING, DESCENDING",
+          "default": "ASCENDING"
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "ISO 4217",
+          "default": "USD"
+        },
+        {
+          "name": "max_results",
+          "type": "integer",
+          "description": "1-50",
+          "default": 20
+        }
+      ]
+    },
+    {
+      "name": "get_activity_details",
+      "description": "Returns full details for a single activity including all product options, ticket types per option, cancellation policy tiers, inclusions, meeting point, etc.",
+      "parameters": [
+        {
+          "name": "activity_code",
+          "type": "string",
+          "description": "Activity identifier",
+          "default": null
+        },
+        {
+          "name": "locale",
+          "type": "string",
+          "description": "Language for descriptions",
+          "default": "en"
+        }
+      ]
+    },
+    {
+      "name": "check_availability",
+      "description": "Real‑time availability and pricing for a specific activity, option, date, and passenger mix. Returns one or more ActivityOffer objects with per‑slot pricing, capacity, and expiry. Must be called before booking.",
+      "parameters": [
+        {
+          "name": "activity_code",
+          "type": "string",
+          "description": "Activity code",
+          "default": null
+        },
+        {
+          "name": "option_code",
+          "type": "string",
+          "description": "Product option code",
+          "default": null
+        },
+        {
+          "name": "local_date",
+          "type": "string",
+          "description": "YYYY-MM-DD",
+          "default": null
+        },
+        {
+          "name": "travellers",
+          "type": "list",
+          "description": "[{age_band, quantity}] e.g. [{age_band: 'ADULT', quantity: 2}]",
+          "default": null
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "ISO 4217",
+          "default": "USD"
+        }
+      ]
+    },
+    {
+      "name": "hold_availability",
+      "description": "Temporarily holds an offer's availability and price for up to 30 minutes. Max 3 holds per offer. Returns hold_id required for create_booking if hold is used.",
+      "parameters": [
+        {
+          "name": "offer_id",
+          "type": "string",
+          "description": "Offer to hold",
+          "default": null
+        },
+        {
+          "name": "expiration_minutes",
+          "type": "integer",
+          "description": "Minutes to hold (max 30)",
+          "default": 15
+        }
+      ]
+    },
+    {
+      "name": "create_booking",
+      "description": "Confirms a booking from a valid offer. Validates traveller ages, passenger mix, capacity, and price tolerance. Returns full Booking with voucher for instant confirmation, or PENDING for manual.",
+      "parameters": [
+        {
+          "name": "offer_id",
+          "type": "string",
+          "description": "Valid non-expired offer",
+          "default": null
+        },
+        {
+          "name": "travellers",
+          "type": "list",
+          "description": "[{first_name, last_name, age, age_band, passport_number?, nationality?, email?, phone?}]",
+          "default": null
+        },
+        {
+          "name": "contact",
+          "type": "dict",
+          "description": "{full_name, email, phone?}",
+          "default": null
+        },
+        {
+          "name": "special_requirements",
+          "type": "string",
+          "description": "Max 2000 chars",
+          "default": null
+        },
+        {
+          "name": "hold_id",
+          "type": "string",
+          "description": "If coming from hold",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "get_booking",
+      "description": "Retrieves full booking details including travellers, voucher, status history.",
+      "parameters": [
+        {
+          "name": "booking_reference",
+          "type": "string",
+          "description": "Reference code (BR-XXXXXXXXX) or UUID",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "list_bookings",
+      "description": "List bookings with optional filters for status, destination, activity, date ranges.",
+      "parameters": [
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Filter by status",
+          "default": null
+        },
+        {
+          "name": "destination_code",
+          "type": "string",
+          "description": "Filter by destination",
+          "default": null
+        },
+        {
+          "name": "activity_code",
+          "type": "string",
+          "description": "Filter by activity",
+          "default": null
+        },
+        {
+          "name": "date_from",
+          "type": "string",
+          "description": "Created after YYYY-MM-DD",
+          "default": null
+        },
+        {
+          "name": "date_to",
+          "type": "string",
+          "description": "Created before YYYY-MM-DD",
+          "default": null
+        },
+        {
+          "name": "travel_date_from",
+          "type": "string",
+          "description": "Travel date from",
+          "default": null
+        },
+        {
+          "name": "travel_date_to",
+          "type": "string",
+          "description": "Travel date to",
+          "default": null
+        },
+        {
+          "name": "limit",
+          "type": "integer",
+          "description": "1-100",
+          "default": 20
+        },
+        {
+          "name": "offset",
+          "type": "integer",
+          "description": "Pagination offset",
+          "default": 0
+        }
+      ]
+    },
+    {
+      "name": "get_cancellation_quote",
+      "description": "Calculates cancellation penalty and refund based on activity's cancellation policy and time until start. Returns a CancellationQuote valid for 15 minutes.",
+      "parameters": [
+        {
+          "name": "booking_reference",
+          "type": "string",
+          "description": "Booking to check",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "cancel_booking",
+      "description": "Cancels a booking using a valid quote and reason code. Updates booking status to CANCELLED, records refund, releases capacity.",
+      "parameters": [
+        {
+          "name": "booking_reference",
+          "type": "string",
+          "description": "Booking to cancel",
+          "default": null
+        },
+        {
+          "name": "quote_id",
+          "type": "string",
+          "description": "Valid non-expired quote",
+          "default": null
+        },
+        {
+          "name": "reason_code",
+          "type": "string",
+          "description": "From get_cancellation_reasons",
+          "default": null
+        },
+        {
+          "name": "confirm",
+          "type": "boolean",
+          "description": "Must be true",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "get_cancellation_reasons",
+      "description": "Returns the list of valid cancellation reason codes.",
+      "parameters": []
+    },
+    {
+      "name": "modify_booking",
+      "description": "Allows date/time or option changes for bookings ≥24h before start. SIMULATION mode calculates price delta; UPDATE mode performs cancel‑rebook. Non-refundable bookings cannot be modified.",
+      "parameters": [
+        {
+          "name": "booking_reference",
+          "type": "string",
+          "description": "Existing booking",
+          "default": null
+        },
+        {
+          "name": "mode",
+          "type": "string",
+          "description": "SIMULATION or UPDATE",
+          "default": "SIMULATION"
+        },
+        {
+          "name": "new_option_code",
+          "type": "string",
+          "description": "Change to different option",
+          "default": null
+        },
+        {
+          "name": "new_local_date",
+          "type": "string",
+          "description": "Change date YYYY-MM-DD",
+          "default": null
+        },
+        {
+          "name": "new_start_time",
+          "type": "string",
+          "description": "Change time HH:MM",
+          "default": null
+        },
+        {
+          "name": "traveller_changes",
+          "type": "list",
+          "description": "Updated traveller details",
+          "default": null
+        },
+        {
+          "name": "new_special_requirements",
+          "type": "string",
+          "description": "Max 2000 chars",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "get_supplier_confirmation",
+      "description": "Polls the current supplier confirmation state for MANUAL‑confirmation bookings. Returns PENDING, CONFIRMED, or REJECTED with supplier reference.",
+      "parameters": [
+        {
+          "name": "booking_reference",
+          "type": "string",
+          "description": "Booking reference",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "list_destinations",
+      "description": "Returns all active destinations, optionally filtered by country or name search.",
+      "parameters": [
+        {
+          "name": "country_code",
+          "type": "string",
+          "description": "ISO alpha‑2 filter",
+          "default": null
+        },
+        {
+          "name": "search",
+          "type": "string",
+          "description": "Name search term",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "get_tags",
+      "description": "Returns the hierarchical list of category and feature tags used for filtering.",
+      "parameters": []
+    }
+  ]
+}
