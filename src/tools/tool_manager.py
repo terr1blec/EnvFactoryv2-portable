@@ -6,6 +6,7 @@ import json
 import logging
 import os
 import sys
+from functools import lru_cache
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -155,15 +156,19 @@ class ToolManager:
     def tool_schemas(self) -> List[dict]:
         return [s.model_dump(exclude_unset=True, exclude_none=True) for s in self._tool_schemas.values()]
 
-    def filter_tools(self, servers: Optional[List[str]] = None) -> List[dict]:
+    def filter_tools(
+        self, servers: Optional[List[str]] = None, return_dict: bool = True
+    ) -> List[dict] | List[OpenAIFunctionToolSchema]:
         """Filter tools by server names."""
         server_names = None if servers is None else {s.lower() for s in servers}
-        result = []
-        for full_name, schema in self._tool_schemas.items():
-            server_name, tool_name = full_name.split("_", 1)
-            if server_names is None or server_name in server_names:
-                result.append(schema.model_dump(exclude_unset=True, exclude_none=True))
-        return result
+        schemas = [
+            schema
+            for full_name, schema in self._tool_schemas.items()
+            if server_names is None or full_name.split("_", 1)[0] in server_names
+        ]
+        if return_dict:
+            return [s.model_dump(exclude_unset=True, exclude_none=True) for s in schemas]
+        return schemas
 
     # ------------------------------------------------------------------
     # Client lifecycle
@@ -284,3 +289,13 @@ class ToolManager:
 
     def __del__(self):
         self.shutdown()
+
+
+@lru_cache(maxsize=None)
+def get_tool_manager(server_config_path: str) -> ToolManager:
+    """Return a process-wide cached ToolManager for a registry path.
+
+    Servers/schemas are static and shared; only clients are per-rollout, so a
+    single manager is reused across all rollouts in a worker process.
+    """
+    return ToolManager(server_config_path)

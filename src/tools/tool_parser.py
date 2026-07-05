@@ -1,3 +1,4 @@
+import ast
 import json
 import logging
 import os
@@ -5,6 +6,7 @@ import os
 import re
 
 from abc import ABC, abstractmethod
+from functools import lru_cache
 
 from dotenv import load_dotenv
 from pydantic import BaseModel
@@ -32,6 +34,10 @@ class ToolParser(ABC):
     def format_tool_responses(self, responses: list) -> str:
         """"Format tool responses."""
         raise NotImplementedError
+
+    def is_tool_call_attempt(self, text: str) -> bool:
+        """Check whether text includes tool calls"""
+        return bool(self.tool_call_start_token) and self.tool_call_start_token in text
 
 
 class Qwen3ToolParser(ToolParser):
@@ -122,21 +128,29 @@ class DeepSeek_V4ToolParser(ToolParser):
                             logger.error(f"⚠️ Parameter '{key}' is not valid JSON, keeping raw string")
                             arguments[key] = raw
             else:
-                # Direct-JSON body variant: <｜DSML｜invoke ...>{...}</｜DSML｜invoke>
-                try:
-                    parsed = json.loads(body.strip())
-                    if not isinstance(parsed, dict):
-                        raise ValueError("tool call body is not a JSON object")
-                    arguments = parsed
-                except Exception as e:
-                    logger.error(f"⚠️ Failed to parse DeepSeek tool call body: {e}")
-                    continue
+                # No <｜DSML｜parameter> tags: either a parameter-less call (empty body
+                # -> {}) or the direct-JSON body variant <｜DSML｜invoke ...>{...}</...>.
+                stripped = body.strip()
+                if not stripped:
+                    arguments = {}
+                else:
+                    try:
+                        parsed = json.loads(stripped)
+                        if not isinstance(parsed, dict):
+                            raise ValueError("tool call body is not a JSON object")
+                        arguments = parsed
+                    except Exception as e:
+                        logger.error(f"⚠️ Failed to parse DeepSeek tool call body: {e}")
+                        continue
             tool_calls.append(ToolCall(name=name, arguments=json.dumps(arguments, ensure_ascii=False)))
 
         return tool_calls
 
     def format_tool_responses(self, responses: list) -> str:
         return "\n".join(f"<tool_result>{r}</tool_result>" for r in responses)
+
+    def is_tool_call_attempt(self, text: str) -> bool:
+        return self.tool_call_start_token in text or 'invoke name="' in text
 
 
 class Qwen35ToolParser(ToolParser):
@@ -159,8 +173,14 @@ class Qwen35ToolParser(ToolParser):
         self.tool_call_start_token: str = "<tool_call>"
         self.tool_call_end_token: str = "</tool_call>"
         self.tool_call_regex = re.compile(r"<tool_call>(.*?)</tool_call>", re.DOTALL)
-        self.function_regex = re.compile(r"<function=([^>\n]+)>(.*?)</function>", re.DOTALL)
-        self.parameter_regex = re.compile(r"<parameter=([^>\n]+)>(.*?)</parameter>", re.DOTALL)
+        # Alternations recover a call whose closing </function> is missing (second
+        # branch runs to end-of-content). The parameter regex terminates a value at
+        # </parameter>, the next <parameter=, </function>, or end — so a missing
+        # </parameter> neither drops the value nor swallows the following tag.
+        self.function_regex = re.compile(r"<function=(.*?)</function>|<function=(.*)$", re.DOTALL)
+        self.parameter_regex = re.compile(
+            r"<parameter=(.*?)(?:</parameter>|(?=<parameter=)|(?=</function>)|$)", re.DOTALL
+        )
 
     @staticmethod
     def _param_types(tools) -> dict:
@@ -192,11 +212,23 @@ class Qwen35ToolParser(ToolParser):
         The XML format is untyped on the wire (int 5 and str "5" look identical),
         so the tool schema is needed to decode correctly. Without a schema, fall
         back to best-effort JSON parsing (keeps genuine strings as strings).
+
+        Rules ported from the vLLM/verl Qwen3-Coder parser: the literal ``null``
+        is type-agnostic ``None``, and a JSON-Schema union type (``type`` given
+        as a list, e.g. ``["integer", "number"]``) coerces as its first non-null
+        member rather than crashing on ``.strip()``.
         """
-        t = (schema_type or "").strip().lower()
-        if t in ("string", "str", "text", "enum"):
+        if value.lower() == "null":
+            return None
+        if isinstance(schema_type, (list, tuple)):
+            schema_type = next(
+                (s for s in schema_type if str(s).lower() != "null"),
+                schema_type[0] if schema_type else None,
+            )
+        t = str(schema_type or "").strip().lower()
+        if t in ("string", "str", "text", "varchar", "char", "enum"):
             return value
-        if t.startswith("int"):
+        if t.startswith(("int", "uint", "long", "short", "unsigned")):
             try:
                 return int(value)
             except Exception:
@@ -207,36 +239,76 @@ class Qwen35ToolParser(ToolParser):
                 return int(f) if f.is_integer() else f
             except Exception:
                 return value
-        if t in ("boolean", "bool"):
+        if t in ("boolean", "bool", "binary"):
             return value.strip().lower() == "true"
-        # object / array / unknown (no schema): try JSON, else keep raw string.
+        # object / array / unknown (no schema): try JSON, then a safe Python
+        # literal (ast.literal_eval, never eval) for single-quoted / tuple-style
+        # values, else keep the raw string.
         try:
             return json.loads(value)
         except Exception:
+            pass
+        try:
+            return ast.literal_eval(value)
+        except Exception:
             return value
+
+    def _parse_function(self, func_str: str, param_types: dict) -> tuple:
+        """Parse one ``name>...<parameter=...>`` chunk into (name, arguments dict).
+
+        ``func_str`` is everything after ``<function=``. The function name runs up
+        to the first ``>``; likewise each parameter name up to its first ``>``.
+        """
+        name = func_str[: func_str.index(">")].strip()
+        params_body = func_str[func_str.index(">") + 1 :]
+        schema = param_types.get(name, {})
+        arguments = {}
+        for match_text in self.parameter_regex.findall(params_body):
+            if ">" not in match_text:
+                continue
+            idx = match_text.index(">")
+            key = match_text[:idx].strip()
+            value = self._strip_newlines(match_text[idx + 1 :])
+            arguments[key] = self._coerce(value, schema.get(key))
+        return name, arguments
 
     def extract_tool_calls(self, text, tools=None) -> list:
         param_types = self._param_types(tools)
-        matches = self.tool_call_regex.findall(text)
         tool_calls = []
-        for match in matches:
-            content = match.strip()
-            try:
-                for func_match in self.function_regex.finditer(content):
-                    name = func_match.group(1).strip()
-                    params_body = func_match.group(2)
-                    schema = param_types.get(name, {})
-                    arguments = {}
-                    for key, value in self.parameter_regex.findall(params_body):
-                        key = key.strip()
-                        arguments[key] = self._coerce(self._strip_newlines(value), schema.get(key))
+        for content in self.tool_call_regex.findall(text):
+            for g1, g2 in self.function_regex.findall(content.strip()):
+                func_str = g1 or g2
+                if ">" not in func_str:  # no name terminator -> unparseable
+                    continue
+                try:
+                    name, arguments = self._parse_function(func_str, param_types)
+                except Exception as e:
+                    logger.error(f"⚠️ Failed to parse XML tool calls: {e}")
+                    continue
+                if name:
                     tool_calls.append(ToolCall(name=name, arguments=json.dumps(arguments, ensure_ascii=False)))
-            except Exception as e:
-                logger.error(f"⚠️ Failed to parse XML tool calls: {e}")
 
         return tool_calls
 
     def format_tool_responses(self, responses: list) -> str:
         return "\n".join(f"<tool_response>\n{r}\n</tool_response>" for r in responses)
+
+
+_TOOL_PARSERS: dict[str, type[ToolParser]] = {
+    "qwen3": Qwen3ToolParser,
+    "hermes": Qwen3ToolParser,
+    "qwen35": Qwen35ToolParser,
+    "qwen3_coder": Qwen35ToolParser,
+    "deepseek_v4": DeepSeek_V4ToolParser,
+}
+
+
+@lru_cache(maxsize=None)
+def get_tool_parser(name: str) -> ToolParser:
+    """Return a cached parser instance by format name."""
+    key = name.lower()
+    if key not in _TOOL_PARSERS:
+        raise ValueError(f"❌ Unknown tool parser '{name}'. Available: {sorted(_TOOL_PARSERS)}.")
+    return _TOOL_PARSERS[key]()
 
 

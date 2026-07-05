@@ -464,16 +464,6 @@
                     </div>
 
                     <div class="filter-group">
-                        <label><i class="fas fa-list"></i> Sub ID</label>
-                        <select id="sub_id" name="sub_id">
-                            <option value="All" {% if selected_sub_id == 'All' %}selected{% endif %}>All Sub IDs</option>
-                            {% for sub_id in sub_ids %}
-                                <option value="{{ sub_id }}" {% if sub_id == selected_sub_id %}selected{% endif %}>{{ sub_id }}</option>
-                            {% endfor %}
-                        </select>
-                    </div>
-
-                    <div class="filter-group">
                         <label><i class="fas fa-robot"></i> Agent</label>
                         <select id="agent" name="agent">
                             <option value="All" {% if selected_agent == 'All' %}selected{% endif %}>All Agents</option>
@@ -482,12 +472,22 @@
                             {% endfor %}
                         </select>
                     </div>
+
+                    <div class="filter-group">
+                        <label><i class="fas fa-list"></i> Sub ID</label>
+                        <select id="sub_id" name="sub_id">
+                            <option value="All" {% if selected_sub_id == 'All' %}selected{% endif %}>All Sub IDs</option>
+                            {% for sub_id in sub_ids %}
+                                <option value="{{ sub_id }}" {% if sub_id == selected_sub_id %}selected{% endif %}>{{ sub_id }}</option>
+                            {% endfor %}
+                        </select>
+                    </div>
                 </div>
             </div>
         </form>
 
         {% if usage_rows %}
-            <div class="usage-card">
+            <div class="usage-card collapsed">
                 <div class="usage-card-title" onclick="toggleUsageTable(this)">
                     <i class="fas fa-chart-simple"></i> Token Usage Summary
                     <i class="fas fa-chevron-up usage-chevron"></i>
@@ -812,12 +812,17 @@
                 updateText();
             }
 
+            // Cascade: Run resets Agent + Sub ID; Agent (which gates the Sub ID
+            // options) resets Sub ID; Sub ID just applies.
             runSelect.addEventListener('change', function () {
                 subIdSelect.value = agentSelect.value = 'All';
                 this.form.submit();
             });
+            agentSelect.addEventListener('change', function () {
+                subIdSelect.value = 'All';
+                this.form.submit();
+            });
             subIdSelect.addEventListener('change', function () { this.form.submit(); });
-            agentSelect.addEventListener('change', function () { this.form.submit(); });
 
             // Auto-open the first sub ID so content is visible without a click.
             const firstSub = document.querySelector('.sub-id');

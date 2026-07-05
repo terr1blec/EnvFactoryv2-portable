@@ -193,6 +193,19 @@ def _matches_agent(entry, selected_agent):
     return selected_agent == 'All' or entry['agent'] == selected_agent
 
 
+def sub_ids_for_agent(run_data, selected_agent):
+    """Sub IDs holding at least one entry for the selected agent (all if 'All').
+
+    Drives the cascade: the Sub ID dropdown only offers ids that actually
+    contain the chosen agent, keeping the list short. Preserves sub_id order.
+    """
+    return [
+        sub_id
+        for sub_id, items in run_data.get('sub_ids', {}).items()
+        if selected_agent == 'All' or any(_matches_agent(item, selected_agent) for item in items)
+    ]
+
+
 _USAGE_FIELDS = ('requests', 'prompt_tokens', 'completion_tokens', 'reasoning_tokens', 'total_tokens')
 
 
@@ -220,13 +233,22 @@ def build_run_outline(run_data, selected_sub_id, selected_agent):
     return outline
 
 
-def build_usage_summary(run_data):
-    """Per-sub_id and overall token usage for the whole run.
+def build_usage_summary(run_data, selected_sub_id, selected_agent):
+    """Per-sub_id and overall token usage for the run, honoring the sub_id/agent filters.
 
-    Independent of the sub_id/agent filters: always covers every sub_id and agent.
-    Returns ``(rows, total)`` where rows is ``{sub_id: usage}``.
+    Mirrors ``build_run_outline``'s filtering: keep only the selected sub_id (or all),
+    and within each sub_id sum only the entries matching the selected agent, dropping
+    sub_ids with no matching entry. The Overall row is the sum over the surviving rows,
+    i.e. the total of the filtered log. Returns ``(rows, total)`` where rows is ``{sub_id: usage}``.
     """
-    rows = {sub_id: _sum_usage(items) for sub_id, items in run_data.get('sub_ids', {}).items()}
+    rows = {}
+    for sub_id, items in run_data.get('sub_ids', {}).items():
+        if selected_sub_id != 'All' and sub_id != selected_sub_id:
+            continue
+        matched = [item for item in items if _matches_agent(item, selected_agent)]
+        if not matched:
+            continue
+        rows[sub_id] = _sum_usage(matched)
     total = {field: sum(row[field] for row in rows.values()) for field in _USAGE_FIELDS}
     return rows, total
 
@@ -256,10 +278,16 @@ def index():
         idx = find_run_index(selected_run, indices)
         run_data = load_log_by_file(idx['file_path']) if idx else None
         if run_data:
-            sub_ids = run_data['sub_id_keys']
             agent_names = run_data['agent_names']
+            # Agent gates the Sub ID options: reset a stale agent, then narrow the
+            # sub_id list to that agent and reset a sub_id it no longer contains.
+            if selected_agent != 'All' and selected_agent not in agent_names:
+                selected_agent = 'All'
+            sub_ids = sub_ids_for_agent(run_data, selected_agent)
+            if selected_sub_id != 'All' and selected_sub_id not in sub_ids:
+                selected_sub_id = 'All'
             run_outline = build_run_outline(run_data, selected_sub_id, selected_agent)
-            usage_rows, usage_total = build_usage_summary(run_data)
+            usage_rows, usage_total = build_usage_summary(run_data, selected_sub_id, selected_agent)
 
     return render_template('template.html',
                            runs=run_ids,

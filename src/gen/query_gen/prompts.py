@@ -1,5 +1,7 @@
 """Prompts for the EnvGen pipeline."""
 
+TOOL_PARSE_ERROR = "Your previous messages look like a tool calling but fail to parse. Please correctly use instructed tool calling format in your system prompt."
+
 # =============================================================================
 # Plan Agent
 # =============================================================================
@@ -32,13 +34,16 @@ PLAN_AGENT_USER_PROMPT = """# Environments
 """
 
 # =============================================================================
-# Schema Agent
+# Seed Agent
 # =============================================================================
 
-SCHEMA_AGENT_PROMPT = """# Role
+SEED_AGENT_PROMPT = """# Role
 You are a database schema designer and generator.
-You will be given the database schema of ONE environment and the corresponding scenario.
+You are given a shared scenario and, per request, the database schema of ONE environment.
 Your task is to generate a JSON config that describes the scenario and is directly loadable into that environment.
+
+# Scenario
+{scenario}
 
 # Specification
 1. Contextual: The config must authentically match the scenario and the user persona.
@@ -49,15 +54,14 @@ Your task is to generate a JSON config that describes the scenario and is direct
 # Output Schema
 You may reason first, but your final output must include the config inside XML tags as a single JSON object:
 <schema>
-{ ...config... }
+{{ ...config... }}
 </schema>
 """
 
-SCHEMA_AGENT_USER_PROMPT = """# Scenario
-{scenario}
+SEED_AGENT_USER_PROMPT = """# Target Env: {env_name}
 
-# Already-Generated Configs (sibling environments)
-{generated}
+# Existing Configs
+{current_configs}
 
 # Database Schema
 {schema}
@@ -175,7 +179,6 @@ Call tools using the exact namespaced names shown in the tools list (e.g. envnam
 When the task is complete, reply to the user directly instead of calling a tool.
 """
 
-
 SOLVE_INTERACTION_RULE = """
 You may ask the user for genuinely missing, non-derivable information; otherwise proceed."""
 
@@ -184,19 +187,15 @@ You may ask the user for genuinely missing, non-derivable information; otherwise
 # =============================================================================
 
 EVALUATE_AGENT_PROMPT = """# Role
-Your task is to judge whether a solve attempt correctly completed the user's task based on the scenario and reference answer.
+Your task is to judge whether a solve attempt correctly completed the user's task based on the scenario, the intended goals, and the reference answer.
 
 # Guideline
-1. Analyze the solve attempt first. The correct attempt should explictly instructs the user of the succesful completion of all goals and subgoals.
-2. Understand the reference answer but do not fully rely on it.
-3. Tolerate redundant or failed actions, as long as the attempt succesfully completes the task finally.
-4. Analyze the final environment states changes. Judge whether the state changes are expected to complete the task.
-
-
-- Tolerate differences in wording, auto-generated identifiers, counters, and timestamps; what
-  matters is that the same meaningful outcome was reached.
-- An attempt FAILS if it left out a required subgoal, produced an incorrect value, made
-  harmful extra changes, or stopped without actually completing the task.
+1. The correct attempt should EXPLICITLY notify the user of the succesful completion of all goals and subgoals.
+2. Use the goals as the grading rubrics.
+3. Understand the reference answer but do not fully rely on it.
+4. Tolerate redundant or failed actions, as long as the attempt succesfully completes the task finally.
+5. Analyze the final environment states changes. Judge whether the state changes are expected to complete the task.
+6. An attempt fails if it miss a required subgoal, produce an incorrect value, made harmful extra changes, or stopped without actually completing the task.
 
 # Output Schema
 You may reason first, but your final output must include:
@@ -212,13 +211,16 @@ EVALUATE_AGENT_USER_PROMPT = """# Scenario
 # Query
 {query}
 
+# Goals
+{goals}
+
 # Reference Answer (For Reference Only)
 {answer}
 
 # Attempt Trajectory
 {trajectory}
 
-# State Diff
+# State Changes after Executing the Trajectory
 {state_diff}
 """
 
@@ -231,7 +233,7 @@ You select the single best trajectory among several correct attempts at the same
 chosen trajectory becomes the gold trajectory for training.
 
 # Criteria (in priority order)
-1. Correctness and completeness: fully satisfies the answer.
+1. Correctness and completeness: fully satisfies the goals and the answer, honoring every constraint and hidden preference.
 2. Efficiency: no redundant, repeated, or irrelevant tool calls.
 3. Clarity: a clean, direct path with a concise, accurate final reply.
 
@@ -245,6 +247,9 @@ SELECT_AGENT_USER_PROMPT = """# Conversation History
 
 # Query
 {query}
+
+# Goals
+{goals}
 
 # Answer
 {answer}
