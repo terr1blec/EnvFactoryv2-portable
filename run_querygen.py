@@ -29,11 +29,11 @@ async def main():
         sample_strategy="naive",
         min_envs=1,
         max_envs=3,
-        seed=23,
+        seed=24,
 
         # Solve / Evaluate
         pass_k=8,
-        max_solve_turns=15,
+        max_solve_turns=20,
         max_interaction_turns=5,
 
         # Difficulty Evolution

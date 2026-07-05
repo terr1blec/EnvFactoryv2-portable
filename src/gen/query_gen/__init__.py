@@ -275,6 +275,7 @@ class QueryGen(Gen):
         # Prepare session and prompt
         agent = self.plan_agent
         session = self.context_manager.get_session(id=context.id, sub_id=agent.name)
+        history_steps = await self._count_history(session)
         prompt = self.context_manager.get_prompt(id=context.id, sub_id=agent.name)
         if prompt is None:
             environments = self._render_environments(context.envs)
@@ -284,7 +285,7 @@ class QueryGen(Gen):
         output = await Runner.run(
             agent, input=prompt, session=session, context=context, max_turns=self.config.max_agent_turns,
         )
-        output_json = await self.log(id=context.id, sub_id="plan", agent=agent, output=output)
+        output_json = await self.log(id=context.id, sub_id=agent.name, agent=agent, output=output, history=history_steps)
 
         # Validate the agent output
         assert "scenario" in output_json, "Your final output must include the XML tag <scenario></scenario>."
@@ -296,6 +297,7 @@ class QueryGen(Gen):
         # Prepare session and prompt
         agent = self.seed_agent
         session = self.context_manager.get_session(id=context.id, sub_id=agent.name)
+        history_steps = await self._count_history(session)
         prompt = self.context_manager.get_prompt(id=context.id, sub_id=agent.name)
         if prompt is None:
             seeded = context.init_state
@@ -310,7 +312,7 @@ class QueryGen(Gen):
         output = await Runner.run(
             agent, input=prompt, session=session, context=context, max_turns=self.config.max_agent_turns,
         )
-        output_json = await self.log(id=context.id, sub_id=f"schema:{env}", agent=agent, output=output)
+        output_json = await self.log(id=context.id, sub_id=agent.name, agent=agent, output=output, history=history_steps)
 
         # Validate the agent output against the environment's Pydantic schema
         assert "schema" in output_json, "Your final output must include the XML tag <schema></schema>."
@@ -341,6 +343,7 @@ class QueryGen(Gen):
         # Prepare prompt and session
         agent = self.evolve_agent
         session = self.context_manager.get_session(id=context.id, sub_id=agent.name)
+        history_steps = await self._count_history(session)
         prompt = self.context_manager.get_prompt(id=context.id, sub_id=agent.name)
         if prompt is None:
             if mode == "propose":
@@ -368,7 +371,7 @@ class QueryGen(Gen):
         output = await Runner.run(
             agent, input=prompt, session=session, context=context, max_turns=self.config.max_agent_turns,
         )
-        output_json = await self.log(id=context.id, sub_id="evolve", agent=agent, output=output)
+        output_json = await self.log(id=context.id, sub_id=agent.name, agent=agent, output=output, history=history_steps)
 
         # Validate the agent output
         assert "goals" in output_json, "Your final output must include the XML tag <goals></goals>."
@@ -487,10 +490,11 @@ class QueryGen(Gen):
         # Start the tool agentic loop
         try:
             for _ in range(self.config.max_solve_turns):
+                history_steps = await self._count_history(session)
                 output = await Runner.run(
                     agent, input=prompt, session=session, context=context, max_turns=self.config.max_agent_turns,
                 )
-                await self.log(id=context.id, sub_id=f"solve:{k}", agent=agent, output=output)
+                await self.log(id=context.id, sub_id=sub_id, agent=agent, output=output, history=history_steps)
                 tool_calls = self.template.tool_parser.extract_tool_calls(output.final_output)
 
                 if tool_calls:
@@ -529,6 +533,7 @@ class QueryGen(Gen):
         attempt = task.attempts[k]
         agent = self.evaluate_agent
         session = self.context_manager.get_session(id=context.id, sub_id=sub_id)
+        history_steps = await self._count_history(session)
         prompt = self.context_manager.get_prompt(id=context.id, sub_id=sub_id)
         if prompt is None:
             prompt = EVALUATE_AGENT_USER_PROMPT.format(
@@ -544,7 +549,7 @@ class QueryGen(Gen):
         output = await Runner.run(
             agent, input=prompt, session=session, context=context, max_turns=self.config.max_agent_turns,
         )
-        output_json = await self.log(id=context.id, sub_id=f"eval:{k}", agent=agent, output=output)
+        output_json = await self.log(id=context.id, sub_id=sub_id, agent=agent, output=output, history=history_steps)
 
         # Validate the agent output
         assert "decision" in output_json, "Your final output must include the XML tag <decision></decision>."
@@ -564,6 +569,7 @@ class QueryGen(Gen):
         # Select the best among the successful attempts
         agent = self.select_agent
         session = self.context_manager.get_session(id=context.id, sub_id=sub_id)
+        history_steps = await self._count_history(session)
         prompt = self.context_manager.get_prompt(id=context.id, sub_id=sub_id)
         if prompt is None:
             candidates = "\n\n".join(
@@ -581,7 +587,7 @@ class QueryGen(Gen):
         output = await Runner.run(
             agent, input=prompt, session=session, context=context, max_turns=self.config.max_agent_turns,
         )
-        output_json = await self.log(id=context.id, sub_id=f"select:{task.evolve_step}", agent=agent, output=output)
+        output_json = await self.log(id=context.id, sub_id=sub_id, agent=agent, output=output, history=history_steps)
 
         # Validate the agent output
         assert "selection" in output_json, "Your final output must include the XML tag <selection></selection>."

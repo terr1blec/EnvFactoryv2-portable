@@ -136,7 +136,6 @@ class DeepSeek_V4ToolParser(ToolParser):
         return tool_calls
 
     def format_tool_responses(self, responses: list) -> str:
-        # V4 merges tool results into the user turn wrapped in <tool_result> tags.
         return "\n".join(f"<tool_result>{r}</tool_result>" for r in responses)
 
 

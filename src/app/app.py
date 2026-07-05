@@ -134,14 +134,17 @@ def parse_log_data(log_data, file_path=None):
                     continue
                 agent = entry.get('agent', 'Unknown')
                 agent_names.add(agent)
+                messages = entry.get('messages', [])
                 items.append({
                     'agent': agent,
                     'system': entry.get('system', ''),
                     'input': entry.get('input', entry.get('user', '')),
-                    'messages': entry.get('messages', []),
+                    'messages': messages,
                     'reasoning_content': entry.get('reasoning_content', entry.get('assistant_think', '')),
                     'output': entry.get('output', entry.get('assistant', '')),
                     'usage': _normalize_usage(entry.get('usage')),
+                    'history_steps': entry.get('history', 0) or 0,
+                    'output_steps': len(messages),
                 })
             if items:
                 sub_ids[sub_id] = items

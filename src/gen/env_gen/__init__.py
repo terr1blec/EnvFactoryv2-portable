@@ -166,6 +166,7 @@ class EnvGen(Gen):
         # Prepare session and prompt
         agent = self.research_agent
         session = self.context_manager.get_session(id=context.id, sub_id=agent.name)
+        history_steps = await self._count_history(session)
         prompt = self.context_manager.get_prompt(id=context.id, sub_id=agent.name)
         if prompt is None:
             current_sketches = load_sketches_from_config(self.config.environment_config_path, self.config.sketch_folder)
@@ -180,7 +181,7 @@ class EnvGen(Gen):
         output = await Runner.run(
             agent, input=prompt, session=session, context=context, max_turns=self.config.max_agent_turns,
         )
-        output_json = await self.log(id=context.id, sub_id="research", agent=agent, output=output)
+        output_json = await self.log(id=context.id, sub_id=agent.name, agent=agent, output=output, history=history_steps)
 
         # Validate the agent output
         assert "research_report" in output_json, "Your final output must include the XML tag <research_report></research_report>."
@@ -198,6 +199,7 @@ class EnvGen(Gen):
         # Prepare session and prompt
         agent = self.draft_agent
         session = self.context_manager.get_session(id=context.id, sub_id=agent.name)
+        history_steps = await self._count_history(session)
         prompt = self.context_manager.get_prompt(id=context.id, sub_id=agent.name)
         if prompt is None:
             prompt = DRAFT_AGENT_USER_PROMPT.format(research_report=research_report)
@@ -206,7 +208,7 @@ class EnvGen(Gen):
         output = await Runner.run(
             agent, input=prompt, session=session, context=context, max_turns=self.config.max_agent_turns,
         )
-        output_json = await self.log(id=context.id, sub_id="draft", agent=agent, output=output)
+        output_json = await self.log(id=context.id, sub_id=agent.name, agent=agent, output=output, history=history_steps)
 
         # Validate the agent output
         assert "sketch" in output_json, "Your final output must include the XML tag <sketch></sketch>."
@@ -226,6 +228,7 @@ class EnvGen(Gen):
         agent = self.code_agent
         code_path = self.config.temp_folder / f"{context.extra_info['env_name']}_code.py"
         session = self.context_manager.get_session(id=context.id, sub_id=agent.name)
+        history_steps = await self._count_history(session)
         prompt = self.context_manager.get_prompt(id=context.id, sub_id=agent.name)
         if prompt is None:
             sketch = json.dumps(context.extra_info["sketch"], ensure_ascii=False, indent=2)
@@ -239,7 +242,7 @@ class EnvGen(Gen):
         output = await Runner.run(
             agent, input=prompt, session=session, context=context, max_turns=self.config.max_agent_turns,
         )
-        await self.log(id=context.id, sub_id="code", agent=agent, output=output)
+        await self.log(id=context.id, sub_id=agent.name, agent=agent, output=output, history=history_steps)
 
         # Validate the code implementation
         assert code_path.exists(), "You must call `write_code` with the complete implementation."
@@ -263,6 +266,7 @@ class EnvGen(Gen):
         # Prepare session and prompt
         agent = self.evaluate_agent
         session = self.context_manager.get_session(id=context.id, sub_id=agent.name)
+        history_steps = await self._count_history(session)
         prompt = self.context_manager.get_prompt(id=context.id, sub_id=agent.name)
         if prompt is None:
             draft_rubrics = [r for r in context.extra_info.get("rubrics", []) if isinstance(r, str) and r.strip()]
@@ -274,7 +278,7 @@ class EnvGen(Gen):
         output = await Runner.run(
             agent, input=prompt, session=session, context=context, max_turns=self.config.max_agent_turns,
         )
-        output_json = await self.log(id=context.id, sub_id="evaluate", agent=agent, output=output)
+        output_json = await self.log(id=context.id, sub_id=agent.name, agent=agent, output=output, history=history_steps)
 
         # Validate the agent output and route feedback back to code agent on failure
         assert "decision" in output_json, "Your final output must include the XML tag <decision></decision>."
@@ -299,6 +303,7 @@ class EnvGen(Gen):
         # Prepare session and prompt
         agent = self.test_agent
         session = self.context_manager.get_session(id=context.id, sub_id=agent.name)
+        history_steps = await self._count_history(session)
         prompt = self.context_manager.get_prompt(id=context.id, sub_id=agent.name)
         if prompt is None:
             prompt = TEST_AGENT_USER_PROMPT.format(code=code)
@@ -307,7 +312,7 @@ class EnvGen(Gen):
         output = await Runner.run(
             agent, input=prompt, session=session, context=context, max_turns=self.config.max_agent_turns,
         )
-        output_json = await self.log(id=context.id, sub_id="test", agent=agent, output=output)
+        output_json = await self.log(id=context.id, sub_id=agent.name, agent=agent, output=output, history=history_steps)
 
         # Validate the agent output and route feedback back to code agent on failure
         assert "decision" in output_json, "Your final output must include the XML tag <decision></decision>."

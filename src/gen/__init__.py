@@ -256,13 +256,15 @@ class Gen(ABC):
 
         return messages
 
-    async def log(self, id: str, sub_id: str, agent: Agent, output: RunResult):
+    async def _count_history(self, session: SQLiteSession) -> int:
+        """Count the conversation history steps."""
+        items = await session.get_items()
+        return len(items)
+
+    async def log(self, id: str, sub_id: str, agent: Agent, output: RunResult, history: int = 0):
         """Log structured, multi-step content for an agent run."""
         # Log token usage
         usage = await self.logger.log_token_usage(output, agent)
-
-        # Get session
-        session = self.context_manager.get_session(id=id, sub_id=sub_id)
 
         # Get system prompt
         if isinstance(agent.instructions, str):
@@ -288,6 +290,7 @@ class Gen(ABC):
             "input": user_input,
             "messages": messages,
             "output": output.final_output,
+            "history": history,
             "usage": usage,
         }
         self.logger.add_log(id, sub_id, content)
