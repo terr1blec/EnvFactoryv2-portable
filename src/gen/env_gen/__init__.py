@@ -166,7 +166,7 @@ class EnvGen(Gen):
         # Prepare session and prompt
         agent = self.research_agent
         session = self.context_manager.get_session(id=context.id, sub_id=agent.name)
-        history_steps = await self._count_history(session)
+        history_steps = await self.context_manager.get_session_steps(id=context.id, sub_id=agent.name)
         prompt = self.context_manager.get_prompt(id=context.id, sub_id=agent.name)
         if prompt is None:
             current_sketches = load_sketches_from_config(self.config.environment_config_path, self.config.sketch_folder)
@@ -199,7 +199,7 @@ class EnvGen(Gen):
         # Prepare session and prompt
         agent = self.draft_agent
         session = self.context_manager.get_session(id=context.id, sub_id=agent.name)
-        history_steps = await self._count_history(session)
+        history_steps = await self.context_manager.get_session_steps(id=context.id, sub_id=agent.name)
         prompt = self.context_manager.get_prompt(id=context.id, sub_id=agent.name)
         if prompt is None:
             prompt = DRAFT_AGENT_USER_PROMPT.format(research_report=research_report)
@@ -228,7 +228,7 @@ class EnvGen(Gen):
         agent = self.code_agent
         code_path = self.config.temp_folder / f"{context.extra_info['env_name']}_code.py"
         session = self.context_manager.get_session(id=context.id, sub_id=agent.name)
-        history_steps = await self._count_history(session)
+        history_steps = await self.context_manager.get_session_steps(id=context.id, sub_id=agent.name)
         prompt = self.context_manager.get_prompt(id=context.id, sub_id=agent.name)
         if prompt is None:
             sketch = json.dumps(context.extra_info["sketch"], ensure_ascii=False, indent=2)
@@ -266,7 +266,7 @@ class EnvGen(Gen):
         # Prepare session and prompt
         agent = self.evaluate_agent
         session = self.context_manager.get_session(id=context.id, sub_id=agent.name)
-        history_steps = await self._count_history(session)
+        history_steps = await self.context_manager.get_session_steps(id=context.id, sub_id=agent.name)
         prompt = self.context_manager.get_prompt(id=context.id, sub_id=agent.name)
         if prompt is None:
             draft_rubrics = [r for r in context.extra_info.get("rubrics", []) if isinstance(r, str) and r.strip()]
@@ -303,7 +303,7 @@ class EnvGen(Gen):
         # Prepare session and prompt
         agent = self.test_agent
         session = self.context_manager.get_session(id=context.id, sub_id=agent.name)
-        history_steps = await self._count_history(session)
+        history_steps = await self.context_manager.get_session_steps(id=context.id, sub_id=agent.name)
         prompt = self.context_manager.get_prompt(id=context.id, sub_id=agent.name)
         if prompt is None:
             prompt = TEST_AGENT_USER_PROMPT.format(code=code)

@@ -153,6 +153,12 @@ class GenContextManager:
             self.sessions[key] = SQLiteSession(session_id=key)
         return self.sessions[key]
 
+    async def get_session_steps(self, id: str, sub_id: str) -> int:
+        """Count the conversation history steps of a session."""
+        session = self.get_session(id, sub_id)
+        items = await session.get_items()
+        return len(items)
+
     def close_session(self, id: str, sub_id: Optional[str] = None):
         """Close one session (with sub_id) or every session under id (without sub_id)."""
         if sub_id is not None:
@@ -227,6 +233,14 @@ class Gen(ABC):
         """Main generation pipeline."""
         raise NotImplementedError
 
+    @staticmethod
+    def _extract_reasoning_content(item: ReasoningItem) -> str:
+        """Extract reasoning content from ReasoningItem."""
+        summary = getattr(item.raw_item, "summary", None)
+        if summary:
+            return "\n".join(s.text for s in summary if getattr(s, "text", "")).strip()
+        return ""
+
     def _parse_run_result(self, output: RunResult) -> list:
         """Parse a RunResult's new_items into an ordered message trace."""
         messages: list = []
@@ -236,12 +250,7 @@ class Gen(ABC):
                 content = item.raw_item.content[0].text if item.raw_item.content else ""
                 messages.append({"assistant": content})
             elif isinstance(item, ReasoningItem):
-                summary = getattr(item.raw_item, "summary", None)
-                if summary:
-                    think = "\n".join(s.text for s in summary if getattr(s, "text", "")).strip()
-                else:
-                    think = ""
-                messages.append({"reasoning_content": think})
+                messages.append({"reasoning_content": self._extract_reasoning_content(item)})
             elif isinstance(item, ToolCallItem):
                 messages.append({
                     "tool_call": {
@@ -255,11 +264,6 @@ class Gen(ABC):
                 })
 
         return messages
-
-    async def _count_history(self, session: SQLiteSession) -> int:
-        """Count the conversation history steps."""
-        items = await session.get_items()
-        return len(items)
 
     async def log(self, id: str, sub_id: str, agent: Agent, output: RunResult, history: int = 0):
         """Log structured, multi-step content for an agent run."""
@@ -295,4 +299,11 @@ class Gen(ABC):
         }
         self.logger.add_log(id, sub_id, content)
 
-        return parse_structured_output(output.final_output)
+        # Parse the structured output and attach the latest reasoning content
+        structured_output = parse_structured_output(output.final_output)
+        structured_output["reasoning_content"] = next(
+            (m["reasoning_content"] for m in reversed(messages) if "reasoning_content" in m),
+            "",
+        )
+
+        return structured_output

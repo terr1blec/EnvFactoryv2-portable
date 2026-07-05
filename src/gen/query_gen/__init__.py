@@ -296,7 +296,7 @@ class QueryGen(Gen):
         # Prepare session and prompt
         agent = self.plan_agent
         session = self.context_manager.get_session(id=context.id, sub_id=agent.name)
-        history_steps = await self._count_history(session)
+        history_steps = await self.context_manager.get_session_steps(id=context.id, sub_id=agent.name)
         prompt = self.context_manager.get_prompt(id=context.id, sub_id=agent.name)
         if prompt is None:
             environments = self._render_environments(context.envs)
@@ -318,7 +318,7 @@ class QueryGen(Gen):
         # Prepare session and prompt
         agent = self.seed_agent
         session = self.context_manager.get_session(id=context.id, sub_id=agent.name)
-        history_steps = await self._count_history(session)
+        history_steps = await self.context_manager.get_session_steps(id=context.id, sub_id=agent.name)
         prompt = self.context_manager.get_prompt(id=context.id, sub_id=agent.name)
         if prompt is None:
             seeded = context.init_state
@@ -365,7 +365,7 @@ class QueryGen(Gen):
         turn_idx = len(context.turns)
         sub_id = f"{agent.name}:{turn_idx}"
         session = self.context_manager.get_session(id=context.id, sub_id=sub_id)
-        history_steps = await self._count_history(session)
+        history_steps = await self.context_manager.get_session_steps(id=context.id, sub_id=sub_id)
         prompt = self.context_manager.get_prompt(id=context.id, sub_id=sub_id)
         if prompt is None:
             if mode == "propose":
@@ -514,16 +514,18 @@ class QueryGen(Gen):
         # Start the tool agentic loop
         try:
             for _ in range(self.config.max_solve_turns):
-                history_steps = await self._count_history(session)
+                history_steps = await self.context_manager.get_session_steps(context.id, sub_id)
                 output = await Runner.run(
                     agent, input=prompt, session=session, context=context, max_turns=self.config.max_agent_turns,
                 )
-                await self.log(id=context.id, sub_id=sub_id, agent=agent, output=output, history=history_steps)
+                output_json = await self.log(id=context.id, sub_id=sub_id, agent=agent, output=output, history=history_steps)
+                reasoning_content = output_json["reasoning_content"]
                 tool_calls = parser.extract_tool_calls(output.final_output)
 
                 if tool_calls:
                     trajectory.append({
                         "role": "tool_call",
+                        "reasoning_content": reasoning_content,
                         "content": [{"name": tc.name, "arguments": tc.arguments} for tc in tool_calls],
                     })
                     tool_responses = []
@@ -538,6 +540,7 @@ class QueryGen(Gen):
                 else:
                     trajectory.append({
                         "role": "assistant",
+                        "reasoning_content": reasoning_content,
                         "content": output.final_output,
                     })
                     if parser.is_tool_call_attempt(output.final_output):
@@ -560,7 +563,7 @@ class QueryGen(Gen):
         attempt = task.attempts[k]
         agent = self.evaluate_agent
         session = self.context_manager.get_session(id=context.id, sub_id=sub_id)
-        history_steps = await self._count_history(session)
+        history_steps = await self.context_manager.get_session_steps(id=context.id, sub_id=sub_id)
         prompt = self.context_manager.get_prompt(id=context.id, sub_id=sub_id)
         if prompt is None:
             prompt = EVALUATE_AGENT_USER_PROMPT.format(
@@ -597,7 +600,7 @@ class QueryGen(Gen):
         # Select the best among the successful attempts
         agent = self.select_agent
         session = self.context_manager.get_session(id=context.id, sub_id=sub_id)
-        history_steps = await self._count_history(session)
+        history_steps = await self.context_manager.get_session_steps(id=context.id, sub_id=sub_id)
         prompt = self.context_manager.get_prompt(id=context.id, sub_id=sub_id)
         if prompt is None:
             candidates = "\n\n".join(
