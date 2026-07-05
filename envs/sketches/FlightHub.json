@@ -1,0 +1,525 @@
+{
+  "name": "FlightHub",
+  "description": "A flight booking platform inspired by the Amadeus GDS APIs. Users can search for flights, confirm pricing with live inventory, add ancillaries (checked bags, seat selection), create bookings with traveler details and payment, and manage orders (retrieve, cancel, ticket). The system enforces real-world constraints such as offer expiry, price changes between search and booking, traveler composition limits, document validity, cancellation penalty tiers, and payment brand restrictions.",
+  "domain": "travel",
+  "entities": [
+    {
+      "name": "FlightOffer",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Unique offer identifier (auto-generated)."
+        },
+        {
+          "name": "source",
+          "type": "string",
+          "description": "Source of the offer (GDS or NDC)."
+        },
+        {
+          "name": "instant_ticketing_required",
+          "type": "boolean",
+          "description": "Whether ticket must be issued immediately."
+        },
+        {
+          "name": "non_homogeneous",
+          "type": "boolean",
+          "description": "Whether travelers may be on different fare classes."
+        },
+        {
+          "name": "last_ticketing_date_time",
+          "type": "string",
+          "description": "ISO 8601 deadline for ticketing."
+        },
+        {
+          "name": "itineraries",
+          "type": "list",
+          "description": "Array of itineraries (1 for one-way, 2 for round-trip)."
+        },
+        {
+          "name": "price",
+          "type": "dict",
+          "description": "Pricing information (currency, base, total, grand_total, fees, taxes)."
+        },
+        {
+          "name": "traveler_pricings",
+          "type": "list",
+          "description": "Per-traveler pricing breakdown, including fare details and ancillaries."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "Timestamp when the offer was generated (ISO 8601)."
+        },
+        {
+          "name": "expires_at",
+          "type": "string",
+          "description": "Timestamp when the offer expires (ISO 8601), usually equal to last_ticketing_date_time."
+        }
+      ]
+    },
+    {
+      "name": "FlightOrder",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Unique order identifier (auto-generated)."
+        },
+        {
+          "name": "record_locator",
+          "type": "string",
+          "description": "PNR / airline record locator (6 alphanumeric characters)."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Current status: CREATED, CONFIRMED, TICKETED, CANCELLED, REFUNDED."
+        },
+        {
+          "name": "flight_offers",
+          "type": "list",
+          "description": "The flight offers that were booked (may be one or more)."
+        },
+        {
+          "name": "travelers",
+          "type": "list",
+          "description": "Array of Traveler objects on the booking."
+        },
+        {
+          "name": "payments",
+          "type": "list",
+          "description": "Array of Payment objects used for the booking."
+        },
+        {
+          "name": "queued_for_ticketing",
+          "type": "boolean",
+          "description": "Whether ticketing has been requested."
+        },
+        {
+          "name": "ticket_numbers",
+          "type": "list",
+          "description": "E-ticket numbers after successful ticketing."
+        },
+        {
+          "name": "creation_date_time",
+          "type": "string",
+          "description": "ISO 8601 timestamp of order creation."
+        },
+        {
+          "name": "cancellation_info",
+          "type": "dict",
+          "description": "Cancellation details if order was cancelled."
+        }
+      ]
+    },
+    {
+      "name": "Traveler",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Traveler identifier (auto-generated)."
+        },
+        {
+          "name": "date_of_birth",
+          "type": "string",
+          "description": "Date of birth (ISO 8601 date)."
+        },
+        {
+          "name": "first_name",
+          "type": "string",
+          "description": "Given name (max 50 characters)."
+        },
+        {
+          "name": "last_name",
+          "type": "string",
+          "description": "Family name (max 50 characters)."
+        },
+        {
+          "name": "gender",
+          "type": "string",
+          "description": "Gender: MALE or FEMALE."
+        },
+        {
+          "name": "email_address",
+          "type": "string",
+          "description": "Contact email address."
+        },
+        {
+          "name": "phones",
+          "type": "list",
+          "description": "Contact phone numbers (0-3)."
+        },
+        {
+          "name": "documents",
+          "type": "list",
+          "description": "Travel documents (passport, visa, ID card, known traveler)."
+        }
+      ]
+    },
+    {
+      "name": "Payment",
+      "fields": [
+        {
+          "name": "type",
+          "type": "string",
+          "description": "Payment method: CUSTOMER_CARD, VIRTUAL_CARD, CORPORATE_CARD, AFFILIATE_COLLECT."
+        },
+        {
+          "name": "brand",
+          "type": "string",
+          "description": "Card brand: VISA, MASTERCARD, AMEX, DINERS, DISCOVER."
+        },
+        {
+          "name": "number",
+          "type": "string",
+          "description": "Masked card number (last 4 digits stored; min 13, max 19 chars)."
+        },
+        {
+          "name": "expiration_month",
+          "type": "string",
+          "description": "Expiration month (MM format)."
+        },
+        {
+          "name": "expiration_year",
+          "type": "string",
+          "description": "Expiration year (e.g., '2027')."
+        },
+        {
+          "name": "billing_contact",
+          "type": "dict",
+          "description": "Billing contact details (name, email, phone, address)."
+        }
+      ]
+    },
+    {
+      "name": "Airport",
+      "fields": [
+        {
+          "name": "code",
+          "type": "string",
+          "description": "IATA airport code (3 uppercase letters)."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Full airport name."
+        },
+        {
+          "name": "city",
+          "type": "string",
+          "description": "City name."
+        },
+        {
+          "name": "country",
+          "type": "string",
+          "description": "ISO 3166-1 alpha-2 country code."
+        },
+        {
+          "name": "timezone",
+          "type": "string",
+          "description": "IANA timezone (e.g., 'America/New_York')."
+        }
+      ]
+    },
+    {
+      "name": "Airline",
+      "fields": [
+        {
+          "name": "code",
+          "type": "string",
+          "description": "IATA airline code (2 letters/digits)."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Full airline name."
+        },
+        {
+          "name": "alliance",
+          "type": "string",
+          "description": "Alliance membership: STAR_ALLIANCE, ONEWORLD, SKYTEAM, NONE."
+        }
+      ]
+    },
+    {
+      "name": "CancellationInfo",
+      "fields": [
+        {
+          "name": "cancelled_at",
+          "type": "string",
+          "description": "ISO 8601 timestamp of cancellation."
+        },
+        {
+          "name": "reason",
+          "type": "string",
+          "description": "Cancellation reason."
+        },
+        {
+          "name": "refund_amount",
+          "type": "string",
+          "description": "Refund amount processed (decimal)."
+        },
+        {
+          "name": "refund_currency",
+          "type": "string",
+          "description": "ISO 4217 currency code for refund."
+        },
+        {
+          "name": "penalty_amount",
+          "type": "string",
+          "description": "Cancellation penalty charged (decimal)."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "search_flights",
+      "description": "Searches for available flight offers based on origin, destination, dates, traveler composition, and optional filters. Returns a list of FlightOffer objects with itineraries, segments, and pricing. Offers have a last_ticketing_date_time after which they expire. Supports one-way and round-trip searches.",
+      "parameters": [
+        {
+          "name": "origin",
+          "type": "string",
+          "description": "IATA origin airport code (e.g., 'JFK').",
+          "default": null
+        },
+        {
+          "name": "destination",
+          "type": "string",
+          "description": "IATA destination airport code (e.g., 'LHR').",
+          "default": null
+        },
+        {
+          "name": "departure_date",
+          "type": "string",
+          "description": "Departure date in YYYY-MM-DD format.",
+          "default": null
+        },
+        {
+          "name": "return_date",
+          "type": "string",
+          "description": "Return date for round-trip (optional).",
+          "default": null
+        },
+        {
+          "name": "adults",
+          "type": "integer",
+          "description": "Number of adult travelers (1-9).",
+          "default": 1
+        },
+        {
+          "name": "children",
+          "type": "integer",
+          "description": "Number of children (0-9).",
+          "default": 0
+        },
+        {
+          "name": "infants",
+          "type": "integer",
+          "description": "Number of infants (0-9, must not exceed adults).",
+          "default": 0
+        },
+        {
+          "name": "travel_class",
+          "type": "string",
+          "description": "Cabin class filter: ECONOMY, PREMIUM_ECONOMY, BUSINESS, FIRST.",
+          "default": null
+        },
+        {
+          "name": "airline_codes",
+          "type": "string",
+          "description": "Comma-separated IATA airline codes to include (mutually exclusive with excluded_airline_codes).",
+          "default": null
+        },
+        {
+          "name": "excluded_airline_codes",
+          "type": "string",
+          "description": "Comma-separated IATA airline codes to exclude.",
+          "default": null
+        },
+        {
+          "name": "non_stop",
+          "type": "boolean",
+          "description": "Only show non-stop flights.",
+          "default": false
+        },
+        {
+          "name": "currency_code",
+          "type": "string",
+          "description": "ISO 4217 currency code for pricing.",
+          "default": "USD"
+        },
+        {
+          "name": "max_price",
+          "type": "float",
+          "description": "Maximum price per traveler.",
+          "default": null
+        },
+        {
+          "name": "max_results",
+          "type": "integer",
+          "description": "Maximum number of offers to return (capped at 250).",
+          "default": 50
+        }
+      ]
+    },
+    {
+      "name": "price_flight_offer",
+      "description": "Validates a selected flight offer against live inventory. Recalculates pricing (base, taxes, fees, grand total) and validates ancillary availability. If the price changed from search, returns PRICE_CHANGED with the new pricing. If inventory is lost, returns INVENTORY_LOST. Requires the offer to be in SEARCHED state (not yet priced).",
+      "parameters": [
+        {
+          "name": "offer_id",
+          "type": "string",
+          "description": "ID of a flight offer returned by search_flights.",
+          "default": null
+        },
+        {
+          "name": "traveler_ids",
+          "type": "list",
+          "description": "Array of traveler IDs to associate with this pricing.",
+          "default": null
+        },
+        {
+          "name": "additional_services",
+          "type": "dict",
+          "description": "Ancillary services per traveler, e.g., {'traveler_id': '1', 'chargeable_checked_bags': 1, 'chargeable_seat_number': '8A'}.",
+          "default": null
+        },
+        {
+          "name": "payment_brand",
+          "type": "string",
+          "description": "Card brand for payment validation (VISA, MASTERCARD, AMEX, DINERS, DISCOVER).",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "create_booking",
+      "description": "Creates a confirmed flight booking. Validates that the offer is still valid (not expired, not already booked), validates traveler details (documents, DOB consistent with traveler type), processes payment, and generates a PNR record locator. Returns a FlightOrder with status 'CONFIRMED'. Supports idempotency via affiliate_reference_id.",
+      "parameters": [
+        {
+          "name": "offer_id",
+          "type": "string",
+          "description": "ID of a priced flight offer.",
+          "default": null
+        },
+        {
+          "name": "travelers",
+          "type": "list",
+          "description": "Array of Traveler objects with full details (name, DOB, gender, contact, documents).",
+          "default": null
+        },
+        {
+          "name": "payment",
+          "type": "dict",
+          "description": "Payment object with type, brand, number, expiration, billing contact.",
+          "default": null
+        },
+        {
+          "name": "affiliate_reference_id",
+          "type": "string",
+          "description": "Unique ID to prevent duplicate bookings (idempotency key).",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "get_order",
+      "description": "Retrieves the current state of a flight order, including status, traveler details, pricing, ancillaries, and cancellation info.",
+      "parameters": [
+        {
+          "name": "order_id",
+          "type": "string",
+          "description": "Flight order ID.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "list_orders",
+      "description": "Lists flight orders with optional filtering by status or traveler email. Supports pagination.",
+      "parameters": [
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Filter by order status (e.g., 'CONFIRMED', 'TICKETED', 'CANCELLED').",
+          "default": null
+        },
+        {
+          "name": "traveler_email",
+          "type": "string",
+          "description": "Filter by traveler email address.",
+          "default": null
+        },
+        {
+          "name": "page",
+          "type": "integer",
+          "description": "Page number for pagination.",
+          "default": 1
+        },
+        {
+          "name": "per_page",
+          "type": "integer",
+          "description": "Number of results per page (max 100).",
+          "default": 20
+        }
+      ]
+    },
+    {
+      "name": "cancel_order",
+      "description": "Cancels a flight order. Calculates refund amount based on cancellation policy (penalty windows, non-refundable date ranges). Updates order status to CANCELLED. If the order was already ticketed, different cancellation rules may apply.",
+      "parameters": [
+        {
+          "name": "order_id",
+          "type": "string",
+          "description": "Flight order ID.",
+          "default": null
+        },
+        {
+          "name": "reason",
+          "type": "string",
+          "description": "Optional cancellation reason.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "ticket_order",
+      "description": "Issues e-tickets for a confirmed booking. Validates that the order is in CONFIRMED status, not already ticketed, and that the ticketing deadline has not passed. Generates ticket numbers and updates status to TICKETED.",
+      "parameters": [
+        {
+          "name": "order_id",
+          "type": "string",
+          "description": "Flight order ID.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "modify_ancillaries",
+      "description": "Modifies ancillary services (checked bags, seat selection) for a traveler on an existing order. If the order is already ticketed, this may trigger re-issue with price differences calculated and charged/refunded.",
+      "parameters": [
+        {
+          "name": "order_id",
+          "type": "string",
+          "description": "Flight order ID.",
+          "default": null
+        },
+        {
+          "name": "traveler_id",
+          "type": "string",
+          "description": "ID of the traveler to modify ancillaries for.",
+          "default": null
+        },
+        {
+          "name": "additional_services",
+          "type": "dict",
+          "description": "New ancillary selections: {'chargeable_checked_bags': 2, 'chargeable_seat_number': '12A'}.",
+          "default": null
+        }
+      ]
+    }
+  ]
+}

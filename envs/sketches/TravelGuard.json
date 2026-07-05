@@ -1,0 +1,1090 @@
+{
+  "name": "TravelGuard",
+  "description": "A GDS-inspired travel insurance marketplace API that allows agents and OTAs to search insurance plans, obtain quotes with underwriting, bind/issue policies, manage policies (cancel within cooling-off periods), and file claims with document support. Covers multi-provider aggregation, age-based surcharges, destination risk zones, CFAR windows, pre-existing condition rules, and a full claims lifecycle.",
+  "domain": "travel",
+  "entities": [
+    {
+      "name": "InsuranceProvider",
+      "fields": [
+        {
+          "name": "code",
+          "type": "string",
+          "description": "Unique provider code (2-5 uppercase chars)"
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Full legal name of the provider"
+        },
+        {
+          "name": "rating",
+          "type": "string",
+          "description": "Financial strength rating (e.g., AAA, A+)"
+        },
+        {
+          "name": "contact_phone",
+          "type": "string",
+          "description": "Customer service phone number in E.164 format"
+        },
+        {
+          "name": "website",
+          "type": "string",
+          "description": "Provider website URL"
+        },
+        {
+          "name": "active",
+          "type": "boolean",
+          "description": "Whether the provider is currently on-platform"
+        }
+      ]
+    },
+    {
+      "name": "InsurancePlan",
+      "fields": [
+        {
+          "name": "code",
+          "type": "string",
+          "description": "Unique plan code (max 20 chars)"
+        },
+        {
+          "name": "provider_code",
+          "type": "string",
+          "description": "FK to InsuranceProvider"
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Display name of the plan"
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "Marketing description"
+        },
+        {
+          "name": "tier",
+          "type": "string",
+          "description": "Plan tier: BASIC, STANDARD, PREMIUM, ELITE"
+        },
+        {
+          "name": "type",
+          "type": "string",
+          "description": "SINGLE_TRIP or ANNUAL_MULTI_TRIP"
+        },
+        {
+          "name": "max_trip_duration_days",
+          "type": "integer",
+          "description": "Maximum days per trip covered"
+        },
+        {
+          "name": "max_trip_cost",
+          "type": "float",
+          "description": "Maximum trip cost covered"
+        },
+        {
+          "name": "max_covered_age",
+          "type": "integer",
+          "description": "Maximum age at purchase"
+        },
+        {
+          "name": "min_covered_age",
+          "type": "integer",
+          "description": "Minimum age at purchase"
+        },
+        {
+          "name": "cfar_available",
+          "type": "boolean",
+          "description": "Whether CFAR upgrade is offered"
+        },
+        {
+          "name": "cfar_refund_pct",
+          "type": "float",
+          "description": "Percentage of trip cost CFAR reimburses"
+        },
+        {
+          "name": "cfar_purchase_window_days",
+          "type": "integer",
+          "description": "Days from initial payment to buy CFAR"
+        },
+        {
+          "name": "pre_existing_waiver_window_days",
+          "type": "integer",
+          "description": "Days from initial payment for waiver"
+        },
+        {
+          "name": "cooling_off_days",
+          "type": "integer",
+          "description": "Days policy can be cancelled for full refund"
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "ISO 4217 pricing currency"
+        },
+        {
+          "name": "base_premium_rate",
+          "type": "float",
+          "description": "Base rate as percentage of trip cost"
+        },
+        {
+          "name": "active",
+          "type": "boolean",
+          "description": "Whether the plan is currently bookable"
+        }
+      ]
+    },
+    {
+      "name": "CoverageBenefit",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Unique identifier (UUID)"
+        },
+        {
+          "name": "plan_code",
+          "type": "string",
+          "description": "FK to InsurancePlan"
+        },
+        {
+          "name": "coverage_type",
+          "type": "string",
+          "description": "Type of coverage (e.g., TRIP_CANCELLATION)"
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Display name"
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "Description of what this benefit covers"
+        },
+        {
+          "name": "limit_amount",
+          "type": "float",
+          "description": "Maximum benefit amount per occurrence"
+        },
+        {
+          "name": "limit_type",
+          "type": "string",
+          "description": "FIXED, PERCENT_OF_TRIP_COST, or PER_DAY"
+        },
+        {
+          "name": "limit_unit",
+          "type": "string",
+          "description": "Unit for per-day limits (e.g., DAY)"
+        },
+        {
+          "name": "deductible_amount",
+          "type": "float",
+          "description": "Amount deducted from each claim"
+        },
+        {
+          "name": "deductible_type",
+          "type": "string",
+          "description": "NONE, PER_CLAIM, PER_DAY, WAITING_PERIOD"
+        },
+        {
+          "name": "waiting_hours",
+          "type": "integer",
+          "description": "Hours before coverage activates"
+        },
+        {
+          "name": "per_item_limit",
+          "type": "float",
+          "description": "Per-item sub-limit (baggage)"
+        },
+        {
+          "name": "is_optional",
+          "type": "boolean",
+          "description": "Whether this is an optional add-on"
+        },
+        {
+          "name": "optional_premium",
+          "type": "float",
+          "description": "Additional premium if optional"
+        }
+      ]
+    },
+    {
+      "name": "DestinationZone",
+      "fields": [
+        {
+          "name": "code",
+          "type": "string",
+          "description": "Zone code (e.g., Z1, Z2, Z3, Z4)"
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Display name (e.g., Low Risk)"
+        },
+        {
+          "name": "risk_multiplier",
+          "type": "float",
+          "description": "Premium multiplier for this zone"
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "Risk description"
+        }
+      ]
+    },
+    {
+      "name": "CountryZone",
+      "fields": [
+        {
+          "name": "country_code",
+          "type": "string",
+          "description": "ISO 3166-1 alpha-2 country code"
+        },
+        {
+          "name": "country_name",
+          "type": "string",
+          "description": "Full country name"
+        },
+        {
+          "name": "zone_code",
+          "type": "string",
+          "description": "FK to DestinationZone"
+        },
+        {
+          "name": "notes",
+          "type": "string",
+          "description": "Travel advisory notes"
+        }
+      ]
+    },
+    {
+      "name": "Traveler",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Unique identifier (UUID)"
+        },
+        {
+          "name": "first_name",
+          "type": "string",
+          "description": "Given name"
+        },
+        {
+          "name": "last_name",
+          "type": "string",
+          "description": "Family name"
+        },
+        {
+          "name": "date_of_birth",
+          "type": "string",
+          "description": "ISO 8601 date"
+        },
+        {
+          "name": "gender",
+          "type": "string",
+          "description": "MALE or FEMALE"
+        },
+        {
+          "name": "email",
+          "type": "string",
+          "description": "Contact email"
+        },
+        {
+          "name": "phone",
+          "type": "string",
+          "description": "Contact phone in E.164 format"
+        },
+        {
+          "name": "nationality",
+          "type": "string",
+          "description": "ISO 3166-1 alpha-2 nationality country code"
+        },
+        {
+          "name": "is_primary",
+          "type": "boolean",
+          "description": "Whether this is the policyholder"
+        }
+      ]
+    },
+    {
+      "name": "TripDetail",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Unique identifier (UUID)"
+        },
+        {
+          "name": "origin_country",
+          "type": "string",
+          "description": "Departure country code"
+        },
+        {
+          "name": "destination_countries",
+          "type": "list",
+          "description": "List of destination country codes (max 10)"
+        },
+        {
+          "name": "departure_date_time",
+          "type": "string",
+          "description": "ISO 8601 datetime of scheduled departure"
+        },
+        {
+          "name": "return_date_time",
+          "type": "string",
+          "description": "ISO 8601 datetime of scheduled return"
+        },
+        {
+          "name": "trip_cost",
+          "type": "float",
+          "description": "Total prepaid non-refundable trip cost"
+        },
+        {
+          "name": "trip_purpose",
+          "type": "string",
+          "description": "LEISURE, BUSINESS, STUDY, VOLUNTEER, OTHER"
+        }
+      ]
+    },
+    {
+      "name": "PolicyQuote",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Unique quote identifier (UUID)"
+        },
+        {
+          "name": "plan_code",
+          "type": "string",
+          "description": "The plan being quoted"
+        },
+        {
+          "name": "trip_detail_id",
+          "type": "string",
+          "description": "FK to TripDetail"
+        },
+        {
+          "name": "travelers",
+          "type": "list",
+          "description": "List of Traveler objects (1-20)"
+        },
+        {
+          "name": "total_premium",
+          "type": "float",
+          "description": "Total premium amount"
+        },
+        {
+          "name": "premium_breakdown",
+          "type": "dict",
+          "description": "Breakdown by traveler and optional add-ons"
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "Premium currency (ISO 4217)"
+        },
+        {
+          "name": "coverage_summary",
+          "type": "list",
+          "description": "Per-coverage-type limit details"
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "VALID, EXPIRED, CONVERTED, CANCELLED"
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "ISO 8601 timestamp of creation"
+        },
+        {
+          "name": "expires_at",
+          "type": "string",
+          "description": "ISO 8601 timestamp of expiry (30 min from creation)"
+        },
+        {
+          "name": "underwriting_notes",
+          "type": "list",
+          "description": "Conditions, exclusions, or flags from underwriting"
+        }
+      ]
+    },
+    {
+      "name": "TravelInsurancePolicy",
+      "fields": [
+        {
+          "name": "policy_number",
+          "type": "string",
+          "description": "Unique policy number (8-20 alphanumeric chars)"
+        },
+        {
+          "name": "quote_id",
+          "type": "string",
+          "description": "FK to PolicyQuote"
+        },
+        {
+          "name": "plan_code",
+          "type": "string",
+          "description": "The plan purchased"
+        },
+        {
+          "name": "provider_code",
+          "type": "string",
+          "description": "Underwriting provider code"
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "ACTIVE, CANCELLED, EXPIRED, CLAIMED"
+        },
+        {
+          "name": "holder_first_name",
+          "type": "string",
+          "description": "Policyholder first name"
+        },
+        {
+          "name": "holder_last_name",
+          "type": "string",
+          "description": "Policyholder last name"
+        },
+        {
+          "name": "effective_date",
+          "type": "string",
+          "description": "ISO 8601 date coverage starts"
+        },
+        {
+          "name": "expiry_date",
+          "type": "string",
+          "description": "ISO 8601 date coverage ends"
+        },
+        {
+          "name": "total_premium_paid",
+          "type": "float",
+          "description": "Amount paid"
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "Payment currency (ISO 4217)"
+        },
+        {
+          "name": "payment_method",
+          "type": "string",
+          "description": "CREDIT_CARD, DEBIT_CARD, WIRE_TRANSFER"
+        },
+        {
+          "name": "payment_last_four",
+          "type": "string",
+          "description": "Last 4 digits of card"
+        },
+        {
+          "name": "cooling_off_deadline",
+          "type": "string",
+          "description": "ISO 8601 date for full-refund cancellation"
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "ISO 8601 timestamp of issuance"
+        },
+        {
+          "name": "cancelled_at",
+          "type": "string",
+          "description": "ISO 8601 timestamp of cancellation"
+        },
+        {
+          "name": "cancellation_refund_amount",
+          "type": "float",
+          "description": "Refund amount if cancelled"
+        },
+        {
+          "name": "affiliate_reference_id",
+          "type": "string",
+          "description": "Idempotency key for purchase"
+        }
+      ]
+    },
+    {
+      "name": "Claim",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Unique claim identifier (UUID)"
+        },
+        {
+          "name": "policy_number",
+          "type": "string",
+          "description": "FK to TravelInsurancePolicy"
+        },
+        {
+          "name": "claim_type",
+          "type": "string",
+          "description": "Type of claim (e.g., TRIP_CANCELLATION)"
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "DRAFT, SUBMITTED, UNDER_REVIEW, ADDITIONAL_INFO_REQUIRED, APPROVED, PARTIALLY_APPROVED, REJECTED, PAID"
+        },
+        {
+          "name": "incident_date",
+          "type": "string",
+          "description": "ISO 8601 date of incident"
+        },
+        {
+          "name": "incident_description",
+          "type": "string",
+          "description": "Description of the incident (max 5000 chars)"
+        },
+        {
+          "name": "amount_requested",
+          "type": "float",
+          "description": "Total amount claimed"
+        },
+        {
+          "name": "amount_approved",
+          "type": "float",
+          "description": "Amount approved after adjudication"
+        },
+        {
+          "name": "amount_paid",
+          "type": "float",
+          "description": "Amount actually paid out"
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "Claim currency (ISO 4217)"
+        },
+        {
+          "name": "deductible_applied",
+          "type": "float",
+          "description": "Deductible applied to this claim"
+        },
+        {
+          "name": "adjuster_notes",
+          "type": "string",
+          "description": "Internal notes from claims adjuster"
+        },
+        {
+          "name": "rejection_reason",
+          "type": "string",
+          "description": "Reason if rejected"
+        },
+        {
+          "name": "filed_at",
+          "type": "string",
+          "description": "ISO 8601 timestamp of submission"
+        },
+        {
+          "name": "resolved_at",
+          "type": "string",
+          "description": "ISO 8601 timestamp of resolution"
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "ISO 8601 timestamp of record creation"
+        }
+      ]
+    },
+    {
+      "name": "ClaimDocument",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Unique document identifier (UUID)"
+        },
+        {
+          "name": "claim_id",
+          "type": "string",
+          "description": "FK to Claim"
+        },
+        {
+          "name": "document_type",
+          "type": "string",
+          "description": "MEDICAL_REPORT, POLICE_REPORT, RECEIPT, etc."
+        },
+        {
+          "name": "file_name",
+          "type": "string",
+          "description": "Original filename with extension"
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "User-provided description"
+        },
+        {
+          "name": "uploaded_at",
+          "type": "string",
+          "description": "ISO 8601 timestamp of upload"
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "search_plans",
+      "description": "Browse available insurance plans from all active providers. Returns plans matching basic trip parameters. Supports filtering by provider, tier, coverage features, and destination zone. Calculates destination risk zones from country list and filters plans that accept the given trip duration, max traveler age, and trip cost. Returns plans sorted by total premium (lowest first).",
+      "parameters": [
+        {
+          "name": "destination_countries",
+          "type": "list",
+          "description": "List of destination country codes (ISO alpha-2)",
+          "default": null
+        },
+        {
+          "name": "departure_date",
+          "type": "string",
+          "description": "Trip departure date (ISO date)",
+          "default": null
+        },
+        {
+          "name": "return_date",
+          "type": "string",
+          "description": "Trip return date (ISO date)",
+          "default": null
+        },
+        {
+          "name": "traveler_ages",
+          "type": "list",
+          "description": "Ages of all travelers to be covered",
+          "default": null
+        },
+        {
+          "name": "trip_cost",
+          "type": "float",
+          "description": "Total prepaid non-refundable trip cost",
+          "default": null
+        },
+        {
+          "name": "trip_purpose",
+          "type": "string",
+          "description": "LEISURE, BUSINESS, STUDY, VOLUNTEER, OTHER",
+          "default": "LEISURE"
+        },
+        {
+          "name": "provider_codes",
+          "type": "list",
+          "description": "Filter by specific provider codes",
+          "default": null
+        },
+        {
+          "name": "min_tier",
+          "type": "string",
+          "description": "Minimum plan tier (BASIC, STANDARD, PREMIUM, ELITE)",
+          "default": null
+        },
+        {
+          "name": "required_coverages",
+          "type": "list",
+          "description": "Must-have coverage types (e.g., MEDICAL_EXPENSES)",
+          "default": null
+        },
+        {
+          "name": "max_premium",
+          "type": "float",
+          "description": "Maximum total premium",
+          "default": null
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "ISO 4217 currency",
+          "default": "USD"
+        }
+      ]
+    },
+    {
+      "name": "get_quote",
+      "description": "Get a firm, priced quote for a specific plan with detailed coverage breakdown. Triggers underwriting and returns a PolicyQuote with exact premium, coverage limits, and any underwriting flags. Calculates destination risk zone and applies zone multiplier. Applies age-based premium for each traveler. Checks CFAR eligibility based on stored initial_payment_date. Generates a PolicyQuote with 30-minute validity.",
+      "parameters": [
+        {
+          "name": "plan_code",
+          "type": "string",
+          "description": "Plan to quote",
+          "default": null
+        },
+        {
+          "name": "destination_countries",
+          "type": "list",
+          "description": "Destination country codes (ISO alpha-2)",
+          "default": null
+        },
+        {
+          "name": "departure_date_time",
+          "type": "string",
+          "description": "Departure datetime (ISO 8601)",
+          "default": null
+        },
+        {
+          "name": "return_date_time",
+          "type": "string",
+          "description": "Return datetime (ISO 8601)",
+          "default": null
+        },
+        {
+          "name": "trip_cost",
+          "type": "float",
+          "description": "Total prepaid non-refundable trip cost",
+          "default": null
+        },
+        {
+          "name": "trip_purpose",
+          "type": "string",
+          "description": "Purpose of travel",
+          "default": "LEISURE"
+        },
+        {
+          "name": "origin_country",
+          "type": "string",
+          "description": "ISO alpha-2 departure country code",
+          "default": null
+        },
+        {
+          "name": "travelers",
+          "type": "list",
+          "description": "Array of traveler objects with fields: first_name, last_name, date_of_birth, gender, nationality",
+          "default": null
+        },
+        {
+          "name": "cfar_requested",
+          "type": "boolean",
+          "description": "Whether to include CFAR if available",
+          "default": false
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "ISO 4217 currency",
+          "default": "USD"
+        }
+      ]
+    },
+    {
+      "name": "bind_policy",
+      "description": "Purchase/issue a policy from a valid quote. Validates quote freshness (30-min window), checks quote not already converted, validates payment card (Luhn check, expiry, CVV, brand acceptance per provider), creates TravelInsurancePolicy with status ACTIVE, sets effective_date and cooling_off_deadline, generates unique policy number (TG-XXXX-XXXX-XXXX), and updates quote status to CONVERTED. Supports idempotency via affiliate_reference_id.",
+      "parameters": [
+        {
+          "name": "quote_id",
+          "type": "string",
+          "description": "ID of a valid PolicyQuote",
+          "default": null
+        },
+        {
+          "name": "holder_first_name",
+          "type": "string",
+          "description": "Policyholder first name",
+          "default": null
+        },
+        {
+          "name": "holder_last_name",
+          "type": "string",
+          "description": "Policyholder last name",
+          "default": null
+        },
+        {
+          "name": "holder_email",
+          "type": "string",
+          "description": "Policyholder email",
+          "default": null
+        },
+        {
+          "name": "holder_phone",
+          "type": "string",
+          "description": "Policyholder phone",
+          "default": null
+        },
+        {
+          "name": "payment_method",
+          "type": "string",
+          "description": "CREDIT_CARD, DEBIT_CARD, WIRE_TRANSFER",
+          "default": "CREDIT_CARD"
+        },
+        {
+          "name": "card_number",
+          "type": "string",
+          "description": "Credit card number",
+          "default": null
+        },
+        {
+          "name": "card_expiry_month",
+          "type": "string",
+          "description": "Expiry month (MM)",
+          "default": null
+        },
+        {
+          "name": "card_expiry_year",
+          "type": "string",
+          "description": "Expiry year (YYYY)",
+          "default": null
+        },
+        {
+          "name": "card_cvv",
+          "type": "string",
+          "description": "3-4 digit CVV",
+          "default": null
+        },
+        {
+          "name": "card_holder_name",
+          "type": "string",
+          "description": "Name on card",
+          "default": null
+        },
+        {
+          "name": "billing_address",
+          "type": "string",
+          "description": "Street address for billing",
+          "default": null
+        },
+        {
+          "name": "billing_city",
+          "type": "string",
+          "description": "City",
+          "default": null
+        },
+        {
+          "name": "billing_country",
+          "type": "string",
+          "description": "Country code",
+          "default": null
+        },
+        {
+          "name": "affiliate_reference_id",
+          "type": "string",
+          "description": "Idempotency key",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "get_policy",
+      "description": "Retrieve full details of an existing policy by policy number. Returns TravelInsurancePolicy with coverage summary.",
+      "parameters": [
+        {
+          "name": "policy_number",
+          "type": "string",
+          "description": "Policy number",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "list_policies",
+      "description": "List policies with optional filtering by status, provider, holder email, and date range. Supports pagination.",
+      "parameters": [
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Filter by status (ACTIVE, CANCELLED, EXPIRED)",
+          "default": null
+        },
+        {
+          "name": "provider_code",
+          "type": "string",
+          "description": "Filter by provider code",
+          "default": null
+        },
+        {
+          "name": "holder_email",
+          "type": "string",
+          "description": "Filter by policyholder email",
+          "default": null
+        },
+        {
+          "name": "date_from",
+          "type": "string",
+          "description": "ISO date; only policies created on or after this date",
+          "default": null
+        },
+        {
+          "name": "date_to",
+          "type": "string",
+          "description": "ISO date; only policies created up to this date",
+          "default": null
+        },
+        {
+          "name": "page",
+          "type": "integer",
+          "description": "Page number",
+          "default": 1
+        },
+        {
+          "name": "per_page",
+          "type": "integer",
+          "description": "Results per page (max 100)",
+          "default": 20
+        }
+      ]
+    },
+    {
+      "name": "cancel_policy",
+      "description": "Cancel a policy within the cooling-off period for full refund, or outside it with no refund. If a claim has been filed on the policy, cancellation is not allowed. Optionally simulate the refund without cancelling.",
+      "parameters": [
+        {
+          "name": "policy_number",
+          "type": "string",
+          "description": "Policy to cancel",
+          "default": null
+        },
+        {
+          "name": "reason",
+          "type": "string",
+          "description": "Reason for cancellation",
+          "default": null
+        },
+        {
+          "name": "simulate",
+          "type": "boolean",
+          "description": "If true, return refund estimate without cancelling",
+          "default": false
+        }
+      ]
+    },
+    {
+      "name": "file_claim",
+      "description": "Submit a claim against an active policy. Validates policy is ACTIVE, incident date within coverage period, claim type is covered, amount does not exceed coverage limit, checks for no duplicate claim, records deductible if applicable. Creates Claim with status SUBMITTED and any attached documents.",
+      "parameters": [
+        {
+          "name": "policy_number",
+          "type": "string",
+          "description": "Policy to claim against",
+          "default": null
+        },
+        {
+          "name": "claim_type",
+          "type": "string",
+          "description": "TRIP_CANCELLATION, TRIP_INTERRUPTION, TRIP_DELAY, MEDICAL_EXPENSE, MEDICAL_EVACUATION, BAGGAGE_LOSS, BAGGAGE_DELAY, AD_D",
+          "default": null
+        },
+        {
+          "name": "incident_date",
+          "type": "string",
+          "description": "ISO date of incident",
+          "default": null
+        },
+        {
+          "name": "incident_description",
+          "type": "string",
+          "description": "Description (max 5000 chars)",
+          "default": null
+        },
+        {
+          "name": "amount_requested",
+          "type": "float",
+          "description": "Amount being claimed",
+          "default": null
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "Currency of amount",
+          "default": "USD"
+        },
+        {
+          "name": "documents",
+          "type": "list",
+          "description": "List of document objects: {document_type, file_name, description}",
+          "default": []
+        }
+      ]
+    },
+    {
+      "name": "get_claim",
+      "description": "Retrieve full details and status of a claim, including associated documents and status history.",
+      "parameters": [
+        {
+          "name": "claim_id",
+          "type": "string",
+          "description": "Claim ID",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "list_claims",
+      "description": "List claims with optional filtering by policy, status, or claim type. Supports pagination.",
+      "parameters": [
+        {
+          "name": "policy_number",
+          "type": "string",
+          "description": "Filter by policy number",
+          "default": null
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Filter by claim status",
+          "default": null
+        },
+        {
+          "name": "claim_type",
+          "type": "string",
+          "description": "Filter by claim type",
+          "default": null
+        },
+        {
+          "name": "page",
+          "type": "integer",
+          "description": "Page number",
+          "default": 1
+        },
+        {
+          "name": "per_page",
+          "type": "integer",
+          "description": "Results per page (max 100)",
+          "default": 20
+        }
+      ]
+    },
+    {
+      "name": "add_claim_document",
+      "description": "Upload a supporting document to an existing claim. Validates claim is not closed. If claim is ADDITIONAL_INFO_REQUIRED and all required documents are now present, auto-advances claim to UNDER_REVIEW.",
+      "parameters": [
+        {
+          "name": "claim_id",
+          "type": "string",
+          "description": "Claim to attach document to",
+          "default": null
+        },
+        {
+          "name": "document_type",
+          "type": "string",
+          "description": "MEDICAL_REPORT, POLICE_REPORT, RECEIPT, AIRLINE_DELAY_CERTIFICATE, ITINERARY, PROOF_OF_PAYMENT, CANCELLATION_NOTICE, OTHER",
+          "default": null
+        },
+        {
+          "name": "file_name",
+          "type": "string",
+          "description": "Filename with extension (.pdf, .jpg, .jpeg, .png, .doc, .docx)",
+          "default": null
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "Description of document",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "get_coverage_details",
+      "description": "Get detailed coverage information (limits, exclusions, sub-limits) for a specific plan. Returns full list of CoverageBenefit objects.",
+      "parameters": [
+        {
+          "name": "plan_code",
+          "type": "string",
+          "description": "Plan to inspect",
+          "default": null
+        }
+      ]
+    }
+  ]
+}

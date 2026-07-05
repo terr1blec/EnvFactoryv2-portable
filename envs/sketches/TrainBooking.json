@@ -1,0 +1,1224 @@
+{
+  "name": "TrainBooking",
+  "description": "European rail ticket booking system supporting multi-operator journeys, fare types, discount cards, seat/berth reservations, rail passes, and after-sales management.",
+  "domain": "travel",
+  "entities": [
+    {
+      "name": "Station",
+      "fields": [
+        {
+          "name": "code",
+          "type": "string",
+          "description": "7-digit UIC station code"
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Human-readable station name"
+        },
+        {
+          "name": "city_name",
+          "type": "string",
+          "description": "City name"
+        },
+        {
+          "name": "country_code",
+          "type": "string",
+          "description": "ISO 3166-1 alpha-2 country code"
+        },
+        {
+          "name": "is_city",
+          "type": "boolean",
+          "description": "Whether this is a city-level location"
+        },
+        {
+          "name": "timezone",
+          "type": "string",
+          "description": "IANA timezone ID"
+        },
+        {
+          "name": "latitude",
+          "type": "float",
+          "description": "Geographic latitude"
+        },
+        {
+          "name": "longitude",
+          "type": "float",
+          "description": "Geographic longitude"
+        },
+        {
+          "name": "address",
+          "type": "string",
+          "description": "Street address"
+        },
+        {
+          "name": "eva_number",
+          "type": "string",
+          "description": "DB EVA number"
+        },
+        {
+          "name": "sncf_code",
+          "type": "string",
+          "description": "SNCF code with checksum"
+        }
+      ]
+    },
+    {
+      "name": "Operator",
+      "fields": [
+        {
+          "name": "code",
+          "type": "string",
+          "description": "Operator identifier (e.g., SNCF, DB)"
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Full operating company name"
+        },
+        {
+          "name": "country_code",
+          "type": "string",
+          "description": "Home country"
+        },
+        {
+          "name": "gds_code",
+          "type": "string",
+          "description": "Sabre IATA vendor code"
+        }
+      ]
+    },
+    {
+      "name": "ServiceBrand",
+      "fields": [
+        {
+          "name": "code",
+          "type": "string",
+          "description": "Service brand code"
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Brand name"
+        },
+        {
+          "name": "operator_code",
+          "type": "string",
+          "description": "References Operator.code"
+        }
+      ]
+    },
+    {
+      "name": "RailSegment",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Unique UUID"
+        },
+        {
+          "name": "train_number",
+          "type": "string",
+          "description": "Train number"
+        },
+        {
+          "name": "service_brand_code",
+          "type": "string",
+          "description": "References ServiceBrand.code"
+        },
+        {
+          "name": "operator_code",
+          "type": "string",
+          "description": "References Operator.code"
+        },
+        {
+          "name": "origin_station_code",
+          "type": "string",
+          "description": "Departure station code"
+        },
+        {
+          "name": "destination_station_code",
+          "type": "string",
+          "description": "Arrival station code"
+        },
+        {
+          "name": "departure_datetime",
+          "type": "string",
+          "description": "ISO 8601 local departure time"
+        },
+        {
+          "name": "arrival_datetime",
+          "type": "string",
+          "description": "ISO 8601 local arrival time"
+        },
+        {
+          "name": "duration_minutes",
+          "type": "integer",
+          "description": "Journey duration in minutes"
+        },
+        {
+          "name": "co2_emission_kg",
+          "type": "float",
+          "description": "CO2 emission in kg"
+        },
+        {
+          "name": "amenities",
+          "type": "list",
+          "description": "Onboard amenity codes"
+        },
+        {
+          "name": "bicycles_allowed",
+          "type": "boolean",
+          "description": "Whether bicycles are allowed"
+        },
+        {
+          "name": "dogs_allowed",
+          "type": "boolean",
+          "description": "Whether dogs are allowed"
+        }
+      ]
+    },
+    {
+      "name": "RailJourney",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Unique UUID"
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "LOADING, SUCCESS, ERROR"
+        },
+        {
+          "name": "origin_station_code",
+          "type": "string",
+          "description": "Origin of first segment"
+        },
+        {
+          "name": "destination_station_code",
+          "type": "string",
+          "description": "Final destination"
+        },
+        {
+          "name": "departure_datetime",
+          "type": "string",
+          "description": "Departure time of first segment"
+        },
+        {
+          "name": "arrival_datetime",
+          "type": "string",
+          "description": "Arrival time of last segment"
+        },
+        {
+          "name": "total_duration_minutes",
+          "type": "integer",
+          "description": "Total journey time including transfers"
+        },
+        {
+          "name": "transfers_count",
+          "type": "integer",
+          "description": "Number of train changes (0-5)"
+        },
+        {
+          "name": "segments",
+          "type": "list",
+          "description": "Ordered list of RailSegments"
+        },
+        {
+          "name": "journey_type",
+          "type": "string",
+          "description": "SMART, NON_STOP, BLUEPRINT"
+        }
+      ]
+    },
+    {
+      "name": "FareType",
+      "fields": [
+        {
+          "name": "code",
+          "type": "string",
+          "description": "Operator-specific fare code"
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Display name"
+        },
+        {
+          "name": "operator_code",
+          "type": "string",
+          "description": "References Operator.code"
+        },
+        {
+          "name": "service_class",
+          "type": "string",
+          "description": "FIRST, SECOND, BUSINESS"
+        },
+        {
+          "name": "is_refundable",
+          "type": "boolean",
+          "description": "Whether full refund is possible"
+        },
+        {
+          "name": "is_exchangeable",
+          "type": "boolean",
+          "description": "Whether exchange is possible"
+        },
+        {
+          "name": "refund_penalty_percent",
+          "type": "float",
+          "description": "Percentage penalty for refund"
+        },
+        {
+          "name": "exchange_penalty_percent",
+          "type": "float",
+          "description": "Percentage penalty for exchange"
+        },
+        {
+          "name": "max_exchanges",
+          "type": "integer",
+          "description": "Number of exchanges allowed"
+        },
+        {
+          "name": "instant_cancel_minutes",
+          "type": "integer",
+          "description": "Minutes for no-fee cancellation"
+        }
+      ]
+    },
+    {
+      "name": "DiscountCard",
+      "fields": [
+        {
+          "name": "code",
+          "type": "string",
+          "description": "Card code"
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Display name"
+        },
+        {
+          "name": "operator_code",
+          "type": "string",
+          "description": "Issuing operator (null = multi-operator)"
+        },
+        {
+          "name": "discount_percent",
+          "type": "float",
+          "description": "Typical discount percentage"
+        },
+        {
+          "name": "min_age",
+          "type": "integer",
+          "description": "Minimum age eligibility"
+        },
+        {
+          "name": "max_age",
+          "type": "integer",
+          "description": "Maximum age eligibility"
+        },
+        {
+          "name": "country_code",
+          "type": "string",
+          "description": "Country of issuance"
+        }
+      ]
+    },
+    {
+      "name": "Accommodation",
+      "fields": [
+        {
+          "name": "type",
+          "type": "string",
+          "description": "SEAT, RECLINING, COUCHETTE_4, COUCHETTE_6, SLEEPER_1, SLEEPER_2, SLEEPER_3, DELUXE_SLEEPER"
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "Human-readable description"
+        },
+        {
+          "name": "max_occupancy",
+          "type": "integer",
+          "description": "Maximum passengers per compartment"
+        },
+        {
+          "name": "has_washbasin",
+          "type": "boolean",
+          "description": "Private washbasin"
+        },
+        {
+          "name": "has_shower",
+          "type": "boolean",
+          "description": "Private shower"
+        },
+        {
+          "name": "bed_linen_included",
+          "type": "boolean",
+          "description": "Bed linen and towel provided"
+        },
+        {
+          "name": "is_private",
+          "type": "boolean",
+          "description": "Private (not shared) compartment"
+        }
+      ]
+    },
+    {
+      "name": "Offer",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Unique UUID"
+        },
+        {
+          "name": "segment_ids",
+          "type": "list",
+          "description": "References RailSegment.id"
+        },
+        {
+          "name": "fare_type_code",
+          "type": "string",
+          "description": "References FareType.code"
+        },
+        {
+          "name": "accommodation_type",
+          "type": "string",
+          "description": "Accommodation type (null = seat)"
+        },
+        {
+          "name": "price_amount",
+          "type": "integer",
+          "description": "Price in cents"
+        },
+        {
+          "name": "price_currency",
+          "type": "string",
+          "description": "ISO 4217 currency"
+        },
+        {
+          "name": "is_reservation_required",
+          "type": "boolean",
+          "description": "Seat/berth reservation mandatory"
+        },
+        {
+          "name": "reservation_price",
+          "type": "integer",
+          "description": "Reservation fee in cents"
+        },
+        {
+          "name": "flexibility_level",
+          "type": "integer",
+          "description": "1=non-refundable, 5=fully flexible"
+        },
+        {
+          "name": "available_quantity",
+          "type": "integer",
+          "description": "Number of bookable seats"
+        },
+        {
+          "name": "is_expired",
+          "type": "boolean",
+          "description": "Offer expired"
+        },
+        {
+          "name": "expires_at",
+          "type": "string",
+          "description": "Expiration timestamp"
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "Creation timestamp"
+        }
+      ]
+    },
+    {
+      "name": "Ancillary",
+      "fields": [
+        {
+          "name": "code",
+          "type": "string",
+          "description": "Ancillary code"
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Display name"
+        },
+        {
+          "name": "type",
+          "type": "string",
+          "description": "LUGGAGE, MEAL, INSURANCE, BIKE, PET, ENTERTAINMENT, LOUNGE"
+        },
+        {
+          "name": "price_amount",
+          "type": "integer",
+          "description": "Price in cents"
+        },
+        {
+          "name": "price_currency",
+          "type": "string",
+          "description": "ISO 4217 currency"
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "Description"
+        },
+        {
+          "name": "max_quantity",
+          "type": "integer",
+          "description": "Max units per passenger"
+        }
+      ]
+    },
+    {
+      "name": "Passenger",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Unique UUID"
+        },
+        {
+          "name": "type",
+          "type": "string",
+          "description": "ADULT, CHILD, INFANT, YOUTH, SENIOR"
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "description": "MR, MS, MRS, MISS, DR"
+        },
+        {
+          "name": "first_name",
+          "type": "string",
+          "description": "Given name"
+        },
+        {
+          "name": "last_name",
+          "type": "string",
+          "description": "Surname"
+        },
+        {
+          "name": "date_of_birth",
+          "type": "string",
+          "description": "ISO 8601 date"
+        },
+        {
+          "name": "nationality",
+          "type": "string",
+          "description": "ISO country code"
+        },
+        {
+          "name": "country_residence",
+          "type": "string",
+          "description": "Country of residence"
+        },
+        {
+          "name": "email",
+          "type": "string",
+          "description": "Contact email"
+        },
+        {
+          "name": "phone",
+          "type": "string",
+          "description": "Contact phone"
+        },
+        {
+          "name": "passport_number",
+          "type": "string",
+          "description": "Passport/ID number"
+        },
+        {
+          "name": "discount_card_code",
+          "type": "string",
+          "description": "Applied discount card"
+        },
+        {
+          "name": "discount_card_number",
+          "type": "string",
+          "description": "Card number"
+        },
+        {
+          "name": "is_contact_person",
+          "type": "boolean",
+          "description": "Is the booking contact"
+        }
+      ]
+    },
+    {
+      "name": "Booking",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Unique UUID"
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "PENDING, CONFIRMED, EXPIRED, CANCELLED"
+        },
+        {
+          "name": "offer_ids",
+          "type": "list",
+          "description": "References Offer.id"
+        },
+        {
+          "name": "passengers",
+          "type": "list",
+          "description": "List of Passenger objects"
+        },
+        {
+          "name": "total_price_amount",
+          "type": "integer",
+          "description": "Total price in cents"
+        },
+        {
+          "name": "total_price_currency",
+          "type": "string",
+          "description": "Currency"
+        },
+        {
+          "name": "ticketing_fee_amount",
+          "type": "integer",
+          "description": "Service fee in cents"
+        },
+        {
+          "name": "terms_and_conditions",
+          "type": "list",
+          "description": "T&C lines"
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "Creation timestamp"
+        },
+        {
+          "name": "expires_at",
+          "type": "string",
+          "description": "Expiration timestamp"
+        }
+      ]
+    },
+    {
+      "name": "Order",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Unique UUID"
+        },
+        {
+          "name": "booking_id",
+          "type": "string",
+          "description": "References Booking.id"
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "PREBOOKED, TICKETED, PARTIALLY_REFUNDED, REFUNDED, CANCELLED"
+        },
+        {
+          "name": "reference",
+          "type": "string",
+          "description": "Customer-facing booking reference"
+        },
+        {
+          "name": "total_price_amount",
+          "type": "integer",
+          "description": "Final charged amount in cents"
+        },
+        {
+          "name": "total_price_currency",
+          "type": "string",
+          "description": "Currency"
+        },
+        {
+          "name": "tickets",
+          "type": "list",
+          "description": "Issued Ticket objects"
+        },
+        {
+          "name": "passengers",
+          "type": "list",
+          "description": "Final passenger details"
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "Creation timestamp"
+        },
+        {
+          "name": "finalized_at",
+          "type": "string",
+          "description": "Ticket issuance timestamp"
+        }
+      ]
+    },
+    {
+      "name": "Ticket",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Unique UUID"
+        },
+        {
+          "name": "order_id",
+          "type": "string",
+          "description": "References Order.id"
+        },
+        {
+          "name": "passenger_id",
+          "type": "string",
+          "description": "References Passenger.id"
+        },
+        {
+          "name": "segment_ids",
+          "type": "list",
+          "description": "References RailSegment.id"
+        },
+        {
+          "name": "type",
+          "type": "string",
+          "description": "PDF_TICKET, QR_CODE, COLLECTION_CODE, MOBILE_PASS"
+        },
+        {
+          "name": "download_url",
+          "type": "string",
+          "description": "URL to download PDF"
+        },
+        {
+          "name": "qr_data",
+          "type": "string",
+          "description": "QR code payload"
+        },
+        {
+          "name": "collection_code",
+          "type": "string",
+          "description": "Code to collect at kiosk"
+        },
+        {
+          "name": "issued_at",
+          "type": "string",
+          "description": "Issuance timestamp"
+        }
+      ]
+    },
+    {
+      "name": "RailPassProduct",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Unique UUID"
+        },
+        {
+          "name": "type",
+          "type": "string",
+          "description": "GLOBAL, ONE_COUNTRY"
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Product name"
+        },
+        {
+          "name": "class",
+          "type": "string",
+          "description": "FIRST, SECOND"
+        },
+        {
+          "name": "country_code",
+          "type": "string",
+          "description": "For ONE_COUNTRY passes"
+        },
+        {
+          "name": "travel_day_count",
+          "type": "integer",
+          "description": "Number of travel days"
+        },
+        {
+          "name": "validity_days",
+          "type": "integer",
+          "description": "Days from activation"
+        },
+        {
+          "name": "price_amount",
+          "type": "integer",
+          "description": "Price in cents"
+        },
+        {
+          "name": "price_currency",
+          "type": "string",
+          "description": "Currency"
+        },
+        {
+          "name": "is_refundable",
+          "type": "boolean",
+          "description": "Refundable if unused"
+        },
+        {
+          "name": "youth_discount_percent",
+          "type": "float",
+          "description": "Youth discount percentage"
+        },
+        {
+          "name": "senior_discount_percent",
+          "type": "float",
+          "description": "Senior discount percentage"
+        },
+        {
+          "name": "child_free",
+          "type": "boolean",
+          "description": "Children 4-11 travel free"
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "search_stations",
+      "description": "Searches available stations by name, city, country, or coordinates. Returns Station objects matching the query sorted by relevance. Supports partial text matching on name and city name. If coordinates provided, includes distance ordering.",
+      "parameters": [
+        {
+          "name": "query",
+          "type": "string",
+          "description": "Search by name/address",
+          "default": null
+        },
+        {
+          "name": "country_code",
+          "type": "string",
+          "description": "Filter by ISO country code",
+          "default": null
+        },
+        {
+          "name": "latitude",
+          "type": "float",
+          "description": "Search near this latitude (requires longitude)",
+          "default": null
+        },
+        {
+          "name": "longitude",
+          "type": "float",
+          "description": "Search near this longitude (requires latitude)",
+          "default": null
+        },
+        {
+          "name": "max_results",
+          "type": "integer",
+          "description": "Max results (1-100)",
+          "default": 20
+        }
+      ]
+    },
+    {
+      "name": "search_journeys",
+      "description": "Searches available train journeys between two locations on a given date. Returns RailJourney objects with segments and availability. Supports multi-operator routing, transfers, stopovers, and filtering by bicycles, dogs, and max transfers.",
+      "parameters": [
+        {
+          "name": "origin_station_code",
+          "type": "string",
+          "description": "Departure station code",
+          "default": null
+        },
+        {
+          "name": "destination_station_code",
+          "type": "string",
+          "description": "Arrival station code",
+          "default": null
+        },
+        {
+          "name": "departure_date",
+          "type": "string",
+          "description": "ISO 8601 date (YYYY-MM-DD)",
+          "default": null
+        },
+        {
+          "name": "departure_time",
+          "type": "string",
+          "description": "Preferred departure time (HH:MM)",
+          "default": null
+        },
+        {
+          "name": "passengers",
+          "type": "list",
+          "description": "Passenger types: each dict with type",
+          "default": [
+            {
+              "type": "ADULT"
+            }
+          ]
+        },
+        {
+          "name": "journey_type",
+          "type": "string",
+          "description": "SMART, NON_STOP, BLUEPRINT",
+          "default": "SMART"
+        },
+        {
+          "name": "via_station_codes",
+          "type": "list",
+          "description": "Stopover station codes",
+          "default": []
+        },
+        {
+          "name": "max_transfers",
+          "type": "integer",
+          "description": "Maximum train changes (0-5)",
+          "default": 3
+        },
+        {
+          "name": "bicycles",
+          "type": "boolean",
+          "description": "Filter to journeys allowing bicycles",
+          "default": false
+        },
+        {
+          "name": "dogs",
+          "type": "boolean",
+          "description": "Filter to journeys allowing dogs",
+          "default": false
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "ISO 4217 currency for prices",
+          "default": "EUR"
+        },
+        {
+          "name": "max_results",
+          "type": "integer",
+          "description": "Max journeys returned (1-50)",
+          "default": 10
+        }
+      ]
+    },
+    {
+      "name": "get_journey_offers",
+      "description": "Retrieves live pricing and fare options for a specific journey. Returns the journey with offers per segment collection, including fare types, flexibility, refund conditions, reservation requirements, accommodation options, and available ancillaries. Only fares matching passenger types and discount cards are returned.",
+      "parameters": [
+        {
+          "name": "journey_id",
+          "type": "string",
+          "description": "RailJourney.id to price",
+          "default": null
+        },
+        {
+          "name": "passengers",
+          "type": "list",
+          "description": "Passenger types and optional discount cards",
+          "default": null
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "ISO 4217 currency",
+          "default": "EUR"
+        }
+      ]
+    },
+    {
+      "name": "get_seatmap",
+      "description": "Retrieves the seat/berth map for a specific offer and segment. For day trains: shows coach layout with seat positions (window/aisle), coach number, row. For night trains: shows compartment types (couchette/sleeper), berth numbers, and availability per berth, including gender-segregated compartments if applicable.",
+      "parameters": [
+        {
+          "name": "offer_id",
+          "type": "string",
+          "description": "Offer.id to retrieve seat map for",
+          "default": null
+        },
+        {
+          "name": "segment_id",
+          "type": "string",
+          "description": "RailSegment.id within the offer",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "create_booking",
+      "description": "Creates a temporary booking holding selected offers and passenger information. Validates offers are still available and passenger counts match accommodation capacity. Returns Booking with status PENDING, expiration time, total price, ticketing fee, and requirements list.",
+      "parameters": [
+        {
+          "name": "offer_ids",
+          "type": "list",
+          "description": "List of Offer.id to book (1-9, same journey)",
+          "default": null
+        },
+        {
+          "name": "passengers",
+          "type": "list",
+          "description": "Passenger details: each must have type, first_name, last_name; optional other fields",
+          "default": null
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "ISO 4217 for display",
+          "default": "EUR"
+        }
+      ]
+    },
+    {
+      "name": "update_booking",
+      "description": "Updates passenger details and selects seat preferences, ancillaries, or applies a gift card. Seat preferences validated against seat map. Cannot be called after booking expires. Returns updated Booking.",
+      "parameters": [
+        {
+          "name": "booking_id",
+          "type": "string",
+          "description": "Booking.id to update",
+          "default": null
+        },
+        {
+          "name": "passengers",
+          "type": "list",
+          "description": "Updated passenger details (must include contact)",
+          "default": null
+        },
+        {
+          "name": "seat_preferences",
+          "type": "list",
+          "description": "Seat/berth preferences per segment per passenger",
+          "default": null
+        },
+        {
+          "name": "ancillaries",
+          "type": "list",
+          "description": "Ancillaries to add",
+          "default": null
+        },
+        {
+          "name": "gift_card_code",
+          "type": "string",
+          "description": "Gift card to apply",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "create_order",
+      "description": "Converts a booking into a confirmed order, pre-booking tickets. Creates Order with status PREBOOKED, reduces inventory, consumes offers. Privileged operation (simulated). Returns Order with reference.",
+      "parameters": [
+        {
+          "name": "booking_id",
+          "type": "string",
+          "description": "Booking.id to confirm",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "finalize_order",
+      "description": "Issues tickets for a pre-booked order. Triggers ticket issuance, updates status to TICKETED, generates Ticket objects (PDF URLs, QR codes, or collection codes). Returns updated Order with tickets.",
+      "parameters": [
+        {
+          "name": "order_id",
+          "type": "string",
+          "description": "Order.id to finalize",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "get_booking",
+      "description": "Retrieves a booking by ID. Returns full booking details including passenger info, offers, prices, expiration time, and required remaining fields.",
+      "parameters": [
+        {
+          "name": "booking_id",
+          "type": "string",
+          "description": "Booking.id",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "get_order",
+      "description": "Retrieves an order and its tickets. Returns the order with all issued tickets, passenger details, segments, and resources (PDF URLs, QR data).",
+      "parameters": [
+        {
+          "name": "order_id",
+          "type": "string",
+          "description": "Order.id",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "cancel_booking",
+      "description": "Cancels a pending booking before it's converted to an order. Releases all held offers back to inventory. No charge. Cannot cancel after order created.",
+      "parameters": [
+        {
+          "name": "booking_id",
+          "type": "string",
+          "description": "Booking.id to cancel",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "cancel_order",
+      "description": "Cancels a ticketed order and processes refund according to fare rules. Supports partial refund for multi-segment orders. Evaluates fare refund policy, instant cancel window, and departure status. Returns refund details.",
+      "parameters": [
+        {
+          "name": "order_id",
+          "type": "string",
+          "description": "Order.id to cancel",
+          "default": null
+        },
+        {
+          "name": "item_ids",
+          "type": "list",
+          "description": "Specific offer part IDs to refund (null = entire order)",
+          "default": null
+        },
+        {
+          "name": "reason",
+          "type": "string",
+          "description": "Cancellation reason (max 200 chars)",
+          "default": ""
+        }
+      ]
+    },
+    {
+      "name": "exchange_offer",
+      "description": "Exchanges a ticketed offer for a different departure. Validates exchange policy, time window, and exchange count. Calculates price difference (charges if higher, no refund if lower). Returns updated Order.",
+      "parameters": [
+        {
+          "name": "order_id",
+          "type": "string",
+          "description": "Order.id",
+          "default": null
+        },
+        {
+          "name": "offer_id",
+          "type": "string",
+          "description": "Original Offer.id being exchanged",
+          "default": null
+        },
+        {
+          "name": "new_journey_id",
+          "type": "string",
+          "description": "RailJourney.id of new journey",
+          "default": null
+        },
+        {
+          "name": "new_offer_ids",
+          "type": "list",
+          "description": "Offer.id(s) on the new journey",
+          "default": null
+        },
+        {
+          "name": "passengers",
+          "type": "list",
+          "description": "Must match original passengers (names cannot change)",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "search_rail_passes",
+      "description": "Searches for available Eurail/Interrail pass products. Returns RailPassProduct objects with per-passenger pricing, applying youth/senior/child discounts automatically.",
+      "parameters": [
+        {
+          "name": "passengers",
+          "type": "list",
+          "description": "Each with type and optional age",
+          "default": null
+        },
+        {
+          "name": "pass_type",
+          "type": "string",
+          "description": "GLOBAL or ONE_COUNTRY",
+          "default": null
+        },
+        {
+          "name": "country_code",
+          "type": "string",
+          "description": "For ONE_COUNTRY passes",
+          "default": null
+        },
+        {
+          "name": "travel_days",
+          "type": "integer",
+          "description": "Preferred number of travel days",
+          "default": null
+        },
+        {
+          "name": "travel_class",
+          "type": "string",
+          "description": "FIRST or SECOND",
+          "default": null
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "ISO 4217 currency",
+          "default": "EUR"
+        }
+      ]
+    },
+    {
+      "name": "create_pass_order",
+      "description": "Purchases a rail pass for one or more passengers. Validates passenger eligibility (age restrictions), creates order and issues mobile pass. No separate ticketing step for passes.",
+      "parameters": [
+        {
+          "name": "pass_product_id",
+          "type": "string",
+          "description": "RailPassProduct.id",
+          "default": null
+        },
+        {
+          "name": "passengers",
+          "type": "list",
+          "description": "Full passenger details",
+          "default": null
+        },
+        {
+          "name": "start_date",
+          "type": "string",
+          "description": "Activation date (ISO 8601)",
+          "default": null
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "ISO 4217 currency",
+          "default": "EUR"
+        }
+      ]
+    },
+    {
+      "name": "list_operators",
+      "description": "Lists all available rail operators in the system. No parameters. Returns list of Operator objects.",
+      "parameters": []
+    },
+    {
+      "name": "list_discount_cards",
+      "description": "Lists all available discount cards with eligibility rules. Can filter by passenger age and country.",
+      "parameters": [
+        {
+          "name": "passenger_age",
+          "type": "integer",
+          "description": "Filter cards available for this age",
+          "default": null
+        },
+        {
+          "name": "country_code",
+          "type": "string",
+          "description": "Filter cards from this country",
+          "default": null
+        }
+      ]
+    }
+  ]
+}

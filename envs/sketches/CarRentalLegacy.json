@@ -1,0 +1,935 @@
+{
+  "name": "CarRentalLegacy",
+  "description": "A GDS-inspired car rental booking platform for searching, pricing, booking, and managing rental vehicles across multiple suppliers, locations, and vehicle types.",
+  "domain": "travel",
+  "entities": [
+    {
+      "name": "Supplier",
+      "fields": [
+        {
+          "name": "code",
+          "type": "string",
+          "description": "IATA/Supplier code (e.g., ZE for Hertz)"
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Full brand name"
+        },
+        {
+          "name": "participation_level",
+          "type": "string",
+          "description": "GDS participation level (A, B, C, D)"
+        },
+        {
+          "name": "phone_number",
+          "type": "string",
+          "description": "Customer service phone number"
+        }
+      ]
+    },
+    {
+      "name": "RentalLocation",
+      "fields": [
+        {
+          "name": "code",
+          "type": "string",
+          "description": "Location code (e.g., JFK01)"
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Location description"
+        },
+        {
+          "name": "supplier_code",
+          "type": "string",
+          "description": "Supplier operating this location"
+        },
+        {
+          "name": "location_type",
+          "type": "string",
+          "description": "Type (AIRPORT, CITY, etc.)"
+        },
+        {
+          "name": "address_line",
+          "type": "string",
+          "description": "Street address"
+        },
+        {
+          "name": "city",
+          "type": "string",
+          "description": "City name"
+        },
+        {
+          "name": "country_code",
+          "type": "string",
+          "description": "ISO 3166-1 alpha-2 country code"
+        },
+        {
+          "name": "airport_code",
+          "type": "string",
+          "description": "Associated IATA airport code if applicable"
+        }
+      ]
+    },
+    {
+      "name": "Vehicle",
+      "fields": [
+        {
+          "name": "acriss_code",
+          "type": "string",
+          "description": "4-character ACRISS classification code"
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Human-readable description (e.g., Toyota Corolla or similar)"
+        },
+        {
+          "name": "category",
+          "type": "string",
+          "description": "ACRISS category (E, C, I, S, F, P, L, etc.)"
+        },
+        {
+          "name": "type",
+          "type": "string",
+          "description": "ACRISS body type (C, D, F, V, etc.)"
+        },
+        {
+          "name": "transmission",
+          "type": "string",
+          "description": "Transmission/drive (A, M, etc.)"
+        },
+        {
+          "name": "fuel_type",
+          "type": "string",
+          "description": "Fuel type code (R, D, H, E)"
+        },
+        {
+          "name": "air_conditioning",
+          "type": "boolean",
+          "description": "Whether the vehicle has air conditioning"
+        },
+        {
+          "name": "max_passengers",
+          "type": "integer",
+          "description": "Maximum passenger capacity"
+        },
+        {
+          "name": "doors",
+          "type": "integer",
+          "description": "Number of doors"
+        },
+        {
+          "name": "large_bags",
+          "type": "integer",
+          "description": "Large suitcase capacity"
+        },
+        {
+          "name": "small_bags",
+          "type": "integer",
+          "description": "Small bag capacity"
+        },
+        {
+          "name": "supplier_code",
+          "type": "string",
+          "description": "Supplier that operates this vehicle type"
+        }
+      ]
+    },
+    {
+      "name": "VehicleOffer",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Unique offer identifier"
+        },
+        {
+          "name": "supplier_code",
+          "type": "string",
+          "description": "Rental supplier code"
+        },
+        {
+          "name": "vehicle_acriss",
+          "type": "string",
+          "description": "ACRISS code of the vehicle"
+        },
+        {
+          "name": "pickup_location_code",
+          "type": "string",
+          "description": "Pickup rental location code"
+        },
+        {
+          "name": "dropoff_location_code",
+          "type": "string",
+          "description": "Return rental location code"
+        },
+        {
+          "name": "pickup_date_time",
+          "type": "string",
+          "description": "ISO 8601 pickup datetime"
+        },
+        {
+          "name": "dropoff_date_time",
+          "type": "string",
+          "description": "ISO 8601 return datetime"
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Availability status (AVAILABLE, CALL, CLOSED)"
+        },
+        {
+          "name": "base_rate_amount",
+          "type": "float",
+          "description": "Base rental price"
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "ISO 4217 currency code"
+        },
+        {
+          "name": "estimated_total_amount",
+          "type": "float",
+          "description": "Estimated total including fees and taxes"
+        },
+        {
+          "name": "mileage_allowance",
+          "type": "string",
+          "description": "Mileage allowance (UNL or distance+unit)"
+        },
+        {
+          "name": "fuel_policy",
+          "type": "string",
+          "description": "Fuel policy type (FULL_FULL, SAME_SAME, etc.)"
+        },
+        {
+          "name": "excess_amount",
+          "type": "float",
+          "description": "Standard deductible in case of damage"
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "Offer creation timestamp"
+        },
+        {
+          "name": "expires_at",
+          "type": "string",
+          "description": "Offer expiration timestamp"
+        }
+      ]
+    },
+    {
+      "name": "RateDetail",
+      "fields": [
+        {
+          "name": "offer_id",
+          "type": "string",
+          "description": "Parent offer ID"
+        },
+        {
+          "name": "base_rate",
+          "type": "float",
+          "description": "Base rental rate"
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "Currency code"
+        },
+        {
+          "name": "young_driver_surcharge",
+          "type": "float",
+          "description": "Daily surcharge for drivers under 25"
+        },
+        {
+          "name": "additional_driver_fee",
+          "type": "float",
+          "description": "Per additional driver per day fee"
+        },
+        {
+          "name": "drop_off_charge",
+          "type": "float",
+          "description": "One-way drop-off fee"
+        },
+        {
+          "name": "cancellation_policies",
+          "type": "list",
+          "description": "List of cancellation policy tiers"
+        },
+        {
+          "name": "coverage_options",
+          "type": "list",
+          "description": "Available optional coverage upgrades"
+        },
+        {
+          "name": "equipment_prices",
+          "type": "list",
+          "description": "Available equipment with prices"
+        },
+        {
+          "name": "driver_requirements",
+          "type": "list",
+          "description": "Minimum age, license requirements"
+        },
+        {
+          "name": "cross_border_allowed",
+          "type": "boolean",
+          "description": "Whether cross-border travel is permitted"
+        },
+        {
+          "name": "payment_methods_accepted",
+          "type": "list",
+          "description": "Accepted payment method types"
+        }
+      ]
+    },
+    {
+      "name": "CoverageType",
+      "fields": [
+        {
+          "name": "code",
+          "type": "string",
+          "description": "Coverage code (CDW, LDW, SCDW, etc.)"
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Display name"
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "What it covers"
+        },
+        {
+          "name": "daily_rate",
+          "type": "float",
+          "description": "Price per day"
+        },
+        {
+          "name": "excess_amount",
+          "type": "float",
+          "description": "Deductible/excess amount"
+        },
+        {
+          "name": "is_included",
+          "type": "boolean",
+          "description": "Whether included in base rate"
+        }
+      ]
+    },
+    {
+      "name": "SpecialEquipment",
+      "fields": [
+        {
+          "name": "code",
+          "type": "string",
+          "description": "ACRISS equipment code (NAV, CSI, ADD, etc.)"
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Human-readable name"
+        },
+        {
+          "name": "daily_rate",
+          "type": "float",
+          "description": "Price per day"
+        },
+        {
+          "name": "max_quantity",
+          "type": "integer",
+          "description": "Maximum orderable quantity"
+        },
+        {
+          "name": "supplier_code",
+          "type": "string",
+          "description": "Supplier that offers it"
+        },
+        {
+          "name": "location_code",
+          "type": "string",
+          "description": "Location-specific availability (null if all locations)"
+        }
+      ]
+    },
+    {
+      "name": "Driver",
+      "fields": [
+        {
+          "name": "first_name",
+          "type": "string",
+          "description": "Given name"
+        },
+        {
+          "name": "last_name",
+          "type": "string",
+          "description": "Family name"
+        },
+        {
+          "name": "date_of_birth",
+          "type": "string",
+          "description": "Date of birth (ISO 8601)"
+        },
+        {
+          "name": "email",
+          "type": "string",
+          "description": "Contact email"
+        },
+        {
+          "name": "phone",
+          "type": "string",
+          "description": "Contact phone number"
+        },
+        {
+          "name": "address_line",
+          "type": "string",
+          "description": "Street address"
+        },
+        {
+          "name": "city",
+          "type": "string",
+          "description": "City"
+        },
+        {
+          "name": "country_code",
+          "type": "string",
+          "description": "Country code (ISO 3166-1 alpha-2)"
+        },
+        {
+          "name": "license_number",
+          "type": "string",
+          "description": "Driver's license number"
+        },
+        {
+          "name": "license_country",
+          "type": "string",
+          "description": "License issuing country"
+        },
+        {
+          "name": "license_date_of_issue",
+          "type": "string",
+          "description": "License issue date (ISO 8601)"
+        }
+      ]
+    },
+    {
+      "name": "AdditionalDriver",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Unique identifier"
+        },
+        {
+          "name": "first_name",
+          "type": "string",
+          "description": "Given name"
+        },
+        {
+          "name": "last_name",
+          "type": "string",
+          "description": "Family name"
+        },
+        {
+          "name": "date_of_birth",
+          "type": "string",
+          "description": "Date of birth"
+        },
+        {
+          "name": "license_number",
+          "type": "string",
+          "description": "Driver's license number"
+        },
+        {
+          "name": "license_country",
+          "type": "string",
+          "description": "License country"
+        }
+      ]
+    },
+    {
+      "name": "RentalBooking",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Unique booking ID"
+        },
+        {
+          "name": "confirmation_number",
+          "type": "string",
+          "description": "Supplier confirmation/locator code"
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Booking status (PENDING, CONFIRMED, AMENDED, CANCELLED, CHECKED_OUT, CLOSED)"
+        },
+        {
+          "name": "offer_id",
+          "type": "string",
+          "description": "Associated VehicleOffer ID"
+        },
+        {
+          "name": "supplier_code",
+          "type": "string",
+          "description": "Rental supplier code"
+        },
+        {
+          "name": "pickup_location_code",
+          "type": "string",
+          "description": "Pickup location code"
+        },
+        {
+          "name": "dropoff_location_code",
+          "type": "string",
+          "description": "Return location code"
+        },
+        {
+          "name": "pickup_date_time",
+          "type": "string",
+          "description": "Scheduled pickup datetime"
+        },
+        {
+          "name": "dropoff_date_time",
+          "type": "string",
+          "description": "Scheduled return datetime"
+        },
+        {
+          "name": "vehicle_acriss",
+          "type": "string",
+          "description": "ACRISS code of booked vehicle"
+        },
+        {
+          "name": "driver",
+          "type": "dict",
+          "description": "Primary driver details (Driver object)"
+        },
+        {
+          "name": "additional_drivers",
+          "type": "list",
+          "description": "List of AdditionalDriver objects"
+        },
+        {
+          "name": "selected_coverage",
+          "type": "list",
+          "description": "List of selected coverage codes"
+        },
+        {
+          "name": "equipment",
+          "type": "list",
+          "description": "List of equipment {code, quantity}"
+        },
+        {
+          "name": "total_amount",
+          "type": "float",
+          "description": "Total confirmed price"
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "Billing currency"
+        },
+        {
+          "name": "base_amount",
+          "type": "float",
+          "description": "Base rental rate"
+        },
+        {
+          "name": "fees_and_taxes",
+          "type": "float",
+          "description": "Mandatory fees and taxes"
+        },
+        {
+          "name": "young_driver_surcharge",
+          "type": "float",
+          "description": "Young driver surcharge applied"
+        },
+        {
+          "name": "additional_driver_fee",
+          "type": "float",
+          "description": "Additional driver fees"
+        },
+        {
+          "name": "drop_off_charge",
+          "type": "float",
+          "description": "One-way drop-off fee"
+        },
+        {
+          "name": "fuel_policy",
+          "type": "string",
+          "description": "Fuel policy at booking time"
+        },
+        {
+          "name": "payment_type",
+          "type": "string",
+          "description": "GUARANTEE, PREPAID, or POSTPAID"
+        },
+        {
+          "name": "credit_card_last_four",
+          "type": "string",
+          "description": "Last four digits of card used"
+        },
+        {
+          "name": "affiliate_reference_id",
+          "type": "string",
+          "description": "Unique client reference for idempotency"
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "Booking creation timestamp"
+        },
+        {
+          "name": "cancelled_at",
+          "type": "string",
+          "description": "Cancellation timestamp"
+        },
+        {
+          "name": "refund_amount",
+          "type": "float",
+          "description": "Amount refunded if cancelled"
+        },
+        {
+          "name": "penalty_amount",
+          "type": "float",
+          "description": "Cancellation penalty amount"
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "search_vehicles",
+      "description": "Search for available rental cars by location (airport/city or coordinates), dates, driver age, and optional filters. Returns a list of VehicleOffer objects with estimated pricing. Offers expire after approximately 90 minutes.",
+      "parameters": [
+        {
+          "name": "pickup_location_code",
+          "type": "string",
+          "description": "IATA airport or city code for pickup",
+          "default": null
+        },
+        {
+          "name": "pickup_latitude",
+          "type": "float",
+          "description": "Pickup location latitude (alternative to code)",
+          "default": null
+        },
+        {
+          "name": "pickup_longitude",
+          "type": "float",
+          "description": "Pickup location longitude",
+          "default": null
+        },
+        {
+          "name": "dropoff_location_code",
+          "type": "string",
+          "description": "Return location code (same as pickup if null)",
+          "default": null
+        },
+        {
+          "name": "pickup_date_time",
+          "type": "string",
+          "description": "ISO 8601 pickup datetime",
+          "default": null
+        },
+        {
+          "name": "dropoff_date_time",
+          "type": "string",
+          "description": "ISO 8601 return datetime",
+          "default": null
+        },
+        {
+          "name": "driver_age",
+          "type": "integer",
+          "description": "Driver age for eligibility and pricing",
+          "default": 30
+        },
+        {
+          "name": "supplier_codes",
+          "type": "list",
+          "description": "List of supplier codes to include",
+          "default": null
+        },
+        {
+          "name": "vehicle_category",
+          "type": "string",
+          "description": "Filter by ACRISS category (E, C, I, S, F, P, L)",
+          "default": null
+        },
+        {
+          "name": "transmission",
+          "type": "string",
+          "description": "Transmission filter: A=Auto, M=Manual",
+          "default": null
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "ISO 4217 currency for pricing display",
+          "default": "USD"
+        },
+        {
+          "name": "max_results",
+          "type": "integer",
+          "description": "Maximum number of offers to return (capped at 200)",
+          "default": 50
+        }
+      ]
+    },
+    {
+      "name": "get_vehicle_details",
+      "description": "Retrieve full pricing breakdown, coverage options, equipment, and policy conditions for a specific VehicleOffer. Returns a RateDetail object.",
+      "parameters": [
+        {
+          "name": "offer_id",
+          "type": "string",
+          "description": "ID of the VehicleOffer to inspect",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "check_availability",
+      "description": "Re-check live pricing and availability for an offer. Triggers a real-time price refresh; if price changed ≤10% returns with warning, >10% returns significant change error. Extends offer expiry by 15 minutes on success.",
+      "parameters": [
+        {
+          "name": "offer_id",
+          "type": "string",
+          "description": "ID of the VehicleOffer to re-check",
+          "default": null
+        },
+        {
+          "name": "driver_age",
+          "type": "integer",
+          "description": "Override driver age for recalculation",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "create_booking",
+      "description": "Confirm a reservation for the selected vehicle. Validates offer validity, driver eligibility, coverage hierarchy, equipment availability, and credit card guarantee. Generates confirmation number. Supports idempotency via affiliate_reference_id.",
+      "parameters": [
+        {
+          "name": "offer_id",
+          "type": "string",
+          "description": "ID of the VehicleOffer to book",
+          "default": null
+        },
+        {
+          "name": "driver",
+          "type": "dict",
+          "description": "Primary driver details (Driver object)",
+          "default": null
+        },
+        {
+          "name": "additional_drivers",
+          "type": "list",
+          "description": "List of AdditionalDriver objects (max 3)",
+          "default": null
+        },
+        {
+          "name": "selected_coverage",
+          "type": "list",
+          "description": "List of coverage codes (e.g., [\"CDW\", \"SLI\"])",
+          "default": [
+            "CDW"
+          ]
+        },
+        {
+          "name": "equipment",
+          "type": "list",
+          "description": "List of equipment {code, quantity}",
+          "default": null
+        },
+        {
+          "name": "payment_method",
+          "type": "string",
+          "description": "Payment method type",
+          "default": "CREDIT_CARD"
+        },
+        {
+          "name": "credit_card",
+          "type": "dict",
+          "description": "Credit card details (number, holder_name, vendor_code, expiry_date, cvv)",
+          "default": null
+        },
+        {
+          "name": "affiliate_reference_id",
+          "type": "string",
+          "description": "Unique client reference for idempotency",
+          "default": null
+        },
+        {
+          "name": "flight_number",
+          "type": "string",
+          "description": "Arriving flight number for airport pickup synchronization",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "get_booking",
+      "description": "Retrieve full details of an existing booking by booking ID or confirmation number.",
+      "parameters": [
+        {
+          "name": "booking_id",
+          "type": "string",
+          "description": "Booking UUID or confirmation number",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "list_bookings",
+      "description": "List bookings with optional filters for status, supplier, location, driver email, date range, or client reference. Returns paginated results.",
+      "parameters": [
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Filter by booking status",
+          "default": null
+        },
+        {
+          "name": "supplier_code",
+          "type": "string",
+          "description": "Filter by supplier code",
+          "default": null
+        },
+        {
+          "name": "driver_email",
+          "type": "string",
+          "description": "Filter by driver email",
+          "default": null
+        },
+        {
+          "name": "page",
+          "type": "integer",
+          "description": "Page number for pagination",
+          "default": 1
+        },
+        {
+          "name": "per_page",
+          "type": "integer",
+          "description": "Results per page (max 100)",
+          "default": 20
+        }
+      ]
+    },
+    {
+      "name": "cancel_booking",
+      "description": "Cancel a booking and calculate applicable cancellation penalty based on time until pickup. Supports simulate mode for penalty preview. Releases credit card hold.",
+      "parameters": [
+        {
+          "name": "booking_id",
+          "type": "string",
+          "description": "Booking to cancel",
+          "default": null
+        },
+        {
+          "name": "reason",
+          "type": "string",
+          "description": "Optional cancellation reason",
+          "default": null
+        },
+        {
+          "name": "simulate",
+          "type": "boolean",
+          "description": "If true, returns penalty estimate without cancelling",
+          "default": false
+        }
+      ]
+    },
+    {
+      "name": "modify_booking",
+      "description": "Modify selected fields of an existing booking. Can change dropoff location, dropoff time, coverage, equipment, or additional drivers. Pickup location, pickup time, and vehicle class cannot be changed (requires cancellation and rebook). Updates status to AMENDED and recalculates pricing.",
+      "parameters": [
+        {
+          "name": "booking_id",
+          "type": "string",
+          "description": "Booking to modify",
+          "default": null
+        },
+        {
+          "name": "dropoff_location_code",
+          "type": "string",
+          "description": "New dropoff location code",
+          "default": null
+        },
+        {
+          "name": "dropoff_date_time",
+          "type": "string",
+          "description": "New return datetime",
+          "default": null
+        },
+        {
+          "name": "selected_coverage",
+          "type": "list",
+          "description": "New coverage selections (replaces existing)",
+          "default": null
+        },
+        {
+          "name": "equipment",
+          "type": "list",
+          "description": "New equipment list (replaces existing)",
+          "default": null
+        },
+        {
+          "name": "additional_drivers",
+          "type": "list",
+          "description": "New additional driver list (replaces existing)",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "add_equipment",
+      "description": "Add equipment to an existing booking. Validates availability at the booking's pickup location and calculates additional cost. Can replace or append.",
+      "parameters": [
+        {
+          "name": "booking_id",
+          "type": "string",
+          "description": "Booking UUID",
+          "default": null
+        },
+        {
+          "name": "equipment",
+          "type": "list",
+          "description": "Array of {code, quantity} to add",
+          "default": null
+        },
+        {
+          "name": "replace_existing",
+          "type": "boolean",
+          "description": "If true, replace all existing equipment; if false, append",
+          "default": false
+        }
+      ]
+    },
+    {
+      "name": "generate_voucher",
+      "description": "Generate a rental voucher/confirmation document for a confirmed booking. Returns a JSON object or PDF stub URL with all booking details.",
+      "parameters": [
+        {
+          "name": "booking_id",
+          "type": "string",
+          "description": "Booking to generate voucher for",
+          "default": null
+        },
+        {
+          "name": "format",
+          "type": "string",
+          "description": "Output format (JSON or PDF)",
+          "default": "JSON"
+        }
+      ]
+    }
+  ]
+}
