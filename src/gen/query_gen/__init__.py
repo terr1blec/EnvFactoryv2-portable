@@ -19,6 +19,7 @@ from src.tools.tool_manager import ToolManager
 from src.tools.tool_template import render_tools
 from src.utils.decorator import retry
 from src.utils.diff import diff_dict
+from src.utils.parser import to_bool
 from src.utils.sample import sample_environments
 from src.utils.sketch import load_sketch
 from src.utils.agent_tools import (
@@ -437,7 +438,7 @@ class QueryGen(Gen):
             return_exceptions=True,
         )
         for attempt, decision in zip(task.attempts, decisions):
-            attempt.success = False if isinstance(decision, Exception) else decision
+            attempt.success = to_bool(decision)
 
         task.acc = sum(a.success for a in task.attempts) / len(task.attempts) if task.attempts else 0.0
         self.logger.logger.info(

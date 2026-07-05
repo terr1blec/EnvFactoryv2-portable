@@ -4,6 +4,17 @@ import json
 import re
 
 
+def to_bool(text) -> bool:
+    if isinstance(text, bool):
+        return text
+    elif isinstance(text, str):
+        return text.strip().lower() == "true"
+    elif isinstance(text, list):
+        return to_bool(text[-1] if text else False)
+    else:
+        return False
+
+
 def to_JSON(text: str, force_return_dict: bool = False) -> dict:
     """Convert text to JSON, extracting from markdown blocks if needed."""
     # Try direct JSON parse
