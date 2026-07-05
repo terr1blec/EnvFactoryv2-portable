@@ -64,20 +64,16 @@ def scan_log_folders(force_refresh=False, selected_dirs=None):
             and now - _scan_cache['ts'] < _SCAN_CACHE_TTL_SECONDS):
         return _scan_cache['files']
 
-    entries = []
+    files = []
     for folder in folders:
-        for root, _dirs, files in os.walk(folder):
-            for name in files:
+        for root, _dirs, names in os.walk(folder):
+            for name in names:
                 if name.endswith(LOG_FILE_EXTENSION):
-                    path = os.path.join(root, name)
-                    try:
-                        entries.append((os.path.getmtime(path), path))
-                    except OSError:
-                        continue
+                    files.append(os.path.join(root, name))
 
-    # Newest first by modification time (robust to any filename scheme).
-    entries.sort(reverse=True)
-    files = [path for _mtime, path in entries]
+    # Newest first: the zero-padded YYYYMMDD_HHMMSS filename prefix makes
+    # reverse-alphabetical order the same as reverse-chronological.
+    files.sort(key=os.path.basename, reverse=True)
 
     _scan_cache = {'_key': cache_key, 'files': files, 'ts': now}
     return files
