@@ -29,7 +29,7 @@ async def main():
         enable_thinking=True,
 
         # Logging
-        log_folder="log",
+        log_folder="log/EnvGen",
         enable_dump_token_usage=False,
 
         # Tool Configuration
@@ -39,7 +39,7 @@ async def main():
         research_folder="envs/research",
         sketch_folder="envs/sketches",
         tool_folder="envs/tools",
-        environment_config_path="config/environment_config.json",
+        environment_config_path="configs/environment_config.json",
     )
 
     # Run pipeline

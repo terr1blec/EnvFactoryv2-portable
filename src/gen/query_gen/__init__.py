@@ -591,7 +591,7 @@ class QueryGen(Gen):
 
     async def terminate(self, context: QueryGenContext, success: bool = False) -> None:
         """Persist final artifacts, dump the run log, and close sessions."""
-        name = f"{datetime.now().strftime('%Y%m%d_%H%M%S')}_{self.config.seed}"
+        name = f"{datetime.now().strftime('%Y%m%d_%H%M%S')}-evo_{self.config.evolve_model}-sol_{self.config.solve_model}-seed{self.config.seed}"
 
         # Save the sample
         if success:

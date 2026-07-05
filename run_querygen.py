@@ -23,13 +23,13 @@ async def main():
         max_retries=3,
         max_iterations=20,
         max_agent_turns=15,
-        max_turns=2,
+        max_turns=3,
 
         # Environment Sampling
         sample_strategy="naive",
         min_envs=1,
         max_envs=3,
-        seed=2,
+        seed=23,
 
         # Solve / Evaluate
         pass_k=8,
@@ -47,7 +47,7 @@ async def main():
         enable_thinking=True,
 
         # Logging
-        log_folder="log",
+        log_folder="log/QueryGen",
         enable_dump_token_usage=False,
 
         # Tool Configuration
@@ -55,7 +55,7 @@ async def main():
 
         # File Management
         save_folder="data/queries",
-        environment_config_path = "config/environment_config.json",
+        environment_config_path = "configs/environment_config.json",
     )
 
     ckpt_path = None
