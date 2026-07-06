@@ -7,7 +7,7 @@ logger = logging.getLogger(__name__)
 
 # Batch configuration
 CONCURRENCY = 5
-SEEDS = range(0, 10)  # seeds 0..9
+SEEDS = range(20, 50)
 CKPT_PATH = None
 
 

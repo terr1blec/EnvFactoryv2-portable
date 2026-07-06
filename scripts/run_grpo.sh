@@ -12,13 +12,12 @@ module load gcc/11.5
 INFER_BACKEND=sglang
 
 PROJECT_DIR="$PWD"
-# Pin `import verl` to the vendored submodule and make `import src.*` work in the
-# driver AND every Ray worker (reward fn + tool manager live under src/).
+
 export PYTHONPATH="$PROJECT_DIR:$PROJECT_DIR/verl:${PYTHONPATH:-}"
 
-MODEL_PATH=/data/user/mxubh/LLaMAFactory/models/qwen3-4b/env_factory_sft_ds/checkpoint-192
-project_name=ToolAgent-DS-4B
-experiment_name=${project_name}-SFT-RL-grpo
+MODEL_PATH=/data/user/mxubh/models/Qwen3/Qwen3-4B
+project_name=ToolAgent-4B
+experiment_name=${project_name}-RL-GRPO
 
 NNODES=1
 NGPUS_PER_NODE=8
