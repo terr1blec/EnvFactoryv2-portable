@@ -20,3 +20,15 @@ conda create -n toolagent python=3.12
 conda activate toolagent
 pip install -r requirements.txt
 ```
+
+### VeRL
+We use [VeRL v0.7.1](https://github.com/RolandXMR/verl/tree/release/v0.7.1) for GRPO and PPO training and we keep our changes minimal as follow:
+```
+📁 verl/
+├── 📁 experimental/
+│   ├── 📁 agent_loop/
+│   │   └── 📄 tool_agent_loop.py
+└── 📁 utils/
+    └── 📁 dataset/
+        └── 📄 rl_dataset.py
+```
