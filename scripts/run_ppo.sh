@@ -1,57 +1,73 @@
 #!/usr/bin/env bash
-# PPO | Qwen3 | vLLM/SGLang
-
+# PPO | Qwen3 & Qwen3.5 | SGLang/vLLM
 set -xeuo pipefail
-unset ROCR_VISIBLE_DEVICES
-unset HIP_VISIBLE_DEVICES
+
+unset ROCR_VISIBLE_DEVICES HIP_VISIBLE_DEVICES
 export HF_HUB_OFFLINE=1
 export CUDA_VISIBLE_DEVICES=0,1,2,3,4,5,6,7
+export TRITON_CACHE_DIR="/tmp/triton_cache_mxubh"
+rm -rf "$TRITON_CACHE_DIR"; mkdir -p "$TRITON_CACHE_DIR"
+
 module load gcc/11.5
 
 ########################### user-adjustable ###########################
-INFER_BACKEND=vllm
+INFER_BACKEND=sglang
 
 PROJECT_DIR="$PWD"
-
 export PYTHONPATH="$PROJECT_DIR:$PROJECT_DIR/verl:${PYTHONPATH:-}"
 
-MODEL_PATH=/data/user/mxubh/models/Qwen3/Qwen3-4B
-project_name=ToolAgent-4B
-experiment_name=${project_name}-RL-ppo
-
+# model / experiment
+MODEL_PATH=/data/user/mxubh/models/Qwen3/Qwen3-8B
 CRITIC_MODEL_PATH=${CRITIC_MODEL_PATH:-$MODEL_PATH}
+project_name=ToolAgent-8B
+experiment_name=${project_name}-RL-ppo
+ckpt_dir=/data/user/mxubh/verl/checkpoints
 
 NNODES=1
 NGPUS_PER_NODE=8
 
+# data
 train_files=data/rl/toolagent_train.jsonl
 val_files=data/rl/toolagent_val.jsonl
 env_config=configs/environment_config.json
 
-train_batch_size=256
-ppo_mini_batch_size=64
-ppo_micro_batch_size_per_gpu=1
+# sequence lengths
 max_prompt_length=16384
 max_response_length=8192
 
+# batching / parallelism
+train_batch_size=256
+ppo_mini_batch_size=64
+use_dynamic_bsz=True
+max_token_len_per_gpu=32768
+ppo_micro_batch_size_per_gpu=1
+sp_size=2
+
+# optim
 actor_lr=1e-6
 critic_lr=1e-5
+lr_warmup_ratio=0.0
 kl_coef=0.001
 gamma=1.0
 lam=1.0
 
+# rollout
 rollout_tp=1
-rollout_gpu_mem_util=0.6
+rollout_gpu_mem_util=0.6 # 8b: 0.6; 4b: 0.85 1.7b: 0.9
 rollout_n=1
 rollout_temperature=0.7
+val_temperature=0.7
 
+# multi-turn tool use
 tool_format=hermes
 max_assistant_turns=8
 max_tool_response_length=1024
 
+# schedule
 total_epochs=10
 save_freq=10
 test_freq=5
+val_before_train=False
 ########################### end user-adjustable ###########################
 
 ALGORITHM=(
@@ -64,25 +80,26 @@ ALGORITHM=(
     algorithm.kl_ctrl.kl_coef=${kl_coef}
 )
 
-REWARD=(
-    reward.custom_reward_function.path=src/tools/tool_reward.py
-    reward.custom_reward_function.name=compute_tool_reward
-    +reward.custom_reward_function.reward_kwargs.tool_format=${tool_format}
-    +reward.custom_reward_function.reward_kwargs.trace_weight=0.5
-    +reward.custom_reward_function.reward_kwargs.state_weight=0.5
-)
-
 DATA=(
     data.train_files="$train_files"
     data.val_files="$val_files"
     data.train_batch_size=${train_batch_size}
     data.prompt_key=prompt
     data.return_raw_chat=True
+    data.shuffle=True
     data.max_prompt_length=${max_prompt_length}
     data.max_response_length=${max_response_length}
     data.filter_overlong_prompts=True
-    data.truncation='error'
+    data.truncation=error
     data.tool_config_path="$env_config"
+)
+
+REWARD=(
+    reward.custom_reward_function.path=src/tools/tool_reward.py
+    reward.custom_reward_function.name=compute_tool_reward
+    +reward.custom_reward_function.reward_kwargs.tool_format=${tool_format}
+    +reward.custom_reward_function.reward_kwargs.trace_weight=0.5
+    +reward.custom_reward_function.reward_kwargs.state_weight=0.5
 )
 
 MODEL=(
@@ -94,8 +111,12 @@ MODEL=(
 
 ACTOR=(
     actor_rollout_ref.actor.optim.lr=${actor_lr}
+    actor_rollout_ref.actor.optim.lr_warmup_steps_ratio=${lr_warmup_ratio}
     actor_rollout_ref.actor.ppo_mini_batch_size=${ppo_mini_batch_size}
     actor_rollout_ref.actor.ppo_micro_batch_size_per_gpu=${ppo_micro_batch_size_per_gpu}
+    actor_rollout_ref.actor.use_dynamic_bsz=${use_dynamic_bsz}
+    actor_rollout_ref.actor.ppo_max_token_len_per_gpu=${max_token_len_per_gpu}
+    actor_rollout_ref.actor.ulysses_sequence_parallel_size=${sp_size}
     actor_rollout_ref.actor.use_kl_loss=False
     actor_rollout_ref.actor.entropy_coeff=0
     actor_rollout_ref.actor.fsdp_config.param_offload=False
@@ -107,9 +128,14 @@ ROLLOUT=(
     actor_rollout_ref.rollout.mode=async
     actor_rollout_ref.rollout.tensor_model_parallel_size=${rollout_tp}
     actor_rollout_ref.rollout.gpu_memory_utilization=${rollout_gpu_mem_util}
+    actor_rollout_ref.rollout.max_num_batched_tokens=${max_token_len_per_gpu}
     actor_rollout_ref.rollout.n=${rollout_n}
     actor_rollout_ref.rollout.temperature=${rollout_temperature}
     actor_rollout_ref.rollout.log_prob_micro_batch_size_per_gpu=8
+    actor_rollout_ref.rollout.val_kwargs.do_sample=True
+    actor_rollout_ref.rollout.val_kwargs.temperature=${val_temperature}
+    actor_rollout_ref.rollout.val_kwargs.top_p=0.95
+    actor_rollout_ref.rollout.val_kwargs.n=1
     actor_rollout_ref.rollout.trace.backend=tensorboard
     actor_rollout_ref.rollout.trace.token2text=True
     actor_rollout_ref.rollout.agent.default_agent_loop=tool_agent
@@ -129,7 +155,11 @@ CRITIC=(
     critic.model.use_remove_padding=True
     critic.model.enable_gradient_checkpointing=True
     critic.optim.lr=${critic_lr}
+    critic.optim.lr_warmup_steps_ratio=${lr_warmup_ratio}
     critic.ppo_micro_batch_size_per_gpu=${ppo_micro_batch_size_per_gpu}
+    critic.use_dynamic_bsz=${use_dynamic_bsz}
+    critic.ppo_max_token_len_per_gpu=${max_token_len_per_gpu}
+    critic.ulysses_sequence_parallel_size=${sp_size}
     critic.model.fsdp_config.param_offload=False
     critic.model.fsdp_config.optimizer_offload=False
 )
@@ -144,6 +174,13 @@ TRAINER=(
     trainer.save_freq=${save_freq}
     trainer.test_freq=${test_freq}
     trainer.total_epochs=${total_epochs}
+    trainer.val_before_train=${val_before_train}
+    trainer.log_val_generations=20
+    trainer.default_local_dir=${ckpt_dir}/${experiment_name}
+    trainer.resume_mode=auto # auto or resume_path
+    # trainer.resume_from_path=/data/user/mxubh/verl/checkpoints/...
+    trainer.max_actor_ckpt_to_keep=3
+    trainer.max_critic_ckpt_to_keep=3
     trainer.validation_data_dir=log_validation/${experiment_name}
     trainer.rollout_data_dir=log_rollout/${experiment_name}
 )
@@ -160,6 +197,5 @@ python3 -m verl.trainer.main_ppo \
     "${TRAINER[@]}" \
     "$@"
 
-# trainer.resume_mode=resume_path \
-# trainer.resume_from_path=/data/user/mxubh/verl/checkpoints/... \
-# gpu_memory_utilization: 8b: 0.6; 4b: 0.85 1.7b: 0.9
+# resume_mode=auto already restores the latest ckpt in default_local_dir;
+# for an explicit path use: trainer.resume_mode=resume_path trainer.resume_from_path=<ckpt>
