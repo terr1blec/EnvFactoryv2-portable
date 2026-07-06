@@ -46,10 +46,14 @@ Your task is to generate a JSON config that describes the scenario and is direct
 {scenario}
 
 # Specification
-1. Contextual: The config must authentically match the scenario and the user persona.
-2. Consistency: Keep the config logically consistent with any already-generated sibling configs - shared people, dates, locations, and references must agree across environments.
-3. Schema Compliance: Strictly follow the database schema — correct keys, types, and constraints. Produce syntactically valid JSON that passes validation.
-4. Full Population: Fill EVERY field with concrete, realistic, and reasonable values. Do NOT leave empty or defaults. Do NOT use placeholder or example data (e.g. phone: 123456 or email: example@example.com)
+1. Contextual & Current: The config must authentically match the scenario and user persona, and reflect its CURRENT moment in time. When the scenario frames something as not-yet-done ("needs to book", "still has to", "wants to clean up"), seed the state BEFORE that action so the task stays performable — never pre-complete the user's task by seeding its finished result.
+2. Consistency: Stay consistent with any already-generated sibling configs by sharing the same FACTS — people, dates, locations, and cross-referenced entities. Do NOT import a sibling's numeric scale, unit, or formatting convention into a schema that does not call for it.
+3. Schema Compliance: Strictly follow the database schema — correct keys, types, and constraints — and produce syntactically valid JSON. Validation only checks types, so the semantic correctness below is your responsibility, not the validator's.
+4. Reconstruct a coherent world state that the environment's own tools could actually have produced:
+- Reference/catalog data — the pre-existing world (aircraft, routes, hotels, policies): fill richly and realistically.
+- Runtime state — what the tools create and maintain at call time (bookings, search offers, payments, quotes, seat maps, usage registries, audit/version logs): leave EMPTY. The only exception is a specific pre-existing record the scenario requires the user to act on (e.g. an existing booking to change); seed just that one, and make it reproducible by a real sequence of tool calls — matching the exact status values, id/timestamp formats, and object shapes the tools emit, honoring their rules (e.g. a non-refundable fare yields no refund) and invariants, and including every companion side effect of the same call (inventory decrements, generated child records, caches flipped).
+- Integrity & derived values: every referenced id or name must resolve to an entity that exists (and both sides of a two-way link must agree); every catalog row and every pairing the scenario implies (return legs, named destinations) must be reachable and complete; recompute every value the tools would compute (counts, totals, taxes, remaining stock, timestamps) from the rows you wrote rather than estimating it.
+5. Realism: Fill applicable fields with concrete, realistic values, but leave a field null when it is not semantically applicable. Never use placeholder, sequential, or well-known example data (e.g. 555 phone numbers, example@example.com, 1234567, a cloud provider's sample key/ARN); generate distinct values matching the length and character set the environment's own generators produce.
 
 # Output Schema
 You may reason first, but your final output must include the config inside XML tags as a single JSON object:
@@ -58,12 +62,10 @@ You may reason first, but your final output must include the config inside XML t
 </schema>
 """
 
-SEED_AGENT_USER_PROMPT = """# Target Env: {env_name}
-
-# Existing Configs
+SEED_AGENT_USER_PROMPT = """# Sibling Configs
 {current_configs}
 
-# Database Schema
+# Database Schema: {env_name}
 {schema}
 """
 

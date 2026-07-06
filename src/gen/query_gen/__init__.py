@@ -323,8 +323,8 @@ class QueryGen(Gen):
         if prompt is None:
             seeded = context.init_state
             prompt = SEED_AGENT_USER_PROMPT.format(
-                env_name=env,
                 current_configs=json.dumps(seeded, ensure_ascii=False, indent=2) if seeded else "None",
+                env_name=env,
                 schema=self.tool_manager.get_config_schema(env, mode="Python"),
             )
 
