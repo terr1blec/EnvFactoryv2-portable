@@ -184,8 +184,7 @@ class QueryGen(Gen):
         """Get assistant tools and system prompt."""
         tools = self.tool_manager.filter_tools(context.envs)
         context.assistant_tools = tools
-        interaction_rule = SOLVE_INTERACTION_RULE if self.config.mode == QueryGenMode.User else ""
-        instruction = SOLVE_AGENT_PROMPT.format(interaction_rule=interaction_rule)
+        instruction = SOLVE_AGENT_PROMPT
         context.assistant_prompt = self.template.build_system(instruction, tools)
 
     def _render_environments(self, env_names: List[str]) -> str:

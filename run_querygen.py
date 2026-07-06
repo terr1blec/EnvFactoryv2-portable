@@ -5,10 +5,15 @@ from src.gen.query_gen import QueryGen, QueryGenConfig, QueryGenMode
 
 logger = logging.getLogger(__name__)
 
+# Batch configuration
+CONCURRENCY = 5
+SEEDS = range(0, 10)  # seeds 0..9
+CKPT_PATH = None
 
-async def main():
-    # Configuration - edit values directly here
-    config = QueryGenConfig(
+
+def build_config(seed: int) -> QueryGenConfig:
+    """Build a QueryGenConfig for a single seed."""
+    return QueryGenConfig(
         # Model Configuration
         plan_model="deepseek",
         seed_model="deepseek",
@@ -29,7 +34,7 @@ async def main():
         sample_strategy="naive",
         min_envs=1,
         max_envs=3,
-        seed=24,
+        seed=seed,
 
         # Solve / Evaluate
         pass_k=8,
@@ -55,14 +60,26 @@ async def main():
 
         # File Management
         save_folder="data/queries",
-        environment_config_path = "configs/environment_config.json",
+        environment_config_path="configs/environment_config.json",
     )
 
-    ckpt_path = None
 
-    # Run pipeline
-    gen = QueryGen(config)
-    await gen.gen(ckpt_path=ckpt_path)
+async def run_seed(seed: int, semaphore: asyncio.Semaphore) -> None:
+    """Run one QueryGen pipeline for a given seed under the concurrency limit."""
+    async with semaphore:
+        logger.info("🚀 Starting seed %d", seed)
+        try:
+            gen = QueryGen(build_config(seed))
+            await gen.gen(ckpt_path=CKPT_PATH)
+            logger.info("✅ Finished seed %d", seed)
+        except Exception:
+            logger.exception("❌ Seed %d failed", seed)
+
+
+async def main():
+    # Fan out the seeds, capping how many run at once.
+    semaphore = asyncio.Semaphore(CONCURRENCY)
+    await asyncio.gather(*(run_seed(seed, semaphore) for seed in SEEDS))
 
 
 if __name__ == "__main__":

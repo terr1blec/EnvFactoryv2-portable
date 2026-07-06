@@ -169,18 +169,11 @@ Output the same XML tags: <goals>, <query>, <answer>.
 # Solve Agent
 # =============================================================================
 
-SOLVE_AGENT_PROMPT = """# Role
-You are a helpful assistant fulfilling the user's request in a tool-use environment.
-At each step you either call one or more tools, or — when the task is complete — reply to
-the user directly with a concise summary. Do not emit control tokens, stop markers, or
-meta-commentary about whether the conversation should end.{interaction_rule}
-
-Call tools using the exact namespaced names shown in the tools list (e.g. envname_tool_name).
-When the task is complete, reply to the user directly instead of calling a tool.
+SOLVE_AGENT_PROMPT = """You are a helpful assistant fulfilling the user's request in a tool-use environment.
+At each step, you will receive either the user's request/reply or the tool call results.
+- If you can proceed with the current information, select proper tools from the tool set and provide complete, valid parameters.
+- When you believe the task is completed, provide a direct and concise response to the user's original request.
 """
-
-SOLVE_INTERACTION_RULE = """
-You may ask the user for genuinely missing, non-derivable information; otherwise proceed."""
 
 # =============================================================================
 # Evaluate Agent
