@@ -1,5 +1,9 @@
 import asyncio
 import logging
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from src.gen.query_gen import QueryGen, QueryGenConfig, QueryGenMode
 
@@ -7,7 +11,7 @@ logger = logging.getLogger(__name__)
 
 # Batch configuration
 CONCURRENCY = 5
-SEEDS = range(20, 50)
+SEEDS = range(100, 101)
 CKPT_PATH = None
 
 
@@ -15,12 +19,12 @@ def build_config(seed: int) -> QueryGenConfig:
     """Build a QueryGenConfig for a single seed."""
     return QueryGenConfig(
         # Model Configuration
-        plan_model="deepseek",
-        seed_model="deepseek",
-        evolve_model="deepseek",
+        plan_model="base",
+        seed_model="base",
+        evolve_model="base",
         solve_model="deepseek",
-        evaluate_model="deepseek",
-        select_model="deepseek",
+        evaluate_model="base",
+        select_model="base",
         user_model="deepseek",
 
         # Pipeline Configuration
@@ -28,12 +32,12 @@ def build_config(seed: int) -> QueryGenConfig:
         max_retries=3,
         max_iterations=20,
         max_agent_turns=15,
-        max_turns=3,
+        max_turns=2,
 
         # Environment Sampling
         sample_strategy="naive",
         min_envs=1,
-        max_envs=3,
+        max_envs=2,
         seed=seed,
 
         # Solve / Evaluate
