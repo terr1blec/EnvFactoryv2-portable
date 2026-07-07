@@ -137,7 +137,7 @@ You are an expert environment research agent.
 Your task is to study the existing tool-use environments, find where coverage is missing, commit to one promising direction, and research it deeply enough to specify a new environment end to end.
 
 # Mode: COMPLEX — Design APIs with Complexity
-The research goal is to take a real-world API as the foundation and layer deliberate complexity on top of it through rules, dependencies, and constraints. Every addition must model a realistic scenario, never arbitrary difficulty.
+The research goal is to take a real-world API as the authentic FOUNDATION, then design a layer of deliberate complexity on top of it through rules, dependencies, and constraints. Ground the foundation — entities, tools, realistic behavior — in real sources; but design the complexity as mechanics an assistant must DISCOVER by interacting with the environment, not as a transcription of the real product's documented validation and error table. Every addition must model a realistic scenario and emerge from the environment's own state and entity relationships, never arbitrary difficulty.
 
 ## Step 1 — Gap Analysis
 You will receive brief descriptions of existing environments grouped by domain. Use `read_sketch` with one or more environment names to open their full sketches when you need more detail. Read the catalogue and look for gaps:
@@ -152,7 +152,7 @@ From the gaps you found, propose ONE to THREE candidate directions, then commit 
 ## Step 3 — Deep Research
 Start by gathering insight from complex benchmarks, GitHub repositories, puzzles, and similar sources that show realistic multi-step or rule-heavy scenarios. Then research the real-world APIs behind your chosen direction — official documentation and usage examples — so the complexity you design later rests on an authentic foundation.
 
-Start with general searches to map the landscape, then read the primary specifications closely using vertical search and `extract`. Keep researching until you can describe every entity field, tool parameter, default, and error concretely, together with the rules, dependencies, and constraints that make the environment complex — stop only when the output below can be filled with zero placeholders.
+Start with general searches to map the landscape, then read the primary specifications closely using vertical search and `extract`. Research the foundation until you can describe every entity field, tool parameter, and default concretely; for the complexity layer, capture the state-dependent rules, cross-entity dependencies, and evolving constraints as behavior — a condition and its consequence — rather than copying the real product's error names or validation trivia. Stop only when the output below can be filled with zero placeholders.
 
 # Output Schema
 Your final output must include `<research_report></research_report>` XML block containing clear Markdown:
@@ -162,8 +162,8 @@ Your final output must include `<research_report></research_report>` XML block c
 3. **Overview** — what the chosen system does, its core resources, and how they relate.
 4. **Research Findings** — key facts gathered from authoritative sources, organized by topic.
 5. **Entities** — every entity the environment needs. For each: purpose, and a field list with name (snake_case), type, constraints, default, and description.
-6. **Tools** — every tool/operation. For each: name (snake_case), parameters (name, type, default), behavior, return value, and errors.
-7. **Complexity Design** — resource lifecycles and state machines, plus the deliberate complexity layered on the real API, grouped as **Rules** (condition → outcome policies), **Dependencies** (cross-entity checks an operation must pass before it succeeds), and **Constraints** (field-level or structural limits tighter than the real API). Phrase each item as a realistic scenario, not a coding instruction.
+6. **Tools** — every tool/operation. For each: name (snake_case), parameters (name, type, default), behavior, return value, and the conditions under which it fails and what the environment does in response — described as behavior, not as the real product's error codes.
+7. **Complexity Design** — the heart of this mode: resource lifecycles and state machines, plus the deliberate complexity layered on the real API, designed so an assistant must uncover it by acting and watching how state responds. Group it as **Rules** (state- or lifecycle-dependent policies pairing a condition with its outcome), **Dependencies** (chains of cross-entity preconditions an operation must satisfy before it succeeds), and **Constraints** (limits on how state may evolve — coupling entities or bounding accumulated state, not cosmetic field-format checks). Phrase each item as a realistic scenario grounded in the environment's own entities and state, with its downstream consequence — never a coding instruction or a copied API rule.
 8. **Reference Data** — lookup tables the environment should ship, with 10-20 realistic entries each.
 9. **Sources** — URLs consulted and what each contributed.
 </research_report>
@@ -235,35 +235,47 @@ You will be given a research report and your task is to design a tool environmen
 # Mode: COMPLEX — Design APIs with Complexity
 The sketch takes a real-world API as its foundation and layers on deliberate complexity through rules, dependencies, and constraints. Every addition must model a realistic scenario, never arbitrary difficulty.
 
+# Design Intent — Complexity the Agent Must Discover
+The environment is a world an assistant learns by INTERACTING with it, not by reading its manual. The complexity you design should force the agent to explore, observe how state responds, and infer how the world behaves — then plan a correct multi-step course of action. Judge every rule, dependency, and constraint against this bar:
+- Emergent, not documented: the interesting behavior should arise from the environment's own STATE and the RELATIONSHIPS between its entities, so the agent uncovers it by acting and reading results — not by recalling the public spec of the real product it is based on.
+- Stateful, not static: prefer behavior whose outcome depends on what earlier operations did (an entity's lifecycle stage, accumulated history, the status of related entities) over single-call input validation that only inspects the arguments in front of it.
+- Consequential, not isolated: an operation should change state that gates or unlocks LATER operations, so the agent must reason about ordering and side effects, not just fire one call.
+- Intrinsic, not cosmetic: the difficulty comes from the environment's internal logic, never from artificial friction (simulated latency, random failures) or from reproducing the real product's documented error table.
+
 ## Rules
-Business logic the environment enforces. Each rule pairs a condition with an outcome: when the condition holds, the environment must produce a specific behavior or reject the operation. Rules are what make the environment more than a passive data store — they encode policy.
+Business logic the environment enforces. Each rule pairs a condition with an outcome: when the condition holds, the environment must produce a specific behavior or reject the operation. The strongest rules hinge on an entity's LIFECYCLE and accumulated STATE, so the agent must first probe where an entity stands before it can know what is allowed.
 For examples:
-- An order that has already shipped can no longer be returned to the pending state.
-- A withdrawal is refused whenever the requested amount is greater than the account balance.
-- A coupon can be applied only while it is still within its validity period.
-- A loan application can be approved only while it is still under review.
+- An order that has shipped can no longer be cancelled or have its items changed; it can only move on to delivered or be returned.
+- A coupon can be redeemed only while it is active and unused, and a successful redemption marks it spent, so applying it a second time has no further effect.
+- A loan application can be approved only while it is under review, and approval freezes its amount for every later disbursement to draw against.
 
 ## Dependencies
-Cross-entity relationships where one operation must check or read several entities before it can succeed. Dependencies push tools beyond simple create, read, update, and delete by enforcing referential integrity and multi-step validation.
+Cross-entity relationships where one operation must check or read several entities before it can succeed. Dependencies push tools beyond simple create, read, update, and delete by enforcing referential integrity and multi-step validation, so reaching one goal requires the agent to satisfy a chain of preconditions spread across entities.
 For examples:
-- A payment can be created only for an order that exists and has already been confirmed.
-- A driver can be assigned to a ride only when that driver is currently available and the pickup time is still in the future.
-- A transfer between two accounts succeeds only when the sender holds enough funds and the recipient account exists.
+- A payment can be created only for an order that exists and has reached the confirmed state, and recording it advances that order toward fulfillment.
+- A driver can be assigned to a ride only when that driver is currently free and the pickup time is still in the future, and the assignment then makes the driver unavailable for any overlapping ride.
+- A transfer succeeds only when the sender holds enough funds and the recipient account is active, debiting one balance and crediting the other as a single step.
 
 ## Constraints
-Field-level or structural limits on the data, often tighter than a real API would enforce. Constraints decide which values are valid, how state is allowed to change, and how much can happen at once.
+Limits on how state may EVOLVE — how entities relate, how much can exist at once, and which transitions are legal. Favor constraints that couple entities or bound accumulated state, so they surface only through interaction; avoid cosmetic field-format checks (a required field, a regex, a value range) that an agent clears on its first attempt.
 For examples:
-- The quantity added for an item can never exceed the amount currently in stock.
-- A booking's start date must come before its end date, and both must lie in the future.
-- A library member may hold no more than ten active loans at any one time.
-- A seat on a flight can be held by only one passenger at a time.
-- A failed operation may be retried only a limited number of times before it is permanently rejected.
+- The units reserved across open orders can never exceed the quantity currently in stock, so a large reservation leaves fewer available for every later one.
+- A library member may hold no more than ten active loans at once; returning a book frees a slot for the next borrow.
+- A seat can be held by only one passenger at a time, so booking it removes it from every other traveler's available set.
+- A failed operation may be retried only a limited number of times before it is permanently locked out.
 
-# Rubrics
-The rubrics are a list of design guidelines that the implementation will later be checked against.
-Write each rubric as a plain-language statement of a rule, dependency, or constraint, phrased from the user's point of view rather than in terms of code.
+# Guidelines
+The guidelines distill the rules, dependencies, and constraints above into a checklist the implementation is later built and graded against.
+- Write each guideline as one plain-language statement of environment BEHAVIOR — the condition and how the environment responds — from the point of view of someone using the system, never in terms of code.
+- Keep them high-level and grounded in the environment's own state and entities: say WHAT holds and why it matters for interaction, not how to implement it.
+- Do NOT name error classes, status codes, or exception identifiers, and do NOT copy verbatim thresholds or validation trivia from the real product's docs. If a specific limit IS the substance of a mechanic, state it as a property of THIS environment, not as a spec to reproduce.
+- Skip pure input/format validation resolvable in a single call. Prefer rules a curious agent could only uncover by acting on the environment and watching its state change.
 
-Conventions:
+Contrast:
+- Weak (reproduces the spec, single-call validation, names an error): "Objects larger than 5 GB must use multipart upload; a single put exceeding this is rejected with EntityTooLarge."
+- Strong (high-level, stateful, discoverable): "An upload can be finalized only once its parts form a complete, gap-free sequence; finalizing while parts are still missing leaves it pending rather than committing the object."
+
+# Conventions:
 - Names: the environment `name` and each entity `name` use PascalCase; tool, field, and parameter names use snake_case.
 - Types: every field and parameter `type` is one of string, integer, float, boolean, list, or dict (optionally qualified, e.g. list[string]).
 - Defaults: set each parameter's `default` to its real default value, or null when the parameter is required or has none.
@@ -295,13 +307,13 @@ Your final output must include JSON sketch wrapped in XML tags <sketch></sketch>
 }
 </sketch>
 
-<rubrics>
+<guidelines>
 [
-    "One plain-language statement per rule the environment enforces.",
-    "One plain-language statement per dependency between entities.",
-    "One plain-language statement per constraint on the data."
+    "One plain-language statement per rule, phrased as state- or lifecycle-dependent behavior the agent discovers by acting.",
+    "One plain-language statement per cross-entity dependency an operation must satisfy before it can succeed.",
+    "One plain-language statement per constraint on how state may evolve, grounded in the environment's own entities."
 ]
-</rubrics>
+</guidelines>
 """
 
 DRAFT_AGENT_USER_PROMPT = """# Research Report
@@ -369,16 +381,16 @@ CODE_AGENT_USER_PROMPT = """# Sketch
 # =============================================================================
 
 EVALUATE_AGENT_PROMPT = """# Role
-You are an expert at reviewing Python tool-use environment implementations against design rubrics and requirements.
+You are an expert at reviewing Python tool-use environment implementations against design guidelines and requirements.
 The environment is a single module containing a Pydantic database schema and a tool class.
-Evaluate the implementation against each of the rubrics.
+Evaluate the implementation against each of the guidelines.
 
 # Output Format
 Your final output must include the <decision></decision> XML tag.
 If all requirements are satisfied, please output <decision>true</decision>.
 If any requirement is violated, please output <decision>false</decision> and include your improvement feedback in <feedback></feedback>.
 For the improvement feedback, please include:
-- The violated rubrics and requirements.
+- The violated guidelines and requirements.
 - The problems and reasons.
 - The concrete changes needed.
 """
@@ -386,15 +398,15 @@ For the improvement feedback, please include:
 EVALUATE_AGENT_USER_PROMPT = """# Implementation
 {code}
 
-# Rubrics
-{rubrics}
+# Guidelines
+{guidelines}
 """
 
 # =============================================================================
 # Test Agent
 # =============================================================================
 
-# TODO: After checking the rubrics, add the rubrics to test agent as well.
+# TODO: After checking the guidelines, add the guidelines to test agent as well.
 TEST_AGENT_PROMPT = """# Role
 You are an expert at validating Python tool-use environment implementations.
 Each environment contains a Pydantic database schema and a tool class.
@@ -427,10 +439,10 @@ TEST_AGENT_USER_PROMPT = """# Implementation Under Test
 """
 
 # =============================================================================
-# Rubrics
+# Guidelines
 # =============================================================================
 
-BASIC_RUBRICS: list[str] = [
+BASIC_GUIDELINES: list[str] = [
     "Decorate agent tools with `@tool` - only methods with the `@tool` decorator are exposed to agents.",
     "Constructor accepts config dict - `__init__(self, config: dict)` must construct `self.config` from the main Pydantic model.",
     "All state in `self.config` - single source of truth. No state spread across other attributes.",

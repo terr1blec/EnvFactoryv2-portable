@@ -22,7 +22,7 @@ from src.gen.env_gen.prompts import (
     RESEARCH_AGENT_USER_PROMPT,
     DRAFT_AGENT_USER_PROMPT,
     CODE_AGENT_PROMPT, CODE_AGENT_USER_PROMPT,
-    BASIC_RUBRICS,
+    BASIC_GUIDELINES,
     EVALUATE_AGENT_PROMPT, EVALUATE_AGENT_USER_PROMPT,
     TEST_AGENT_PROMPT, TEST_AGENT_USER_PROMPT,
 )
@@ -214,11 +214,11 @@ class EnvGen(Gen):
         assert "sketch" in output_json, "Your final output must include the XML tag <sketch></sketch>."
         sketch = output_json["sketch"]
         env_name = sketch["name"]
-        rubrics = output_json.get("rubrics", [])
+        guidelines = output_json.get("guidelines", [])
 
         context.extra_info["sketch"] = sketch
         context.extra_info["env_name"] = env_name
-        context.extra_info["rubrics"] = rubrics
+        context.extra_info["guidelines"] = guidelines
         return EnvGenState.Coding
 
     @retry("code_agent")
@@ -232,10 +232,10 @@ class EnvGen(Gen):
         prompt = self.context_manager.get_prompt(id=context.id, sub_id=agent.name)
         if prompt is None:
             sketch = json.dumps(context.extra_info["sketch"], ensure_ascii=False, indent=2)
-            rubrics = context.extra_info["rubrics"]
+            guidelines = context.extra_info["guidelines"]
             prompt = CODE_AGENT_USER_PROMPT.format(
                 sketch=sketch,
-                design_guidelines="\n".join(rubrics),
+                design_guidelines="\n".join(guidelines) if guidelines else "None",
             )
 
         # Run the agent
@@ -258,7 +258,7 @@ class EnvGen(Gen):
 
     @retry("evaluate_agent")
     async def evaluate(self, context: EnvGenContext) -> EnvGenState:
-        """Evaluate the generated code against rubrics and requirements."""
+        """Evaluate the generated code against guidelines and requirements."""
         code = context.extra_info.get("code")
         if not code:
             return EnvGenState.Coding
@@ -269,10 +269,10 @@ class EnvGen(Gen):
         history_steps = await self.context_manager.get_session_steps(id=context.id, sub_id=agent.name)
         prompt = self.context_manager.get_prompt(id=context.id, sub_id=agent.name)
         if prompt is None:
-            draft_rubrics = [r for r in context.extra_info.get("rubrics", []) if isinstance(r, str) and r.strip()]
-            rubrics = BASIC_RUBRICS + draft_rubrics
-            rubrics_text = "\n".join(f"{i}. {item}" for i, item in enumerate(rubrics, 1))
-            prompt = EVALUATE_AGENT_USER_PROMPT.format(code=code, rubrics=rubrics_text)
+            draft_guidelines = [g for g in context.extra_info.get("guidelines", []) if isinstance(g, str) and g.strip()]
+            guidelines = BASIC_GUIDELINES + draft_guidelines
+            guidelines_text = "\n".join(f"{i}. {item}" for i, item in enumerate(guidelines, 1))
+            prompt = EVALUATE_AGENT_USER_PROMPT.format(code=code, guidelines=guidelines_text)
 
         # Run the agent
         output = await Runner.run(

@@ -19,12 +19,12 @@ def build_config(seed: int) -> QueryGenConfig:
     """Build a QueryGenConfig for a single seed."""
     return QueryGenConfig(
         # Model Configuration
-        plan_model="base",
-        seed_model="base",
-        evolve_model="base",
+        plan_model="deepseek",
+        seed_model="deepseek",
+        evolve_model="deepseek",
         solve_model="deepseek",
-        evaluate_model="base",
-        select_model="base",
+        evaluate_model="deepseek",
+        select_model="deepseek",
         user_model="deepseek",
 
         # Pipeline Configuration

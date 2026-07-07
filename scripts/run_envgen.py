@@ -15,9 +15,9 @@ async def main():
     config = EnvGenConfig(
         # Model Configuration
         research_model="deepseek",
-        draft_model="base",
+        draft_model="deepseek",
         code_model="deepseek",
-        evaluate_model="base",
+        evaluate_model="deepseek",
         test_model="deepseek",
 
         # Pipeline Configuration
