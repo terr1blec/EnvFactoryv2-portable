@@ -289,7 +289,7 @@ def index():
             run_outline = build_run_outline(run_data, selected_sub_id, selected_agent)
             usage_rows, usage_total = build_usage_summary(run_data, selected_sub_id, selected_agent)
 
-    return render_template('template.html',
+    return render_template('log_viewer.html',
                            runs=run_ids,
                            sub_ids=sub_ids,
                            agent_names=agent_names,

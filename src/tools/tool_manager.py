@@ -268,7 +268,7 @@ class ToolManager:
             return {}
         instance = session["instance"]
         if hasattr(instance, "config") and hasattr(instance.config, "model_dump"):
-            return instance.config.model_dump()
+            return instance.config.model_dump(mode="json")
         return {}
 
     def close_client(self, client_id: str) -> dict:

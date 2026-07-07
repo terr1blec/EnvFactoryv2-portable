@@ -10,7 +10,8 @@ class Attempt:
     trajectory: List[Message] = field(default_factory=list)
     final_state: State = field(default_factory=dict)
     state_diff: str = ""
-    success: bool = False
+    llm_judge_decision: bool = False
+    rubric_fcn_decision: Optional[bool] = None
 
 
 @dataclass
@@ -26,15 +27,18 @@ class Task:
     best_attempt: Optional[Attempt] = None
     acc: float = 0.0
 
+    rubric: str = ""
+    rubric_acc: float = 0.0
+
     @property
     def successful_attempts(self) -> List[Attempt]:
-        """Attempts judged successful."""
-        return [a for a in self.attempts if a.success]
+        """Attempts the evaluator judged correct."""
+        return [a for a in self.attempts if a.llm_judge_decision]
 
     @property
     def solvable(self) -> bool:
-        """Whether any attempt succeeded."""
-        return any(a.success for a in self.attempts)
+        """Whether the evaluator judged any attempt correct."""
+        return any(a.llm_judge_decision for a in self.attempts)
 
 
 @dataclass

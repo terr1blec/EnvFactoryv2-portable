@@ -1,5 +1,6 @@
 import asyncio
 import json
+import traceback
 from copy import deepcopy
 from dataclasses import asdict, dataclass, field
 from datetime import datetime
@@ -17,6 +18,7 @@ from agents import Agent, Runner, set_tracing_disabled
 from src.gen import Gen, GenConfig
 from src.tools.tool_manager import ToolManager
 from src.tools.tool_template import render_tools
+from src.tools.tool_rubric_fcn import compile_rubric_fcn, validate_rubric_fcn
 from src.utils.decorator import retry
 from src.utils.diff import diff_dict
 from src.utils.parser import to_bool
@@ -35,6 +37,7 @@ from src.gen.query_gen.prompts import (
     SOLVE_AGENT_PROMPT,
     EVALUATE_AGENT_PROMPT, EVALUATE_AGENT_USER_PROMPT,
     SELECT_AGENT_PROMPT, SELECT_AGENT_USER_PROMPT,
+    RUBRIC_AGENT_PROMPT, RUBRIC_AGENT_USER_PROMPT,
 )
 
 load_dotenv()
@@ -62,6 +65,7 @@ class QueryGenConfig(GenConfig):
     solve_model: str = "deepseek"
     evaluate_model: str = "deepseek"
     select_model: str = "deepseek"
+    rubric_model: str = "deepseek"
     user_model: str = "deepseek"
 
     # Pipeline configuration
@@ -137,6 +141,7 @@ class QueryGen(Gen):
         self.solve_model = self._load_model(self.config.solve_model)
         self.evaluate_model = self._load_model(self.config.evaluate_model)
         self.select_model = self._load_model(self.config.select_model)
+        self.rubric_model = self._load_model(self.config.rubric_model)
         self.user_model = self._load_model(self.config.user_model)
         self.model_settings = self._load_model_setting()
 
@@ -178,6 +183,12 @@ class QueryGen(Gen):
             model=self.select_model,
             model_settings=self.model_settings,
             instructions=SELECT_AGENT_PROMPT,
+        )
+        self.rubric_agent = Agent(
+            name="RubricAgent",
+            model=self.rubric_model,
+            model_settings=self.model_settings,
+            instructions=RUBRIC_AGENT_PROMPT,
         )
 
     def _prepare_assistent_context(self, context: QueryGenContext) -> None:
@@ -235,7 +246,7 @@ class QueryGen(Gen):
     def _render_trajectories(self, task: Task, max_correct: int = 2, max_failed: int = 2) -> str:
         """Render trajectories for a task."""
         successful = task.successful_attempts[:max_correct]
-        failed = [a for a in task.attempts if not a.success][:max_failed]
+        failed = [a for a in task.attempts if not a.llm_judge_decision][:max_failed]
         blocks = [
             f"## Successful Attempt {i+1}\n{self._format_trajectory(a.trajectory)}\n"
             for i, a in enumerate(successful)
@@ -437,25 +448,32 @@ class QueryGen(Gen):
             return_exceptions=True,
         )
         for attempt, decision in zip(task.attempts, decisions):
-            attempt.success = to_bool(decision)
+            attempt.llm_judge_decision = to_bool(decision)
 
-        task.acc = sum(a.success for a in task.attempts) / len(task.attempts) if task.attempts else 0.0
+        task.acc = sum(a.llm_judge_decision for a in task.attempts) / len(task.attempts) if task.attempts else 0.0
         self.logger.logger.info(
             "🎯 Accuracy: %.2f (%d/%d) | Evolve Step %d",
             task.acc, len(task.successful_attempts), len(task.attempts), task.evolve_step,
         )
 
-        # Select the best attempt if solvable
         if task.solvable:
+            # Select the best attempt
             sub_id = f"{self.select_agent.name}:{turn_idx}:{task.evolve_step}"
             try:
                 await self._select_one(context, sub_id=sub_id)
             except Exception as e:
                 self.logger.logger.warning("⚠️ Select fell back to the first correct attempt: %s", e)
             if task.best_attempt is None:
-                task.best_attempt = next(a for a in task.attempts if a.success)
+                task.best_attempt = next(a for a in task.attempts if a.llm_judge_decision)
             if turn.best_task is None or task.acc < turn.best_task.acc:
                 turn.best_task = task
+
+            # Design executable rubric functions
+            sub_id = f"{self.rubric_agent.name}:{turn_idx}:{task.evolve_step}"
+            try:
+                await self._design_rubrics(context, sub_id=sub_id)
+            except Exception as e:
+                self.logger.logger.warning("⚠️ Rubric functions generation failed: %s", e)
 
         # Evolve again
         accepted = 0.0 < task.acc <= self.config.accept_threshold
@@ -590,7 +608,7 @@ class QueryGen(Gen):
     async def _select_one(self, context: QueryGenContext, *, sub_id: str) -> None:
         """Pick the gold attempt among the successful ones for the current task."""
         task = context.current_turn.current_task
-        correct_idx = [k for k, a in enumerate(task.attempts) if a.success]
+        correct_idx = [k for k, a in enumerate(task.attempts) if a.llm_judge_decision]
 
         # Skip the failed task
         if len(correct_idx) <= 1:
@@ -627,23 +645,64 @@ class QueryGen(Gen):
         assert 0 <= selected_idx < len(correct_idx), f"<selection> must be an integer in [0, {len(correct_idx) - 1}]."
         task.best_attempt = task.attempts[correct_idx[selected_idx]]
 
-    async def terminate(self, context: QueryGenContext, success: bool = False) -> None:
+    @retry("rubric_agent")
+    async def _design_rubrics(self, context: QueryGenContext, *, sub_id: str) -> None:
+        """Design executable rubric functions to evaluate an attempt."""
+        task = context.current_turn.current_task
+        best_attempt = task.best_attempt
+
+        # Prepare session and prompt
+        agent = self.rubric_agent
+        session = self.context_manager.get_session(id=context.id, sub_id=sub_id)
+        history_steps = await self.context_manager.get_session_steps(id=context.id, sub_id=sub_id)
+        prompt = self.context_manager.get_prompt(id=context.id, sub_id=sub_id)
+        if prompt is None:
+            prompt = RUBRIC_AGENT_USER_PROMPT.format(
+                query=task.query,
+                goals=task.goals,
+                answer=task.answer,
+                attempts=self._render_trajectories(task, max_correct=4, max_failed=4),
+                best_final_state=json.dumps(best_attempt.final_state, ensure_ascii=False, indent=2),
+                best_state_diff=best_attempt.state_diff,
+            )
+
+        # Run the agent
+        output = await Runner.run(
+            agent, input=prompt, session=session, context=context, max_turns=self.config.max_agent_turns,
+        )
+        output_json = await self.log(id=context.id, sub_id=sub_id, agent=agent, output=output, history=history_steps)
+
+        # Compile and validate the rubrics function
+        assert "rubrics" in output_json, "Your final output must include the XML tag <rubrics></rubrics>."
+        code = output_json["rubrics"]
+        rubric_fcn = compile_rubric_fcn(code)
+        issues = validate_rubric_fcn(rubric_fcn, task.attempts)
+        task.rubric = code
+        task.rubric_acc = 1 - len(issues) / len(task.attempts)
+
+        if task.rubric_acc > 0.5:
+            self.logger.logger.info(f"⚠️ Good rubric functions with acc = {task.rubric_acc}")
+        else:
+            self.logger.logger.info(f"⚠️ Bad rubric functions with acc = {task.rubric_acc}")
+
+    async def terminate(self, context: QueryGenContext, completed: bool = False, error: Optional[str] = None) -> None:
         """Persist final artifacts, dump the run log, and close sessions."""
         name = f"{datetime.now().strftime('%Y%m%d_%H%M%S')}-evo_{self.config.evolve_model}-sol_{self.config.solve_model}-seed{self.config.seed}"
 
         # Save the sample
-        if success:
-            sample = {
-                "id": context.id,
-                "mode": self.config.mode.value,
-                "envs": context.envs,
-                "scenario": context.scenario,
-                "init_state": context.init_state,
-                "turns": [asdict(turn) for turn in context.turns],
-            }
-            save_path = self.config.save_folder / f"{name}.json"
-            save_path.write_text(json.dumps(sample, ensure_ascii=False, indent=2), encoding="utf-8")
-            self.logger.logger.info("✅ Query sample saved to %s", save_path)
+        sample = {
+            "id": context.id,
+            "mode": self.config.mode.value,
+            "completed": completed,
+            "error": error,
+            "envs": context.envs,
+            "scenario": context.scenario,
+            "init_state": context.init_state,
+            "turns": [asdict(turn) for turn in context.turns],
+        }
+        save_path = self.config.save_folder / f"{name}.json"
+        save_path.write_text(json.dumps(sample, ensure_ascii=False, indent=2), encoding="utf-8")
+        self.logger.logger.info("✅ Query sample saved to %s", save_path)
 
         # Dump log
         log_filename = f"{name}.json"
@@ -675,6 +734,7 @@ class QueryGen(Gen):
             state = QueryGenState.Planning
         
         # Start the main loop
+        error = None
         try:
             for iteration in range(self.config.max_turns * self.config.max_iterations):
                 self.logger.logger.info("🔄 Iter: %d | State: %s", iteration, state.value)
@@ -687,7 +747,8 @@ class QueryGen(Gen):
                     state = await self.solve(context)
                 elif state == QueryGenState.Terminated:
                     break
-        except Exception as e:
-            self.logger.logger.exception("❌ Pipeline aborted, saving artifacts and logs")
+        except Exception:
+            error = traceback.format_exc()
+            self.logger.logger.exception("❌ Pipeline aborted, saving artifacts and logs: {error}.")
         finally:
-            await self.terminate(context, success=(state == QueryGenState.Terminated))
+            await self.terminate(context, completed=(state == QueryGenState.Terminated), error=error)

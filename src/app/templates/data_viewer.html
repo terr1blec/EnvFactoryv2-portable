@@ -1,0 +1,1067 @@
+{#- Server-side twin of the JS block(): renders one collapsible message block. -#}
+{% macro msg_block(type, icon, label, is_pre, content, collapsed) -%}
+<div class="message message-{{ type }}">
+    <div class="message-role">
+        <span class="role-label"><i class="fas {{ icon }}"></i> {{ label }}</span>
+        <div class="role-actions">
+            <button class="copy-btn" onclick="copyMessage(this)"><i class="far fa-copy"></i> Copy</button>
+            <button class="toggle-btn" onclick="toggleMessage(this)"><i class="fas {{ 'fa-chevron-down' if collapsed else 'fa-chevron-up' }}"></i> {{ 'Expand' if collapsed else 'Collapse' }}</button>
+        </div>
+    </div>
+    <div class="message-content{{ ' collapsed' if collapsed else '' }}">{% if is_pre %}<pre>{{ content }}</pre>{% else %}{{ content }}{% endif %}</div>
+</div>
+{%- endmacro %}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Query Sample Viewer</title>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <style>
+        :root {
+            --bg: #eef2f7;
+            --surface: #ffffff;
+            --surface-alt: #f8fafc;
+            --border: #e2e8f0;
+            --text: #1e293b;
+            --muted: #64748b;
+            --primary: #4f46e5;
+            --primary-soft: rgba(79, 70, 229, 0.1);
+            --radius: 14px;
+            --shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.06);
+            --shadow-md: 0 4px 16px rgba(15, 23, 42, 0.08);
+            --shadow-lg: 0 12px 32px rgba(15, 23, 42, 0.12);
+        }
+
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+
+        body {
+            font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+            background: var(--bg);
+            color: var(--text);
+            line-height: 1.6;
+            min-height: 100vh;
+        }
+
+        .container { max-width: 1500px; margin: 0 auto; padding: 24px; }
+
+        /* ---------- Header ---------- */
+        .header {
+            background: linear-gradient(135deg, #4f46e5 0%, #7c3aed 100%);
+            color: #fff;
+            padding: 26px 32px;
+            border-radius: var(--radius);
+            box-shadow: var(--shadow-md);
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 20px;
+        }
+
+        .header h1 {
+            font-size: 1.7rem;
+            font-weight: 700;
+            display: flex;
+            align-items: center;
+            gap: 14px;
+        }
+
+        .header h1 i {
+            background: rgba(255, 255, 255, 0.18);
+            padding: 12px;
+            border-radius: 12px;
+            font-size: 1.2rem;
+        }
+
+        .refresh-btn {
+            background: rgba(255, 255, 255, 0.16);
+            border: 1px solid rgba(255, 255, 255, 0.28);
+            color: #fff;
+            padding: 11px 20px;
+            border-radius: 10px;
+            font-size: 0.95rem;
+            font-weight: 600;
+            cursor: pointer;
+            transition: background 0.2s, transform 0.2s;
+            display: flex;
+            align-items: center;
+            gap: 9px;
+        }
+        .refresh-btn:hover { background: rgba(255, 255, 255, 0.28); transform: translateY(-1px); }
+
+        /* ---------- Filters ---------- */
+        .filters {
+            background: var(--surface);
+            padding: 22px 26px;
+            border-radius: var(--radius);
+            box-shadow: var(--shadow-sm);
+            border: 1px solid var(--border);
+            margin-bottom: 24px;
+            position: sticky;
+            top: 12px;
+            z-index: 50;
+        }
+
+        .filter-row {
+            display: grid;
+            grid-template-columns: repeat(3, minmax(0, 1fr));
+            gap: 18px;
+            align-items: end;
+        }
+
+        .filter-group { display: flex; flex-direction: column; }
+
+        .filter-group label {
+            font-weight: 600;
+            margin-bottom: 8px;
+            color: var(--muted);
+            font-size: 0.85rem;
+            text-transform: uppercase;
+            letter-spacing: 0.03em;
+            display: flex;
+            align-items: center;
+            gap: 8px;
+        }
+        .filter-group label i { color: var(--primary); }
+
+        .filter-group select,
+        .dropdown-btn {
+            height: 46px;
+            padding: 0 14px;
+            border: 1px solid var(--border);
+            border-radius: 10px;
+            font-size: 0.95rem;
+            background: var(--surface);
+            color: var(--text);
+            cursor: pointer;
+            font-family: inherit;
+            transition: border-color 0.2s, box-shadow 0.2s;
+            width: 100%;
+        }
+        .filter-group select:focus,
+        .dropdown-btn:focus {
+            outline: none;
+            border-color: var(--primary);
+            box-shadow: 0 0 0 3px var(--primary-soft);
+        }
+        .filter-group select:hover, .dropdown-btn:hover { border-color: #c3cbd6; }
+
+        .dropdown-btn { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+        .dropdown-content {
+            display: none;
+            position: absolute;
+            top: calc(100% + 4px);
+            left: 0; right: 0;
+            background: var(--surface);
+            border: 1px solid var(--border);
+            border-radius: 10px;
+            box-shadow: var(--shadow-md);
+            z-index: 100;
+            max-height: 240px;
+            overflow-y: auto;
+        }
+        .dropdown-content label {
+            display: flex; align-items: center; gap: 10px;
+            padding: 11px 14px; cursor: pointer;
+            border-bottom: 1px solid var(--border);
+            text-transform: none; letter-spacing: 0; font-size: 0.95rem; color: var(--text);
+        }
+        .dropdown-content label:last-child { border-bottom: none; }
+        .dropdown-content label:hover { background: var(--surface-alt); }
+
+        /* ---------- Summary table ---------- */
+        .usage-card {
+            background: var(--surface);
+            border-radius: var(--radius);
+            box-shadow: var(--shadow-sm);
+            border: 1px solid var(--border);
+            margin-bottom: 24px;
+            overflow: hidden;
+        }
+        .usage-card-title {
+            padding: 16px 24px;
+            font-weight: 700;
+            font-size: 1.05rem;
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            cursor: pointer;
+            user-select: none;
+        }
+        .usage-card-title > i:first-child { color: var(--primary); }
+        .usage-chevron { margin-left: auto; color: var(--muted); transition: transform 0.2s; }
+        .usage-card.collapsed .usage-chevron { transform: rotate(180deg); }
+        .usage-card:not(.collapsed) .usage-card-title { border-bottom: 1px solid var(--border); }
+        .usage-card.collapsed .usage-table { display: none; }
+
+        .usage-table { width: 100%; border-collapse: collapse; font-size: 0.9rem; }
+        .usage-table th, .usage-table td { padding: 12px 24px; text-align: right; }
+        .usage-table th:first-child, .usage-table td:first-child {
+            text-align: left;
+            font-weight: 600;
+        }
+        .usage-table thead th {
+            background: var(--surface-alt);
+            color: var(--muted);
+            font-weight: 600;
+            font-size: 0.78rem;
+            text-transform: uppercase;
+            letter-spacing: 0.03em;
+            border-bottom: 1px solid var(--border);
+        }
+        .usage-table tbody td {
+            border-bottom: 1px solid var(--border);
+            font-variant-numeric: tabular-nums;
+        }
+        .usage-table tbody tr:hover { background: var(--surface-alt); }
+        .usage-table tbody tr:last-child td { border-bottom: none; }
+        .usage-table .total-row td {
+            background: var(--primary-soft);
+            color: var(--primary);
+            font-weight: 700;
+            border-top: 2px solid var(--border);
+        }
+        .usage-table td .star { color: #d97706; }
+
+        /* ---------- Sample card ---------- */
+        .log-card {
+            background: var(--surface);
+            border-radius: var(--radius);
+            box-shadow: var(--shadow-sm);
+            border: 1px solid var(--border);
+            overflow: hidden;
+        }
+
+        .log-header {
+            background: var(--surface-alt);
+            padding: 18px 24px;
+            border-bottom: 1px solid var(--border);
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            gap: 16px;
+            flex-wrap: wrap;
+        }
+        .log-id { font-size: 1.05rem; font-weight: 700; display: flex; align-items: center; gap: 10px; }
+        .log-id i { color: var(--primary); }
+        .log-stats { color: var(--muted); font-size: 0.85rem; margin-top: 2px; }
+        .log-actions { display: flex; gap: 8px; }
+
+        .action-btn {
+            background: var(--surface);
+            border: 1px solid var(--border);
+            border-radius: 9px;
+            padding: 9px 12px;
+            cursor: pointer;
+            color: var(--muted);
+            transition: all 0.18s;
+        }
+        .action-btn:hover { background: var(--primary); color: #fff; border-color: var(--primary); }
+
+        /* ---------- Meta pills ---------- */
+        .meta-strip { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 8px; }
+        .pill { padding: 4px 11px; border-radius: 20px; font-size: 0.78rem; font-weight: 600;
+                display: inline-flex; align-items: center; gap: 6px; }
+        .pill-ok    { background: #dcfce7; color: #15803d; }
+        .pill-bad   { background: #fee2e2; color: #b91c1c; }
+        .pill-mode  { background: var(--primary-soft); color: var(--primary); }
+        .pill-env   { background: #ecfeff; color: #0e7490; }
+        .pill-muted { background: var(--surface-alt); color: var(--muted); border: 1px solid var(--border); }
+
+        /* ---------- Scenario / init-state brief ---------- */
+        .sample-brief { padding: 16px 24px 4px; display: grid; gap: 12px; }
+
+        /* ---------- Turns & task sections ---------- */
+        .turn-divider {
+            padding: 12px 24px;
+            font-weight: 700;
+            font-size: 0.9rem;
+            color: var(--muted);
+            text-transform: uppercase;
+            letter-spacing: 0.04em;
+            background: var(--surface-alt);
+            border-top: 1px solid var(--border);
+            border-bottom: 1px solid var(--border);
+            display: flex; align-items: center; gap: 10px;
+        }
+        .turn-divider i { color: var(--primary); }
+
+        .sub-id { border-bottom: 1px solid var(--border); }
+        .sub-id:last-child { border-bottom: none; }
+
+        .sub-id-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            padding: 16px 24px;
+            cursor: pointer;
+            gap: 12px;
+            transition: background 0.15s;
+        }
+        .sub-id-header:hover { background: var(--surface-alt); }
+
+        .sub-id-name {
+            font-weight: 600;
+            font-size: 1rem;
+            display: flex;
+            align-items: center;
+            gap: 10px;
+        }
+        .sub-id-name .chevron { color: var(--muted); transition: transform 0.2s; width: 14px; }
+        .sub-id.open .sub-id-name .chevron { transform: rotate(90deg); }
+        .sub-id-name .tag-icon { color: var(--primary); }
+
+        .sub-id-agents { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+        .agent-badge {
+            background: var(--primary-soft);
+            color: var(--primary);
+            padding: 4px 11px;
+            border-radius: 20px;
+            font-size: 0.78rem;
+            font-weight: 600;
+            text-transform: capitalize;
+        }
+        .stat-badge {
+            background: var(--surface);
+            border: 1px solid var(--border);
+            color: var(--muted);
+            padding: 4px 11px;
+            border-radius: 20px;
+            font-size: 0.78rem;
+            font-weight: 600;
+            font-variant-numeric: tabular-nums;
+        }
+        .best-badge { background: #fef9c3; color: #a16207; }
+
+        .sub-id-body { display: none; padding: 0 24px 20px; }
+        .sub-id.open .sub-id-body { display: block; }
+
+        .sub-loading, .sub-error {
+            padding: 20px; text-align: center; color: var(--muted); font-size: 0.9rem;
+        }
+        .sub-error { color: #dc2626; }
+
+        /* ---------- Entries & messages ---------- */
+        .log-entry {
+            margin-top: 16px;
+            padding: 14px 16px;
+            background: var(--surface-alt);
+            border-radius: 12px;
+            border: 1px solid var(--border);
+        }
+        .log-entry-header {
+            margin-bottom: 12px;
+            padding-bottom: 10px;
+            border-bottom: 1px solid var(--border);
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            gap: 10px;
+            flex-wrap: wrap;
+            cursor: pointer;
+            transition: background 0.15s;
+        }
+        .log-entry-agent { font-weight: 600; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+        .log-entry-agent > i { color: var(--primary); }
+        /* Entry-level fold: hide a whole Task Spec / Attempt body. */
+        .entry-chevron { color: var(--muted); transition: transform 0.2s; width: 13px; }
+        .log-entry:not(.folded) .entry-chevron { transform: rotate(90deg); }
+        .log-entry.folded .log-entry-header { margin-bottom: 0; padding-bottom: 0; border-bottom: none; }
+        .log-entry.folded .messages { display: none; }
+
+        /* ---------- Verdict badges ---------- */
+        .verdict {
+            padding: 4px 11px; border-radius: 20px; font-size: 0.76rem; font-weight: 600;
+            display: inline-flex; align-items: center; gap: 6px;
+        }
+        .verdict-pass { background: #dcfce7; color: #15803d; }
+        .verdict-fail { background: #fee2e2; color: #b91c1c; }
+        .verdict-none { background: #e2e8f0; color: #475569; }
+        .verdict-warn { background: #ffedd5; color: #c2410c; }
+        .verdict-best { background: #fef9c3; color: #a16207; }
+
+        .log-entry-controls { display: flex; gap: 6px; }
+        .control-btn {
+            font-size: 0.75rem;
+            background: var(--primary);
+            color: #fff;
+            border: none;
+            border-radius: 7px;
+            padding: 5px 11px;
+            cursor: pointer;
+            transition: opacity 0.2s;
+        }
+        .control-btn:hover { opacity: 0.88; }
+
+        .messages { display: grid; gap: 12px; }
+
+        .message {
+            padding: 13px 15px;
+            border-radius: 10px;
+            border-left: 4px solid;
+            background: var(--surface);
+        }
+        .message-system        { background: #f0fdf4; border-left-color: #16a34a; }
+        .message-user          { background: #eff6ff; border-left-color: #2563eb; }
+        .message-assistant     { background: #faf5ff; border-left-color: #7c3aed; }
+        .message-reasoning     { background: #fffbeb; border-left-color: #d97706; }
+        .message-tool-call     { background: #ecfeff; border-left-color: #0891b2; }
+        .message-tool-response { background: #f8fafc; border-left-color: #475569; }
+        /* query-specific tints */
+        .message-query    { background: #eef2ff; border-left-color: #4f46e5; }
+        .message-scenario { background: #f0fdf4; border-left-color: #16a34a; }
+        .message-goals    { background: #fff7ed; border-left-color: #ea580c; }
+        .message-answer   { background: #f5f3ff; border-left-color: #7c3aed; }
+        .message-rubric   { background: #f8fafc; border-left-color: #0f766e; }
+        .message-diff     { background: #fffbeb; border-left-color: #d97706; }
+        .message-state    { background: #f8fafc; border-left-color: #475569; }
+
+        .message-role {
+            font-weight: 600;
+            margin-bottom: 9px;
+            color: #334155;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            gap: 8px;
+        }
+        .message-role .role-label { display: flex; align-items: center; gap: 8px; }
+        .message-role .role-actions { display: flex; gap: 6px; }
+
+        .toggle-btn, .copy-btn {
+            font-size: 0.78rem;
+            border: none;
+            border-radius: 7px;
+            padding: 5px 10px;
+            cursor: pointer;
+            font-weight: 600;
+            display: inline-flex;
+            align-items: center;
+            gap: 5px;
+            transition: all 0.18s;
+        }
+        .toggle-btn { background: rgba(100, 116, 139, 0.12); color: var(--muted); }
+        .toggle-btn:hover { background: rgba(100, 116, 139, 0.22); }
+        .copy-btn { background: var(--primary-soft); color: var(--primary); }
+        .copy-btn:hover { background: rgba(79, 70, 229, 0.2); }
+        .copy-btn.copied { background: #16a34a; color: #fff; }
+
+        .message-content {
+            white-space: pre-wrap;
+            word-break: break-word;
+            overflow-wrap: break-word;
+            font-family: 'SFMono-Regular', 'Courier New', monospace;
+            font-size: 0.85rem;
+            line-height: 1.55;
+            max-height: 480px;
+            overflow: auto;
+            transition: max-height 0.25s ease;
+        }
+        .message-content.collapsed { max-height: 0; overflow: hidden; }
+        .message-content pre { white-space: pre-wrap; word-break: break-word; }
+
+        /* state-diff coloring */
+        .diff-head { color: #4f46e5; font-weight: 700; }
+        .diff-add  { color: #15803d; }
+        .diff-mod  { color: #b45309; }
+        .diff-del  { color: #b91c1c; }
+
+        /* ---------- Empty state ---------- */
+        .no-data {
+            text-align: center;
+            padding: 60px 40px;
+            color: var(--muted);
+            background: var(--surface);
+            border-radius: var(--radius);
+            box-shadow: var(--shadow-sm);
+            border: 1px solid var(--border);
+        }
+        .no-data i { font-size: 3rem; margin-bottom: 18px; opacity: 0.35; color: var(--primary); }
+        .no-data h3 { font-size: 1.4rem; margin-bottom: 10px; color: var(--text); }
+
+        @media (max-width: 1024px) { .filter-row { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+        @media (max-width: 768px) {
+            .container { padding: 12px; }
+            .header { flex-direction: column; gap: 14px; text-align: center; }
+            .filters { position: static; }
+            .filter-row { grid-template-columns: 1fr; }
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <div class="header">
+            <h1><i class="fas fa-flask"></i>Query Sample Viewer</h1>
+            <button class="refresh-btn" onclick="refreshData()" title="Refresh data and clear cache">
+                <i class="fas fa-sync-alt"></i> Refresh
+            </button>
+        </div>
+
+        <form method="GET" action="/">
+            <div class="filters">
+                <div class="filter-row">
+                    <div class="filter-group">
+                        <label><i class="fas fa-folder"></i> Data Directories</label>
+                        <div style="position: relative;">
+                            <button type="button" class="dropdown-btn" id="data_dirs_btn">
+                                <span id="selected_dirs_text">Select data directories</span>
+                                <i class="fas fa-chevron-down" style="color: var(--muted);"></i>
+                            </button>
+                            <div id="data_dirs_dropdown" class="dropdown-content">
+                                {% for dir in available_data_dirs %}
+                                    <label>
+                                        <input type="checkbox" name="data_dirs" value="{{ dir }}" {% if dir in selected_data_dirs %}checked{% endif %}>
+                                        <i class="fas fa-folder" style="color: var(--primary);"></i>
+                                        <span>{{ dir }}</span>
+                                    </label>
+                                {% else %}
+                                    <div class="sub-loading">No data directories found</div>
+                                {% endfor %}
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="filter-group">
+                        <label><i class="fas fa-cubes"></i> Environment</label>
+                        <select id="env" name="env">
+                            <option value="All" {% if selected_env == 'All' %}selected{% endif %}>All Environments</option>
+                            {% for env in environments %}
+                                <option value="{{ env }}" {% if env == selected_env %}selected{% endif %}>{{ env }}</option>
+                            {% endfor %}
+                        </select>
+                    </div>
+
+                    <div class="filter-group">
+                        <label><i class="fas fa-file-alt"></i> Sample</label>
+                        <select id="sample" name="sample">
+                            {% for sample in samples %}
+                                <option value="{{ sample }}" {% if sample == selected_sample %}selected{% endif %}>{{ sample }}</option>
+                            {% else %}
+                                <option value="All">No samples</option>
+                            {% endfor %}
+                        </select>
+                    </div>
+
+                    <div class="filter-group">
+                        <label><i class="fas fa-layer-group"></i> Turn</label>
+                        <select id="turn" name="turn">
+                            <option value="All" {% if selected_turn == 'All' %}selected{% endif %}>All Turns</option>
+                            {% for t in turns %}
+                                <option value="{{ t }}" {% if selected_turn == t|string %}selected{% endif %}>Turn {{ t }}</option>
+                            {% endfor %}
+                        </select>
+                    </div>
+
+                    <div class="filter-group">
+                        <label><i class="fas fa-diagram-project"></i> Step</label>
+                        <select id="step" name="step">
+                            <option value="All" {% if selected_step == 'All' %}selected{% endif %}>All Steps</option>
+                            {% for s in steps %}
+                                <option value="{{ s }}" {% if selected_step == s|string %}selected{% endif %}>Step {{ s }}</option>
+                            {% endfor %}
+                        </select>
+                    </div>
+
+                    <div class="filter-group">
+                        <label><i class="fas fa-vial"></i> Attempt</label>
+                        <select id="attempt" name="attempt">
+                            <option value="All" {% if selected_attempt == 'All' %}selected{% endif %}>All Attempts</option>
+                            {% for a in attempts %}
+                                <option value="{{ a }}" {% if selected_attempt == a|string %}selected{% endif %}>Attempt {{ a }}</option>
+                            {% endfor %}
+                        </select>
+                    </div>
+                </div>
+            </div>
+        </form>
+
+        {% if summary_rows %}
+            <div class="usage-card collapsed">
+                <div class="usage-card-title" onclick="toggleUsageTable(this)">
+                    <i class="fas fa-chart-simple"></i> Accuracy Summary
+                    <i class="fas fa-chevron-up usage-chevron"></i>
+                </div>
+                <table class="usage-table">
+                    <thead>
+                        <tr>
+                            <th>Task</th>
+                            <th>Attempts</th>
+                            <th>Correct</th>
+                            <th>Judge Acc</th>
+                            <th>Rubric Acc</th>
+                            <th>Best</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for row in summary_rows %}
+                            <tr>
+                                <td>{{ row.label }}</td>
+                                <td>{{ row.attempts }}</td>
+                                <td>{{ row.correct }}</td>
+                                <td>{{ "%.1f%%"|format(row.judge_acc * 100) }}</td>
+                                <td>{% if row.has_rubric %}{{ "%.1f%%"|format(row.rubric_acc * 100) }}{% else %}—{% endif %}</td>
+                                <td>{% if row.is_best %}<i class="fas fa-star star"></i>{% endif %}</td>
+                            </tr>
+                        {% endfor %}
+                        <tr class="total-row">
+                            <td>Overall</td>
+                            <td>{{ summary_total.attempts }}</td>
+                            <td>{{ summary_total.correct }}</td>
+                            <td>{{ "%.1f%%"|format(summary_total.judge_acc * 100) }}</td>
+                            <td>{% if summary_total.has_rubric %}{{ "%.1f%%"|format(summary_total.rubric_acc * 100) }}{% else %}—{% endif %}</td>
+                            <td></td>
+                        </tr>
+                    </tbody>
+                </table>
+            </div>
+        {% endif %}
+
+        <div class="data-container">
+            {% if sample_meta %}
+                <div class="log-card" data-sample="{{ selected_sample }}" data-attempt="{{ selected_attempt }}">
+                    <div class="log-header">
+                        <div>
+                            <div class="log-id"><i class="fas fa-file-alt"></i> {{ sample_meta.id }}</div>
+                            <div class="log-stats">
+                                {{ sample_meta.n_turns }} turn(s) · {{ sample_meta.n_tasks }} task(s) · id {{ sample_meta.internal_id }}
+                            </div>
+                            <div class="meta-strip">
+                                <span class="pill pill-mode"><i class="fas fa-sliders"></i> {{ sample_meta.mode }}</span>
+                                {% if sample_meta.completed %}
+                                    <span class="pill pill-ok"><i class="fas fa-circle-check"></i> completed</span>
+                                {% else %}
+                                    <span class="pill pill-bad"><i class="fas fa-circle-xmark"></i> aborted</span>
+                                {% endif %}
+                                {% for env in sample_meta.envs %}
+                                    <span class="pill pill-env"><i class="fas fa-cube"></i> {{ env }}</span>
+                                {% endfor %}
+                                {% if sample_meta.error %}
+                                    <span class="pill pill-bad"><i class="fas fa-triangle-exclamation"></i> error</span>
+                                {% endif %}
+                            </div>
+                        </div>
+                        <div class="log-actions">
+                            <button class="action-btn" onclick="expandAllInSample(this)" title="Expand all"><i class="fas fa-expand-alt"></i></button>
+                            <button class="action-btn" onclick="collapseAllInSample(this)" title="Collapse all"><i class="fas fa-compress-alt"></i></button>
+                        </div>
+                    </div>
+
+                    <div class="sample-brief">
+                        {{ msg_block('scenario', 'fa-book-open', 'Scenario', false, scenario, false) }}
+                        {% for env, cfg in init_state_json.items() %}
+                            {{ msg_block('rubric', 'fa-database', 'Initial State · ' ~ env, true, cfg, true) }}
+                        {% endfor %}
+                        {% if sample_meta.error %}
+                            {{ msg_block('diff', 'fa-triangle-exclamation', 'Error Traceback', true, sample_meta.error, false) }}
+                        {% endif %}
+                    </div>
+
+                    <div class="sub-ids-container">
+                        {% if turns_outline %}
+                            {% for turn in turns_outline %}
+                                {% if sample_meta.n_turns > 1 %}
+                                    <div class="turn-divider"><i class="fas fa-layer-group"></i> Turn {{ turn.turn_idx }}</div>
+                                {% endif %}
+                                {% for task in turn.tasks %}
+                                    <div class="sub-id" data-turn="{{ task.turn_idx }}" data-task="{{ task.task_idx }}" data-loaded="false">
+                                        <div class="sub-id-header" onclick="toggleTask(this)">
+                                            <div class="sub-id-name">
+                                                <i class="fas fa-chevron-right chevron"></i>
+                                                <i class="fas fa-diagram-project tag-icon"></i>
+                                                Step {{ task.evolve_step }}
+                                                <span class="agent-badge">{{ task.mode }}</span>
+                                                {% if task.is_best %}<span class="agent-badge best-badge"><i class="fas fa-star"></i> best</span>{% endif %}
+                                            </div>
+                                            <div class="sub-id-agents">
+                                                <span class="stat-badge">judge {{ task.n_correct }}/{{ task.n_attempts }}</span>
+                                                {% if task.has_rubric %}<span class="stat-badge">rubric {{ "%.0f%%"|format(task.rubric_acc * 100) }}</span>{% endif %}
+                                            </div>
+                                        </div>
+                                        <div class="sub-id-body"></div>
+                                    </div>
+                                {% endfor %}
+                            {% endfor %}
+                        {% else %}
+                            <div class="sub-loading">No tasks to display for this turn.</div>
+                        {% endif %}
+                    </div>
+                </div>
+            {% else %}
+                <div class="no-data">
+                    <i class="fas fa-database"></i>
+                    <h3>No Data Found</h3>
+                    <p>Select a data directory above, or adjust your environment / sample / turn filters.</p>
+                </div>
+            {% endif %}
+        </div>
+    </div>
+
+    <script>
+        // ---------- Lazy loading of task bodies ----------
+        function toggleTask(header) {
+            const section = header.closest('.sub-id');
+            section.classList.toggle('open');
+            if (section.classList.contains('open')) loadTask(section);
+        }
+
+        async function loadTask(section) {
+            if (section.dataset.loaded === 'true' || section.dataset.loading === 'true') return;
+            const card = section.closest('.log-card');
+            const body = section.querySelector('.sub-id-body');
+            const sample = card.dataset.sample, attempt = card.dataset.attempt;
+            const turn = section.dataset.turn, task = section.dataset.task;
+
+            section.dataset.loading = 'true';
+            body.innerHTML = '<div class="sub-loading"><i class="fas fa-spinner fa-spin"></i> Loading…</div>';
+            try {
+                let url = `/api/sample/${encodeURIComponent(sample)}/task/${encodeURIComponent(turn)}/${encodeURIComponent(task)}`;
+                if (attempt && attempt !== 'All') url += `?attempt=${encodeURIComponent(attempt)}`;
+                const res = await fetch(url);
+                if (!res.ok) throw new Error('HTTP ' + res.status);
+                const data = await res.json();
+                body.innerHTML = renderTaskBody(data);
+                section.dataset.loaded = 'true';
+                collapseLongMessages(body);
+            } catch (err) {
+                body.innerHTML = `<div class="sub-error"><i class="fas fa-triangle-exclamation"></i> Failed to load: ${escapeHtml(String(err))}</div>`;
+            } finally {
+                section.dataset.loading = 'false';
+            }
+        }
+
+        // ---------- Client-side rendering ----------
+        function escapeHtml(s) {
+            return String(s).replace(/[&<>"']/g, c => (
+                {'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]
+            ));
+        }
+
+        function asContent(value) {
+            if (value === null || value === undefined) return '';
+            if (typeof value === 'string') return escapeHtml(value.trim());
+            return '<pre>' + escapeHtml(JSON.stringify(value, null, 2)) + '</pre>';
+        }
+
+        // Pretty-print a value that is likely JSON (tool args / responses).
+        function asJson(value) {
+            if (value === null || value === undefined || value === '') return '';
+            if (typeof value === 'string') {
+                const s = value.trim();
+                try { return '<pre>' + escapeHtml(JSON.stringify(JSON.parse(s), null, 2)) + '</pre>'; }
+                catch (e) { return escapeHtml(s); }
+            }
+            return '<pre>' + escapeHtml(JSON.stringify(value, null, 2)) + '</pre>';
+        }
+
+        function block(typeClass, icon, label, contentHtml, collapsed) {
+            if (!contentHtml) return '';
+            const expandIcon = collapsed ? 'fa-chevron-down' : 'fa-chevron-up';
+            const expandLabel = collapsed ? 'Expand' : 'Collapse';
+            return `
+                <div class="message message-${typeClass}">
+                    <div class="message-role">
+                        <span class="role-label"><i class="fas ${icon}"></i> ${label}</span>
+                        <div class="role-actions">
+                            <button class="copy-btn" onclick="copyMessage(this)"><i class="far fa-copy"></i> Copy</button>
+                            <button class="toggle-btn" onclick="toggleMessage(this)"><i class="fas ${expandIcon}"></i> ${expandLabel}</button>
+                        </div>
+                    </div>
+                    <div class="message-content${collapsed ? ' collapsed' : ''}">${contentHtml}</div>
+                </div>`;
+        }
+
+        // Render a solve trajectory: user / reasoning / tool_call / tool_response / assistant.
+        function renderTrajectory(trajectory) {
+            return (trajectory || []).map(msg => {
+                let html = '';
+                if (msg.reasoning_content)
+                    html += block('reasoning', 'fa-brain', 'Reasoning', asContent(msg.reasoning_content), true);
+                const role = msg.role;
+                if (role === 'user')
+                    html += block('user', 'fa-user', 'User', asContent(msg.content), false);
+                else if (role === 'assistant')
+                    html += block('assistant', 'fa-robot', 'Assistant', asContent(msg.content), false);
+                else if (role === 'tool_call')
+                    html += renderToolCalls(msg.content);
+                else if (role === 'tool_response')
+                    html += renderToolResponses(msg.content);
+                else if (msg.content !== undefined && msg.content !== '')
+                    html += block('state', 'fa-circle-info', role || 'Message', asContent(msg.content), true);
+                return html;
+            }).join('');
+        }
+
+        function renderToolCalls(content) {
+            const calls = Array.isArray(content) ? content : [content];
+            return calls.map(c => {
+                const name = (c && c.name) ? ': ' + escapeHtml(c.name) : '';
+                const args = c ? c.arguments : c;
+                return block('tool-call', 'fa-wrench', 'Tool Call' + name, asJson(args), false);
+            }).join('');
+        }
+
+        function renderToolResponses(content) {
+            const items = Array.isArray(content) ? content : [content];
+            return items.map(r => block('tool-response', 'fa-arrow-left', 'Tool Response', asJson(r), true)).join('');
+        }
+
+        // Colorize the ## header / added / modified / removed lines of a state diff.
+        function renderStateDiff(text) {
+            const lines = String(text).split('\n').map(line => {
+                const e = escapeHtml(line);
+                if (line.startsWith('## ')) return `<span class="diff-head">${e}</span>`;
+                if (line.startsWith('- ')) return `<span class="diff-add">${e}</span>`;
+                if (line.startsWith('~ ')) return `<span class="diff-mod">${e}</span>`;
+                if (line.startsWith('+ ') || line.startsWith('x ')) return `<span class="diff-del">${e}</span>`;
+                return e;
+            });
+            return '<pre>' + lines.join('\n') + '</pre>';
+        }
+
+        function verdictBadges(att) {
+            const judge = att.llm_judge_decision
+                ? '<span class="verdict verdict-pass"><i class="fas fa-gavel"></i> Judge ✓</span>'
+                : '<span class="verdict verdict-fail"><i class="fas fa-gavel"></i> Judge ✗</span>';
+            let rubric;
+            if (att.rubric_fcn_decision === null || att.rubric_fcn_decision === undefined)
+                rubric = '<span class="verdict verdict-none"><i class="fas fa-code"></i> Rubric —</span>';
+            else if (att.rubric_fcn_decision)
+                rubric = '<span class="verdict verdict-pass"><i class="fas fa-code"></i> Rubric ✓</span>';
+            else
+                rubric = '<span class="verdict verdict-fail"><i class="fas fa-code"></i> Rubric ✗</span>';
+            let extra = '';
+            const graded = att.rubric_fcn_decision !== null && att.rubric_fcn_decision !== undefined;
+            if (graded && (!!att.rubric_fcn_decision !== !!att.llm_judge_decision))
+                extra += '<span class="verdict verdict-warn"><i class="fas fa-triangle-exclamation"></i> Disagree</span>';
+            if (att.is_best)
+                extra += '<span class="verdict verdict-best"><i class="fas fa-star"></i> Best</span>';
+            return judge + rubric + extra;
+        }
+
+        function renderAttempt(att) {
+            const body = renderTrajectory(att.trajectory)
+                + block('diff', 'fa-code-compare', 'State Diff',
+                        att.state_diff ? renderStateDiff(att.state_diff) : '', true);
+            return `
+                <div class="log-entry folded">
+                    <div class="log-entry-header" onclick="toggleEntry(this)">
+                        <div class="log-entry-agent">
+                            <i class="fas fa-chevron-right entry-chevron"></i>
+                            <i class="fas fa-vial"></i> Attempt ${att.index}
+                            ${verdictBadges(att)}
+                        </div>
+                        <div class="log-entry-controls">
+                            <button class="control-btn" onclick="event.stopPropagation(); expandAllInEntry(this)">Expand All</button>
+                            <button class="control-btn" onclick="event.stopPropagation(); collapseAllInEntry(this)">Collapse All</button>
+                        </div>
+                    </div>
+                    <div class="messages">${body}</div>
+                </div>`;
+        }
+
+        function renderTaskBody(data) {
+            const rubricPct = (data.rubric_acc * 100).toFixed(1);
+            const judgePct = (data.acc * 100).toFixed(1);
+            const spec =
+                  block('query', 'fa-comment', 'Query', asContent(data.query), false)
+                + block('goals', 'fa-bullseye', 'Goals', asContent(data.goals), true)
+                + block('answer', 'fa-circle-check', 'Reference Answer', asContent(data.answer), true)
+                + (data.rubric ? block('rubric', 'fa-code', 'Rubric Function',
+                        '<pre>' + escapeHtml(data.rubric) + '</pre>', true) : '');
+            const specWrap = `
+                <div class="log-entry folded">
+                    <div class="log-entry-header" onclick="toggleEntry(this)">
+                        <div class="log-entry-agent">
+                            <i class="fas fa-chevron-right entry-chevron"></i>
+                            <i class="fas fa-clipboard-list"></i> Task Spec
+                            <span class="stat-badge">judge ${judgePct}%</span>
+                            ${data.rubric ? `<span class="stat-badge">rubric ${rubricPct}%</span>` : ''}
+                        </div>
+                        <div class="log-entry-controls">
+                            <button class="control-btn" onclick="event.stopPropagation(); expandAllInEntry(this)">Expand All</button>
+                            <button class="control-btn" onclick="event.stopPropagation(); collapseAllInEntry(this)">Collapse All</button>
+                        </div>
+                    </div>
+                    <div class="messages">${spec}</div>
+                </div>`;
+            const attempts = (data.attempts && data.attempts.length)
+                ? data.attempts.map(renderAttempt).join('')
+                : '<div class="sub-loading">No attempts recorded for this task.</div>';
+            return specWrap + attempts;
+        }
+
+        // Keep the DOM light: collapse very long expanded blocks after render.
+        function collapseLongMessages(scope) {
+            scope.querySelectorAll('.message-content:not(.collapsed)').forEach(content => {
+                if (content.textContent.length > 1500) {
+                    content.classList.add('collapsed');
+                    const btn = content.closest('.message').querySelector('.toggle-btn');
+                    if (btn) btn.innerHTML = '<i class="fas fa-chevron-down"></i> Expand';
+                }
+            });
+        }
+
+        // ---------- Message-level controls ----------
+        function setCollapsed(content, collapsed) {
+            content.classList.toggle('collapsed', collapsed);
+            const btn = content.closest('.message').querySelector('.toggle-btn');
+            if (btn) btn.innerHTML = collapsed
+                ? '<i class="fas fa-chevron-down"></i> Expand'
+                : '<i class="fas fa-chevron-up"></i> Collapse';
+        }
+
+        function toggleMessage(button) {
+            const content = button.closest('.message').querySelector('.message-content');
+            setCollapsed(content, !content.classList.contains('collapsed'));
+        }
+
+        function setAllCollapsed(scope, collapsed) {
+            scope.querySelectorAll('.message-content').forEach(c => setCollapsed(c, collapsed));
+        }
+
+        // Fold = show/hide a whole entry (Task Spec / Attempt); collapse = per-message.
+        function toggleEntry(header) {
+            header.closest('.log-entry').classList.toggle('folded');
+        }
+
+        function expandAllInEntry(button) {
+            const entry = button.closest('.log-entry');
+            entry.classList.remove('folded');       // unfold the entry
+            setAllCollapsed(entry, false);          // and expand every message inside
+        }
+
+        function collapseAllInEntry(button) {
+            const entry = button.closest('.log-entry');
+            entry.classList.add('folded');          // fold the entry shut
+            setAllCollapsed(entry, true);           // keep its messages collapsed underneath
+        }
+
+        async function expandAllInSample(button) {
+            const card = button.closest('.log-card');
+            const sections = [...card.querySelectorAll('.sub-id')];
+            await Promise.all(sections.map(s => { s.classList.add('open'); return loadTask(s); }));
+            card.querySelectorAll('.log-entry').forEach(e => e.classList.remove('folded'));
+            setAllCollapsed(card, false);
+        }
+
+        // Collapse everything, including nested: fold all entries AND collapse all messages.
+        function collapseAllInSample(button) {
+            const card = button.closest('.log-card');
+            card.querySelectorAll('.log-entry').forEach(e => e.classList.add('folded'));
+            setAllCollapsed(card, true);
+        }
+
+        // ---------- Copy ----------
+        function copyMessage(button) {
+            const content = button.closest('.message').querySelector('.message-content');
+            const pre = content.querySelector('pre');
+            const text = pre ? pre.textContent : content.textContent;
+
+            const done = () => showCopiedFeedback(button);
+            if (navigator.clipboard && window.isSecureContext) {
+                navigator.clipboard.writeText(text).then(done).catch(() => fallbackCopy(text, button));
+            } else {
+                fallbackCopy(text, button);
+            }
+        }
+
+        function fallbackCopy(text, button) {
+            const ta = document.createElement('textarea');
+            ta.value = text;
+            ta.style.position = 'fixed';
+            ta.style.left = '-9999px';
+            document.body.appendChild(ta);
+            ta.select();
+            try { document.execCommand('copy'); showCopiedFeedback(button); }
+            catch (err) { console.error('Copy failed:', err); }
+            document.body.removeChild(ta);
+        }
+
+        function showCopiedFeedback(button) {
+            const original = button.innerHTML;
+            button.innerHTML = '<i class="fas fa-check"></i> Copied!';
+            button.classList.add('copied');
+            setTimeout(() => { button.innerHTML = original; button.classList.remove('copied'); }, 2000);
+        }
+
+        // ---------- Summary table fold ----------
+        function toggleUsageTable(title) {
+            title.closest('.usage-card').classList.toggle('collapsed');
+        }
+
+        // ---------- Refresh ----------
+        function refreshData() {
+            const url = new URL(window.location.href);
+            url.searchParams.set('force_refresh', 'true');
+            window.location.href = url.toString();
+        }
+
+        // ---------- Filters & init ----------
+        document.addEventListener('DOMContentLoaded', function () {
+            const envSelect = document.getElementById('env');
+            const sampleSelect = document.getElementById('sample');
+            const turnSelect = document.getElementById('turn');
+            const stepSelect = document.getElementById('step');
+            const attemptSelect = document.getElementById('attempt');
+            const resetDownstream = (...selects) => selects.forEach(s => { if (s) s.value = 'All'; });
+
+            const dropdownBtn = document.getElementById('data_dirs_btn');
+            const dropdownContent = document.getElementById('data_dirs_dropdown');
+            const selectedText = document.getElementById('selected_dirs_text');
+
+            if (dropdownBtn) {
+                dropdownBtn.addEventListener('click', e => {
+                    e.preventDefault();
+                    dropdownContent.style.display = dropdownContent.style.display === 'block' ? 'none' : 'block';
+                });
+                document.addEventListener('click', e => {
+                    if (!dropdownBtn.contains(e.target) && !dropdownContent.contains(e.target))
+                        dropdownContent.style.display = 'none';
+                });
+
+                const checkboxes = document.querySelectorAll('input[name="data_dirs"]');
+                const updateText = () => {
+                    const checked = [...checkboxes].filter(c => c.checked);
+                    selectedText.textContent = checked.length === 0 ? 'All data directories'
+                        : checked.length === 1 ? checked[0].value
+                        : checked.length + ' directories selected';
+                };
+                checkboxes.forEach(cb => cb.addEventListener('change', function () {
+                    updateText();
+                    resetDownstream(envSelect, turnSelect, stepSelect, attemptSelect);
+                    this.form.submit();
+                }));
+                updateText();
+            }
+
+            // Cascade: each filter gates the ones after it, so a change resets everything
+            // downstream. Order: Environment → Sample → Turn → Step → Attempt.
+            envSelect.addEventListener('change', function () {
+                sampleSelect.selectedIndex = 0;
+                resetDownstream(turnSelect, stepSelect, attemptSelect);
+                this.form.submit();
+            });
+            sampleSelect.addEventListener('change', function () {
+                resetDownstream(turnSelect, stepSelect, attemptSelect);
+                this.form.submit();
+            });
+            turnSelect.addEventListener('change', function () {
+                resetDownstream(stepSelect, attemptSelect);
+                this.form.submit();
+            });
+            stepSelect.addEventListener('change', function () {
+                resetDownstream(attemptSelect);
+                this.form.submit();
+            });
+            attemptSelect.addEventListener('change', function () { this.form.submit(); });
+
+            // Tame long server-rendered blocks (scenario / init state), then auto-open
+            // the first task so content is visible without a click.
+            collapseLongMessages(document);
+            const firstSub = document.querySelector('.sub-id');
+            if (firstSub) { firstSub.classList.add('open'); loadTask(firstSub); }
+        });
+    </script>
+</body>
+</html>

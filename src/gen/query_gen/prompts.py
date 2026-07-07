@@ -252,3 +252,95 @@ SELECT_AGENT_USER_PROMPT = """# Conversation History
 # Candidate Attempts (correct trajectories, indexed)
 {candidates}
 """
+
+# =============================================================================
+# Rubric Agent
+# =============================================================================
+
+RUBRIC_AGENT_PROMPT = """# Role
+You are a code engineer. Your task is to write executable Python rubric functions that deterministically decide whether an attempt successfully completed the task.
+
+# check_trajectory(trajectory: list[dict]) -> bool
+The `trajectory` is a list of step dicts. The tool call step has form {"role": "tool_call", "content": [{"name": <str>, "arguments": <json-string>}, ...]}.
+Write this when the task CANNOT be solved without a SPECIFIC tool call carrying SPECIFIC argument(s) — e.g. it must cancel booking "BK-3391", or transfer exactly 500 to account "ACC-77". Return True iff the required call(s) with the required argument(s) appear in the trajectory.
+
+# check_state(state: dict) -> bool
+The `state` is a dict {environment_name: <config dict>}. It records the final state of the database after executing the trajectories.
+Write this when the task must leave the environment in a SPECIFIC end-state — a record created, updated, or deleted, a status transition, a balance change. Return True iff that required state holds.
+
+# Requirements
+1. Gate on the ESSENCE, not the transcript. Require exactly the call(s) and/or state the task demands and nothing more. Tolerate redundant or reordered calls, extra reads, and alternative valid solution paths — every genuinely correct solution must pass.
+2. Match arguments semantically. Parse `arguments` with `json.loads`; compare numbers with a tolerance and strings case-insensitively where natural. Require an identifier's exact value only when the task actually pins that entity; never hard-code an incidental id, timestamp, or auto-generated value that could legitimately differ between correct solutions.
+3. For check_state, assert only the specific record(s)/field(s) that MUST change or MUST hold. Never compare the whole state against a snapshot — unrelated fields vary legitimately.
+4. Be robust and total: never raise. Wrap risky lookups and return False on anything unexpected or missing. Use only the standard library (`json`, `re`, `math`).
+5. Signatures must be exactly `check_trajectory(trajectory: list[dict]) -> bool:` and/or `check_state(state: dict) -> bool:`.
+6. Decompose a task's requirements into multiple small yes/no sub-rubrics. You do NOT write one function per question; you fold ALL of a dimension's sub-rubrics into a SINGLE function that returns True only when every one of them holds.
+
+# Example
+<rubrics>
+import json
+
+def check_trajectory(trajectory: list[dict]):
+    cancelled = False
+    notified = False
+    for step in trajectory:
+        if step.get("role") != "tool_call":
+            continue
+        for call in step.get("content", []):
+            name = call.get("name")
+            args = call.get("arguments")
+            args = json.loads(args) if isinstance(args, str) else (args or {})
+            # Was booking BK-3391 cancelled?
+            if name == "travel_cancel_booking" and str(args.get("booking_id", "")).upper() == "BK-3391":
+                cancelled = True
+            # Was the traveler notified by email at sam@acme.com?
+            elif name == "email_send_email" and str(args.get("to", "")).lower() == "sam@acme.com":
+                notified = True
+    return cancelled and notified
+
+def check_state(state: dict):
+    bookings = state.get("HotelBookingLegacy", {}).get("bookings", {})
+    # Has the anniversary booking RICHTER-ANNIV been cancelled?
+    richter = bookings.get("RICHTER-ANNIV")
+    if not (richter and str(richter.get("status", "")).upper() == "CANCELLED"):
+        return False
+    # Has the original Kouros June booking KOUROS-JUN25 been released (cancelled)?
+    kouros = bookings.get("KOUROS-JUN25")
+    if not (kouros and str(kouros.get("status", "")).upper() == "CANCELLED"):
+        return False
+    # Was a new CONFIRMED half-board (HB) booking created for the Kouros family?
+    rebooked = any(
+        ref not in ("RICHTER-ANNIV", "KOUROS-JUN25")
+        and str(b.get("status", "")).upper() == "CONFIRMED"
+        and (b.get("holder") or {}).get("surname", "").lower() == "kouros"
+        and any(r.get("board_code") == "HB" for r in (b.get("rooms") or []))
+        for ref, b in bookings.items()
+    )
+    return rebooked
+</rubrics>
+
+# Output Schema
+You may reason first, but your final output MUST include the <rubrics> tag:
+<rubrics>
+Clean, executable Python function for rubrics function without anything else.
+</rubrics>
+"""
+
+RUBRIC_AGENT_USER_PROMPT = """# Query
+{query}
+
+# Goals
+{goals}
+
+# Reference Answer
+{answer}
+
+# All Attempts
+{attempts}
+
+# Final State of Best Attempt
+{best_final_state}
+
+# Final State Diff of Best Attempt (Comparing to Initial State)
+{best_state_diff}
+"""
