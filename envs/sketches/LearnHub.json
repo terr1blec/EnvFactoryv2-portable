@@ -1,0 +1,2313 @@
+{
+  "name": "LearnHub",
+  "description": "A Learning Management System (LMS) modeled on the Instructure Canvas REST API. Supports users, terms, courses, sections, enrollments, assignment groups, assignments, assignment overrides, submissions, submission comments, rubrics, and grading periods with complex state machines, cross-entity dependencies, temporal constraints, and academic grading rules.",
+  "domain": "academic",
+  "entities": [
+    {
+      "name": "User",
+      "fields": [
+        {
+          "name": "user_id",
+          "type": "string",
+          "description": "Unique identifier, auto-generated prefix usr_"
+        },
+        {
+          "name": "first_name",
+          "type": "string",
+          "description": "Given name, 1-100 chars"
+        },
+        {
+          "name": "last_name",
+          "type": "string",
+          "description": "Family name, 1-100 chars"
+        },
+        {
+          "name": "email",
+          "type": "string",
+          "description": "Unique email address, used as login"
+        },
+        {
+          "name": "timezone",
+          "type": "string",
+          "description": "Valid IANA timezone, default America/New_York"
+        },
+        {
+          "name": "is_admin",
+          "type": "boolean",
+          "description": "Admin privileges flag, default false"
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "ISO 8601 creation timestamp"
+        }
+      ]
+    },
+    {
+      "name": "Term",
+      "fields": [
+        {
+          "name": "term_id",
+          "type": "string",
+          "description": "Unique identifier, prefix trm_"
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Term name, unique, 1-255 chars"
+        },
+        {
+          "name": "start_at",
+          "type": "string",
+          "description": "ISO 8601 datetime, term start"
+        },
+        {
+          "name": "end_at",
+          "type": "string",
+          "description": "ISO 8601 datetime, after start_at"
+        },
+        {
+          "name": "enrollment_visibility",
+          "type": "string",
+          "description": "open/closed/future, default open"
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "ISO 8601 creation timestamp"
+        }
+      ]
+    },
+    {
+      "name": "Course",
+      "fields": [
+        {
+          "name": "course_id",
+          "type": "string",
+          "description": "Unique identifier, prefix crs_"
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Course name, 1-255 chars, default Unnamed Course"
+        },
+        {
+          "name": "course_code",
+          "type": "string",
+          "description": "Short code, unique per account, 1-100 chars"
+        },
+        {
+          "name": "term_id",
+          "type": "string",
+          "description": "FK to Term, nullable"
+        },
+        {
+          "name": "state",
+          "type": "string",
+          "description": "unpublished/available/completed/deleted, default unpublished"
+        },
+        {
+          "name": "start_at",
+          "type": "string",
+          "description": "ISO 8601, nullable"
+        },
+        {
+          "name": "end_at",
+          "type": "string",
+          "description": "ISO 8601, after start_at, nullable"
+        },
+        {
+          "name": "restrict_enrollments_to_course_dates",
+          "type": "boolean",
+          "description": "Whether enrollments respect course dates, default false"
+        },
+        {
+          "name": "apply_assignment_group_weights",
+          "type": "boolean",
+          "description": "Enable weighted grades, default false"
+        },
+        {
+          "name": "hide_final_grades",
+          "type": "boolean",
+          "description": "Hide totals from students, default false"
+        },
+        {
+          "name": "public_syllabus",
+          "type": "boolean",
+          "description": "Make syllabus public, default false"
+        },
+        {
+          "name": "default_view",
+          "type": "string",
+          "description": "feed/modules/syllabus/assignments, default feed"
+        },
+        {
+          "name": "time_zone",
+          "type": "string",
+          "description": "IANA timezone, nullable"
+        },
+        {
+          "name": "account_id",
+          "type": "string",
+          "description": "Owning account, default default"
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "ISO 8601 creation timestamp"
+        },
+        {
+          "name": "concluded_at",
+          "type": "string",
+          "description": "ISO 8601, nullable"
+        }
+      ]
+    },
+    {
+      "name": "Section",
+      "fields": [
+        {
+          "name": "section_id",
+          "type": "string",
+          "description": "Unique identifier, prefix sec_"
+        },
+        {
+          "name": "course_id",
+          "type": "string",
+          "description": "FK to Course"
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Section name, unique within course, 1-255 chars"
+        },
+        {
+          "name": "start_at",
+          "type": "string",
+          "description": "ISO 8601, nullable"
+        },
+        {
+          "name": "end_at",
+          "type": "string",
+          "description": "ISO 8601, nullable"
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "ISO 8601 creation timestamp"
+        }
+      ]
+    },
+    {
+      "name": "Enrollment",
+      "fields": [
+        {
+          "name": "enrollment_id",
+          "type": "string",
+          "description": "Unique identifier, prefix enr_"
+        },
+        {
+          "name": "user_id",
+          "type": "string",
+          "description": "FK to User"
+        },
+        {
+          "name": "course_id",
+          "type": "string",
+          "description": "FK to Course"
+        },
+        {
+          "name": "section_id",
+          "type": "string",
+          "description": "FK to Section, nullable"
+        },
+        {
+          "name": "type",
+          "type": "string",
+          "description": "StudentEnrollment/TeacherEnrollment/TaEnrollment/ObserverEnrollment/DesignerEnrollment, default StudentEnrollment"
+        },
+        {
+          "name": "state",
+          "type": "string",
+          "description": "invited/active/rejected/completed/inactive/deleted, default invited"
+        },
+        {
+          "name": "limit_privileges_to_section",
+          "type": "boolean",
+          "description": "Restrict to own section, default false"
+        },
+        {
+          "name": "start_at",
+          "type": "string",
+          "description": "ISO 8601, nullable"
+        },
+        {
+          "name": "end_at",
+          "type": "string",
+          "description": "ISO 8601, nullable"
+        },
+        {
+          "name": "associated_user_id",
+          "type": "string",
+          "description": "For Observer, FK to User, nullable"
+        },
+        {
+          "name": "current_score",
+          "type": "float",
+          "description": "Computed current score, 0-100"
+        },
+        {
+          "name": "current_grade",
+          "type": "string",
+          "description": "Letter grade from grading scheme"
+        },
+        {
+          "name": "final_score",
+          "type": "float",
+          "description": "Computed final score"
+        },
+        {
+          "name": "final_grade",
+          "type": "string",
+          "description": "Final letter grade"
+        },
+        {
+          "name": "last_activity_at",
+          "type": "string",
+          "description": "ISO 8601, auto"
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "ISO 8601 creation timestamp"
+        }
+      ]
+    },
+    {
+      "name": "AssignmentGroup",
+      "fields": [
+        {
+          "name": "group_id",
+          "type": "string",
+          "description": "Unique identifier, prefix grp_"
+        },
+        {
+          "name": "course_id",
+          "type": "string",
+          "description": "FK to Course"
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Group name, unique per course, 1-255 chars"
+        },
+        {
+          "name": "position",
+          "type": "integer",
+          "description": "Display ordering, 1+"
+        },
+        {
+          "name": "group_weight",
+          "type": "float",
+          "description": "Weight percentage, 0-100, default 0"
+        },
+        {
+          "name": "drop_lowest",
+          "type": "integer",
+          "description": "Number of lowest scores to drop, default 0"
+        },
+        {
+          "name": "drop_highest",
+          "type": "integer",
+          "description": "Number of highest scores to drop, default 0"
+        },
+        {
+          "name": "never_drop",
+          "type": "list",
+          "description": "List of assignment IDs never to drop, default []"
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "ISO 8601 creation timestamp"
+        }
+      ]
+    },
+    {
+      "name": "Assignment",
+      "fields": [
+        {
+          "name": "assignment_id",
+          "type": "string",
+          "description": "Unique identifier, prefix asn_"
+        },
+        {
+          "name": "course_id",
+          "type": "string",
+          "description": "FK to Course"
+        },
+        {
+          "name": "group_id",
+          "type": "string",
+          "description": "FK to AssignmentGroup"
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Assignment name, 1-255 chars"
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "HTML description, max 65536 chars, default empty"
+        },
+        {
+          "name": "points_possible",
+          "type": "float",
+          "description": "Maximum points, required if grading_type != not_graded, default 100"
+        },
+        {
+          "name": "grading_type",
+          "type": "string",
+          "description": "points/percentage/letter_grade/gpa_scale/pass_fail/not_graded, default points"
+        },
+        {
+          "name": "submission_types",
+          "type": "list",
+          "description": "Allowed submission types, default [online_text_entry]"
+        },
+        {
+          "name": "allowed_extensions",
+          "type": "list",
+          "description": "File extensions for online_upload, default []"
+        },
+        {
+          "name": "due_at",
+          "type": "string",
+          "description": "ISO 8601 due date, nullable"
+        },
+        {
+          "name": "unlock_at",
+          "type": "string",
+          "description": "ISO 8601 unlock date, nullable"
+        },
+        {
+          "name": "lock_at",
+          "type": "string",
+          "description": "ISO 8601 lock date, after due_at, nullable"
+        },
+        {
+          "name": "published",
+          "type": "boolean",
+          "description": "Whether visible to students, default false"
+        },
+        {
+          "name": "position",
+          "type": "integer",
+          "description": "Order within group, 1+"
+        },
+        {
+          "name": "allowed_attempts",
+          "type": "integer",
+          "description": "-1 unlimited or 1+, default -1"
+        },
+        {
+          "name": "only_visible_to_overrides",
+          "type": "boolean",
+          "description": "Use differentiated assignments, default false"
+        },
+        {
+          "name": "omit_from_final_grade",
+          "type": "boolean",
+          "description": "Exclude from grade calculation, default false"
+        },
+        {
+          "name": "peer_reviews",
+          "type": "boolean",
+          "description": "Enable peer reviews, default false"
+        },
+        {
+          "name": "automatic_peer_reviews",
+          "type": "boolean",
+          "description": "Auto-assign peer reviews, default false"
+        },
+        {
+          "name": "moderated_grading",
+          "type": "boolean",
+          "description": "Enable moderated grading, default false"
+        },
+        {
+          "name": "grader_count",
+          "type": "integer",
+          "description": "Number of provisional graders, 1-10, default 2"
+        },
+        {
+          "name": "final_grader_id",
+          "type": "string",
+          "description": "FK to User, required if moderated, nullable"
+        },
+        {
+          "name": "anonymous_grading",
+          "type": "boolean",
+          "description": "Hide student identity from graders, default false"
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "ISO 8601 creation timestamp"
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "ISO 8601 last update timestamp"
+        }
+      ]
+    },
+    {
+      "name": "AssignmentOverride",
+      "fields": [
+        {
+          "name": "override_id",
+          "type": "string",
+          "description": "Unique identifier, prefix ovr_"
+        },
+        {
+          "name": "assignment_id",
+          "type": "string",
+          "description": "FK to Assignment"
+        },
+        {
+          "name": "student_ids",
+          "type": "list",
+          "description": "List of User IDs for adhoc, mutually exclusive with group_id and section_id"
+        },
+        {
+          "name": "group_id",
+          "type": "string",
+          "description": "FK to group set, nullable"
+        },
+        {
+          "name": "section_id",
+          "type": "string",
+          "description": "FK to Section, nullable"
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "description": "Override title, required if student_ids set, 1-255 chars"
+        },
+        {
+          "name": "due_at",
+          "type": "string",
+          "description": "Overridden due date, nullable"
+        },
+        {
+          "name": "unlock_at",
+          "type": "string",
+          "description": "Overridden unlock date, nullable"
+        },
+        {
+          "name": "lock_at",
+          "type": "string",
+          "description": "Overridden lock date, nullable"
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "ISO 8601 creation timestamp"
+        }
+      ]
+    },
+    {
+      "name": "Submission",
+      "fields": [
+        {
+          "name": "submission_id",
+          "type": "string",
+          "description": "Unique identifier, prefix sub_"
+        },
+        {
+          "name": "assignment_id",
+          "type": "string",
+          "description": "FK to Assignment"
+        },
+        {
+          "name": "user_id",
+          "type": "string",
+          "description": "FK to User (student)"
+        },
+        {
+          "name": "attempt",
+          "type": "integer",
+          "description": "Attempt number, 1+, default 1"
+        },
+        {
+          "name": "body",
+          "type": "string",
+          "description": "Text submission content, max 65536 chars"
+        },
+        {
+          "name": "url",
+          "type": "string",
+          "description": "URL submission"
+        },
+        {
+          "name": "submission_type",
+          "type": "string",
+          "description": "online_text_entry/online_url/online_upload/media_recording/student_annotation"
+        },
+        {
+          "name": "workflow_state",
+          "type": "string",
+          "description": "unsubmitted/submitted/graded/pending_review, default unsubmitted"
+        },
+        {
+          "name": "score",
+          "type": "float",
+          "description": "Raw score, 0 to points_possible, nullable"
+        },
+        {
+          "name": "grade",
+          "type": "string",
+          "description": "Display grade (letter/percentage)"
+        },
+        {
+          "name": "grade_matches_current_submission",
+          "type": "boolean",
+          "description": "False if resubmitted since grading, default true"
+        },
+        {
+          "name": "grader_id",
+          "type": "string",
+          "description": "FK to User, nullable"
+        },
+        {
+          "name": "graded_at",
+          "type": "string",
+          "description": "ISO 8601, nullable"
+        },
+        {
+          "name": "submitted_at",
+          "type": "string",
+          "description": "ISO 8601, nullable"
+        },
+        {
+          "name": "late",
+          "type": "boolean",
+          "description": "Submitted after due date, default false"
+        },
+        {
+          "name": "late_policy_status",
+          "type": "string",
+          "description": "late/missing/extended/none/null"
+        },
+        {
+          "name": "seconds_late_override",
+          "type": "integer",
+          "description": "Manual seconds-late override"
+        },
+        {
+          "name": "excused",
+          "type": "boolean",
+          "description": "Assignment excused, default false"
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "ISO 8601 creation timestamp"
+        }
+      ]
+    },
+    {
+      "name": "SubmissionComment",
+      "fields": [
+        {
+          "name": "comment_id",
+          "type": "string",
+          "description": "Unique identifier, prefix cmt_"
+        },
+        {
+          "name": "submission_id",
+          "type": "string",
+          "description": "FK to Submission"
+        },
+        {
+          "name": "author_id",
+          "type": "string",
+          "description": "FK to User"
+        },
+        {
+          "name": "comment",
+          "type": "string",
+          "description": "Comment text, max 65536 chars"
+        },
+        {
+          "name": "attempt",
+          "type": "integer",
+          "description": "Related attempt number, nullable"
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "ISO 8601 creation timestamp"
+        },
+        {
+          "name": "edited_at",
+          "type": "string",
+          "description": "ISO 8601 last edit timestamp, nullable"
+        }
+      ]
+    },
+    {
+      "name": "Rubric",
+      "fields": [
+        {
+          "name": "rubric_id",
+          "type": "string",
+          "description": "Unique identifier, prefix rub_"
+        },
+        {
+          "name": "course_id",
+          "type": "string",
+          "description": "FK to Course"
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "description": "Rubric name, 1-255 chars"
+        },
+        {
+          "name": "criteria",
+          "type": "list",
+          "description": "JSON list of criteria objects with id, description, points, ratings[]"
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "ISO 8601 creation timestamp"
+        }
+      ]
+    },
+    {
+      "name": "GradingPeriod",
+      "fields": [
+        {
+          "name": "period_id",
+          "type": "string",
+          "description": "Unique identifier, prefix grd_"
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "description": "Period name, 1-255 chars"
+        },
+        {
+          "name": "start_date",
+          "type": "string",
+          "description": "ISO 8601 date"
+        },
+        {
+          "name": "end_date",
+          "type": "string",
+          "description": "ISO 8601 date, after start_date"
+        },
+        {
+          "name": "weight",
+          "type": "float",
+          "description": "Optional period weight, 0-100"
+        },
+        {
+          "name": "is_closed",
+          "type": "boolean",
+          "description": "Whether grades can be changed, default false"
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "create_user",
+      "description": "Creates a new user with unique email. Returns User object.",
+      "parameters": [
+        {
+          "name": "first_name",
+          "type": "string",
+          "description": "Given name, 1-100 chars",
+          "default": null
+        },
+        {
+          "name": "last_name",
+          "type": "string",
+          "description": "Family name, 1-100 chars",
+          "default": null
+        },
+        {
+          "name": "email",
+          "type": "string",
+          "description": "Unique email address",
+          "default": null
+        },
+        {
+          "name": "timezone",
+          "type": "string",
+          "description": "IANA timezone, default America/New_York",
+          "default": "America/New_York"
+        },
+        {
+          "name": "is_admin",
+          "type": "boolean",
+          "description": "Admin flag",
+          "default": false
+        }
+      ]
+    },
+    {
+      "name": "get_user",
+      "description": "Returns user details by user_id.",
+      "parameters": [
+        {
+          "name": "user_id",
+          "type": "string",
+          "description": "User ID",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "list_users",
+      "description": "Paginated list of all users.",
+      "parameters": [
+        {
+          "name": "page",
+          "type": "integer",
+          "description": "Page number, default 1",
+          "default": 1
+        },
+        {
+          "name": "per_page",
+          "type": "integer",
+          "description": "Items per page, default 20, max 100",
+          "default": 20
+        }
+      ]
+    },
+    {
+      "name": "create_term",
+      "description": "Creates an academic term with unique name. Returns Term object.",
+      "parameters": [
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Term name, unique, 1-255 chars",
+          "default": null
+        },
+        {
+          "name": "start_at",
+          "type": "string",
+          "description": "ISO 8601 term start",
+          "default": null
+        },
+        {
+          "name": "end_at",
+          "type": "string",
+          "description": "ISO 8601 term end, after start_at",
+          "default": null
+        },
+        {
+          "name": "enrollment_visibility",
+          "type": "string",
+          "description": "open/closed/future, default open",
+          "default": "open"
+        }
+      ]
+    },
+    {
+      "name": "get_term",
+      "description": "Returns term details by term_id.",
+      "parameters": [
+        {
+          "name": "term_id",
+          "type": "string",
+          "description": "Term ID",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "list_terms",
+      "description": "Paginated list of all terms.",
+      "parameters": [
+        {
+          "name": "page",
+          "type": "integer",
+          "description": "Page number, default 1",
+          "default": 1
+        },
+        {
+          "name": "per_page",
+          "type": "integer",
+          "description": "Items per page, default 20, max 100",
+          "default": 20
+        }
+      ]
+    },
+    {
+      "name": "create_course",
+      "description": "Creates a course in unpublished state. Validates term if provided. Returns Course object.",
+      "parameters": [
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Course name, default Unnamed Course",
+          "default": "Unnamed Course"
+        },
+        {
+          "name": "course_code",
+          "type": "string",
+          "description": "Short code, unique per account, 1-100 chars",
+          "default": null
+        },
+        {
+          "name": "term_id",
+          "type": "string",
+          "description": "Term ID (optional)",
+          "default": null
+        },
+        {
+          "name": "start_at",
+          "type": "string",
+          "description": "ISO 8601 course start",
+          "default": null
+        },
+        {
+          "name": "end_at",
+          "type": "string",
+          "description": "ISO 8601 course end",
+          "default": null
+        },
+        {
+          "name": "restrict_enrollments_to_course_dates",
+          "type": "boolean",
+          "description": "Enrollments respect course dates",
+          "default": false
+        },
+        {
+          "name": "apply_assignment_group_weights",
+          "type": "boolean",
+          "description": "Enable weighted grades",
+          "default": false
+        },
+        {
+          "name": "hide_final_grades",
+          "type": "boolean",
+          "description": "Hide totals from students",
+          "default": false
+        },
+        {
+          "name": "public_syllabus",
+          "type": "boolean",
+          "description": "Make syllabus public",
+          "default": false
+        },
+        {
+          "name": "default_view",
+          "type": "string",
+          "description": "feed/modules/syllabus/assignments",
+          "default": "feed"
+        },
+        {
+          "name": "time_zone",
+          "type": "string",
+          "description": "IANA timezone (optional)",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "get_course",
+      "description": "Returns course details by course_id.",
+      "parameters": [
+        {
+          "name": "course_id",
+          "type": "string",
+          "description": "Course ID",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "update_course",
+      "description": "Updates course fields or performs state transition via event parameter. Returns updated Course.",
+      "parameters": [
+        {
+          "name": "course_id",
+          "type": "string",
+          "description": "Course ID",
+          "default": null
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "New name",
+          "default": null
+        },
+        {
+          "name": "course_code",
+          "type": "string",
+          "description": "New course code",
+          "default": null
+        },
+        {
+          "name": "term_id",
+          "type": "string",
+          "description": "New term ID",
+          "default": null
+        },
+        {
+          "name": "start_at",
+          "type": "string",
+          "description": "New start date",
+          "default": null
+        },
+        {
+          "name": "end_at",
+          "type": "string",
+          "description": "New end date",
+          "default": null
+        },
+        {
+          "name": "restrict_enrollments_to_course_dates",
+          "type": "boolean",
+          "description": "Update restriction flag",
+          "default": null
+        },
+        {
+          "name": "apply_assignment_group_weights",
+          "type": "boolean",
+          "description": "Update weighting flag",
+          "default": null
+        },
+        {
+          "name": "hide_final_grades",
+          "type": "boolean",
+          "description": "Update hide grades flag",
+          "default": null
+        },
+        {
+          "name": "public_syllabus",
+          "type": "boolean",
+          "description": "Update public syllabus flag",
+          "default": null
+        },
+        {
+          "name": "default_view",
+          "type": "string",
+          "description": "Update default view",
+          "default": null
+        },
+        {
+          "name": "time_zone",
+          "type": "string",
+          "description": "Update timezone",
+          "default": null
+        },
+        {
+          "name": "event",
+          "type": "string",
+          "description": "State transition: claim/offer/conclude/delete/undelete",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "list_courses",
+      "description": "Paginated list of courses, optionally filtered by state, enrollment_type, term_id.",
+      "parameters": [
+        {
+          "name": "state",
+          "type": "string",
+          "description": "Filter by state",
+          "default": null
+        },
+        {
+          "name": "enrollment_type",
+          "type": "string",
+          "description": "Filter by enrollment type",
+          "default": null
+        },
+        {
+          "name": "term_id",
+          "type": "string",
+          "description": "Filter by term",
+          "default": null
+        },
+        {
+          "name": "page",
+          "type": "integer",
+          "description": "Page number, default 1",
+          "default": 1
+        },
+        {
+          "name": "per_page",
+          "type": "integer",
+          "description": "Items per page, default 20, max 100",
+          "default": 20
+        }
+      ]
+    },
+    {
+      "name": "create_section",
+      "description": "Creates a section within a course. Name must be unique per course. Returns Section object.",
+      "parameters": [
+        {
+          "name": "course_id",
+          "type": "string",
+          "description": "Parent course ID",
+          "default": null
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Section name, 1-255 chars",
+          "default": null
+        },
+        {
+          "name": "start_at",
+          "type": "string",
+          "description": "ISO 8601 section start",
+          "default": null
+        },
+        {
+          "name": "end_at",
+          "type": "string",
+          "description": "ISO 8601 section end",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "get_section",
+      "description": "Returns section details by section_id.",
+      "parameters": [
+        {
+          "name": "section_id",
+          "type": "string",
+          "description": "Section ID",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "list_sections",
+      "description": "Lists sections for a given course.",
+      "parameters": [
+        {
+          "name": "course_id",
+          "type": "string",
+          "description": "Course ID",
+          "default": null
+        },
+        {
+          "name": "page",
+          "type": "integer",
+          "description": "Page number, default 1",
+          "default": 1
+        },
+        {
+          "name": "per_page",
+          "type": "integer",
+          "description": "Items per page, default 20, max 100",
+          "default": 20
+        }
+      ]
+    },
+    {
+      "name": "enroll_user",
+      "description": "Creates an enrollment linking a user to a course with a role and state. Validates course state, date restrictions, role limits, and observer target. Returns Enrollment object.",
+      "parameters": [
+        {
+          "name": "course_id",
+          "type": "string",
+          "description": "Course ID",
+          "default": null
+        },
+        {
+          "name": "user_id",
+          "type": "string",
+          "description": "User ID",
+          "default": null
+        },
+        {
+          "name": "type",
+          "type": "string",
+          "description": "Enrollment role, default StudentEnrollment",
+          "default": "StudentEnrollment"
+        },
+        {
+          "name": "section_id",
+          "type": "string",
+          "description": "Section ID (optional)",
+          "default": null
+        },
+        {
+          "name": "enrollment_state",
+          "type": "string",
+          "description": "invited/active/inactive, default invited",
+          "default": "invited"
+        },
+        {
+          "name": "limit_privileges_to_section",
+          "type": "boolean",
+          "description": "Restrict to section",
+          "default": false
+        },
+        {
+          "name": "associated_user_id",
+          "type": "string",
+          "description": "For Observer only",
+          "default": null
+        },
+        {
+          "name": "start_at",
+          "type": "string",
+          "description": "Enrollment start (optional)",
+          "default": null
+        },
+        {
+          "name": "end_at",
+          "type": "string",
+          "description": "Enrollment end (optional)",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "get_enrollment",
+      "description": "Returns enrollment details by enrollment_id.",
+      "parameters": [
+        {
+          "name": "enrollment_id",
+          "type": "string",
+          "description": "Enrollment ID",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "list_enrollments",
+      "description": "Lists enrollments with optional filters. Default returns active+invited.",
+      "parameters": [
+        {
+          "name": "course_id",
+          "type": "string",
+          "description": "Filter by course",
+          "default": null
+        },
+        {
+          "name": "user_id",
+          "type": "string",
+          "description": "Filter by user",
+          "default": null
+        },
+        {
+          "name": "section_id",
+          "type": "string",
+          "description": "Filter by section",
+          "default": null
+        },
+        {
+          "name": "type",
+          "type": "string",
+          "description": "Filter by role type",
+          "default": null
+        },
+        {
+          "name": "state",
+          "type": "list",
+          "description": "Filter by states, list of strings",
+          "default": null
+        },
+        {
+          "name": "page",
+          "type": "integer",
+          "description": "Page number, default 1",
+          "default": 1
+        },
+        {
+          "name": "per_page",
+          "type": "integer",
+          "description": "Items per page, default 20, max 100",
+          "default": 20
+        }
+      ]
+    },
+    {
+      "name": "update_enrollment",
+      "description": "Updates enrollment state via task: conclude/delete/inactivate/deactivate/reactivate. Returns updated Enrollment.",
+      "parameters": [
+        {
+          "name": "enrollment_id",
+          "type": "string",
+          "description": "Enrollment ID",
+          "default": null
+        },
+        {
+          "name": "task",
+          "type": "string",
+          "description": "conclude/delete/inactivate/deactivate/reactivate",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "accept_enrollment_invitation",
+      "description": "Transitions enrollment from invited to active. Returns success confirmation.",
+      "parameters": [
+        {
+          "name": "enrollment_id",
+          "type": "string",
+          "description": "Enrollment ID",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "reject_enrollment_invitation",
+      "description": "Transitions enrollment from invited to rejected.",
+      "parameters": [
+        {
+          "name": "enrollment_id",
+          "type": "string",
+          "description": "Enrollment ID",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "create_assignment_group",
+      "description": "Creates an assignment group in a course. Name unique per course. Validates drop rules. Returns AssignmentGroup object.",
+      "parameters": [
+        {
+          "name": "course_id",
+          "type": "string",
+          "description": "Course ID",
+          "default": null
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Group name, 1-255 chars",
+          "default": null
+        },
+        {
+          "name": "position",
+          "type": "integer",
+          "description": "Display order, default last+1",
+          "default": null
+        },
+        {
+          "name": "group_weight",
+          "type": "float",
+          "description": "Weight percentage, 0-100, default 0",
+          "default": 0
+        },
+        {
+          "name": "drop_lowest",
+          "type": "integer",
+          "description": "Number of lowest scores to drop, default 0",
+          "default": 0
+        },
+        {
+          "name": "drop_highest",
+          "type": "integer",
+          "description": "Number of highest scores to drop, default 0",
+          "default": 0
+        },
+        {
+          "name": "never_drop",
+          "type": "list",
+          "description": "Assignment IDs never to drop, default []",
+          "default": []
+        }
+      ]
+    },
+    {
+      "name": "get_assignment_group",
+      "description": "Returns assignment group with its assignments.",
+      "parameters": [
+        {
+          "name": "group_id",
+          "type": "string",
+          "description": "Group ID",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "update_assignment_group",
+      "description": "Updates assignment group fields. Drop rule changes validated against existing assignments.",
+      "parameters": [
+        {
+          "name": "group_id",
+          "type": "string",
+          "description": "Group ID",
+          "default": null
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "New name",
+          "default": null
+        },
+        {
+          "name": "position",
+          "type": "integer",
+          "description": "New position",
+          "default": null
+        },
+        {
+          "name": "group_weight",
+          "type": "float",
+          "description": "New weight",
+          "default": null
+        },
+        {
+          "name": "drop_lowest",
+          "type": "integer",
+          "description": "New drop lowest",
+          "default": null
+        },
+        {
+          "name": "drop_highest",
+          "type": "integer",
+          "description": "New drop highest",
+          "default": null
+        },
+        {
+          "name": "never_drop",
+          "type": "list",
+          "description": "New never-drop list",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "delete_assignment_group",
+      "description": "Deletes group; assignments become orphaned (group_id set to null).",
+      "parameters": [
+        {
+          "name": "group_id",
+          "type": "string",
+          "description": "Group ID",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "list_assignment_groups",
+      "description": "Lists assignment groups for a course, optionally including assignments.",
+      "parameters": [
+        {
+          "name": "course_id",
+          "type": "string",
+          "description": "Course ID",
+          "default": null
+        },
+        {
+          "name": "include",
+          "type": "list",
+          "description": "Optional includes, e.g. ['assignments']",
+          "default": null
+        },
+        {
+          "name": "page",
+          "type": "integer",
+          "description": "Page number, default 1",
+          "default": 1
+        },
+        {
+          "name": "per_page",
+          "type": "integer",
+          "description": "Items per page, default 20, max 100",
+          "default": 20
+        }
+      ]
+    },
+    {
+      "name": "create_assignment",
+      "description": "Creates an assignment in a course under an assignment group. Validates temporal ordering, moderated grading config, submission types. Returns Assignment object.",
+      "parameters": [
+        {
+          "name": "course_id",
+          "type": "string",
+          "description": "Course ID",
+          "default": null
+        },
+        {
+          "name": "group_id",
+          "type": "string",
+          "description": "Assignment group ID",
+          "default": null
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Assignment name, 1-255 chars",
+          "default": null
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "HTML description",
+          "default": ""
+        },
+        {
+          "name": "points_possible",
+          "type": "float",
+          "description": "Maximum points, default 100",
+          "default": 100
+        },
+        {
+          "name": "grading_type",
+          "type": "string",
+          "description": "points/percentage/letter_grade/gpa_scale/pass_fail/not_graded, default points",
+          "default": "points"
+        },
+        {
+          "name": "submission_types",
+          "type": "list",
+          "description": "Allowed submission types, default [online_text_entry]",
+          "default": [
+            "online_text_entry"
+          ]
+        },
+        {
+          "name": "allowed_extensions",
+          "type": "list",
+          "description": "File extensions for online_upload, default []",
+          "default": []
+        },
+        {
+          "name": "due_at",
+          "type": "string",
+          "description": "ISO 8601 due date",
+          "default": null
+        },
+        {
+          "name": "unlock_at",
+          "type": "string",
+          "description": "ISO 8601 unlock date",
+          "default": null
+        },
+        {
+          "name": "lock_at",
+          "type": "string",
+          "description": "ISO 8601 lock date",
+          "default": null
+        },
+        {
+          "name": "published",
+          "type": "boolean",
+          "description": "Whether published, default false",
+          "default": false
+        },
+        {
+          "name": "allowed_attempts",
+          "type": "integer",
+          "description": "-1 unlimited or 1+, default -1",
+          "default": -1
+        },
+        {
+          "name": "only_visible_to_overrides",
+          "type": "boolean",
+          "description": "Differentiated assignment, default false",
+          "default": false
+        },
+        {
+          "name": "omit_from_final_grade",
+          "type": "boolean",
+          "description": "Exclude from grade, default false",
+          "default": false
+        },
+        {
+          "name": "peer_reviews",
+          "type": "boolean",
+          "description": "Enable peer reviews, default false",
+          "default": false
+        },
+        {
+          "name": "automatic_peer_reviews",
+          "type": "boolean",
+          "description": "Auto-assign peer reviews, default false",
+          "default": false
+        },
+        {
+          "name": "moderated_grading",
+          "type": "boolean",
+          "description": "Enable moderated grading, default false",
+          "default": false
+        },
+        {
+          "name": "grader_count",
+          "type": "integer",
+          "description": "Number of provisional graders, default 2",
+          "default": 2
+        },
+        {
+          "name": "final_grader_id",
+          "type": "string",
+          "description": "Final grader user ID",
+          "default": null
+        },
+        {
+          "name": "anonymous_grading",
+          "type": "boolean",
+          "description": "Hide student identity, default false",
+          "default": false
+        }
+      ]
+    },
+    {
+      "name": "get_assignment",
+      "description": "Returns assignment details with computed score statistics.",
+      "parameters": [
+        {
+          "name": "assignment_id",
+          "type": "string",
+          "description": "Assignment ID",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "update_assignment",
+      "description": "Updates assignment fields. Cannot change submission_types if submissions exist. Publishing requires overrides if only_visible_to_overrides is true.",
+      "parameters": [
+        {
+          "name": "assignment_id",
+          "type": "string",
+          "description": "Assignment ID",
+          "default": null
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "New name",
+          "default": null
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "New description",
+          "default": null
+        },
+        {
+          "name": "points_possible",
+          "type": "float",
+          "description": "New points possible",
+          "default": null
+        },
+        {
+          "name": "grading_type",
+          "type": "string",
+          "description": "New grading type",
+          "default": null
+        },
+        {
+          "name": "submission_types",
+          "type": "list",
+          "description": "New submission types",
+          "default": null
+        },
+        {
+          "name": "allowed_extensions",
+          "type": "list",
+          "description": "New allowed extensions",
+          "default": null
+        },
+        {
+          "name": "due_at",
+          "type": "string",
+          "description": "New due date",
+          "default": null
+        },
+        {
+          "name": "unlock_at",
+          "type": "string",
+          "description": "New unlock date",
+          "default": null
+        },
+        {
+          "name": "lock_at",
+          "type": "string",
+          "description": "New lock date",
+          "default": null
+        },
+        {
+          "name": "published",
+          "type": "boolean",
+          "description": "Publishing status",
+          "default": null
+        },
+        {
+          "name": "allowed_attempts",
+          "type": "integer",
+          "description": "New allowed attempts",
+          "default": null
+        },
+        {
+          "name": "only_visible_to_overrides",
+          "type": "boolean",
+          "description": "Differentiated assignment flag",
+          "default": null
+        },
+        {
+          "name": "omit_from_final_grade",
+          "type": "boolean",
+          "description": "Exclude from grade",
+          "default": null
+        },
+        {
+          "name": "peer_reviews",
+          "type": "boolean",
+          "description": "Peer reviews flag",
+          "default": null
+        },
+        {
+          "name": "automatic_peer_reviews",
+          "type": "boolean",
+          "description": "Auto-assign flag",
+          "default": null
+        },
+        {
+          "name": "moderated_grading",
+          "type": "boolean",
+          "description": "Moderated grading flag",
+          "default": null
+        },
+        {
+          "name": "grader_count",
+          "type": "integer",
+          "description": "Grader count",
+          "default": null
+        },
+        {
+          "name": "final_grader_id",
+          "type": "string",
+          "description": "Final grader ID",
+          "default": null
+        },
+        {
+          "name": "anonymous_grading",
+          "type": "boolean",
+          "description": "Anonymous grading flag",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "delete_assignment",
+      "description": "Deletes assignment and all associated submissions and overrides.",
+      "parameters": [
+        {
+          "name": "assignment_id",
+          "type": "string",
+          "description": "Assignment ID",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "list_assignments",
+      "description": "Lists assignments for a course with optional filters (group, search, bucket).",
+      "parameters": [
+        {
+          "name": "course_id",
+          "type": "string",
+          "description": "Course ID",
+          "default": null
+        },
+        {
+          "name": "group_id",
+          "type": "string",
+          "description": "Filter by group",
+          "default": null
+        },
+        {
+          "name": "search_term",
+          "type": "string",
+          "description": "Search term",
+          "default": null
+        },
+        {
+          "name": "bucket",
+          "type": "string",
+          "description": "past/overdue/undated/ungraded/unsubmitted/upcoming/future",
+          "default": null
+        },
+        {
+          "name": "page",
+          "type": "integer",
+          "description": "Page number, default 1",
+          "default": 1
+        },
+        {
+          "name": "per_page",
+          "type": "integer",
+          "description": "Items per page, default 20, max 100",
+          "default": 20
+        }
+      ]
+    },
+    {
+      "name": "create_assignment_override",
+      "description": "Creates an override for an assignment targeting students, a section, or a group. Exactly one target type. Validates targets and temporal ordering. Returns AssignmentOverride object.",
+      "parameters": [
+        {
+          "name": "assignment_id",
+          "type": "string",
+          "description": "Assignment ID",
+          "default": null
+        },
+        {
+          "name": "student_ids",
+          "type": "list",
+          "description": "List of student user IDs",
+          "default": null
+        },
+        {
+          "name": "group_id",
+          "type": "string",
+          "description": "Group ID for group override",
+          "default": null
+        },
+        {
+          "name": "section_id",
+          "type": "string",
+          "description": "Section ID for section override",
+          "default": null
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "description": "Override title, required if student_ids",
+          "default": null
+        },
+        {
+          "name": "due_at",
+          "type": "string",
+          "description": "Overridden due date",
+          "default": null
+        },
+        {
+          "name": "unlock_at",
+          "type": "string",
+          "description": "Overridden unlock date",
+          "default": null
+        },
+        {
+          "name": "lock_at",
+          "type": "string",
+          "description": "Overridden lock date",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "get_assignment_override",
+      "description": "Returns assignment override by override_id.",
+      "parameters": [
+        {
+          "name": "override_id",
+          "type": "string",
+          "description": "Override ID",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "update_assignment_override",
+      "description": "Updates an existing override. All previously overridden values must be supplied to retain them. Target set cannot be changed for group/section overrides.",
+      "parameters": [
+        {
+          "name": "override_id",
+          "type": "string",
+          "description": "Override ID",
+          "default": null
+        },
+        {
+          "name": "student_ids",
+          "type": "list",
+          "description": "Updated student list (only if adhoc)",
+          "default": null
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "description": "New title",
+          "default": null
+        },
+        {
+          "name": "due_at",
+          "type": "string",
+          "description": "New due date (null to remove)",
+          "default": null
+        },
+        {
+          "name": "unlock_at",
+          "type": "string",
+          "description": "New unlock date (null to remove)",
+          "default": null
+        },
+        {
+          "name": "lock_at",
+          "type": "string",
+          "description": "New lock date (null to remove)",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "delete_assignment_override",
+      "description": "Deletes the override.",
+      "parameters": [
+        {
+          "name": "override_id",
+          "type": "string",
+          "description": "Override ID",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "list_assignment_overrides",
+      "description": "Lists overrides for an assignment.",
+      "parameters": [
+        {
+          "name": "assignment_id",
+          "type": "string",
+          "description": "Assignment ID",
+          "default": null
+        },
+        {
+          "name": "page",
+          "type": "integer",
+          "description": "Page number, default 1",
+          "default": 1
+        },
+        {
+          "name": "per_page",
+          "type": "integer",
+          "description": "Items per page, default 20, max 100",
+          "default": 20
+        }
+      ]
+    },
+    {
+      "name": "submit_assignment",
+      "description": "Creates or updates a submission for a student. Validates enrollment, assignment published, not locked, submission type allowed, file extensions, attempts cap. Increments attempt on resubmission. Marks late if past due_at. Returns Submission object.",
+      "parameters": [
+        {
+          "name": "assignment_id",
+          "type": "string",
+          "description": "Assignment ID",
+          "default": null
+        },
+        {
+          "name": "user_id",
+          "type": "string",
+          "description": "Student user ID",
+          "default": null
+        },
+        {
+          "name": "submission_type",
+          "type": "string",
+          "description": "online_text_entry/online_url/online_upload/media_recording/student_annotation",
+          "default": null
+        },
+        {
+          "name": "body",
+          "type": "string",
+          "description": "Text content for text entry",
+          "default": null
+        },
+        {
+          "name": "url",
+          "type": "string",
+          "description": "URL for online_url",
+          "default": null
+        },
+        {
+          "name": "file_ids",
+          "type": "list",
+          "description": "File IDs for online_upload",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "get_submission",
+      "description": "Returns submission for a specific assignment and user, optionally including submission_history, submission_comments, rubric_assessment.",
+      "parameters": [
+        {
+          "name": "assignment_id",
+          "type": "string",
+          "description": "Assignment ID",
+          "default": null
+        },
+        {
+          "name": "user_id",
+          "type": "string",
+          "description": "User ID",
+          "default": null
+        },
+        {
+          "name": "include",
+          "type": "list",
+          "description": "Optional includes, e.g. ['submission_history', 'submission_comments']",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "list_submissions",
+      "description": "Lists all submissions for an assignment.",
+      "parameters": [
+        {
+          "name": "assignment_id",
+          "type": "string",
+          "description": "Assignment ID",
+          "default": null
+        },
+        {
+          "name": "page",
+          "type": "integer",
+          "description": "Page number, default 1",
+          "default": 1
+        },
+        {
+          "name": "per_page",
+          "type": "integer",
+          "description": "Items per page, default 20, max 100",
+          "default": 20
+        },
+        {
+          "name": "include",
+          "type": "list",
+          "description": "Optional includes",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "grade_submission",
+      "description": "Grades a submission. posted_grade format depends on grading_type. Validates score range, grading type. Sets workflow_state to graded. Warns if grade_matches_current_submission should be false. Returns Submission object.",
+      "parameters": [
+        {
+          "name": "assignment_id",
+          "type": "string",
+          "description": "Assignment ID",
+          "default": null
+        },
+        {
+          "name": "user_id",
+          "type": "string",
+          "description": "Student user ID",
+          "default": null
+        },
+        {
+          "name": "posted_grade",
+          "type": "string",
+          "description": "Grade value (points/percentage/letter/pass_fail)",
+          "default": null
+        },
+        {
+          "name": "excuse",
+          "type": "boolean",
+          "description": "Excuse the assignment, default false",
+          "default": false
+        },
+        {
+          "name": "late_policy_status",
+          "type": "string",
+          "description": "late/missing/extended/none",
+          "default": null
+        },
+        {
+          "name": "seconds_late_override",
+          "type": "integer",
+          "description": "Manual seconds late",
+          "default": null
+        },
+        {
+          "name": "rubric_assessment",
+          "type": "dict",
+          "description": "Rubric assessment JSON",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "add_submission_comment",
+      "description": "Adds a comment to a submission. Returns SubmissionComment object.",
+      "parameters": [
+        {
+          "name": "assignment_id",
+          "type": "string",
+          "description": "Assignment ID",
+          "default": null
+        },
+        {
+          "name": "user_id",
+          "type": "string",
+          "description": "Student user ID",
+          "default": null
+        },
+        {
+          "name": "comment",
+          "type": "string",
+          "description": "Comment text, max 65536 chars",
+          "default": null
+        },
+        {
+          "name": "attempt",
+          "type": "integer",
+          "description": "Related attempt number (optional)",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "compute_grades",
+      "description": "Recalculates scores for all active student enrollments in a course. Applies group weights, drop rules, and grading period isolation. Updates current_score and current_grade on each enrollment. Returns summary.",
+      "parameters": [
+        {
+          "name": "course_id",
+          "type": "string",
+          "description": "Course ID",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "get_grading_period_scores",
+      "description": "Returns scores scoped to a specific grading period for a student in a course.",
+      "parameters": [
+        {
+          "name": "course_id",
+          "type": "string",
+          "description": "Course ID",
+          "default": null
+        },
+        {
+          "name": "user_id",
+          "type": "string",
+          "description": "User ID",
+          "default": null
+        },
+        {
+          "name": "grading_period_id",
+          "type": "string",
+          "description": "Grading period ID",
+          "default": null
+        }
+      ]
+    }
+  ],
+  "rubrics": [
+    {
+      "name": "Enrollment and Course Lifecycle Integrity",
+      "invariant": "State transitions for courses and enrollments follow the defined state machine rules and respect dependencies on connected entities.",
+      "scope": {
+        "tools": [
+          "create_course",
+          "update_course",
+          "enroll_user",
+          "update_enrollment",
+          "accept_enrollment_invitation",
+          "reject_enrollment_invitation"
+        ],
+        "entities": [
+          "Course",
+          "Enrollment"
+        ],
+        "states": [
+          "unpublished",
+          "available",
+          "completed",
+          "deleted",
+          "invited",
+          "active",
+          "rejected",
+          "inactive"
+        ]
+      },
+      "representative_checks": [
+        "Course can transition from unpublished to available via offer event; from available to unpublished via claim only if no graded submissions exist.",
+        "Enrollment transitions from invited to active via accept; from invited to rejected via reject.",
+        "Enrolling with enrollment_state=active requires the course to be available (not unpublished/completed/deleted).",
+        "Concluded enrollments cannot be reactivated; inactive enrollments can be reactivated back to active.",
+        "A course cannot be concluded if there are active enrollments or unposted grades.",
+        "When restrict_enrollments_to_course_dates is true, active enrollments are blocked before start_at and auto-concluded after end_at."
+      ],
+      "quality_bar": "The implementation must enforce all state machines and dependency checks for course and enrollment lifecycle, not only the listed checks."
+    },
+    {
+      "name": "Assignment and Submission Temporal Constraints",
+      "invariant": "Assignments enforce temporal ordering of unlock/due/lock dates; submissions respect the access window, due dates for late marking, and attempt limits.",
+      "scope": {
+        "tools": [
+          "create_assignment",
+          "update_assignment",
+          "submit_assignment",
+          "create_assignment_override",
+          "update_assignment_override"
+        ],
+        "entities": [
+          "Assignment",
+          "Submission",
+          "AssignmentOverride"
+        ],
+        "states": [
+          "locked",
+          "unlocked",
+          "late",
+          "missing"
+        ]
+      },
+      "representative_checks": [
+        "Creating an assignment rejects unlock_at >= due_at or due_at >= lock_at (when set).",
+        "Submitting before unlock_at is rejected; submitting after lock_at is rejected if lock_at is set.",
+        "Submissions after due_at are marked late (late=true) and may have penalty applied.",
+        "Allowed attempts cap: when allowed_attempts=3, fourth submission attempt is rejected.",
+        "Assignment override dates must also satisfy unlock_at < due_at < lock_at ordering.",
+        "Removing a due date via override (setting null) clears the override for that field."
+      ],
+      "quality_bar": "The implementation must enforce all temporal constraints on assignments and submissions consistently, including overrides and late marking."
+    },
+    {
+      "name": "Grade Calculation Accuracy",
+      "invariant": "Course grade computation correctly applies weighted/unweighted formulas, assignment group drop rules, grading period isolation, and auto-grading of missing submissions.",
+      "scope": {
+        "tools": [
+          "compute_grades",
+          "grade_submission",
+          "get_grading_period_scores"
+        ],
+        "entities": [
+          "Enrollment",
+          "Assignment",
+          "Submission",
+          "AssignmentGroup",
+          "GradingPeriod"
+        ],
+        "states": [
+          "graded",
+          "missing",
+          "submitted"
+        ]
+      },
+      "representative_checks": [
+        "Unweighted grade: (total earned points / total possible points) * 100, respecting omit_from_final_grade.",
+        "Weighted grade: sum(group_score * group_weight) / sum(active_group_weights), with redistribution for groups with no graded items.",
+        "Drop rules: drop_lowest=2 drops the two lowest scores from the group's score computation; at least 3 scored assignments required for drop to take effect.",
+        "Grading period isolation: get_grading_period_scores includes only assignments with due_at within the period's date range.",
+        "Missing submissions (past due, no submission) are auto-assigned score=0 during compute_grades when assignment is published and not excused.",
+        "Pass/fail grading: only 0 or points_possible allowed as scores."
+      ],
+      "quality_bar": "The implementation must compute grades accurately across all configurations (weighted, unweighted, with drops, with grading periods) and handle missing/ungraded assignments correctly."
+    },
+    {
+      "name": "Cross-Entity Dependency and Referential Integrity",
+      "invariant": "Operations that involve multiple entities validate that all referenced entities exist, are in appropriate states, and maintain consistency across the system.",
+      "scope": {
+        "tools": [
+          "enroll_user",
+          "create_assignment",
+          "submit_assignment",
+          "create_assignment_override",
+          "grade_submission"
+        ],
+        "entities": [
+          "User",
+          "Course",
+          "Section",
+          "Enrollment",
+          "Assignment",
+          "AssignmentGroup",
+          "Submission"
+        ],
+        "states": [
+          "active",
+          "invited",
+          "published",
+          "available"
+        ]
+      },
+      "representative_checks": [
+        "Enrolling requires the user and course to exist; if section_id provided, section must belong to the course.",
+        "Creating an assignment requires the course to exist and the assignment group to belong to that course.",
+        "Submitting requires an active (or invited) student enrollment linking the user to the assignment's course.",
+        "Creating an assignment override requires student_ids to reference users with active student enrollments in the course; section_id must reference a section in the course.",
+        "Grading a submission updates the enrollment's current_score and current_grade appropriately.",
+        "Deleting a course or assignment cascades to associated entities (enrollments, submissions, overrides) as defined."
+      ],
+      "quality_bar": "The implementation must enforce referential integrity for all cross-entity operations and produce meaningful error messages when dependencies are violated."
+    },
+    {
+      "name": "Moderated and Anonymous Grading Workflow",
+      "invariant": "Moderated grading assignments follow the provisional grade collection and final grader publication flow; anonymous grading hides identities until the proper time.",
+      "scope": {
+        "tools": [
+          "create_assignment",
+          "grade_submission",
+          "compute_grades"
+        ],
+        "entities": [
+          "Assignment",
+          "Submission"
+        ],
+        "states": [
+          "submitted",
+          "graded",
+          "pending_review"
+        ]
+      },
+      "representative_checks": [
+        "Moderated grading enabled requires grader_count >= 1 and grader_count <= (active instructors - 1) with max 10.",
+        "Final grader can only publish after grader_count provisional grades have been submitted.",
+        "Grader identities are hidden when anonymous_grading is true until final grade is posted.",
+        "Provisional grades are not visible to students until the final grader publishes.",
+        "Final grader sees all provisional grades and can select one or set a new grade."
+      ],
+      "quality_bar": "The implementation must correctly model the moderated grading workflow and anonymous grading visibility, enforcing all configuration constraints and timing rules."
+    },
+    {
+      "name": "Assignment Group and Override Uniqueness Constraints",
+      "invariant": "Assignment groups enforce name uniqueness and valid drop rules; assignment overrides enforce uniqueness of target per assignment and mutual exclusivity of target types.",
+      "scope": {
+        "tools": [
+          "create_assignment_group",
+          "update_assignment_group",
+          "create_assignment_override",
+          "update_assignment_override"
+        ],
+        "entities": [
+          "AssignmentGroup",
+          "AssignmentOverride",
+          "Assignment"
+        ],
+        "states": []
+      },
+      "representative_checks": [
+        "Assignment group name must be unique within a course.",
+        "Overrides must have exactly one target type (student_ids, group_id, or section_id).",
+        "No student can be in more than one adhoc override for the same assignment.",
+        "No two overrides can target the same section or the same group for the same assignment.",
+        "Drop rules: never_drop IDs must reference actual assignments in the group (or will exist).",
+        "Updating drop rules requires at least (drop_lowest + drop_highest + 1) scored assignments in the group for the rule to take effect."
+      ],
+      "quality_bar": "The implementation must enforce all uniqueness and mutual exclusivity constraints on assignment groups and overrides, preventing ambiguous or conflicting configurations."
+    }
+  ]
+}

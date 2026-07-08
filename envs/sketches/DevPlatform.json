@@ -1,0 +1,3399 @@
+{
+  "name": "DevPlatform",
+  "description": "A software development platform modeled on GitHub REST API v3. Users manage repositories, branches, issues, pull requests, workflows, releases, and branch protection with realistic state machines, dependencies, and constraints.",
+  "domain": "code",
+  "entities": [
+    {
+      "name": "Repository",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Auto-generated repository ID, prefix 'repo_'"
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Repository name, 1-100 chars, alphanumeric/hyphen/underscore/period, unique per owner"
+        },
+        {
+          "name": "owner",
+          "type": "string",
+          "description": "User or organization login that owns the repository"
+        },
+        {
+          "name": "full_name",
+          "type": "string",
+          "description": "Computed as '{owner}/{name}'"
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "Short description, max 500 characters"
+        },
+        {
+          "name": "private",
+          "type": "boolean",
+          "description": "Whether the repository is private"
+        },
+        {
+          "name": "default_branch",
+          "type": "string",
+          "description": "Default branch name, e.g., 'main'"
+        },
+        {
+          "name": "visibility",
+          "type": "string",
+          "description": "'public' or 'private'"
+        },
+        {
+          "name": "fork",
+          "type": "boolean",
+          "description": "Whether this repository is a fork"
+        },
+        {
+          "name": "allow_merge_commit",
+          "type": "boolean",
+          "description": "Allow merge commits"
+        },
+        {
+          "name": "allow_squash_merge",
+          "type": "boolean",
+          "description": "Allow squash merges"
+        },
+        {
+          "name": "allow_rebase_merge",
+          "type": "boolean",
+          "description": "Allow rebase merges"
+        },
+        {
+          "name": "delete_branch_on_merge",
+          "type": "boolean",
+          "description": "Auto-delete head branch on merge"
+        },
+        {
+          "name": "archived",
+          "type": "boolean",
+          "description": "Whether the repository is archived"
+        },
+        {
+          "name": "disabled",
+          "type": "boolean",
+          "description": "Immutable system flag for disabled repos"
+        },
+        {
+          "name": "has_issues",
+          "type": "boolean",
+          "description": "Whether issues are enabled"
+        },
+        {
+          "name": "has_wiki",
+          "type": "boolean",
+          "description": "Whether wiki is enabled"
+        },
+        {
+          "name": "has_projects",
+          "type": "boolean",
+          "description": "Whether projects are enabled"
+        },
+        {
+          "name": "open_issues_count",
+          "type": "integer",
+          "description": "Number of open issues, computed"
+        },
+        {
+          "name": "forks_count",
+          "type": "integer",
+          "description": "Number of forks, computed"
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "ISO 8601 creation timestamp"
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "ISO 8601 last update timestamp"
+        },
+        {
+          "name": "pushed_at",
+          "type": "string",
+          "description": "ISO 8601 last push timestamp"
+        },
+        {
+          "name": "topics",
+          "type": "list[string]",
+          "description": "List of topics, max 20"
+        }
+      ]
+    },
+    {
+      "name": "User",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Auto-generated user ID, prefix 'user_'"
+        },
+        {
+          "name": "login",
+          "type": "string",
+          "description": "Username, 1-39 chars, unique, alphanumeric/hyphen"
+        },
+        {
+          "name": "type",
+          "type": "string",
+          "description": "'User' or 'Organization'"
+        },
+        {
+          "name": "site_admin",
+          "type": "boolean",
+          "description": "Whether user is a site admin"
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "ISO 8601 creation timestamp"
+        }
+      ]
+    },
+    {
+      "name": "Branch",
+      "fields": [
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Branch name, unique per repository"
+        },
+        {
+          "name": "repo_id",
+          "type": "string",
+          "description": "FK to Repository"
+        },
+        {
+          "name": "commit_sha",
+          "type": "string",
+          "description": "40-character SHA of the tip commit"
+        },
+        {
+          "name": "protected",
+          "type": "boolean",
+          "description": "Computed from BranchProtection rules"
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "ISO 8601 creation timestamp"
+        }
+      ]
+    },
+    {
+      "name": "Commit",
+      "fields": [
+        {
+          "name": "sha",
+          "type": "string",
+          "description": "40-character hex SHA"
+        },
+        {
+          "name": "repo_id",
+          "type": "string",
+          "description": "FK to Repository"
+        },
+        {
+          "name": "message",
+          "type": "string",
+          "description": "Commit message"
+        },
+        {
+          "name": "author_name",
+          "type": "string",
+          "description": "Author display name"
+        },
+        {
+          "name": "author_email",
+          "type": "string",
+          "description": "Author email"
+        },
+        {
+          "name": "committer_name",
+          "type": "string",
+          "description": "Committer display name"
+        },
+        {
+          "name": "committer_email",
+          "type": "string",
+          "description": "Committer email"
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "ISO 8601 commit timestamp"
+        }
+      ]
+    },
+    {
+      "name": "Issue",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Auto-generated issue ID, prefix 'issue_'"
+        },
+        {
+          "name": "repo_id",
+          "type": "string",
+          "description": "FK to Repository"
+        },
+        {
+          "name": "number",
+          "type": "integer",
+          "description": "Auto-increment per repository, starts at 1"
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "description": "Issue title, 1-4096 chars"
+        },
+        {
+          "name": "body",
+          "type": "string",
+          "description": "Issue body, max 65536 chars"
+        },
+        {
+          "name": "state",
+          "type": "string",
+          "description": "'open' or 'closed'"
+        },
+        {
+          "name": "state_reason",
+          "type": "string",
+          "description": "Nullable: 'completed', 'not_planned', 'reopened', 'duplicate', or null"
+        },
+        {
+          "name": "author_id",
+          "type": "string",
+          "description": "FK to User"
+        },
+        {
+          "name": "assignee_ids",
+          "type": "list[string]",
+          "description": "List of assigned user IDs, max 10"
+        },
+        {
+          "name": "label_ids",
+          "type": "list[string]",
+          "description": "List of label IDs"
+        },
+        {
+          "name": "milestone_id",
+          "type": "string",
+          "description": "FK to Milestone, nullable"
+        },
+        {
+          "name": "locked",
+          "type": "boolean",
+          "description": "Whether conversation is locked"
+        },
+        {
+          "name": "comments_count",
+          "type": "integer",
+          "description": "Computed number of comments"
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "ISO 8601 creation timestamp"
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "ISO 8601 last update timestamp"
+        },
+        {
+          "name": "closed_at",
+          "type": "string",
+          "description": "ISO 8601 close timestamp, nullable"
+        }
+      ]
+    },
+    {
+      "name": "IssueComment",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Auto-generated comment ID"
+        },
+        {
+          "name": "issue_id",
+          "type": "string",
+          "description": "FK to Issue"
+        },
+        {
+          "name": "author_id",
+          "type": "string",
+          "description": "FK to User"
+        },
+        {
+          "name": "body",
+          "type": "string",
+          "description": "Comment body, max 65536 chars"
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "ISO 8601 creation timestamp"
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "ISO 8601 last update timestamp"
+        }
+      ]
+    },
+    {
+      "name": "Label",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Auto-generated label ID"
+        },
+        {
+          "name": "repo_id",
+          "type": "string",
+          "description": "FK to Repository"
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Label name, 1-100 chars, unique per repo"
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "Short description, max 100 chars"
+        },
+        {
+          "name": "color",
+          "type": "string",
+          "description": "6-character hex color code, e.g., 'f29513'"
+        },
+        {
+          "name": "is_default",
+          "type": "boolean",
+          "description": "Whether this is a default label"
+        }
+      ]
+    },
+    {
+      "name": "Milestone",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Auto-generated milestone ID"
+        },
+        {
+          "name": "repo_id",
+          "type": "string",
+          "description": "FK to Repository"
+        },
+        {
+          "name": "number",
+          "type": "integer",
+          "description": "Auto-increment per repository"
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "description": "Milestone title, 1-255 chars, unique per repo"
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "Description, max 500 chars"
+        },
+        {
+          "name": "state",
+          "type": "string",
+          "description": "'open' or 'closed'"
+        },
+        {
+          "name": "due_on",
+          "type": "string",
+          "description": "ISO 8601 due date, nullable"
+        },
+        {
+          "name": "open_issues",
+          "type": "integer",
+          "description": "Computed count of open issues"
+        },
+        {
+          "name": "closed_issues",
+          "type": "integer",
+          "description": "Computed count of closed issues"
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "ISO 8601 creation timestamp"
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "ISO 8601 last update timestamp"
+        },
+        {
+          "name": "closed_at",
+          "type": "string",
+          "description": "ISO 8601 close timestamp, nullable"
+        }
+      ]
+    },
+    {
+      "name": "PullRequest",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Auto-generated PR ID, prefix 'pr_'"
+        },
+        {
+          "name": "repo_id",
+          "type": "string",
+          "description": "FK to Repository"
+        },
+        {
+          "name": "number",
+          "type": "integer",
+          "description": "Auto-increment per repo, shares sequence with issues"
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "description": "PR title, 1-4096 chars"
+        },
+        {
+          "name": "body",
+          "type": "string",
+          "description": "PR body, max 65536 chars"
+        },
+        {
+          "name": "state",
+          "type": "string",
+          "description": "'open' or 'closed'"
+        },
+        {
+          "name": "merged",
+          "type": "boolean",
+          "description": "Computed whether merged"
+        },
+        {
+          "name": "merge_commit_sha",
+          "type": "string",
+          "description": "40-char SHA of merge commit, nullable"
+        },
+        {
+          "name": "draft",
+          "type": "boolean",
+          "description": "Whether PR is a draft"
+        },
+        {
+          "name": "head_branch",
+          "type": "string",
+          "description": "Name of head branch"
+        },
+        {
+          "name": "head_repo_id",
+          "type": "string",
+          "description": "FK to Repository, may differ for cross-repo"
+        },
+        {
+          "name": "head_sha",
+          "type": "string",
+          "description": "40-char SHA of head commit"
+        },
+        {
+          "name": "base_branch",
+          "type": "string",
+          "description": "Name of base branch"
+        },
+        {
+          "name": "base_repo_id",
+          "type": "string",
+          "description": "FK to Repository"
+        },
+        {
+          "name": "author_id",
+          "type": "string",
+          "description": "FK to User"
+        },
+        {
+          "name": "assignee_ids",
+          "type": "list[string]",
+          "description": "List of assigned user IDs, max 10"
+        },
+        {
+          "name": "label_ids",
+          "type": "list[string]",
+          "description": "List of label IDs"
+        },
+        {
+          "name": "milestone_id",
+          "type": "string",
+          "description": "FK to Milestone, nullable"
+        },
+        {
+          "name": "requested_reviewer_ids",
+          "type": "list[string]",
+          "description": "List of requested reviewer user IDs"
+        },
+        {
+          "name": "mergeable",
+          "type": "boolean",
+          "description": "null if not yet computed, otherwise boolean"
+        },
+        {
+          "name": "mergeable_state",
+          "type": "string",
+          "description": "'unknown', 'clean', 'unstable', 'dirty', 'blocked', 'behind'"
+        },
+        {
+          "name": "merged_by_id",
+          "type": "string",
+          "description": "FK to User who merged, nullable"
+        },
+        {
+          "name": "merged_at",
+          "type": "string",
+          "description": "ISO 8601 merge timestamp, nullable"
+        },
+        {
+          "name": "closed_at",
+          "type": "string",
+          "description": "ISO 8601 close timestamp, nullable"
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "ISO 8601 creation timestamp"
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "ISO 8601 last update timestamp"
+        },
+        {
+          "name": "comments_count",
+          "type": "integer",
+          "description": "Computed total comments"
+        },
+        {
+          "name": "review_comments_count",
+          "type": "integer",
+          "description": "Computed review comments"
+        },
+        {
+          "name": "commits_count",
+          "type": "integer",
+          "description": "Computed number of commits"
+        },
+        {
+          "name": "additions",
+          "type": "integer",
+          "description": "Computed lines added"
+        },
+        {
+          "name": "deletions",
+          "type": "integer",
+          "description": "Computed lines deleted"
+        },
+        {
+          "name": "changed_files",
+          "type": "integer",
+          "description": "Computed number of changed files"
+        }
+      ]
+    },
+    {
+      "name": "PullRequestReview",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Auto-generated review ID"
+        },
+        {
+          "name": "pr_id",
+          "type": "string",
+          "description": "FK to PullRequest"
+        },
+        {
+          "name": "reviewer_id",
+          "type": "string",
+          "description": "FK to User"
+        },
+        {
+          "name": "state",
+          "type": "string",
+          "description": "'APPROVED', 'CHANGES_REQUESTED', 'COMMENTED', 'DISMISSED', 'PENDING'"
+        },
+        {
+          "name": "body",
+          "type": "string",
+          "description": "Review body, max 65536 chars"
+        },
+        {
+          "name": "commit_sha",
+          "type": "string",
+          "description": "SHA of commit reviewed"
+        },
+        {
+          "name": "submitted_at",
+          "type": "string",
+          "description": "ISO 8601 submission timestamp, nullable if PENDING"
+        }
+      ]
+    },
+    {
+      "name": "Workflow",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Auto-generated workflow ID"
+        },
+        {
+          "name": "repo_id",
+          "type": "string",
+          "description": "FK to Repository"
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Workflow name, max 256 chars"
+        },
+        {
+          "name": "path",
+          "type": "string",
+          "description": "File path, e.g., '.github/workflows/ci.yml'"
+        },
+        {
+          "name": "state",
+          "type": "string",
+          "description": "'active', 'disabled_manually', 'disabled_inactivity'"
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "ISO 8601 creation timestamp"
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "ISO 8601 last update timestamp"
+        }
+      ]
+    },
+    {
+      "name": "WorkflowRun",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Auto-generated run ID"
+        },
+        {
+          "name": "repo_id",
+          "type": "string",
+          "description": "FK to Repository"
+        },
+        {
+          "name": "workflow_id",
+          "type": "string",
+          "description": "FK to Workflow"
+        },
+        {
+          "name": "run_number",
+          "type": "integer",
+          "description": "Auto-increment per workflow"
+        },
+        {
+          "name": "event",
+          "type": "string",
+          "description": "Trigger event: 'push', 'pull_request', 'workflow_dispatch', etc."
+        },
+        {
+          "name": "head_branch",
+          "type": "string",
+          "description": "Branch name for the run"
+        },
+        {
+          "name": "head_sha",
+          "type": "string",
+          "description": "SHA of the commit the run is for"
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "'queued', 'in_progress', 'completed', 'waiting', 'requested', 'pending'"
+        },
+        {
+          "name": "conclusion",
+          "type": "string",
+          "description": "Nullable: 'success', 'failure', 'cancelled', 'neutral', 'skipped', 'timed_out', 'action_required', 'stale'"
+        },
+        {
+          "name": "run_attempt",
+          "type": "integer",
+          "description": "Starts at 1, incremented on rerun"
+        },
+        {
+          "name": "actor_id",
+          "type": "string",
+          "description": "FK to User who triggered the run"
+        },
+        {
+          "name": "triggering_actor_id",
+          "type": "string",
+          "description": "FK to User who triggered the initial run"
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "ISO 8601 creation timestamp"
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "ISO 8601 last update timestamp"
+        },
+        {
+          "name": "run_started_at",
+          "type": "string",
+          "description": "ISO 8601 when run started, nullable"
+        }
+      ]
+    },
+    {
+      "name": "WorkflowJob",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Auto-generated job ID"
+        },
+        {
+          "name": "run_id",
+          "type": "string",
+          "description": "FK to WorkflowRun"
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Job name"
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "'queued', 'in_progress', 'completed'"
+        },
+        {
+          "name": "conclusion",
+          "type": "string",
+          "description": "Nullable: 'success', 'failure', 'cancelled', 'skipped'"
+        },
+        {
+          "name": "started_at",
+          "type": "string",
+          "description": "ISO 8601 start timestamp, nullable"
+        },
+        {
+          "name": "completed_at",
+          "type": "string",
+          "description": "ISO 8601 completion timestamp, nullable"
+        },
+        {
+          "name": "step_count",
+          "type": "integer",
+          "description": "Number of steps"
+        },
+        {
+          "name": "needs",
+          "type": "list[string]",
+          "description": "List of job IDs this job depends on"
+        }
+      ]
+    },
+    {
+      "name": "CommitStatus",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Auto-generated status ID"
+        },
+        {
+          "name": "repo_id",
+          "type": "string",
+          "description": "FK to Repository"
+        },
+        {
+          "name": "sha",
+          "type": "string",
+          "description": "40-char SHA of the commit"
+        },
+        {
+          "name": "state",
+          "type": "string",
+          "description": "'pending', 'success', 'failure', 'error'"
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "Short description, max 140 chars"
+        },
+        {
+          "name": "context",
+          "type": "string",
+          "description": "Status context string, max 255 chars, e.g., 'ci/circleci:build'"
+        },
+        {
+          "name": "target_url",
+          "type": "string",
+          "description": "URL for details, nullable"
+        },
+        {
+          "name": "creator_id",
+          "type": "string",
+          "description": "FK to User"
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "ISO 8601 creation timestamp"
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "ISO 8601 last update timestamp"
+        }
+      ]
+    },
+    {
+      "name": "CheckRun",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Auto-generated check run ID"
+        },
+        {
+          "name": "repo_id",
+          "type": "string",
+          "description": "FK to Repository"
+        },
+        {
+          "name": "head_sha",
+          "type": "string",
+          "description": "40-char SHA of the head commit"
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "'queued', 'in_progress', 'completed'"
+        },
+        {
+          "name": "conclusion",
+          "type": "string",
+          "description": "Nullable: 'success', 'failure', 'neutral', 'cancelled', 'skipped', 'timed_out', 'action_required'"
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Check run name"
+        },
+        {
+          "name": "output_title",
+          "type": "string",
+          "description": "Output title"
+        },
+        {
+          "name": "output_summary",
+          "type": "string",
+          "description": "Output summary text"
+        },
+        {
+          "name": "started_at",
+          "type": "string",
+          "description": "ISO 8601 start timestamp, nullable"
+        },
+        {
+          "name": "completed_at",
+          "type": "string",
+          "description": "ISO 8601 completion timestamp, nullable"
+        }
+      ]
+    },
+    {
+      "name": "BranchProtection",
+      "fields": [
+        {
+          "name": "repo_id",
+          "type": "string",
+          "description": "FK to Repository"
+        },
+        {
+          "name": "branch",
+          "type": "string",
+          "description": "Branch name"
+        },
+        {
+          "name": "required_status_checks",
+          "type": "dict",
+          "description": "Object with 'strict' (bool), 'contexts' (list[string]), 'checks' (list[dict])"
+        },
+        {
+          "name": "required_pull_request_reviews",
+          "type": "dict",
+          "description": "Object with 'required_approving_review_count' (int 1-6), 'dismiss_stale_reviews' (bool), 'require_code_owner_reviews' (bool)"
+        },
+        {
+          "name": "enforce_admins",
+          "type": "boolean",
+          "description": "Whether protections apply to admins"
+        },
+        {
+          "name": "required_conversation_resolution",
+          "type": "boolean",
+          "description": "Require all conversations to be resolved"
+        },
+        {
+          "name": "required_linear_history",
+          "type": "boolean",
+          "description": "Require linear commit history"
+        },
+        {
+          "name": "allow_force_pushes",
+          "type": "boolean",
+          "description": "Allow force pushes"
+        },
+        {
+          "name": "allow_deletions",
+          "type": "boolean",
+          "description": "Allow branch deletions"
+        },
+        {
+          "name": "lock_branch",
+          "type": "boolean",
+          "description": "Lock the branch"
+        },
+        {
+          "name": "restrictions",
+          "type": "dict",
+          "description": "Object with 'users' (list), 'teams' (list), 'apps' (list)"
+        }
+      ]
+    },
+    {
+      "name": "Release",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Auto-generated release ID"
+        },
+        {
+          "name": "repo_id",
+          "type": "string",
+          "description": "FK to Repository"
+        },
+        {
+          "name": "tag_name",
+          "type": "string",
+          "description": "Git tag name, e.g., 'v1.0.0'"
+        },
+        {
+          "name": "target_commitish",
+          "type": "string",
+          "description": "Branch name or commit SHA"
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Release name, max 100 chars"
+        },
+        {
+          "name": "body",
+          "type": "string",
+          "description": "Release body markdown, max 50000 chars"
+        },
+        {
+          "name": "draft",
+          "type": "boolean",
+          "description": "Whether this is a draft release"
+        },
+        {
+          "name": "prerelease",
+          "type": "boolean",
+          "description": "Whether this is a prerelease"
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "ISO 8601 creation timestamp"
+        },
+        {
+          "name": "published_at",
+          "type": "string",
+          "description": "ISO 8601 publish timestamp, nullable if draft"
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "create_repository",
+      "description": "Creates a new repository. Name must be unique per owner (case-insensitive). If auto_init is true, creates an initial commit on default_branch with a README. Returns the created Repository object.",
+      "parameters": [
+        {
+          "name": "owner",
+          "type": "string",
+          "description": "User or organization login",
+          "default": null
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Repository name, 1-100 chars, alphanumeric/hyphen/underscore/period",
+          "default": null
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "Short description",
+          "default": ""
+        },
+        {
+          "name": "private",
+          "type": "boolean",
+          "description": "Whether the repo is private",
+          "default": false
+        },
+        {
+          "name": "auto_init",
+          "type": "boolean",
+          "description": "Initialize with a README",
+          "default": false
+        },
+        {
+          "name": "has_issues",
+          "type": "boolean",
+          "description": "Enable issues",
+          "default": true
+        },
+        {
+          "name": "has_wiki",
+          "type": "boolean",
+          "description": "Enable wiki",
+          "default": true
+        },
+        {
+          "name": "has_projects",
+          "type": "boolean",
+          "description": "Enable projects",
+          "default": true
+        }
+      ]
+    },
+    {
+      "name": "get_repository",
+      "description": "Returns full Repository object for given owner and repo name.",
+      "parameters": [
+        {
+          "name": "owner",
+          "type": "string",
+          "description": "User or organization login",
+          "default": null
+        },
+        {
+          "name": "repo",
+          "type": "string",
+          "description": "Repository name",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "update_repository",
+      "description": "Updates mutable fields of a repository. Renaming requires new name unique per owner.",
+      "parameters": [
+        {
+          "name": "owner",
+          "type": "string",
+          "description": "User or organization login",
+          "default": null
+        },
+        {
+          "name": "repo",
+          "type": "string",
+          "description": "Current repository name",
+          "default": null
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "New repository name",
+          "default": null
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "New description",
+          "default": null
+        },
+        {
+          "name": "private",
+          "type": "boolean",
+          "description": "Change visibility",
+          "default": null
+        },
+        {
+          "name": "default_branch",
+          "type": "string",
+          "description": "Change default branch",
+          "default": null
+        },
+        {
+          "name": "delete_branch_on_merge",
+          "type": "boolean",
+          "description": "Auto-delete head branch on merge",
+          "default": null
+        },
+        {
+          "name": "has_issues",
+          "type": "boolean",
+          "description": "Enable/disable issues",
+          "default": null
+        },
+        {
+          "name": "has_wiki",
+          "type": "boolean",
+          "description": "Enable/disable wiki",
+          "default": null
+        },
+        {
+          "name": "has_projects",
+          "type": "boolean",
+          "description": "Enable/disable projects",
+          "default": null
+        },
+        {
+          "name": "archived",
+          "type": "boolean",
+          "description": "Archive or unarchive",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "delete_repository",
+      "description": "Deletes a repository. Fails if archived is true.",
+      "parameters": [
+        {
+          "name": "owner",
+          "type": "string",
+          "description": "User or organization login",
+          "default": null
+        },
+        {
+          "name": "repo",
+          "type": "string",
+          "description": "Repository name",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "list_repositories",
+      "description": "Lists repositories for an owner. Supports filtering by type, sorting, and pagination.",
+      "parameters": [
+        {
+          "name": "owner",
+          "type": "string",
+          "description": "User or organization login",
+          "default": null
+        },
+        {
+          "name": "type",
+          "type": "string",
+          "description": "'all', 'owner', 'public', 'private', 'member'",
+          "default": "all"
+        },
+        {
+          "name": "sort",
+          "type": "string",
+          "description": "'created', 'updated', 'pushed', 'full_name'",
+          "default": "created"
+        },
+        {
+          "name": "direction",
+          "type": "string",
+          "description": "'asc' or 'desc'",
+          "default": "desc"
+        },
+        {
+          "name": "per_page",
+          "type": "integer",
+          "description": "Items per page, max 100",
+          "default": 30
+        },
+        {
+          "name": "page",
+          "type": "integer",
+          "description": "Page number, 1-indexed",
+          "default": 1
+        }
+      ]
+    },
+    {
+      "name": "fork_repository",
+      "description": "Creates a fork of a repository under the authenticated user or specified organization.",
+      "parameters": [
+        {
+          "name": "owner",
+          "type": "string",
+          "description": "Source repository owner",
+          "default": null
+        },
+        {
+          "name": "repo",
+          "type": "string",
+          "description": "Source repository name",
+          "default": null
+        },
+        {
+          "name": "organization",
+          "type": "string",
+          "description": "Optional organization login to fork into",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "list_branches",
+      "description": "Lists branches in a repository, optionally filtered by protected status.",
+      "parameters": [
+        {
+          "name": "owner",
+          "type": "string",
+          "description": "User or organization login",
+          "default": null
+        },
+        {
+          "name": "repo",
+          "type": "string",
+          "description": "Repository name",
+          "default": null
+        },
+        {
+          "name": "protected",
+          "type": "boolean",
+          "description": "Filter by protected status",
+          "default": null
+        },
+        {
+          "name": "per_page",
+          "type": "integer",
+          "description": "Items per page, max 100",
+          "default": 30
+        },
+        {
+          "name": "page",
+          "type": "integer",
+          "description": "Page number, 1-indexed",
+          "default": 1
+        }
+      ]
+    },
+    {
+      "name": "get_branch",
+      "description": "Returns a branch with commit SHA and protection status.",
+      "parameters": [
+        {
+          "name": "owner",
+          "type": "string",
+          "description": "User or organization login",
+          "default": null
+        },
+        {
+          "name": "repo",
+          "type": "string",
+          "description": "Repository name",
+          "default": null
+        },
+        {
+          "name": "branch",
+          "type": "string",
+          "description": "Branch name",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "create_branch",
+      "description": "Creates a new branch at the given commit SHA.",
+      "parameters": [
+        {
+          "name": "owner",
+          "type": "string",
+          "description": "User or organization login",
+          "default": null
+        },
+        {
+          "name": "repo",
+          "type": "string",
+          "description": "Repository name",
+          "default": null
+        },
+        {
+          "name": "branch_name",
+          "type": "string",
+          "description": "New branch name",
+          "default": null
+        },
+        {
+          "name": "sha",
+          "type": "string",
+          "description": "40-char SHA of the commit to branch from",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "delete_branch",
+      "description": "Deletes a branch. Fails if branch is protected.",
+      "parameters": [
+        {
+          "name": "owner",
+          "type": "string",
+          "description": "User or organization login",
+          "default": null
+        },
+        {
+          "name": "repo",
+          "type": "string",
+          "description": "Repository name",
+          "default": null
+        },
+        {
+          "name": "branch",
+          "type": "string",
+          "description": "Branch name",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "list_issues",
+      "description": "Lists issues for a repository with filtering by state, labels, milestone, assignee, and pagination.",
+      "parameters": [
+        {
+          "name": "owner",
+          "type": "string",
+          "description": "User or organization login",
+          "default": null
+        },
+        {
+          "name": "repo",
+          "type": "string",
+          "description": "Repository name",
+          "default": null
+        },
+        {
+          "name": "state",
+          "type": "string",
+          "description": "'open', 'closed', or 'all'",
+          "default": "open"
+        },
+        {
+          "name": "labels",
+          "type": "string",
+          "description": "Comma-separated label names",
+          "default": null
+        },
+        {
+          "name": "sort",
+          "type": "string",
+          "description": "'created', 'updated', 'comments'",
+          "default": "created"
+        },
+        {
+          "name": "direction",
+          "type": "string",
+          "description": "'asc' or 'desc'",
+          "default": "desc"
+        },
+        {
+          "name": "milestone",
+          "type": "string",
+          "description": "Milestone number",
+          "default": null
+        },
+        {
+          "name": "assignee",
+          "type": "string",
+          "description": "User login",
+          "default": null
+        },
+        {
+          "name": "per_page",
+          "type": "integer",
+          "description": "Items per page, max 100",
+          "default": 30
+        },
+        {
+          "name": "page",
+          "type": "integer",
+          "description": "Page number, 1-indexed",
+          "default": 1
+        }
+      ]
+    },
+    {
+      "name": "create_issue",
+      "description": "Creates a new issue with auto-incrementing number. Validates assignees, labels, and milestone belong to the same repo.",
+      "parameters": [
+        {
+          "name": "owner",
+          "type": "string",
+          "description": "User or organization login",
+          "default": null
+        },
+        {
+          "name": "repo",
+          "type": "string",
+          "description": "Repository name",
+          "default": null
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "description": "Issue title, 1-4096 chars",
+          "default": null
+        },
+        {
+          "name": "body",
+          "type": "string",
+          "description": "Issue body",
+          "default": ""
+        },
+        {
+          "name": "assignees",
+          "type": "list[string]",
+          "description": "List of user logins to assign",
+          "default": null
+        },
+        {
+          "name": "labels",
+          "type": "list[string]",
+          "description": "List of label names",
+          "default": null
+        },
+        {
+          "name": "milestone",
+          "type": "integer",
+          "description": "Milestone number",
+          "default": null
+        },
+        {
+          "name": "node_id",
+          "type": "string",
+          "description": "Optional idempotency key",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "get_issue",
+      "description": "Returns an issue with all fields.",
+      "parameters": [
+        {
+          "name": "owner",
+          "type": "string",
+          "description": "User or organization login",
+          "default": null
+        },
+        {
+          "name": "repo",
+          "type": "string",
+          "description": "Repository name",
+          "default": null
+        },
+        {
+          "name": "issue_number",
+          "type": "integer",
+          "description": "Issue number",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "update_issue",
+      "description": "Updates issue fields. Enforces state transition rules: closed issues with state_reason 'not_planned' or 'duplicate' cannot be reopened.",
+      "parameters": [
+        {
+          "name": "owner",
+          "type": "string",
+          "description": "User or organization login",
+          "default": null
+        },
+        {
+          "name": "repo",
+          "type": "string",
+          "description": "Repository name",
+          "default": null
+        },
+        {
+          "name": "issue_number",
+          "type": "integer",
+          "description": "Issue number",
+          "default": null
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "description": "New title",
+          "default": null
+        },
+        {
+          "name": "body",
+          "type": "string",
+          "description": "New body",
+          "default": null
+        },
+        {
+          "name": "state",
+          "type": "string",
+          "description": "'open' or 'closed'",
+          "default": null
+        },
+        {
+          "name": "state_reason",
+          "type": "string",
+          "description": "'completed', 'not_planned', 'reopened', 'duplicate', or null",
+          "default": null
+        },
+        {
+          "name": "assignees",
+          "type": "list[string]",
+          "description": "New list of assignee logins",
+          "default": null
+        },
+        {
+          "name": "labels",
+          "type": "list[string]",
+          "description": "New list of label names",
+          "default": null
+        },
+        {
+          "name": "milestone",
+          "type": "integer",
+          "description": "New milestone number",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "add_issue_assignees",
+      "description": "Adds assignees to an issue, up to max 10 total.",
+      "parameters": [
+        {
+          "name": "owner",
+          "type": "string",
+          "description": "User or organization login",
+          "default": null
+        },
+        {
+          "name": "repo",
+          "type": "string",
+          "description": "Repository name",
+          "default": null
+        },
+        {
+          "name": "issue_number",
+          "type": "integer",
+          "description": "Issue number",
+          "default": null
+        },
+        {
+          "name": "assignees",
+          "type": "list[string]",
+          "description": "List of user logins to add",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "remove_issue_assignees",
+      "description": "Removes assignees from an issue.",
+      "parameters": [
+        {
+          "name": "owner",
+          "type": "string",
+          "description": "User or organization login",
+          "default": null
+        },
+        {
+          "name": "repo",
+          "type": "string",
+          "description": "Repository name",
+          "default": null
+        },
+        {
+          "name": "issue_number",
+          "type": "integer",
+          "description": "Issue number",
+          "default": null
+        },
+        {
+          "name": "assignees",
+          "type": "list[string]",
+          "description": "List of user logins to remove",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "lock_issue",
+      "description": "Locks the conversation on an issue.",
+      "parameters": [
+        {
+          "name": "owner",
+          "type": "string",
+          "description": "User or organization login",
+          "default": null
+        },
+        {
+          "name": "repo",
+          "type": "string",
+          "description": "Repository name",
+          "default": null
+        },
+        {
+          "name": "issue_number",
+          "type": "integer",
+          "description": "Issue number",
+          "default": null
+        },
+        {
+          "name": "lock_reason",
+          "type": "string",
+          "description": "'off-topic', 'too heated', 'resolved', or 'spam'",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "unlock_issue",
+      "description": "Unlocks the conversation on an issue.",
+      "parameters": [
+        {
+          "name": "owner",
+          "type": "string",
+          "description": "User or organization login",
+          "default": null
+        },
+        {
+          "name": "repo",
+          "type": "string",
+          "description": "Repository name",
+          "default": null
+        },
+        {
+          "name": "issue_number",
+          "type": "integer",
+          "description": "Issue number",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "list_issue_comments",
+      "description": "Lists comments on an issue or pull request.",
+      "parameters": [
+        {
+          "name": "owner",
+          "type": "string",
+          "description": "User or organization login",
+          "default": null
+        },
+        {
+          "name": "repo",
+          "type": "string",
+          "description": "Repository name",
+          "default": null
+        },
+        {
+          "name": "issue_number",
+          "type": "integer",
+          "description": "Issue number",
+          "default": null
+        },
+        {
+          "name": "per_page",
+          "type": "integer",
+          "description": "Items per page, max 100",
+          "default": 30
+        },
+        {
+          "name": "page",
+          "type": "integer",
+          "description": "Page number, 1-indexed",
+          "default": 1
+        }
+      ]
+    },
+    {
+      "name": "create_issue_comment",
+      "description": "Adds a comment to an issue. Fails if issue is locked.",
+      "parameters": [
+        {
+          "name": "owner",
+          "type": "string",
+          "description": "User or organization login",
+          "default": null
+        },
+        {
+          "name": "repo",
+          "type": "string",
+          "description": "Repository name",
+          "default": null
+        },
+        {
+          "name": "issue_number",
+          "type": "integer",
+          "description": "Issue number",
+          "default": null
+        },
+        {
+          "name": "body",
+          "type": "string",
+          "description": "Comment body, max 65536 chars",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "update_issue_comment",
+      "description": "Updates a comment body.",
+      "parameters": [
+        {
+          "name": "owner",
+          "type": "string",
+          "description": "User or organization login",
+          "default": null
+        },
+        {
+          "name": "repo",
+          "type": "string",
+          "description": "Repository name",
+          "default": null
+        },
+        {
+          "name": "comment_id",
+          "type": "string",
+          "description": "Comment ID",
+          "default": null
+        },
+        {
+          "name": "body",
+          "type": "string",
+          "description": "New comment body",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "delete_issue_comment",
+      "description": "Deletes a comment.",
+      "parameters": [
+        {
+          "name": "owner",
+          "type": "string",
+          "description": "User or organization login",
+          "default": null
+        },
+        {
+          "name": "repo",
+          "type": "string",
+          "description": "Repository name",
+          "default": null
+        },
+        {
+          "name": "comment_id",
+          "type": "string",
+          "description": "Comment ID",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "list_labels",
+      "description": "Lists all labels in a repository.",
+      "parameters": [
+        {
+          "name": "owner",
+          "type": "string",
+          "description": "User or organization login",
+          "default": null
+        },
+        {
+          "name": "repo",
+          "type": "string",
+          "description": "Repository name",
+          "default": null
+        },
+        {
+          "name": "per_page",
+          "type": "integer",
+          "description": "Items per page, max 100",
+          "default": 30
+        },
+        {
+          "name": "page",
+          "type": "integer",
+          "description": "Page number, 1-indexed",
+          "default": 1
+        }
+      ]
+    },
+    {
+      "name": "create_label",
+      "description": "Creates a label. Name must be unique per repo, color must be 6-char hex.",
+      "parameters": [
+        {
+          "name": "owner",
+          "type": "string",
+          "description": "User or organization login",
+          "default": null
+        },
+        {
+          "name": "repo",
+          "type": "string",
+          "description": "Repository name",
+          "default": null
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Label name, 1-100 chars",
+          "default": null
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "Short description",
+          "default": ""
+        },
+        {
+          "name": "color",
+          "type": "string",
+          "description": "6-character hex color code",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "update_label",
+      "description": "Updates a label's fields.",
+      "parameters": [
+        {
+          "name": "owner",
+          "type": "string",
+          "description": "User or organization login",
+          "default": null
+        },
+        {
+          "name": "repo",
+          "type": "string",
+          "description": "Repository name",
+          "default": null
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Current label name",
+          "default": null
+        },
+        {
+          "name": "new_name",
+          "type": "string",
+          "description": "New label name",
+          "default": null
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "New description",
+          "default": null
+        },
+        {
+          "name": "color",
+          "type": "string",
+          "description": "New color",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "delete_label",
+      "description": "Deletes a label.",
+      "parameters": [
+        {
+          "name": "owner",
+          "type": "string",
+          "description": "User or organization login",
+          "default": null
+        },
+        {
+          "name": "repo",
+          "type": "string",
+          "description": "Repository name",
+          "default": null
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Label name",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "list_milestones",
+      "description": "Lists milestones in a repository, filtered by state.",
+      "parameters": [
+        {
+          "name": "owner",
+          "type": "string",
+          "description": "User or organization login",
+          "default": null
+        },
+        {
+          "name": "repo",
+          "type": "string",
+          "description": "Repository name",
+          "default": null
+        },
+        {
+          "name": "state",
+          "type": "string",
+          "description": "'open', 'closed', or 'all'",
+          "default": "open"
+        },
+        {
+          "name": "sort",
+          "type": "string",
+          "description": "'due_on' or 'completeness'",
+          "default": "due_on"
+        },
+        {
+          "name": "direction",
+          "type": "string",
+          "description": "'asc' or 'desc'",
+          "default": "asc"
+        },
+        {
+          "name": "per_page",
+          "type": "integer",
+          "description": "Items per page, max 100",
+          "default": 30
+        },
+        {
+          "name": "page",
+          "type": "integer",
+          "description": "Page number, 1-indexed",
+          "default": 1
+        }
+      ]
+    },
+    {
+      "name": "create_milestone",
+      "description": "Creates a milestone. Title must be unique per repo.",
+      "parameters": [
+        {
+          "name": "owner",
+          "type": "string",
+          "description": "User or organization login",
+          "default": null
+        },
+        {
+          "name": "repo",
+          "type": "string",
+          "description": "Repository name",
+          "default": null
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "description": "Milestone title, 1-255 chars",
+          "default": null
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "Description",
+          "default": ""
+        },
+        {
+          "name": "due_on",
+          "type": "string",
+          "description": "ISO 8601 due date, must be future if set",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "get_milestone",
+      "description": "Returns a milestone with computed open/closed issue counts.",
+      "parameters": [
+        {
+          "name": "owner",
+          "type": "string",
+          "description": "User or organization login",
+          "default": null
+        },
+        {
+          "name": "repo",
+          "type": "string",
+          "description": "Repository name",
+          "default": null
+        },
+        {
+          "name": "milestone_number",
+          "type": "integer",
+          "description": "Milestone number",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "update_milestone",
+      "description": "Updates a milestone's title, description, state, or due date.",
+      "parameters": [
+        {
+          "name": "owner",
+          "type": "string",
+          "description": "User or organization login",
+          "default": null
+        },
+        {
+          "name": "repo",
+          "type": "string",
+          "description": "Repository name",
+          "default": null
+        },
+        {
+          "name": "milestone_number",
+          "type": "integer",
+          "description": "Milestone number",
+          "default": null
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "description": "New title",
+          "default": null
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "New description",
+          "default": null
+        },
+        {
+          "name": "state",
+          "type": "string",
+          "description": "'open' or 'closed'",
+          "default": null
+        },
+        {
+          "name": "due_on",
+          "type": "string",
+          "description": "New due date",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "delete_milestone",
+      "description": "Deletes a milestone. All issues/PRs referencing it lose the milestone association.",
+      "parameters": [
+        {
+          "name": "owner",
+          "type": "string",
+          "description": "User or organization login",
+          "default": null
+        },
+        {
+          "name": "repo",
+          "type": "string",
+          "description": "Repository name",
+          "default": null
+        },
+        {
+          "name": "milestone_number",
+          "type": "integer",
+          "description": "Milestone number",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "list_pull_requests",
+      "description": "Lists pull requests for a repository with filtering by state, head, base, sort, and pagination.",
+      "parameters": [
+        {
+          "name": "owner",
+          "type": "string",
+          "description": "User or organization login",
+          "default": null
+        },
+        {
+          "name": "repo",
+          "type": "string",
+          "description": "Repository name",
+          "default": null
+        },
+        {
+          "name": "state",
+          "type": "string",
+          "description": "'open', 'closed', or 'all'",
+          "default": "open"
+        },
+        {
+          "name": "head",
+          "type": "string",
+          "description": "Head branch name",
+          "default": null
+        },
+        {
+          "name": "base",
+          "type": "string",
+          "description": "Base branch name",
+          "default": null
+        },
+        {
+          "name": "sort",
+          "type": "string",
+          "description": "'created', 'updated', 'popularity', 'long-running'",
+          "default": "created"
+        },
+        {
+          "name": "direction",
+          "type": "string",
+          "description": "'asc' or 'desc'",
+          "default": "desc"
+        },
+        {
+          "name": "per_page",
+          "type": "integer",
+          "description": "Items per page, max 100",
+          "default": 30
+        },
+        {
+          "name": "page",
+          "type": "integer",
+          "description": "Page number, 1-indexed",
+          "default": 1
+        }
+      ]
+    },
+    {
+      "name": "create_pull_request",
+      "description": "Creates a pull request from head branch to base branch. Validates branches exist, head has commits ahead, no duplicate open PR for same head->base.",
+      "parameters": [
+        {
+          "name": "owner",
+          "type": "string",
+          "description": "User or organization login",
+          "default": null
+        },
+        {
+          "name": "repo",
+          "type": "string",
+          "description": "Repository name",
+          "default": null
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "description": "PR title, 1-4096 chars",
+          "default": null
+        },
+        {
+          "name": "head",
+          "type": "string",
+          "description": "Head branch name",
+          "default": null
+        },
+        {
+          "name": "base",
+          "type": "string",
+          "description": "Base branch name",
+          "default": null
+        },
+        {
+          "name": "body",
+          "type": "string",
+          "description": "PR body",
+          "default": ""
+        },
+        {
+          "name": "draft",
+          "type": "boolean",
+          "description": "Create as draft PR",
+          "default": false
+        },
+        {
+          "name": "maintainer_can_modify",
+          "type": "boolean",
+          "description": "Allow maintainer edits",
+          "default": null
+        },
+        {
+          "name": "node_id",
+          "type": "string",
+          "description": "Optional idempotency key",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "get_pull_request",
+      "description": "Returns full pull request with mergeable and mergeable_state computed.",
+      "parameters": [
+        {
+          "name": "owner",
+          "type": "string",
+          "description": "User or organization login",
+          "default": null
+        },
+        {
+          "name": "repo",
+          "type": "string",
+          "description": "Repository name",
+          "default": null
+        },
+        {
+          "name": "pull_number",
+          "type": "integer",
+          "description": "Pull request number",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "update_pull_request",
+      "description": "Updates pull request fields. Setting state to 'closed' closes without merging. Closed PRs cannot be reopened.",
+      "parameters": [
+        {
+          "name": "owner",
+          "type": "string",
+          "description": "User or organization login",
+          "default": null
+        },
+        {
+          "name": "repo",
+          "type": "string",
+          "description": "Repository name",
+          "default": null
+        },
+        {
+          "name": "pull_number",
+          "type": "integer",
+          "description": "Pull request number",
+          "default": null
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "description": "New title",
+          "default": null
+        },
+        {
+          "name": "body",
+          "type": "string",
+          "description": "New body",
+          "default": null
+        },
+        {
+          "name": "state",
+          "type": "string",
+          "description": "Set to 'closed' to close",
+          "default": null
+        },
+        {
+          "name": "base",
+          "type": "string",
+          "description": "Change base branch",
+          "default": null
+        },
+        {
+          "name": "milestone",
+          "type": "integer",
+          "description": "Milestone number",
+          "default": null
+        },
+        {
+          "name": "labels",
+          "type": "list[string]",
+          "description": "New label names",
+          "default": null
+        },
+        {
+          "name": "assignees",
+          "type": "list[string]",
+          "description": "New assignee logins",
+          "default": null
+        },
+        {
+          "name": "draft",
+          "type": "boolean",
+          "description": "Set to false to mark ready for review",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "merge_pull_request",
+      "description": "Merges an open pull request. Validates branch protection rules, status checks, conversation resolution, and up-to-date condition. On success creates merge commit and closes PR.",
+      "parameters": [
+        {
+          "name": "owner",
+          "type": "string",
+          "description": "User or organization login",
+          "default": null
+        },
+        {
+          "name": "repo",
+          "type": "string",
+          "description": "Repository name",
+          "default": null
+        },
+        {
+          "name": "pull_number",
+          "type": "integer",
+          "description": "Pull request number",
+          "default": null
+        },
+        {
+          "name": "commit_title",
+          "type": "string",
+          "description": "Title for merge commit",
+          "default": null
+        },
+        {
+          "name": "commit_message",
+          "type": "string",
+          "description": "Message for merge commit",
+          "default": null
+        },
+        {
+          "name": "merge_method",
+          "type": "string",
+          "description": "'merge', 'squash', or 'rebase'",
+          "default": "merge"
+        }
+      ]
+    },
+    {
+      "name": "update_pull_request_branch",
+      "description": "Updates the PR's head branch by merging base into head (rebase).",
+      "parameters": [
+        {
+          "name": "owner",
+          "type": "string",
+          "description": "User or organization login",
+          "default": null
+        },
+        {
+          "name": "repo",
+          "type": "string",
+          "description": "Repository name",
+          "default": null
+        },
+        {
+          "name": "pull_number",
+          "type": "integer",
+          "description": "Pull request number",
+          "default": null
+        },
+        {
+          "name": "expected_head_sha",
+          "type": "string",
+          "description": "Expected current head SHA for safety",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "request_pull_request_reviewers",
+      "description": "Requests reviews from specific users. Max 10 reviewers.",
+      "parameters": [
+        {
+          "name": "owner",
+          "type": "string",
+          "description": "User or organization login",
+          "default": null
+        },
+        {
+          "name": "repo",
+          "type": "string",
+          "description": "Repository name",
+          "default": null
+        },
+        {
+          "name": "pull_number",
+          "type": "integer",
+          "description": "Pull request number",
+          "default": null
+        },
+        {
+          "name": "reviewers",
+          "type": "list[string]",
+          "description": "List of user logins to request",
+          "default": null
+        },
+        {
+          "name": "team_reviewers",
+          "type": "list[string]",
+          "description": "List of team slugs to request",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "remove_pull_request_requested_reviewers",
+      "description": "Removes requested reviewers from a PR.",
+      "parameters": [
+        {
+          "name": "owner",
+          "type": "string",
+          "description": "User or organization login",
+          "default": null
+        },
+        {
+          "name": "repo",
+          "type": "string",
+          "description": "Repository name",
+          "default": null
+        },
+        {
+          "name": "pull_number",
+          "type": "integer",
+          "description": "Pull request number",
+          "default": null
+        },
+        {
+          "name": "reviewers",
+          "type": "list[string]",
+          "description": "List of user logins to remove",
+          "default": null
+        },
+        {
+          "name": "team_reviewers",
+          "type": "list[string]",
+          "description": "List of team slugs to remove",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "list_pull_request_reviews",
+      "description": "Lists all reviews on a pull request.",
+      "parameters": [
+        {
+          "name": "owner",
+          "type": "string",
+          "description": "User or organization login",
+          "default": null
+        },
+        {
+          "name": "repo",
+          "type": "string",
+          "description": "Repository name",
+          "default": null
+        },
+        {
+          "name": "pull_number",
+          "type": "integer",
+          "description": "Pull request number",
+          "default": null
+        },
+        {
+          "name": "per_page",
+          "type": "integer",
+          "description": "Items per page, max 100",
+          "default": 30
+        },
+        {
+          "name": "page",
+          "type": "integer",
+          "description": "Page number, 1-indexed",
+          "default": 1
+        }
+      ]
+    },
+    {
+      "name": "create_pull_request_review",
+      "description": "Submits a review on a pull request. Draft PRs cannot be approved or requested changes.",
+      "parameters": [
+        {
+          "name": "owner",
+          "type": "string",
+          "description": "User or organization login",
+          "default": null
+        },
+        {
+          "name": "repo",
+          "type": "string",
+          "description": "Repository name",
+          "default": null
+        },
+        {
+          "name": "pull_number",
+          "type": "integer",
+          "description": "Pull request number",
+          "default": null
+        },
+        {
+          "name": "body",
+          "type": "string",
+          "description": "Review body",
+          "default": ""
+        },
+        {
+          "name": "event",
+          "type": "string",
+          "description": "'APPROVE', 'REQUEST_CHANGES', 'COMMENT'",
+          "default": "COMMENT"
+        },
+        {
+          "name": "commit_sha",
+          "type": "string",
+          "description": "SHA of commit to review",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "dismiss_pull_request_review",
+      "description": "Dismisses a review. Only APPROVED or CHANGES_REQUESTED reviews can be dismissed.",
+      "parameters": [
+        {
+          "name": "owner",
+          "type": "string",
+          "description": "User or organization login",
+          "default": null
+        },
+        {
+          "name": "repo",
+          "type": "string",
+          "description": "Repository name",
+          "default": null
+        },
+        {
+          "name": "pull_number",
+          "type": "integer",
+          "description": "Pull request number",
+          "default": null
+        },
+        {
+          "name": "review_id",
+          "type": "string",
+          "description": "Review ID",
+          "default": null
+        },
+        {
+          "name": "message",
+          "type": "string",
+          "description": "Dismissal message",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "list_pull_request_commits",
+      "description": "Lists commits on the PR's head branch compared to base.",
+      "parameters": [
+        {
+          "name": "owner",
+          "type": "string",
+          "description": "User or organization login",
+          "default": null
+        },
+        {
+          "name": "repo",
+          "type": "string",
+          "description": "Repository name",
+          "default": null
+        },
+        {
+          "name": "pull_number",
+          "type": "integer",
+          "description": "Pull request number",
+          "default": null
+        },
+        {
+          "name": "per_page",
+          "type": "integer",
+          "description": "Items per page, max 100",
+          "default": 30
+        },
+        {
+          "name": "page",
+          "type": "integer",
+          "description": "Page number, 1-indexed",
+          "default": 1
+        }
+      ]
+    },
+    {
+      "name": "list_pull_request_files",
+      "description": "Lists changed files in the pull request with add/delete/change stats.",
+      "parameters": [
+        {
+          "name": "owner",
+          "type": "string",
+          "description": "User or organization login",
+          "default": null
+        },
+        {
+          "name": "repo",
+          "type": "string",
+          "description": "Repository name",
+          "default": null
+        },
+        {
+          "name": "pull_number",
+          "type": "integer",
+          "description": "Pull request number",
+          "default": null
+        },
+        {
+          "name": "per_page",
+          "type": "integer",
+          "description": "Items per page, max 100",
+          "default": 30
+        },
+        {
+          "name": "page",
+          "type": "integer",
+          "description": "Page number, 1-indexed",
+          "default": 1
+        }
+      ]
+    },
+    {
+      "name": "list_commit_statuses",
+      "description": "Lists statuses for a specific commit SHA.",
+      "parameters": [
+        {
+          "name": "owner",
+          "type": "string",
+          "description": "User or organization login",
+          "default": null
+        },
+        {
+          "name": "repo",
+          "type": "string",
+          "description": "Repository name",
+          "default": null
+        },
+        {
+          "name": "sha",
+          "type": "string",
+          "description": "40-char commit SHA",
+          "default": null
+        },
+        {
+          "name": "per_page",
+          "type": "integer",
+          "description": "Items per page, max 100",
+          "default": 30
+        },
+        {
+          "name": "page",
+          "type": "integer",
+          "description": "Page number, 1-indexed",
+          "default": 1
+        }
+      ]
+    },
+    {
+      "name": "create_commit_status",
+      "description": "Creates or updates a commit status. The combined status is computed from all statuses.",
+      "parameters": [
+        {
+          "name": "owner",
+          "type": "string",
+          "description": "User or organization login",
+          "default": null
+        },
+        {
+          "name": "repo",
+          "type": "string",
+          "description": "Repository name",
+          "default": null
+        },
+        {
+          "name": "sha",
+          "type": "string",
+          "description": "40-char commit SHA",
+          "default": null
+        },
+        {
+          "name": "state",
+          "type": "string",
+          "description": "'pending', 'success', 'failure', 'error'",
+          "default": null
+        },
+        {
+          "name": "target_url",
+          "type": "string",
+          "description": "URL for more details",
+          "default": null
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "Short description, max 140 chars",
+          "default": ""
+        },
+        {
+          "name": "context",
+          "type": "string",
+          "description": "Context string, max 255 chars",
+          "default": "default"
+        }
+      ]
+    },
+    {
+      "name": "get_combined_status",
+      "description": "Returns the combined status for a commit (computed from all statuses).",
+      "parameters": [
+        {
+          "name": "owner",
+          "type": "string",
+          "description": "User or organization login",
+          "default": null
+        },
+        {
+          "name": "repo",
+          "type": "string",
+          "description": "Repository name",
+          "default": null
+        },
+        {
+          "name": "sha",
+          "type": "string",
+          "description": "40-char commit SHA",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "list_workflows",
+      "description": "Lists all workflows in a repository.",
+      "parameters": [
+        {
+          "name": "owner",
+          "type": "string",
+          "description": "User or organization login",
+          "default": null
+        },
+        {
+          "name": "repo",
+          "type": "string",
+          "description": "Repository name",
+          "default": null
+        },
+        {
+          "name": "per_page",
+          "type": "integer",
+          "description": "Items per page, max 100",
+          "default": 30
+        },
+        {
+          "name": "page",
+          "type": "integer",
+          "description": "Page number, 1-indexed",
+          "default": 1
+        }
+      ]
+    },
+    {
+      "name": "get_workflow",
+      "description": "Returns a specific workflow by ID.",
+      "parameters": [
+        {
+          "name": "owner",
+          "type": "string",
+          "description": "User or organization login",
+          "default": null
+        },
+        {
+          "name": "repo",
+          "type": "string",
+          "description": "Repository name",
+          "default": null
+        },
+        {
+          "name": "workflow_id",
+          "type": "string",
+          "description": "Workflow ID",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "list_workflow_runs",
+      "description": "Lists workflow runs, optionally filtered by actor, branch, event, status.",
+      "parameters": [
+        {
+          "name": "owner",
+          "type": "string",
+          "description": "User or organization login",
+          "default": null
+        },
+        {
+          "name": "repo",
+          "type": "string",
+          "description": "Repository name",
+          "default": null
+        },
+        {
+          "name": "workflow_id",
+          "type": "string",
+          "description": "Workflow ID (optional, all if omitted)",
+          "default": null
+        },
+        {
+          "name": "actor",
+          "type": "string",
+          "description": "User login who triggered",
+          "default": null
+        },
+        {
+          "name": "branch",
+          "type": "string",
+          "description": "Branch name",
+          "default": null
+        },
+        {
+          "name": "event",
+          "type": "string",
+          "description": "Trigger event type",
+          "default": null
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Run status",
+          "default": null
+        },
+        {
+          "name": "per_page",
+          "type": "integer",
+          "description": "Items per page, max 100",
+          "default": 30
+        },
+        {
+          "name": "page",
+          "type": "integer",
+          "description": "Page number, 1-indexed",
+          "default": 1
+        }
+      ]
+    },
+    {
+      "name": "get_workflow_run",
+      "description": "Returns a specific workflow run by ID.",
+      "parameters": [
+        {
+          "name": "owner",
+          "type": "string",
+          "description": "User or organization login",
+          "default": null
+        },
+        {
+          "name": "repo",
+          "type": "string",
+          "description": "Repository name",
+          "default": null
+        },
+        {
+          "name": "run_id",
+          "type": "string",
+          "description": "Workflow run ID",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "cancel_workflow_run",
+      "description": "Cancels an in-progress or queued workflow run.",
+      "parameters": [
+        {
+          "name": "owner",
+          "type": "string",
+          "description": "User or organization login",
+          "default": null
+        },
+        {
+          "name": "repo",
+          "type": "string",
+          "description": "Repository name",
+          "default": null
+        },
+        {
+          "name": "run_id",
+          "type": "string",
+          "description": "Workflow run ID",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "rerun_workflow",
+      "description": "Re-runs a completed workflow run. Creates a new run with incremented run_attempt.",
+      "parameters": [
+        {
+          "name": "owner",
+          "type": "string",
+          "description": "User or organization login",
+          "default": null
+        },
+        {
+          "name": "repo",
+          "type": "string",
+          "description": "Repository name",
+          "default": null
+        },
+        {
+          "name": "run_id",
+          "type": "string",
+          "description": "Workflow run ID to rerun",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "list_workflow_jobs",
+      "description": "Lists jobs in a workflow run.",
+      "parameters": [
+        {
+          "name": "owner",
+          "type": "string",
+          "description": "User or organization login",
+          "default": null
+        },
+        {
+          "name": "repo",
+          "type": "string",
+          "description": "Repository name",
+          "default": null
+        },
+        {
+          "name": "run_id",
+          "type": "string",
+          "description": "Workflow run ID",
+          "default": null
+        },
+        {
+          "name": "per_page",
+          "type": "integer",
+          "description": "Items per page, max 100",
+          "default": 30
+        },
+        {
+          "name": "page",
+          "type": "integer",
+          "description": "Page number, 1-indexed",
+          "default": 1
+        }
+      ]
+    },
+    {
+      "name": "get_workflow_job",
+      "description": "Returns a specific job with its steps.",
+      "parameters": [
+        {
+          "name": "owner",
+          "type": "string",
+          "description": "User or organization login",
+          "default": null
+        },
+        {
+          "name": "repo",
+          "type": "string",
+          "description": "Repository name",
+          "default": null
+        },
+        {
+          "name": "job_id",
+          "type": "string",
+          "description": "Job ID",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "get_branch_protection",
+      "description": "Returns the branch protection configuration for the given branch.",
+      "parameters": [
+        {
+          "name": "owner",
+          "type": "string",
+          "description": "User or organization login",
+          "default": null
+        },
+        {
+          "name": "repo",
+          "type": "string",
+          "description": "Repository name",
+          "default": null
+        },
+        {
+          "name": "branch",
+          "type": "string",
+          "description": "Branch name",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "update_branch_protection",
+      "description": "Creates or replaces branch protection rules. Validates required status checks contexts exist, review count 1-6, and restrictions are valid collaborators.",
+      "parameters": [
+        {
+          "name": "owner",
+          "type": "string",
+          "description": "User or organization login",
+          "default": null
+        },
+        {
+          "name": "repo",
+          "type": "string",
+          "description": "Repository name",
+          "default": null
+        },
+        {
+          "name": "branch",
+          "type": "string",
+          "description": "Branch name",
+          "default": null
+        },
+        {
+          "name": "required_status_checks",
+          "type": "dict",
+          "description": "Object with 'strict', 'contexts', 'checks'",
+          "default": null
+        },
+        {
+          "name": "required_pull_request_reviews",
+          "type": "dict",
+          "description": "Object with 'required_approving_review_count', 'dismiss_stale_reviews', 'require_code_owner_reviews'",
+          "default": null
+        },
+        {
+          "name": "enforce_admins",
+          "type": "boolean",
+          "description": "Apply to admins",
+          "default": null
+        },
+        {
+          "name": "restrictions",
+          "type": "dict",
+          "description": "Object with 'users', 'teams', 'apps' lists",
+          "default": null
+        },
+        {
+          "name": "required_conversation_resolution",
+          "type": "boolean",
+          "description": "Require all conversations resolved",
+          "default": null
+        },
+        {
+          "name": "required_linear_history",
+          "type": "boolean",
+          "description": "Require linear history",
+          "default": null
+        },
+        {
+          "name": "allow_force_pushes",
+          "type": "boolean",
+          "description": "Allow force pushes",
+          "default": null
+        },
+        {
+          "name": "allow_deletions",
+          "type": "boolean",
+          "description": "Allow deletions",
+          "default": null
+        },
+        {
+          "name": "lock_branch",
+          "type": "boolean",
+          "description": "Lock the branch",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "remove_branch_protection",
+      "description": "Removes all protection rules from a branch.",
+      "parameters": [
+        {
+          "name": "owner",
+          "type": "string",
+          "description": "User or organization login",
+          "default": null
+        },
+        {
+          "name": "repo",
+          "type": "string",
+          "description": "Repository name",
+          "default": null
+        },
+        {
+          "name": "branch",
+          "type": "string",
+          "description": "Branch name",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "get_admin_branch_protection",
+      "description": "Returns whether admin enforcement is enabled for the branch.",
+      "parameters": [
+        {
+          "name": "owner",
+          "type": "string",
+          "description": "User or organization login",
+          "default": null
+        },
+        {
+          "name": "repo",
+          "type": "string",
+          "description": "Repository name",
+          "default": null
+        },
+        {
+          "name": "branch",
+          "type": "string",
+          "description": "Branch name",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "list_releases",
+      "description": "Lists releases in a repository. Drafts are only visible to collaborators.",
+      "parameters": [
+        {
+          "name": "owner",
+          "type": "string",
+          "description": "User or organization login",
+          "default": null
+        },
+        {
+          "name": "repo",
+          "type": "string",
+          "description": "Repository name",
+          "default": null
+        },
+        {
+          "name": "per_page",
+          "type": "integer",
+          "description": "Items per page, max 100",
+          "default": 30
+        },
+        {
+          "name": "page",
+          "type": "integer",
+          "description": "Page number, 1-indexed",
+          "default": 1
+        }
+      ]
+    },
+    {
+      "name": "get_release",
+      "description": "Returns a release by ID.",
+      "parameters": [
+        {
+          "name": "owner",
+          "type": "string",
+          "description": "User or organization login",
+          "default": null
+        },
+        {
+          "name": "repo",
+          "type": "string",
+          "description": "Repository name",
+          "default": null
+        },
+        {
+          "name": "release_id",
+          "type": "string",
+          "description": "Release ID",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "create_release",
+      "description": "Creates a release for a tag. If tag doesn't exist, creates it.",
+      "parameters": [
+        {
+          "name": "owner",
+          "type": "string",
+          "description": "User or organization login",
+          "default": null
+        },
+        {
+          "name": "repo",
+          "type": "string",
+          "description": "Repository name",
+          "default": null
+        },
+        {
+          "name": "tag_name",
+          "type": "string",
+          "description": "Git tag name",
+          "default": null
+        },
+        {
+          "name": "target_commitish",
+          "type": "string",
+          "description": "Branch name or commit SHA, defaults to default_branch",
+          "default": null
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Release name, max 100 chars",
+          "default": ""
+        },
+        {
+          "name": "body",
+          "type": "string",
+          "description": "Release body markdown, max 50000 chars",
+          "default": ""
+        },
+        {
+          "name": "draft",
+          "type": "boolean",
+          "description": "Create as draft",
+          "default": false
+        },
+        {
+          "name": "prerelease",
+          "type": "boolean",
+          "description": "Mark as prerelease",
+          "default": false
+        }
+      ]
+    },
+    {
+      "name": "update_release",
+      "description": "Updates a release's fields.",
+      "parameters": [
+        {
+          "name": "owner",
+          "type": "string",
+          "description": "User or organization login",
+          "default": null
+        },
+        {
+          "name": "repo",
+          "type": "string",
+          "description": "Repository name",
+          "default": null
+        },
+        {
+          "name": "release_id",
+          "type": "string",
+          "description": "Release ID",
+          "default": null
+        },
+        {
+          "name": "tag_name",
+          "type": "string",
+          "description": "New tag name",
+          "default": null
+        },
+        {
+          "name": "target_commitish",
+          "type": "string",
+          "description": "New target",
+          "default": null
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "New name",
+          "default": null
+        },
+        {
+          "name": "body",
+          "type": "string",
+          "description": "New body",
+          "default": null
+        },
+        {
+          "name": "draft",
+          "type": "boolean",
+          "description": "Change draft status",
+          "default": null
+        },
+        {
+          "name": "prerelease",
+          "type": "boolean",
+          "description": "Change prerelease status",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "delete_release",
+      "description": "Deletes a release. Does not delete the tag.",
+      "parameters": [
+        {
+          "name": "owner",
+          "type": "string",
+          "description": "User or organization login",
+          "default": null
+        },
+        {
+          "name": "repo",
+          "type": "string",
+          "description": "Repository name",
+          "default": null
+        },
+        {
+          "name": "release_id",
+          "type": "string",
+          "description": "Release ID",
+          "default": null
+        }
+      ]
+    }
+  ]
+}

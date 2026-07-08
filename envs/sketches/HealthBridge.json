@@ -1,0 +1,1042 @@
+{
+  "name": "HealthBridge",
+  "description": "An Electronic Health Records (EHR) and Practice Management platform modeled on the HL7 FHIR R4 standard. Manage patients, practitioners, appointments, encounters, medications, observations, insurance, allergies, and consent with clinical workflow state machines and regulatory compliance.",
+  "domain": "health",
+  "entities": [
+    {
+      "name": "Patient",
+      "fields": [
+        {
+          "name": "patient_id",
+          "type": "string",
+          "description": "Unique patient identifier (MRN), auto-generated prefix 'P-'"
+        },
+        {
+          "name": "active",
+          "type": "boolean",
+          "description": "Whether the patient record is active"
+        },
+        {
+          "name": "first_name",
+          "type": "string",
+          "description": "Given name (1-100 chars)"
+        },
+        {
+          "name": "last_name",
+          "type": "string",
+          "description": "Family name (1-100 chars)"
+        },
+        {
+          "name": "date_of_birth",
+          "type": "string",
+          "description": "Date of birth (ISO 8601, must be in the past)"
+        },
+        {
+          "name": "gender",
+          "type": "string",
+          "description": "Administrative gender (male, female, other, unknown)"
+        },
+        {
+          "name": "general_practitioner_id",
+          "type": "string",
+          "description": "Reference to Practitioner (primary care provider)"
+        },
+        {
+          "name": "managing_organization_id",
+          "type": "string",
+          "description": "Reference to Organization maintaining this record"
+        },
+        {
+          "name": "deceased",
+          "type": "boolean",
+          "description": "Whether the patient is deceased"
+        }
+      ]
+    },
+    {
+      "name": "Practitioner",
+      "fields": [
+        {
+          "name": "practitioner_id",
+          "type": "string",
+          "description": "Unique practitioner identifier, auto-generated prefix 'PR-'"
+        },
+        {
+          "name": "first_name",
+          "type": "string",
+          "description": "Given name"
+        },
+        {
+          "name": "last_name",
+          "type": "string",
+          "description": "Family name"
+        },
+        {
+          "name": "specialty",
+          "type": "string",
+          "description": "Clinical specialty (e.g., Cardiology, Family Medicine)"
+        },
+        {
+          "name": "dea_number",
+          "type": "string",
+          "description": "DEA registration number (2 letters + 7 digits) for controlled substances"
+        },
+        {
+          "name": "organization_id",
+          "type": "string",
+          "description": "Reference to primary practice Organization"
+        }
+      ]
+    },
+    {
+      "name": "Organization",
+      "fields": [
+        {
+          "name": "organization_id",
+          "type": "string",
+          "description": "Unique organization identifier, auto-generated prefix 'ORG-'"
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Organization name (unique, 1-200 chars)"
+        },
+        {
+          "name": "type",
+          "type": "string",
+          "description": "clinic, hospital, pharmacy, laboratory, nursing_home, insurance"
+        },
+        {
+          "name": "active",
+          "type": "boolean",
+          "description": "Whether the organization is active"
+        }
+      ]
+    },
+    {
+      "name": "Appointment",
+      "fields": [
+        {
+          "name": "appointment_id",
+          "type": "string",
+          "description": "Unique appointment identifier, auto-generated prefix 'APT-'"
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "proposed, pending, booked, arrived, fulfilled, cancelled, noshow, entered-in-error"
+        },
+        {
+          "name": "patient_id",
+          "type": "string",
+          "description": "Reference to Patient (must exist, active)"
+        },
+        {
+          "name": "practitioner_id",
+          "type": "string",
+          "description": "Reference to Practitioner (must exist, active)"
+        },
+        {
+          "name": "organization_id",
+          "type": "string",
+          "description": "Reference to Organization (must exist, active)"
+        },
+        {
+          "name": "start_time",
+          "type": "string",
+          "description": "Scheduled start datetime (ISO 8601, must be in future)"
+        },
+        {
+          "name": "minutes_duration",
+          "type": "integer",
+          "description": "Duration in minutes (5-240)"
+        },
+        {
+          "name": "appointment_type",
+          "type": "string",
+          "description": "routine, followup, urgent, checkup, consultation, procedure, virtual"
+        }
+      ]
+    },
+    {
+      "name": "Encounter",
+      "fields": [
+        {
+          "name": "encounter_id",
+          "type": "string",
+          "description": "Unique encounter identifier, auto-generated prefix 'ENC-'"
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "planned, arrived, triaged, in-progress, on-hold, discharged, completed, cancelled, discontinued, entered-in-error"
+        },
+        {
+          "name": "class",
+          "type": "string",
+          "description": "inpatient, outpatient, ambulatory, emergency, home-health, virtual, other"
+        },
+        {
+          "name": "patient_id",
+          "type": "string",
+          "description": "Reference to Patient"
+        },
+        {
+          "name": "practitioner_id",
+          "type": "string",
+          "description": "Reference to Practitioner"
+        },
+        {
+          "name": "organization_id",
+          "type": "string",
+          "description": "Reference to Organization"
+        },
+        {
+          "name": "appointment_id",
+          "type": "string",
+          "description": "Reference to Appointment (optional)"
+        },
+        {
+          "name": "diagnosis_code",
+          "type": "string",
+          "description": "Primary diagnosis ICD-10 code (set during encounter)"
+        }
+      ]
+    },
+    {
+      "name": "Condition",
+      "fields": [
+        {
+          "name": "condition_id",
+          "type": "string",
+          "description": "Unique condition identifier, auto-generated prefix 'CND-'"
+        },
+        {
+          "name": "patient_id",
+          "type": "string",
+          "description": "Reference to Patient"
+        },
+        {
+          "name": "encounter_id",
+          "type": "string",
+          "description": "Reference to Encounter (optional)"
+        },
+        {
+          "name": "code",
+          "type": "string",
+          "description": "ICD-10 diagnosis code"
+        },
+        {
+          "name": "clinical_status",
+          "type": "string",
+          "description": "active, recurrence, relapse, inactive, remission, resolved"
+        },
+        {
+          "name": "verification_status",
+          "type": "string",
+          "description": "unconfirmed, provisional, differential, confirmed, refuted, entered-in-error"
+        }
+      ]
+    },
+    {
+      "name": "MedicationRequest",
+      "fields": [
+        {
+          "name": "medication_request_id",
+          "type": "string",
+          "description": "Unique identifier, auto-generated prefix 'MR-'"
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "draft, active, on-hold, completed, stopped, cancelled, entered-in-error, unknown"
+        },
+        {
+          "name": "medication_code",
+          "type": "string",
+          "description": "Valid medication code from reference data"
+        },
+        {
+          "name": "patient_id",
+          "type": "string",
+          "description": "Reference to Patient"
+        },
+        {
+          "name": "practitioner_id",
+          "type": "string",
+          "description": "Reference to Practitioner (prescriber)"
+        },
+        {
+          "name": "encounter_id",
+          "type": "string",
+          "description": "Reference to Encounter (for inpatient category)"
+        },
+        {
+          "name": "number_of_refills",
+          "type": "integer",
+          "description": "Number of refills authorized (0 for CII)"
+        },
+        {
+          "name": "validity_period_start",
+          "type": "string",
+          "description": "When prescription becomes valid (ISO 8601 date)"
+        },
+        {
+          "name": "validity_period_end",
+          "type": "string",
+          "description": "When prescription expires (ISO 8601 date)"
+        },
+        {
+          "name": "requires_prior_auth",
+          "type": "boolean",
+          "description": "Whether prior authorization is needed"
+        },
+        {
+          "name": "prior_auth_status",
+          "type": "string",
+          "description": "not_required, required, pending, approved, denied"
+        },
+        {
+          "name": "dea_schedule",
+          "type": "string",
+          "description": "DEA schedule (None, CII, CIII, CIV, CV)"
+        }
+      ]
+    },
+    {
+      "name": "MedicationDispense",
+      "fields": [
+        {
+          "name": "dispense_id",
+          "type": "string",
+          "description": "Unique dispense identifier, auto-generated prefix 'DSP-'"
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "preparation, in-progress, completed, cancelled, on-hold, stopped, entered-in-error, declined"
+        },
+        {
+          "name": "medication_request_id",
+          "type": "string",
+          "description": "Reference to MedicationRequest being filled"
+        },
+        {
+          "name": "patient_id",
+          "type": "string",
+          "description": "Reference to Patient"
+        },
+        {
+          "name": "quantity_dispensed",
+          "type": "integer",
+          "description": "Number of units dispensed (1-1000)"
+        },
+        {
+          "name": "days_supply",
+          "type": "integer",
+          "description": "Expected duration of supply (1-90)"
+        },
+        {
+          "name": "substitution_performed",
+          "type": "boolean",
+          "description": "Whether generic substitution was done"
+        }
+      ]
+    },
+    {
+      "name": "Observation",
+      "fields": [
+        {
+          "name": "observation_id",
+          "type": "string",
+          "description": "Unique observation identifier, auto-generated prefix 'OBS-'"
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "registered, preliminary, final, amended, corrected, cancelled, entered-in-error"
+        },
+        {
+          "name": "code",
+          "type": "string",
+          "description": "LOINC code from reference data"
+        },
+        {
+          "name": "patient_id",
+          "type": "string",
+          "description": "Reference to Patient"
+        },
+        {
+          "name": "encounter_id",
+          "type": "string",
+          "description": "Reference to Encounter (optional)"
+        },
+        {
+          "name": "value_quantity",
+          "type": "float",
+          "description": "Numeric result value"
+        },
+        {
+          "name": "value_unit",
+          "type": "string",
+          "description": "Unit of measure"
+        },
+        {
+          "name": "interpretation",
+          "type": "string",
+          "description": "normal, abnormal, high, low, critical_high, critical_low"
+        },
+        {
+          "name": "reference_range_low",
+          "type": "float",
+          "description": "Lower bound of reference range"
+        },
+        {
+          "name": "reference_range_high",
+          "type": "float",
+          "description": "Upper bound of reference range"
+        }
+      ]
+    },
+    {
+      "name": "Coverage",
+      "fields": [
+        {
+          "name": "coverage_id",
+          "type": "string",
+          "description": "Unique coverage identifier, auto-generated prefix 'COV-'"
+        },
+        {
+          "name": "patient_id",
+          "type": "string",
+          "description": "Reference to Patient (insured individual)"
+        },
+        {
+          "name": "payer_organization_id",
+          "type": "string",
+          "description": "Reference to Organization (type=insurance)"
+        },
+        {
+          "name": "period_start",
+          "type": "string",
+          "description": "Coverage start date (ISO 8601)"
+        },
+        {
+          "name": "period_end",
+          "type": "string",
+          "description": "Coverage end date (ISO 8601)"
+        },
+        {
+          "name": "active",
+          "type": "boolean",
+          "description": "Whether coverage is currently active"
+        }
+      ]
+    },
+    {
+      "name": "AllergyIntolerance",
+      "fields": [
+        {
+          "name": "allergy_id",
+          "type": "string",
+          "description": "Unique allergy identifier, auto-generated prefix 'ALG-'"
+        },
+        {
+          "name": "patient_id",
+          "type": "string",
+          "description": "Reference to Patient"
+        },
+        {
+          "name": "substance",
+          "type": "string",
+          "description": "Allergen substance (e.g., Penicillin)"
+        },
+        {
+          "name": "clinical_status",
+          "type": "string",
+          "description": "active, inactive, resolved"
+        },
+        {
+          "name": "verification_status",
+          "type": "string",
+          "description": "unconfirmed, confirmed, refuted, entered-in-error"
+        },
+        {
+          "name": "criticality",
+          "type": "string",
+          "description": "low, high, unable-to-assess"
+        }
+      ]
+    },
+    {
+      "name": "Consent",
+      "fields": [
+        {
+          "name": "consent_id",
+          "type": "string",
+          "description": "Unique consent identifier, auto-generated prefix 'CNS-'"
+        },
+        {
+          "name": "patient_id",
+          "type": "string",
+          "description": "Reference to Patient giving/withholding consent"
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "draft, proposed, active, rejected, inactive, entered-in-error"
+        },
+        {
+          "name": "provision_type",
+          "type": "string",
+          "description": "permit or deny"
+        },
+        {
+          "name": "provision_purpose",
+          "type": "string",
+          "description": "treatment, payment, operations, research, marketing, all"
+        },
+        {
+          "name": "start_date",
+          "type": "string",
+          "description": "When consent becomes effective (ISO 8601 date)"
+        },
+        {
+          "name": "end_date",
+          "type": "string",
+          "description": "When consent expires (ISO 8601 date)"
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "create_patient",
+      "description": "Creates a new patient record. Validates name, DOB (must be in past), email format, state code, and that referenced practitioner and organization exist. Sets active=true, creates auto-generated patient_id.",
+      "parameters": [
+        {
+          "name": "first_name",
+          "type": "string",
+          "description": "Given name (1-100 chars)",
+          "default": null
+        },
+        {
+          "name": "last_name",
+          "type": "string",
+          "description": "Family name (1-100 chars)",
+          "default": null
+        },
+        {
+          "name": "date_of_birth",
+          "type": "string",
+          "description": "Date of birth (ISO 8601, must be in past)",
+          "default": null
+        },
+        {
+          "name": "gender",
+          "type": "string",
+          "description": "male, female, other, unknown",
+          "default": "unknown"
+        },
+        {
+          "name": "address_line",
+          "type": "string",
+          "description": "Street address",
+          "default": null
+        },
+        {
+          "name": "city",
+          "type": "string",
+          "description": "City",
+          "default": null
+        },
+        {
+          "name": "state",
+          "type": "string",
+          "description": "2-char state code",
+          "default": null
+        },
+        {
+          "name": "postal_code",
+          "type": "string",
+          "description": "Postal code (5-10 chars)",
+          "default": null
+        },
+        {
+          "name": "phone",
+          "type": "string",
+          "description": "Phone (10-20 chars)",
+          "default": null
+        },
+        {
+          "name": "email",
+          "type": "string",
+          "description": "Valid email",
+          "default": null
+        },
+        {
+          "name": "marital_status",
+          "type": "string",
+          "description": "never-married, married, divorced, widowed, separated, unknown",
+          "default": "unknown"
+        },
+        {
+          "name": "general_practitioner_id",
+          "type": "string",
+          "description": "Practitioner ID (must exist)",
+          "default": null
+        },
+        {
+          "name": "managing_organization_id",
+          "type": "string",
+          "description": "Organization ID (must exist)",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "create_appointment",
+      "description": "Creates an appointment in 'proposed' status. Validates all referenced entities exist and are active. Checks practitioner is associated with the organization. Validates start_time is at least 15 minutes in the future. Checks for schedule conflicts (practitioner has no overlapping appointment).",
+      "parameters": [
+        {
+          "name": "patient_id",
+          "type": "string",
+          "description": "Patient (must exist, active)",
+          "default": null
+        },
+        {
+          "name": "practitioner_id",
+          "type": "string",
+          "description": "Practitioner (must exist, active)",
+          "default": null
+        },
+        {
+          "name": "organization_id",
+          "type": "string",
+          "description": "Organization (must exist, active)",
+          "default": null
+        },
+        {
+          "name": "start_time",
+          "type": "string",
+          "description": "ISO 8601 datetime (must be in future by at least 15 min)",
+          "default": null
+        },
+        {
+          "name": "minutes_duration",
+          "type": "integer",
+          "description": "Duration in minutes (5-240)",
+          "default": 30
+        },
+        {
+          "name": "appointment_type",
+          "type": "string",
+          "description": "routine, followup, urgent, checkup, consultation, procedure, virtual",
+          "default": "routine"
+        },
+        {
+          "name": "reason_code",
+          "type": "string",
+          "description": "ICD-10 code or reason text",
+          "default": null
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "Free text description",
+          "default": ""
+        }
+      ]
+    },
+    {
+      "name": "update_appointment_status",
+      "description": "Transitions appointment status per state machine. Validates transition is legal. If status='fulfilled', automatically creates an Encounter linked to this appointment. Returns updated appointment (and the created Encounter if fulfilled).",
+      "parameters": [
+        {
+          "name": "appointment_id",
+          "type": "string",
+          "description": "Target appointment",
+          "default": null
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "New status (e.g., booked, arrived, fulfilled, cancelled)",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "create_encounter",
+      "description": "Creates an encounter in 'planned' status. If appointment_id provided, validates appointment exists and sets its status to 'fulfilled'. Applies practitioner specialty constraint (e.g., cardiology consultation requires Cardiologist).",
+      "parameters": [
+        {
+          "name": "patient_id",
+          "type": "string",
+          "description": "Patient (must exist, active)",
+          "default": null
+        },
+        {
+          "name": "practitioner_id",
+          "type": "string",
+          "description": "Practitioner (must exist, active)",
+          "default": null
+        },
+        {
+          "name": "organization_id",
+          "type": "string",
+          "description": "Organization (must exist, active)",
+          "default": null
+        },
+        {
+          "name": "class",
+          "type": "string",
+          "description": "inpatient, outpatient, ambulatory, emergency, home-health, virtual, other",
+          "default": "outpatient"
+        },
+        {
+          "name": "type",
+          "type": "string",
+          "description": "Type of encounter (e.g., 'General examination')",
+          "default": "General examination"
+        },
+        {
+          "name": "priority",
+          "type": "integer",
+          "description": "Urgency (1=highest, 5=lowest)",
+          "default": 3
+        },
+        {
+          "name": "reason_code",
+          "type": "string",
+          "description": "ICD-10 reason code",
+          "default": null
+        },
+        {
+          "name": "appointment_id",
+          "type": "string",
+          "description": "Link to an appointment",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "update_encounter_status",
+      "description": "Transitions encounter status per state machine. Records timestamps: actual_start_time when entering 'arrived' or 'in-progress'; actual_end_time when entering 'completed' or 'cancelled'. Blocks transition to 'completed' if any associated inpatient MedicationRequests are still active.",
+      "parameters": [
+        {
+          "name": "encounter_id",
+          "type": "string",
+          "description": "Target encounter",
+          "default": null
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "New status (planned, arrived, triaged, in-progress, on-hold, discharged, completed, cancelled)",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "create_medication_request",
+      "description": "Creates a MedicationRequest in 'draft' status. Validates patient/practitioner active, medication code valid, DEA schedule restrictions (CII: 0 refills, max 90 days), allergy check (warning if conflict), drug interaction check (warning), pregnancy safety warning if applicable. If requires_prior_auth, sets prior_auth_status to 'required'.",
+      "parameters": [
+        {
+          "name": "patient_id",
+          "type": "string",
+          "description": "Patient (must exist, active)",
+          "default": null
+        },
+        {
+          "name": "practitioner_id",
+          "type": "string",
+          "description": "Prescriber (must exist, active, valid DEA if CII)",
+          "default": null
+        },
+        {
+          "name": "encounter_id",
+          "type": "string",
+          "description": "Encounter context (required for inpatient category)",
+          "default": null
+        },
+        {
+          "name": "organization_id",
+          "type": "string",
+          "description": "Prescribing organization",
+          "default": null
+        },
+        {
+          "name": "medication_code",
+          "type": "string",
+          "description": "Valid medication code from reference data",
+          "default": null
+        },
+        {
+          "name": "intent",
+          "type": "string",
+          "description": "proposal, plan, order",
+          "default": "order"
+        },
+        {
+          "name": "priority",
+          "type": "string",
+          "description": "routine, urgent, asap, stat",
+          "default": "routine"
+        },
+        {
+          "name": "dosage_instruction",
+          "type": "string",
+          "description": "e.g., 'Take 1 tablet twice daily'",
+          "default": null
+        },
+        {
+          "name": "quantity_per_dispense",
+          "type": "integer",
+          "description": "Amount to dispense per fill",
+          "default": 30
+        },
+        {
+          "name": "number_of_refills",
+          "type": "integer",
+          "description": "Number of refills (0 for CII)",
+          "default": 0
+        },
+        {
+          "name": "validity_period_start",
+          "type": "string",
+          "description": "When Rx becomes valid (ISO 8601 date, not more than 30 days in past)",
+          "default": null
+        },
+        {
+          "name": "validity_period_end",
+          "type": "string",
+          "description": "When Rx expires (ISO 8601 date, after start)",
+          "default": null
+        },
+        {
+          "name": "substitution_allowed",
+          "type": "boolean",
+          "description": "Whether generic substitution is permitted",
+          "default": true
+        },
+        {
+          "name": "reason_code",
+          "type": "string",
+          "description": "ICD-10 diagnosis code",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "update_medication_request_status",
+      "description": "Transitions MedicationRequest status per state machine. If transitioning from 'draft' to 'active', re-validates all checks (allergy, interaction, DEA, prior auth). Blocks if prior_auth_status is 'required' or 'pending' and not 'approved'. Returns warnings if any.",
+      "parameters": [
+        {
+          "name": "medication_request_id",
+          "type": "string",
+          "description": "Target medication request",
+          "default": null
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "New status (active, on-hold, completed, stopped, cancelled)",
+          "default": null
+        },
+        {
+          "name": "status_reason",
+          "type": "string",
+          "description": "Reason for change (e.g., override reason for allergy)",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "dispense_medication",
+      "description": "Creates a MedicationDispense in 'preparation' status, then auto-transitions through 'in-progress' to 'completed'. Validates: MedicationRequest is 'active', quantity ≤ quantity_per_dispense, validity period not expired, refills not exceeded, CII only one dispense allowed. Blocks if substitution not allowed and substitution_performed=true.",
+      "parameters": [
+        {
+          "name": "medication_request_id",
+          "type": "string",
+          "description": "Prescription to fill (must be active)",
+          "default": null
+        },
+        {
+          "name": "dispenser_organization_id",
+          "type": "string",
+          "description": "Pharmacy organization",
+          "default": null
+        },
+        {
+          "name": "quantity_dispensed",
+          "type": "integer",
+          "description": "Amount dispensed (≤ quantity_per_dispense)",
+          "default": null
+        },
+        {
+          "name": "days_supply",
+          "type": "integer",
+          "description": "Days supply (1-90)",
+          "default": 30
+        },
+        {
+          "name": "substitution_performed",
+          "type": "boolean",
+          "description": "Whether generic substitution was done",
+          "default": false
+        },
+        {
+          "name": "substituted_medication",
+          "type": "string",
+          "description": "Name if substituted",
+          "default": null
+        },
+        {
+          "name": "note",
+          "type": "string",
+          "description": "Dispensing notes",
+          "default": ""
+        }
+      ]
+    },
+    {
+      "name": "create_observation",
+      "description": "Creates an Observation in 'preliminary' status. Validates LOINC code from reference data. Checks value_quantity falls within plausible physiological ranges (e.g., glucose 10-1000 mg/dL). If interpretation indicates critical high/low and associated encounter is in-progress, automatically flags a note on the encounter.",
+      "parameters": [
+        {
+          "name": "patient_id",
+          "type": "string",
+          "description": "Patient",
+          "default": null
+        },
+        {
+          "name": "encounter_id",
+          "type": "string",
+          "description": "Encounter context",
+          "default": null
+        },
+        {
+          "name": "code",
+          "type": "string",
+          "description": "LOINC code from reference data",
+          "default": null
+        },
+        {
+          "name": "value_quantity",
+          "type": "float",
+          "description": "Numeric result value",
+          "default": null
+        },
+        {
+          "name": "value_unit",
+          "type": "string",
+          "description": "Unit of measure",
+          "default": null
+        },
+        {
+          "name": "interpretation",
+          "type": "string",
+          "description": "normal, abnormal, high, low, critical_high, critical_low",
+          "default": "normal"
+        },
+        {
+          "name": "reference_range_low",
+          "type": "float",
+          "description": "Lower bound of reference range",
+          "default": null
+        },
+        {
+          "name": "reference_range_high",
+          "type": "float",
+          "description": "Upper bound of reference range",
+          "default": null
+        },
+        {
+          "name": "effective_date_time",
+          "type": "string",
+          "description": "When observed (ISO 8601 datetime)",
+          "default": null
+        },
+        {
+          "name": "notes",
+          "type": "string",
+          "description": "Clinical notes",
+          "default": ""
+        }
+      ]
+    },
+    {
+      "name": "finalize_observation",
+      "description": "Transitions an Observation from 'preliminary' to 'final'. Once finalized, numeric values cannot be modified; corrections must create a new Observation referencing the original.",
+      "parameters": [
+        {
+          "name": "observation_id",
+          "type": "string",
+          "description": "Target observation",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "check_eligibility",
+      "description": "Returns coverage eligibility for a specific service. Checks patient has active coverage where current date is within period_start to period_end (with 30-day grace period after period_end). Returns deductible/copay info and whether service is covered.",
+      "parameters": [
+        {
+          "name": "patient_id",
+          "type": "string",
+          "description": "Patient to check",
+          "default": null
+        },
+        {
+          "name": "service_type",
+          "type": "string",
+          "description": "office_visit, medication, lab, imaging, procedure, emergency",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "submit_prior_auth",
+      "description": "Submits a prior authorization request for a medication. Requires patient to have active coverage. Uses deterministic rules: standard non-CII meds auto-approved; CII pended; denied if no clinical justification. Returns authorization result.",
+      "parameters": [
+        {
+          "name": "patient_id",
+          "type": "string",
+          "description": "Patient",
+          "default": null
+        },
+        {
+          "name": "medication_request_id",
+          "type": "string",
+          "description": "Medication needing auth",
+          "default": null
+        },
+        {
+          "name": "clinical_justification",
+          "type": "string",
+          "description": "Supporting clinical information",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "check_drug_interactions",
+      "description": "Returns list of potential drug-drug and drug-allergy interactions between the proposed medication and the patient's active medications/allergies. Does not block prescribing but provides warnings.",
+      "parameters": [
+        {
+          "name": "patient_id",
+          "type": "string",
+          "description": "Patient",
+          "default": null
+        },
+        {
+          "name": "medication_code",
+          "type": "string",
+          "description": "Proposed medication code",
+          "default": null
+        }
+      ]
+    }
+  ]
+}

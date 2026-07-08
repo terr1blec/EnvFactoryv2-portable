@@ -1,0 +1,2658 @@
+{
+  "name": "CropCycle",
+  "description": "Precision farm management platform for planning, executing, and recording field operations throughout a growing season, with regulatory compliance and agronomic traceability.",
+  "domain": "agriculture",
+  "entities": [
+    {
+      "name": "Farm",
+      "fields": [
+        {
+          "name": "farm_id",
+          "type": "string",
+          "description": "Unique identifier, prefix farm_"
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Farm name (1-200 chars)"
+        },
+        {
+          "name": "address",
+          "type": "string",
+          "description": "Physical address"
+        },
+        {
+          "name": "timezone",
+          "type": "string",
+          "description": "IANA timezone identifier"
+        },
+        {
+          "name": "production_method",
+          "type": "string",
+          "description": "CONVENTIONAL, ORGANIC, or TRANSITIONAL"
+        },
+        {
+          "name": "total_acres",
+          "type": "float",
+          "description": "Total managed acreage"
+        },
+        {
+          "name": "organic_certification_body",
+          "type": "string",
+          "description": "Certifying agency if organic (nullable)"
+        },
+        {
+          "name": "organic_transition_date",
+          "type": "string",
+          "description": "ISO date transition started (nullable)"
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "ISO 8601 creation timestamp"
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "ISO 8601 last update timestamp"
+        }
+      ]
+    },
+    {
+      "name": "Field",
+      "fields": [
+        {
+          "name": "field_id",
+          "type": "string",
+          "description": "Unique identifier, prefix field_"
+        },
+        {
+          "name": "farm_id",
+          "type": "string",
+          "description": "Owning farm ID"
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Field name (1-200 chars)"
+        },
+        {
+          "name": "acres",
+          "type": "float",
+          "description": "Field size (0.1-10000.0)"
+        },
+        {
+          "name": "soil_type",
+          "type": "string",
+          "description": "SANDY_LOAM, SILT_LOAM, CLAY_LOAM, LOAM, SAND, CLAY, or PEAT"
+        },
+        {
+          "name": "soil_ph",
+          "type": "float",
+          "description": "Last measured pH (nullable)"
+        },
+        {
+          "name": "soil_organic_matter_pct",
+          "type": "float",
+          "description": "Last measured organic matter % (nullable)"
+        },
+        {
+          "name": "slope",
+          "type": "string",
+          "description": "FLAT, GENTLE, MODERATE, or STEEP"
+        },
+        {
+          "name": "irrigation_type",
+          "type": "string",
+          "description": "DRYLAND, PIVOT, DRIP, FLOOD, or MICRO_SPRINKLER (nullable)"
+        },
+        {
+          "name": "has_buffer_zone",
+          "type": "boolean",
+          "description": "Whether organic buffer exists from adjacent non-organic land"
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "ACTIVE, FALLOW, or RETIRED"
+        },
+        {
+          "name": "last_crop",
+          "type": "string",
+          "description": "Crop code from last season's planting (nullable)"
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "ISO 8601 creation timestamp"
+        }
+      ]
+    },
+    {
+      "name": "Crop",
+      "fields": [
+        {
+          "name": "crop_code",
+          "type": "string",
+          "description": "Unique identifier (e.g., CORN)"
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Common name"
+        },
+        {
+          "name": "scientific_name",
+          "type": "string",
+          "description": "Botanical name (nullable)"
+        },
+        {
+          "name": "crop_family",
+          "type": "string",
+          "description": "GRASS, LEGUME, BRASSICA, SOLANACEAE, CUCURBIT, COMPOSITAE, CHENOPOD, or OTHER"
+        },
+        {
+          "name": "typical_maturity_days",
+          "type": "integer",
+          "description": "Days from planting to harvest (30-365)"
+        },
+        {
+          "name": "nitrogen_need",
+          "type": "string",
+          "description": "LOW, MEDIUM, or HIGH"
+        },
+        {
+          "name": "is_cover_crop",
+          "type": "boolean",
+          "description": "Whether used as cover/green manure"
+        },
+        {
+          "name": "active",
+          "type": "boolean",
+          "description": "Whether available for planting"
+        }
+      ]
+    },
+    {
+      "name": "CropVariety",
+      "fields": [
+        {
+          "name": "variety_id",
+          "type": "string",
+          "description": "Unique identifier, prefix var_"
+        },
+        {
+          "name": "crop_code",
+          "type": "string",
+          "description": "Parent crop code"
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Variety name (e.g., Pioneer P1197Y)"
+        },
+        {
+          "name": "brand",
+          "type": "string",
+          "description": "Seed company (nullable)"
+        },
+        {
+          "name": "relative_maturity_days",
+          "type": "integer",
+          "description": "CRM days"
+        },
+        {
+          "name": "traits",
+          "type": "list",
+          "description": "Traits: RR, BT, HT, LL, CONV, ORGANIC"
+        },
+        {
+          "name": "active",
+          "type": "boolean",
+          "description": "Available for use"
+        }
+      ]
+    },
+    {
+      "name": "Season",
+      "fields": [
+        {
+          "name": "season_id",
+          "type": "string",
+          "description": "Unique identifier, prefix seas_"
+        },
+        {
+          "name": "farm_id",
+          "type": "string",
+          "description": "Owning farm ID"
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "e.g., 2025 Spring"
+        },
+        {
+          "name": "start_date",
+          "type": "string",
+          "description": "ISO date season begins"
+        },
+        {
+          "name": "end_date",
+          "type": "string",
+          "description": "ISO date season ends"
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "PLANNING, ACTIVE, COMPLETE, or ARCHIVED"
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "ISO 8601 creation timestamp"
+        }
+      ]
+    },
+    {
+      "name": "CropSeason",
+      "fields": [
+        {
+          "name": "crop_season_id",
+          "type": "string",
+          "description": "Unique identifier, prefix cs_"
+        },
+        {
+          "name": "season_id",
+          "type": "string",
+          "description": "Parent season ID"
+        },
+        {
+          "name": "field_id",
+          "type": "string",
+          "description": "Field planted"
+        },
+        {
+          "name": "crop_code",
+          "type": "string",
+          "description": "Crop planted"
+        },
+        {
+          "name": "variety_id",
+          "type": "string",
+          "description": "Specific variety (nullable)"
+        },
+        {
+          "name": "planting_date",
+          "type": "string",
+          "description": "ISO date of planting (nullable)"
+        },
+        {
+          "name": "bbch_stage",
+          "type": "integer",
+          "description": "Current BBCH growth stage 0-99 (nullable)"
+        },
+        {
+          "name": "bbch_updated_at",
+          "type": "string",
+          "description": "When stage was last assessed (nullable)"
+        },
+        {
+          "name": "expected_harvest_date",
+          "type": "string",
+          "description": "Projected harvest window (nullable)"
+        },
+        {
+          "name": "actual_harvest_date",
+          "type": "string",
+          "description": "When harvested (nullable)"
+        },
+        {
+          "name": "planting_density",
+          "type": "float",
+          "description": "Seeds/plants per acre (nullable)"
+        },
+        {
+          "name": "row_spacing_inches",
+          "type": "float",
+          "description": "Row spacing (nullable)"
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "PLANNED, PLANTED, GROWING, HARVESTED, FAILED, or ABANDONED"
+        },
+        {
+          "name": "notes",
+          "type": "string",
+          "description": "Max 2000 chars (nullable)"
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "ISO 8601 creation timestamp"
+        }
+      ]
+    },
+    {
+      "name": "Activity",
+      "fields": [
+        {
+          "name": "activity_id",
+          "type": "string",
+          "description": "Unique identifier, prefix act_"
+        },
+        {
+          "name": "crop_season_id",
+          "type": "string",
+          "description": "Related CropSeason ID"
+        },
+        {
+          "name": "type",
+          "type": "string",
+          "description": "LAND_PREPARATION, PLANTING, SPRAYING, FERTILIZING, IRRIGATION, SCOUTING, HARVESTING, CULTIVATION, or MAINTENANCE"
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "PLANNED, IN_PROGRESS, COMPLETED, or CANCELLED"
+        },
+        {
+          "name": "assigned_worker_id",
+          "type": "string",
+          "description": "Worker ID (nullable)"
+        },
+        {
+          "name": "equipment_id",
+          "type": "string",
+          "description": "Equipment ID (nullable)"
+        },
+        {
+          "name": "start_datetime",
+          "type": "string",
+          "description": "ISO 8601 when work began (nullable)"
+        },
+        {
+          "name": "end_datetime",
+          "type": "string",
+          "description": "ISO 8601 when work finished (nullable)"
+        },
+        {
+          "name": "acres_covered",
+          "type": "float",
+          "description": "Area treated (nullable)"
+        },
+        {
+          "name": "notes",
+          "type": "string",
+          "description": "Max 2000 chars (nullable)"
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "ISO 8601 creation timestamp"
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "ISO 8601 last update timestamp"
+        }
+      ]
+    },
+    {
+      "name": "ActivityProduct",
+      "fields": [
+        {
+          "name": "activity_product_id",
+          "type": "string",
+          "description": "Unique identifier, prefix ap_"
+        },
+        {
+          "name": "activity_id",
+          "type": "string",
+          "description": "Parent activity ID"
+        },
+        {
+          "name": "product_id",
+          "type": "string",
+          "description": "Applied product ID"
+        },
+        {
+          "name": "rate_per_acre",
+          "type": "float",
+          "description": "Application rate"
+        },
+        {
+          "name": "rate_unit",
+          "type": "string",
+          "description": "GALLONS, POUNDS, LITERS, KILOGRAMS, OUNCES, or SEEDS"
+        },
+        {
+          "name": "total_amount",
+          "type": "float",
+          "description": "Total product used"
+        },
+        {
+          "name": "tank_mix_ratio",
+          "type": "float",
+          "description": "Proportion if tank mixed (nullable)"
+        }
+      ]
+    },
+    {
+      "name": "Product",
+      "fields": [
+        {
+          "name": "product_id",
+          "type": "string",
+          "description": "Unique identifier, prefix prod_"
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Product name"
+        },
+        {
+          "name": "category",
+          "type": "string",
+          "description": "SEED, FERTILIZER, PESTICIDE, HERBICIDE, FUNGICIDE, INSECTICIDE, ADJUVANT, or BIOLOGICAL"
+        },
+        {
+          "name": "manufacturer",
+          "type": "string",
+          "description": "Manufacturer name"
+        },
+        {
+          "name": "epa_registration_number",
+          "type": "string",
+          "description": "EPA Reg No. for pesticides (nullable)"
+        },
+        {
+          "name": "active_ingredient",
+          "type": "string",
+          "description": "Chemical name (nullable)"
+        },
+        {
+          "name": "signal_word",
+          "type": "string",
+          "description": "CAUTION, WARNING, or DANGER (nullable)"
+        },
+        {
+          "name": "restricted_use",
+          "type": "boolean",
+          "description": "Whether RUP"
+        },
+        {
+          "name": "reentry_interval_hours",
+          "type": "integer",
+          "description": "REI in hours (nullable)"
+        },
+        {
+          "name": "pre_harvest_interval_days",
+          "type": "integer",
+          "description": "PHI in days (nullable)"
+        },
+        {
+          "name": "phi_by_crop",
+          "type": "dict",
+          "description": "Crop-specific PHI overrides (nullable)"
+        },
+        {
+          "name": "npk_ratio",
+          "type": "string",
+          "description": "e.g., 10-20-10 for fertilizers (nullable)"
+        },
+        {
+          "name": "unit",
+          "type": "string",
+          "description": "GALLONS, POUNDS, LITERS, KILOGRAMS, BAGS, or SEEDS"
+        },
+        {
+          "name": "active",
+          "type": "boolean",
+          "description": "Available for use"
+        }
+      ]
+    },
+    {
+      "name": "Equipment",
+      "fields": [
+        {
+          "name": "equipment_id",
+          "type": "string",
+          "description": "Unique identifier, prefix eq_"
+        },
+        {
+          "name": "farm_id",
+          "type": "string",
+          "description": "Owning farm ID"
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Equipment name"
+        },
+        {
+          "name": "type",
+          "type": "string",
+          "description": "TRACTOR, SPRAYER, HARVESTER, PLANTER, TILLAGE, IRRIGATION, HAND_TOOL, DRONE, or OTHER"
+        },
+        {
+          "name": "make",
+          "type": "string",
+          "description": "Manufacturer"
+        },
+        {
+          "name": "model",
+          "type": "string",
+          "description": "Model number"
+        },
+        {
+          "name": "year",
+          "type": "integer",
+          "description": "Model year (nullable)"
+        },
+        {
+          "name": "tank_capacity_gallons",
+          "type": "float",
+          "description": "For sprayers (nullable)"
+        },
+        {
+          "name": "working_width_feet",
+          "type": "float",
+          "description": "Implement width (nullable)"
+        },
+        {
+          "name": "horsepower",
+          "type": "integer",
+          "description": "Engine power (nullable)"
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "OPERATIONAL, MAINTENANCE, BROKEN, or RETIRED"
+        },
+        {
+          "name": "last_maintenance_date",
+          "type": "string",
+          "description": "ISO date (nullable)"
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "ISO 8601 creation timestamp"
+        }
+      ]
+    },
+    {
+      "name": "Worker",
+      "fields": [
+        {
+          "name": "worker_id",
+          "type": "string",
+          "description": "Unique identifier, prefix wkr_"
+        },
+        {
+          "name": "farm_id",
+          "type": "string",
+          "description": "Employing farm ID"
+        },
+        {
+          "name": "first_name",
+          "type": "string",
+          "description": "First name"
+        },
+        {
+          "name": "last_name",
+          "type": "string",
+          "description": "Last name"
+        },
+        {
+          "name": "role",
+          "type": "string",
+          "description": "FARMER, MANAGER, OPERATOR, AGRO, LABOR, or CONTRACTOR"
+        },
+        {
+          "name": "pesticide_license_number",
+          "type": "string",
+          "description": "Applicator cert number (nullable)"
+        },
+        {
+          "name": "pesticide_license_expiry",
+          "type": "string",
+          "description": "ISO date (nullable)"
+        },
+        {
+          "name": "phone",
+          "type": "string",
+          "description": "Phone number (nullable)"
+        },
+        {
+          "name": "email",
+          "type": "string",
+          "description": "Email address (nullable)"
+        },
+        {
+          "name": "active",
+          "type": "boolean",
+          "description": "Whether currently employed"
+        }
+      ]
+    },
+    {
+      "name": "HarvestYield",
+      "fields": [
+        {
+          "name": "harvest_id",
+          "type": "string",
+          "description": "Unique identifier, prefix harv_"
+        },
+        {
+          "name": "crop_season_id",
+          "type": "string",
+          "description": "Related CropSeason ID"
+        },
+        {
+          "name": "activity_id",
+          "type": "string",
+          "description": "Harvesting activity ID"
+        },
+        {
+          "name": "harvest_date",
+          "type": "string",
+          "description": "ISO date of harvest"
+        },
+        {
+          "name": "yield_amount",
+          "type": "float",
+          "description": "Quantity harvested"
+        },
+        {
+          "name": "yield_unit",
+          "type": "string",
+          "description": "BUSHELS, TONS, POUNDS, KILOGRAMS, or BARRELS"
+        },
+        {
+          "name": "moisture_pct",
+          "type": "float",
+          "description": "Moisture content at harvest (nullable)"
+        },
+        {
+          "name": "quality_grade",
+          "type": "string",
+          "description": "NO_1, NO_2, NO_3, FEED, or PREMIUM (nullable)"
+        },
+        {
+          "name": "destination",
+          "type": "string",
+          "description": "STORAGE, SOLD, FEED, or SEED (nullable)"
+        },
+        {
+          "name": "buyer",
+          "type": "string",
+          "description": "If sold, buyer name (nullable)"
+        },
+        {
+          "name": "price_per_unit",
+          "type": "float",
+          "description": "Sale price per unit (nullable)"
+        },
+        {
+          "name": "notes",
+          "type": "string",
+          "description": "Max 2000 chars (nullable)"
+        }
+      ]
+    },
+    {
+      "name": "SoilSample",
+      "fields": [
+        {
+          "name": "sample_id",
+          "type": "string",
+          "description": "Unique identifier, prefix soil_"
+        },
+        {
+          "name": "field_id",
+          "type": "string",
+          "description": "Field sampled"
+        },
+        {
+          "name": "sample_date",
+          "type": "string",
+          "description": "ISO date of sampling"
+        },
+        {
+          "name": "sampling_depth_inches",
+          "type": "integer",
+          "description": "Typically 6 or 8"
+        },
+        {
+          "name": "ph",
+          "type": "float",
+          "description": "pH (nullable)"
+        },
+        {
+          "name": "nitrogen_ppm",
+          "type": "float",
+          "description": "N (nullable)"
+        },
+        {
+          "name": "phosphorus_ppm",
+          "type": "float",
+          "description": "P (nullable)"
+        },
+        {
+          "name": "potassium_ppm",
+          "type": "float",
+          "description": "K (nullable)"
+        },
+        {
+          "name": "calcium_ppm",
+          "type": "float",
+          "description": "Ca (nullable)"
+        },
+        {
+          "name": "magnesium_ppm",
+          "type": "float",
+          "description": "Mg (nullable)"
+        },
+        {
+          "name": "sulfur_ppm",
+          "type": "float",
+          "description": "S (nullable)"
+        },
+        {
+          "name": "zinc_ppm",
+          "type": "float",
+          "description": "Zn (nullable)"
+        },
+        {
+          "name": "manganese_ppm",
+          "type": "float",
+          "description": "Mn (nullable)"
+        },
+        {
+          "name": "organic_matter_pct",
+          "type": "float",
+          "description": "OM % (nullable)"
+        },
+        {
+          "name": "cec_meq100g",
+          "type": "float",
+          "description": "Cation exchange capacity (nullable)"
+        },
+        {
+          "name": "laboratory",
+          "type": "string",
+          "description": "Lab name (nullable)"
+        },
+        {
+          "name": "notes",
+          "type": "string",
+          "description": "Max 2000 chars (nullable)"
+        }
+      ]
+    },
+    {
+      "name": "ComplianceRecord",
+      "fields": [
+        {
+          "name": "compliance_id",
+          "type": "string",
+          "description": "Unique identifier, prefix comp_"
+        },
+        {
+          "name": "activity_id",
+          "type": "string",
+          "description": "Associated SPRAYING activity"
+        },
+        {
+          "name": "product_id",
+          "type": "string",
+          "description": "Applied pesticide"
+        },
+        {
+          "name": "epa_registration_number",
+          "type": "string",
+          "description": "EPA Reg No."
+        },
+        {
+          "name": "total_amount_applied",
+          "type": "float",
+          "description": "Quantity used"
+        },
+        {
+          "name": "application_date",
+          "type": "string",
+          "description": "ISO date of application"
+        },
+        {
+          "name": "field_location",
+          "type": "string",
+          "description": "Location description"
+        },
+        {
+          "name": "applicator_worker_id",
+          "type": "string",
+          "description": "Worker who applied"
+        },
+        {
+          "name": "phi_observed_days",
+          "type": "integer",
+          "description": "Days until harvest"
+        },
+        {
+          "name": "phi_compliant",
+          "type": "boolean",
+          "description": "Was PHI respected?"
+        },
+        {
+          "name": "record_created_date",
+          "type": "string",
+          "description": "ISO date record created (within 14 days)"
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "ISO 8601 creation timestamp"
+        }
+      ]
+    },
+    {
+      "name": "CropRotationPlan",
+      "fields": [
+        {
+          "name": "rotation_id",
+          "type": "string",
+          "description": "Unique identifier, prefix rot_"
+        },
+        {
+          "name": "field_id",
+          "type": "string",
+          "description": "Field this plan covers"
+        },
+        {
+          "name": "plan_years",
+          "type": "integer",
+          "description": "Number of years in rotation cycle"
+        },
+        {
+          "name": "sequence",
+          "type": "list",
+          "description": "Ordered list of crop_codes"
+        },
+        {
+          "name": "current_position",
+          "type": "integer",
+          "description": "Index in sequence for current season"
+        },
+        {
+          "name": "active",
+          "type": "boolean",
+          "description": "Whether this plan is active"
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "create_farm",
+      "description": "Create a new farm. Validates name uniqueness per user.",
+      "parameters": [
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Farm name (1-200 chars)",
+          "default": null
+        },
+        {
+          "name": "address",
+          "type": "string",
+          "description": "Physical address",
+          "default": null
+        },
+        {
+          "name": "timezone",
+          "type": "string",
+          "description": "IANA timezone identifier",
+          "default": null
+        },
+        {
+          "name": "production_method",
+          "type": "string",
+          "description": "CONVENTIONAL, ORGANIC, or TRANSITIONAL",
+          "default": "CONVENTIONAL"
+        },
+        {
+          "name": "total_acres",
+          "type": "float",
+          "description": "Total farm acres",
+          "default": null
+        },
+        {
+          "name": "organic_certification_body",
+          "type": "string",
+          "description": "Certifying agency if organic",
+          "default": null
+        },
+        {
+          "name": "organic_transition_date",
+          "type": "string",
+          "description": "ISO date if transitional",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "get_farm",
+      "description": "Retrieve farm details with summary (field count, active seasons, total acres).",
+      "parameters": [
+        {
+          "name": "farm_id",
+          "type": "string",
+          "description": "Farm ID",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "update_farm",
+      "description": "Update mutable farm fields. Cannot change FROM ORGANIC to CONVENTIONAL if any field has certified organic crop.",
+      "parameters": [
+        {
+          "name": "farm_id",
+          "type": "string",
+          "description": "Farm ID",
+          "default": null
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "New name",
+          "default": null
+        },
+        {
+          "name": "address",
+          "type": "string",
+          "description": "New address",
+          "default": null
+        },
+        {
+          "name": "timezone",
+          "type": "string",
+          "description": "New timezone",
+          "default": null
+        },
+        {
+          "name": "production_method",
+          "type": "string",
+          "description": "New production method (subject to lock)",
+          "default": null
+        },
+        {
+          "name": "total_acres",
+          "type": "float",
+          "description": "New total acres",
+          "default": null
+        },
+        {
+          "name": "organic_certification_body",
+          "type": "string",
+          "description": "Update cert agency",
+          "default": null
+        },
+        {
+          "name": "organic_transition_date",
+          "type": "string",
+          "description": "Update transition date",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "delete_farm",
+      "description": "Soft-delete a farm. Fails if any field has an active CropSeason.",
+      "parameters": [
+        {
+          "name": "farm_id",
+          "type": "string",
+          "description": "Farm ID",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "list_farms",
+      "description": "List farms with optional filters. Returns paginated results.",
+      "parameters": [
+        {
+          "name": "production_method",
+          "type": "string",
+          "description": "Filter by production method",
+          "default": null
+        },
+        {
+          "name": "page",
+          "type": "integer",
+          "description": "Page number",
+          "default": 1
+        },
+        {
+          "name": "per_page",
+          "type": "integer",
+          "description": "Results per page",
+          "default": 20
+        }
+      ]
+    },
+    {
+      "name": "create_field",
+      "description": "Create a field on a farm. For organic farms, has_buffer_zone is required.",
+      "parameters": [
+        {
+          "name": "farm_id",
+          "type": "string",
+          "description": "Owning farm ID",
+          "default": null
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Field name (unique per farm)",
+          "default": null
+        },
+        {
+          "name": "acres",
+          "type": "float",
+          "description": "Field size",
+          "default": null
+        },
+        {
+          "name": "soil_type",
+          "type": "string",
+          "description": "One of the soil type codes",
+          "default": null
+        },
+        {
+          "name": "slope",
+          "type": "string",
+          "description": "FLAT, GENTLE, MODERATE, STEEP",
+          "default": null
+        },
+        {
+          "name": "irrigation_type",
+          "type": "string",
+          "description": "Irrigation type",
+          "default": null
+        },
+        {
+          "name": "has_buffer_zone",
+          "type": "boolean",
+          "description": "Buffer zone flag (required if farm is ORGANIC)",
+          "default": false
+        }
+      ]
+    },
+    {
+      "name": "get_field",
+      "description": "Retrieve field with soil test history summary and current crop.",
+      "parameters": [
+        {
+          "name": "field_id",
+          "type": "string",
+          "description": "Field ID",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "update_field",
+      "description": "Update field properties. Status changes validated.",
+      "parameters": [
+        {
+          "name": "field_id",
+          "type": "string",
+          "description": "Field ID",
+          "default": null
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "New name",
+          "default": null
+        },
+        {
+          "name": "soil_type",
+          "type": "string",
+          "description": "New soil type",
+          "default": null
+        },
+        {
+          "name": "slope",
+          "type": "string",
+          "description": "New slope",
+          "default": null
+        },
+        {
+          "name": "irrigation_type",
+          "type": "string",
+          "description": "New irrigation type",
+          "default": null
+        },
+        {
+          "name": "has_buffer_zone",
+          "type": "boolean",
+          "description": "Update buffer zone",
+          "default": null
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "ACTIVE, FALLOW, or RETIRED",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "delete_field",
+      "description": "Soft-delete a field. Fails if any active/planned CropSeason exists.",
+      "parameters": [
+        {
+          "name": "field_id",
+          "type": "string",
+          "description": "Field ID",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "list_fields",
+      "description": "List fields with filters.",
+      "parameters": [
+        {
+          "name": "farm_id",
+          "type": "string",
+          "description": "Filter by farm",
+          "default": null
+        },
+        {
+          "name": "soil_type",
+          "type": "string",
+          "description": "Filter by soil type",
+          "default": null
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Filter by status",
+          "default": null
+        },
+        {
+          "name": "irrigation_type",
+          "type": "string",
+          "description": "Filter by irrigation type",
+          "default": null
+        },
+        {
+          "name": "page",
+          "type": "integer",
+          "description": "Page number",
+          "default": 1
+        },
+        {
+          "name": "per_page",
+          "type": "integer",
+          "description": "Results per page",
+          "default": 20
+        }
+      ]
+    },
+    {
+      "name": "list_crops",
+      "description": "List available crops, filterable by family and cover crop flag.",
+      "parameters": [
+        {
+          "name": "crop_family",
+          "type": "string",
+          "description": "Filter by crop family",
+          "default": null
+        },
+        {
+          "name": "is_cover_crop",
+          "type": "boolean",
+          "description": "Filter cover crops",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "get_crop",
+      "description": "Get crop details including BBCH stage descriptions.",
+      "parameters": [
+        {
+          "name": "crop_code",
+          "type": "string",
+          "description": "Crop code",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "list_crop_varieties",
+      "description": "List varieties for a crop, filterable by brand and traits.",
+      "parameters": [
+        {
+          "name": "crop_code",
+          "type": "string",
+          "description": "Parent crop code",
+          "default": null
+        },
+        {
+          "name": "brand",
+          "type": "string",
+          "description": "Filter by seed company",
+          "default": null
+        },
+        {
+          "name": "traits",
+          "type": "list",
+          "description": "Filter by traits (e.g., ['RR','BT'])",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "create_season",
+      "description": "Create a growing season. Validates date range and name uniqueness on farm.",
+      "parameters": [
+        {
+          "name": "farm_id",
+          "type": "string",
+          "description": "Owning farm ID",
+          "default": null
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Season name (unique per farm)",
+          "default": null
+        },
+        {
+          "name": "start_date",
+          "type": "string",
+          "description": "ISO date season begins",
+          "default": null
+        },
+        {
+          "name": "end_date",
+          "type": "string",
+          "description": "ISO date season ends (>= start_date + 30 days)",
+          "default": null
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "PLANNING (default), ACTIVE, etc.",
+          "default": "PLANNING"
+        }
+      ]
+    },
+    {
+      "name": "get_season",
+      "description": "Retrieve season with list of CropSeasons.",
+      "parameters": [
+        {
+          "name": "season_id",
+          "type": "string",
+          "description": "Season ID",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "update_season",
+      "description": "Update season fields. Cannot change dates if any CropSeason has status PLANTED or later.",
+      "parameters": [
+        {
+          "name": "season_id",
+          "type": "string",
+          "description": "Season ID",
+          "default": null
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "New name",
+          "default": null
+        },
+        {
+          "name": "start_date",
+          "type": "string",
+          "description": "New start date",
+          "default": null
+        },
+        {
+          "name": "end_date",
+          "type": "string",
+          "description": "New end date",
+          "default": null
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "New status (PLANNING->ACTIVE->COMPLETE->ARCHIVED)",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "list_seasons",
+      "description": "List seasons with filters.",
+      "parameters": [
+        {
+          "name": "farm_id",
+          "type": "string",
+          "description": "Filter by farm",
+          "default": null
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Filter by status",
+          "default": null
+        },
+        {
+          "name": "year",
+          "type": "integer",
+          "description": "Filter by year (based on start_date)",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "plant_crop",
+      "description": "Create a CropSeason (plant a crop in a field). Validates field is on same farm, no duplicate field+season, rotation compliance, and season is PLANNING or ACTIVE. Sets status to PLANTED and records planting_date.",
+      "parameters": [
+        {
+          "name": "season_id",
+          "type": "string",
+          "description": "Parent season ID",
+          "default": null
+        },
+        {
+          "name": "field_id",
+          "type": "string",
+          "description": "Field ID",
+          "default": null
+        },
+        {
+          "name": "crop_code",
+          "type": "string",
+          "description": "Crop code to plant",
+          "default": null
+        },
+        {
+          "name": "variety_id",
+          "type": "string",
+          "description": "Specific variety (optional)",
+          "default": null
+        },
+        {
+          "name": "planting_date",
+          "type": "string",
+          "description": "ISO date of planting",
+          "default": null
+        },
+        {
+          "name": "planting_density",
+          "type": "float",
+          "description": "Seeds/plants per acre",
+          "default": null
+        },
+        {
+          "name": "row_spacing_inches",
+          "type": "float",
+          "description": "Row spacing",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "update_crop_season",
+      "description": "Update BBCH stage, status, or other fields. Status transitions: PLANNED->PLANTED->GROWING->HARVESTED; GROWING->FAILED/ABANDONED. No backward transitions.",
+      "parameters": [
+        {
+          "name": "crop_season_id",
+          "type": "string",
+          "description": "CropSeason ID",
+          "default": null
+        },
+        {
+          "name": "bbch_stage",
+          "type": "integer",
+          "description": "New BBCH stage (0-99)",
+          "default": null
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "New status (forward only)",
+          "default": null
+        },
+        {
+          "name": "expected_harvest_date",
+          "type": "string",
+          "description": "Updated expected harvest date",
+          "default": null
+        },
+        {
+          "name": "notes",
+          "type": "string",
+          "description": "Updated notes",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "get_crop_season",
+      "description": "Full details with linked activities, harvests, and compliance records.",
+      "parameters": [
+        {
+          "name": "crop_season_id",
+          "type": "string",
+          "description": "CropSeason ID",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "list_crop_seasons",
+      "description": "List crop seasons with filters.",
+      "parameters": [
+        {
+          "name": "season_id",
+          "type": "string",
+          "description": "Filter by season",
+          "default": null
+        },
+        {
+          "name": "field_id",
+          "type": "string",
+          "description": "Filter by field",
+          "default": null
+        },
+        {
+          "name": "crop_code",
+          "type": "string",
+          "description": "Filter by crop",
+          "default": null
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Filter by status",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "create_activity",
+      "description": "Create a field operation. Validates the activity type is allowed for the CropSeason's current BBCH stage. Also validates PHI for harvest, REI for scouting after spray, worker certification for restricted-use products, and equipment availability.",
+      "parameters": [
+        {
+          "name": "crop_season_id",
+          "type": "string",
+          "description": "Related CropSeason",
+          "default": null
+        },
+        {
+          "name": "type",
+          "type": "string",
+          "description": "Activity type (e.g., SPRAYING, HARVESTING)",
+          "default": null
+        },
+        {
+          "name": "assigned_worker_id",
+          "type": "string",
+          "description": "Worker ID (optional)",
+          "default": null
+        },
+        {
+          "name": "equipment_id",
+          "type": "string",
+          "description": "Equipment ID (optional)",
+          "default": null
+        },
+        {
+          "name": "start_datetime",
+          "type": "string",
+          "description": "ISO 8601 start time",
+          "default": null
+        },
+        {
+          "name": "notes",
+          "type": "string",
+          "description": "Notes (max 2000)",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "update_activity",
+      "description": "Change activity fields. Once COMPLETED, only notes can change.",
+      "parameters": [
+        {
+          "name": "activity_id",
+          "type": "string",
+          "description": "Activity ID",
+          "default": null
+        },
+        {
+          "name": "assigned_worker_id",
+          "type": "string",
+          "description": "Reassign worker",
+          "default": null
+        },
+        {
+          "name": "equipment_id",
+          "type": "string",
+          "description": "Change equipment",
+          "default": null
+        },
+        {
+          "name": "start_datetime",
+          "type": "string",
+          "description": "Update start time",
+          "default": null
+        },
+        {
+          "name": "notes",
+          "type": "string",
+          "description": "Update notes",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "complete_activity",
+      "description": "Mark activity as COMPLETED, record end_datetime. For SPRAYING activities, also creates ComplianceRecord if product is RUP.",
+      "parameters": [
+        {
+          "name": "activity_id",
+          "type": "string",
+          "description": "Activity ID",
+          "default": null
+        },
+        {
+          "name": "end_datetime",
+          "type": "string",
+          "description": "ISO 8601 end time",
+          "default": null
+        },
+        {
+          "name": "acres_covered",
+          "type": "float",
+          "description": "Area treated (optional)",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "cancel_activity",
+      "description": "Set activity status to CANCELLED. Only possible from PLANNED or IN_PROGRESS.",
+      "parameters": [
+        {
+          "name": "activity_id",
+          "type": "string",
+          "description": "Activity ID",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "list_activities",
+      "description": "List activities with filters.",
+      "parameters": [
+        {
+          "name": "crop_season_id",
+          "type": "string",
+          "description": "Filter by crop season",
+          "default": null
+        },
+        {
+          "name": "type",
+          "type": "string",
+          "description": "Filter by activity type",
+          "default": null
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Filter by status",
+          "default": null
+        },
+        {
+          "name": "assigned_worker_id",
+          "type": "string",
+          "description": "Filter by worker",
+          "default": null
+        },
+        {
+          "name": "start_date",
+          "type": "string",
+          "description": "Filter by start date (>=)",
+          "default": null
+        },
+        {
+          "name": "end_date",
+          "type": "string",
+          "description": "Filter by end date (<=)",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "add_product_to_activity",
+      "description": "Record a product used in an activity. For SPRAYING, validates PHI and REI for the crop. For FERTILIZING, validates NPK rate.",
+      "parameters": [
+        {
+          "name": "activity_id",
+          "type": "string",
+          "description": "Activity ID",
+          "default": null
+        },
+        {
+          "name": "product_id",
+          "type": "string",
+          "description": "Product ID",
+          "default": null
+        },
+        {
+          "name": "rate_per_acre",
+          "type": "float",
+          "description": "Application rate",
+          "default": null
+        },
+        {
+          "name": "rate_unit",
+          "type": "string",
+          "description": "Unit of rate",
+          "default": null
+        },
+        {
+          "name": "tank_mix_ratio",
+          "type": "float",
+          "description": "Proportion if tank mixed (optional)",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "remove_product_from_activity",
+      "description": "Remove a product record from an activity.",
+      "parameters": [
+        {
+          "name": "activity_product_id",
+          "type": "string",
+          "description": "ActivityProduct ID",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "list_products",
+      "description": "List products with filters.",
+      "parameters": [
+        {
+          "name": "category",
+          "type": "string",
+          "description": "Filter by category",
+          "default": null
+        },
+        {
+          "name": "manufacturer",
+          "type": "string",
+          "description": "Filter by manufacturer",
+          "default": null
+        },
+        {
+          "name": "restricted_use",
+          "type": "boolean",
+          "description": "Filter by RUP flag",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "record_harvest",
+      "description": "Record yield for a CropSeason. Validates CropSeason is GROWING, PHI satisfied for all sprayed products, and transitions to HARVESTED. Creates HarvestYield record.",
+      "parameters": [
+        {
+          "name": "crop_season_id",
+          "type": "string",
+          "description": "CropSeason ID",
+          "default": null
+        },
+        {
+          "name": "harvest_date",
+          "type": "string",
+          "description": "ISO date of harvest",
+          "default": null
+        },
+        {
+          "name": "yield_amount",
+          "type": "float",
+          "description": "Quantity harvested",
+          "default": null
+        },
+        {
+          "name": "yield_unit",
+          "type": "string",
+          "description": "Unit of measure",
+          "default": null
+        },
+        {
+          "name": "moisture_pct",
+          "type": "float",
+          "description": "Moisture content (optional)",
+          "default": null
+        },
+        {
+          "name": "quality_grade",
+          "type": "string",
+          "description": "Grade (optional)",
+          "default": null
+        },
+        {
+          "name": "destination",
+          "type": "string",
+          "description": "STORAGE, SOLD, FEED, SEED (optional)",
+          "default": null
+        },
+        {
+          "name": "buyer",
+          "type": "string",
+          "description": "Buyer name (optional)",
+          "default": null
+        },
+        {
+          "name": "price_per_unit",
+          "type": "float",
+          "description": "Sale price (optional)",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "get_harvest",
+      "description": "Retrieve a harvest record.",
+      "parameters": [
+        {
+          "name": "harvest_id",
+          "type": "string",
+          "description": "Harvest ID",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "list_harvests",
+      "description": "List harvest records with filters.",
+      "parameters": [
+        {
+          "name": "crop_season_id",
+          "type": "string",
+          "description": "Filter by crop season",
+          "default": null
+        },
+        {
+          "name": "field_id",
+          "type": "string",
+          "description": "Filter by field",
+          "default": null
+        },
+        {
+          "name": "harvest_date_start",
+          "type": "string",
+          "description": "Start date",
+          "default": null
+        },
+        {
+          "name": "harvest_date_end",
+          "type": "string",
+          "description": "End date",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "submit_soil_sample",
+      "description": "Submit a soil test result for a field.",
+      "parameters": [
+        {
+          "name": "field_id",
+          "type": "string",
+          "description": "Field ID",
+          "default": null
+        },
+        {
+          "name": "sample_date",
+          "type": "string",
+          "description": "ISO date of sampling",
+          "default": null
+        },
+        {
+          "name": "ph",
+          "type": "float",
+          "description": "pH (optional)",
+          "default": null
+        },
+        {
+          "name": "nitrogen_ppm",
+          "type": "float",
+          "description": "N (optional)",
+          "default": null
+        },
+        {
+          "name": "phosphorus_ppm",
+          "type": "float",
+          "description": "P (optional)",
+          "default": null
+        },
+        {
+          "name": "potassium_ppm",
+          "type": "float",
+          "description": "K (optional)",
+          "default": null
+        },
+        {
+          "name": "organic_matter_pct",
+          "type": "float",
+          "description": "OM % (optional)",
+          "default": null
+        },
+        {
+          "name": "cec_meq100g",
+          "type": "float",
+          "description": "CEC (optional)",
+          "default": null
+        },
+        {
+          "name": "calcium_ppm",
+          "type": "float",
+          "description": "Ca (optional)",
+          "default": null
+        },
+        {
+          "name": "magnesium_ppm",
+          "type": "float",
+          "description": "Mg (optional)",
+          "default": null
+        },
+        {
+          "name": "sulfur_ppm",
+          "type": "float",
+          "description": "S (optional)",
+          "default": null
+        },
+        {
+          "name": "zinc_ppm",
+          "type": "float",
+          "description": "Zn (optional)",
+          "default": null
+        },
+        {
+          "name": "manganese_ppm",
+          "type": "float",
+          "description": "Mn (optional)",
+          "default": null
+        },
+        {
+          "name": "laboratory",
+          "type": "string",
+          "description": "Lab name (optional)",
+          "default": null
+        },
+        {
+          "name": "notes",
+          "type": "string",
+          "description": "Notes (optional)",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "get_soil_samples",
+      "description": "Retrieve soil test history for a field. Returns latest result summary plus trend.",
+      "parameters": [
+        {
+          "name": "field_id",
+          "type": "string",
+          "description": "Field ID",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "get_fertilizer_recommendation",
+      "description": "Given a field and upcoming crop, returns N-P-K recommendation based on latest soil sample (must be <3 years old) and crop removal rates.",
+      "parameters": [
+        {
+          "name": "field_id",
+          "type": "string",
+          "description": "Field ID",
+          "default": null
+        },
+        {
+          "name": "crop_code",
+          "type": "string",
+          "description": "Target crop code",
+          "default": null
+        },
+        {
+          "name": "expected_yield",
+          "type": "float",
+          "description": "Expected yield per acre",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "register_equipment",
+      "description": "Add equipment to farm.",
+      "parameters": [
+        {
+          "name": "farm_id",
+          "type": "string",
+          "description": "Owning farm",
+          "default": null
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Equipment name (unique per farm)",
+          "default": null
+        },
+        {
+          "name": "type",
+          "type": "string",
+          "description": "Equipment type",
+          "default": null
+        },
+        {
+          "name": "make",
+          "type": "string",
+          "description": "Manufacturer",
+          "default": null
+        },
+        {
+          "name": "model",
+          "type": "string",
+          "description": "Model",
+          "default": null
+        },
+        {
+          "name": "year",
+          "type": "integer",
+          "description": "Model year",
+          "default": null
+        },
+        {
+          "name": "tank_capacity_gallons",
+          "type": "float",
+          "description": "Sprayer capacity",
+          "default": null
+        },
+        {
+          "name": "working_width_feet",
+          "type": "float",
+          "description": "Implement width",
+          "default": null
+        },
+        {
+          "name": "horsepower",
+          "type": "integer",
+          "description": "Engine power",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "update_equipment_status",
+      "description": "Set equipment status. If BROKEN, checks no active activity uses this equipment.",
+      "parameters": [
+        {
+          "name": "equipment_id",
+          "type": "string",
+          "description": "Equipment ID",
+          "default": null
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "OPERATIONAL, MAINTENANCE, BROKEN, or RETIRED",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "list_equipment",
+      "description": "List equipment with filters.",
+      "parameters": [
+        {
+          "name": "farm_id",
+          "type": "string",
+          "description": "Filter by farm",
+          "default": null
+        },
+        {
+          "name": "type",
+          "type": "string",
+          "description": "Filter by type",
+          "default": null
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Filter by status",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "add_worker",
+      "description": "Add a worker to a farm.",
+      "parameters": [
+        {
+          "name": "farm_id",
+          "type": "string",
+          "description": "Employing farm",
+          "default": null
+        },
+        {
+          "name": "first_name",
+          "type": "string",
+          "description": "First name",
+          "default": null
+        },
+        {
+          "name": "last_name",
+          "type": "string",
+          "description": "Last name",
+          "default": null
+        },
+        {
+          "name": "role",
+          "type": "string",
+          "description": "Role",
+          "default": null
+        },
+        {
+          "name": "pesticide_license_number",
+          "type": "string",
+          "description": "Lic number (optional)",
+          "default": null
+        },
+        {
+          "name": "pesticide_license_expiry",
+          "type": "string",
+          "description": "ISO date (optional)",
+          "default": null
+        },
+        {
+          "name": "phone",
+          "type": "string",
+          "description": "Phone (optional)",
+          "default": null
+        },
+        {
+          "name": "email",
+          "type": "string",
+          "description": "Email (optional)",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "update_worker",
+      "description": "Update worker info and license.",
+      "parameters": [
+        {
+          "name": "worker_id",
+          "type": "string",
+          "description": "Worker ID",
+          "default": null
+        },
+        {
+          "name": "first_name",
+          "type": "string",
+          "description": "Update first name",
+          "default": null
+        },
+        {
+          "name": "last_name",
+          "type": "string",
+          "description": "Update last name",
+          "default": null
+        },
+        {
+          "name": "role",
+          "type": "string",
+          "description": "Update role",
+          "default": null
+        },
+        {
+          "name": "pesticide_license_number",
+          "type": "string",
+          "description": "Update license",
+          "default": null
+        },
+        {
+          "name": "pesticide_license_expiry",
+          "type": "string",
+          "description": "Update expiry date",
+          "default": null
+        },
+        {
+          "name": "phone",
+          "type": "string",
+          "description": "Update phone",
+          "default": null
+        },
+        {
+          "name": "email",
+          "type": "string",
+          "description": "Update email",
+          "default": null
+        },
+        {
+          "name": "active",
+          "type": "boolean",
+          "description": "Set active/inactive",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "list_workers",
+      "description": "List workers with filters.",
+      "parameters": [
+        {
+          "name": "farm_id",
+          "type": "string",
+          "description": "Filter by farm",
+          "default": null
+        },
+        {
+          "name": "role",
+          "type": "string",
+          "description": "Filter by role",
+          "default": null
+        },
+        {
+          "name": "active",
+          "type": "boolean",
+          "description": "Filter by active status",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "get_compliance_record",
+      "description": "Retrieve a compliance record by ID.",
+      "parameters": [
+        {
+          "name": "compliance_id",
+          "type": "string",
+          "description": "Compliance record ID",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "list_compliance_records",
+      "description": "List compliance records with filters.",
+      "parameters": [
+        {
+          "name": "farm_id",
+          "type": "string",
+          "description": "Filter by farm (via activity)",
+          "default": null
+        },
+        {
+          "name": "worker_id",
+          "type": "string",
+          "description": "Filter by applicator",
+          "default": null
+        },
+        {
+          "name": "start_date",
+          "type": "string",
+          "description": "Application start date",
+          "default": null
+        },
+        {
+          "name": "end_date",
+          "type": "string",
+          "description": "Application end date",
+          "default": null
+        },
+        {
+          "name": "phi_compliant",
+          "type": "boolean",
+          "description": "Filter by compliance status",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "generate_compliance_report",
+      "description": "Generate summary of RUP applications for a date range. Validates all records were created within 14 days of application.",
+      "parameters": [
+        {
+          "name": "farm_id",
+          "type": "string",
+          "description": "Farm ID",
+          "default": null
+        },
+        {
+          "name": "start_date",
+          "type": "string",
+          "description": "Start of date range",
+          "default": null
+        },
+        {
+          "name": "end_date",
+          "type": "string",
+          "description": "End of date range",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "create_rotation_plan",
+      "description": "Define a multi-year rotation sequence for a field.",
+      "parameters": [
+        {
+          "name": "field_id",
+          "type": "string",
+          "description": "Field ID",
+          "default": null
+        },
+        {
+          "name": "sequence",
+          "type": "list",
+          "description": "Ordered list of crop_codes (min 2)",
+          "default": null
+        },
+        {
+          "name": "plan_years",
+          "type": "integer",
+          "description": "Number of years in cycle",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "get_rotation_plan",
+      "description": "Retrieve rotation plan with current position and upcoming crops.",
+      "parameters": [
+        {
+          "name": "rotation_id",
+          "type": "string",
+          "description": "Rotation plan ID",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "update_rotation_plan",
+      "description": "Change sequence. Fails if current season planting already committed.",
+      "parameters": [
+        {
+          "name": "rotation_id",
+          "type": "string",
+          "description": "Rotation plan ID",
+          "default": null
+        },
+        {
+          "name": "sequence",
+          "type": "list",
+          "description": "New ordered list of crop_codes",
+          "default": null
+        },
+        {
+          "name": "plan_years",
+          "type": "integer",
+          "description": "New cycle years",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "update_bbch_stage",
+      "description": "Manually update a CropSeason's BBCH stage.",
+      "parameters": [
+        {
+          "name": "crop_season_id",
+          "type": "string",
+          "description": "CropSeason ID",
+          "default": null
+        },
+        {
+          "name": "bbch_stage",
+          "type": "integer",
+          "description": "New BBCH stage (0-99)",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "get_growth_stage_info",
+      "description": "Return BBCH stage name/description for a given crop and stage number.",
+      "parameters": [
+        {
+          "name": "crop_code",
+          "type": "string",
+          "description": "Crop code",
+          "default": null
+        },
+        {
+          "name": "bbch_stage",
+          "type": "integer",
+          "description": "BBCH stage number (0-99)",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "get_field_dashboard",
+      "description": "Overview of a field: current crop, BBCH stage, days since planting, upcoming activities, soil test summary, rotation position.",
+      "parameters": [
+        {
+          "name": "field_id",
+          "type": "string",
+          "description": "Field ID",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "get_season_summary",
+      "description": "Season totals: planted acres by crop, completed activities, total harvest by crop, cost summary.",
+      "parameters": [
+        {
+          "name": "season_id",
+          "type": "string",
+          "description": "Season ID",
+          "default": null
+        }
+      ]
+    }
+  ],
+  "rubrics": [
+    {
+      "name": "Lifecycle Integrity",
+      "invariant": "CropSeason and Activity state transitions are unidirectional and irreversible; operations on terminal states are rejected.",
+      "scope": {
+        "tools": [
+          "plant_crop",
+          "update_crop_season",
+          "create_activity",
+          "complete_activity",
+          "cancel_activity"
+        ],
+        "entities": [
+          "CropSeason",
+          "Activity"
+        ],
+        "states": [
+          "PLANNED",
+          "PLANTED",
+          "GROWING",
+          "HARVESTED",
+          "FAILED",
+          "ABANDONED",
+          "IN_PROGRESS",
+          "COMPLETED",
+          "CANCELLED"
+        ]
+      },
+      "representative_checks": [
+        "Cannot transition CropSeason from HARVESTED back to GROWING",
+        "Cannot complete an activity that is already CANCELLED",
+        "Cannot cancel a COMPLETED activity",
+        "update_crop_season with backward status (e.g., HARVESTED to GROWING) returns INVALID_STATUS_TRANSITION error",
+        "A CropSeason in FAILED or ABANDONED cannot be updated to any other status",
+        "An Activity once COMPLETED cannot have any fields changed except notes"
+      ],
+      "quality_bar": "The implementation must satisfy this invariant across the scoped behavior, not only the listed representative checks."
+    },
+    {
+      "name": "Pre-Harvest Interval Enforcement",
+      "invariant": "Harvesting is blocked until the longest pre-harvest interval from the most recent pesticide application on that crop season has elapsed.",
+      "scope": {
+        "tools": [
+          "record_harvest",
+          "add_product_to_activity",
+          "complete_activity"
+        ],
+        "entities": [
+          "CropSeason",
+          "Product",
+          "ActivityProduct"
+        ],
+        "states": [
+          "SPRAYING COMPLETED",
+          "CropSeason GROWING"
+        ]
+      },
+      "representative_checks": [
+        "record_harvest fails when harvest_date < last_spray_date + PHI",
+        "When multiple SPRAYING activities use different PHI values, the maximum PHI is used for enforcement",
+        "A product with PHI=0 allows immediate harvest after spraying",
+        "record_harvest succeeds when harvest_date >= last_spray_date + max_PHI",
+        "Tank mix with two products uses the longer PHI (via add_product_to_activity)",
+        "Harvest on a CropSeason that never received spray is allowed regardless of date"
+      ],
+      "quality_bar": "The implementation must satisfy this invariant across the scoped behavior, not only the listed representative checks."
+    },
+    {
+      "name": "Restricted-Entry Interval and Applicator Certification",
+      "invariant": "Workers are protected from pesticide exposure through REI enforcement and restricted-use products require valid applicator certification.",
+      "scope": {
+        "tools": [
+          "create_activity",
+          "complete_activity"
+        ],
+        "entities": [
+          "Worker",
+          "Activity",
+          "Product"
+        ],
+        "states": [
+          "SPRAYING",
+          "SCOUTING",
+          "HARVESTING",
+          "IN_PROGRESS",
+          "COMPLETED"
+        ]
+      },
+      "representative_checks": [
+        "create_activity with SPRAYING and a restricted-use product fails if assigned worker's pesticide license is expired",
+        "A SPRAYING activity with a product having REI > 0 blocks subsequent SCOUTING or HARVESTING activities on the same CropSeason until (current_time - spray_end_time) >= REI_hours",
+        "Worker without a license can be assigned to SPRAYING with a non-restricted-use product",
+        "REI restriction only applies to activities on the same CropSeason as the spray",
+        "A worker with a valid license can be assigned to a restricted-use spray",
+        "A SCOUTING activity created before the spray (i.e., before the spray is completed) is not retroactively blocked by REI"
+      ],
+      "quality_bar": "The implementation must satisfy this invariant across the scoped behavior, not only the listed representative checks."
+    },
+    {
+      "name": "Crop Rotation and Organic Compliance",
+      "invariant": "Crop planting respects defined rotation sequences and organic certification rules, including buffer zones and transition periods.",
+      "scope": {
+        "tools": [
+          "plant_crop",
+          "create_rotation_plan",
+          "update_rotation_plan",
+          "create_field",
+          "update_farm",
+          "create_activity"
+        ],
+        "entities": [
+          "CropRotationPlan",
+          "Field",
+          "Farm",
+          "Crop"
+        ],
+        "states": [
+          "ORGANIC",
+          "TRANSITIONAL",
+          "ACTIVE"
+        ]
+      },
+      "representative_checks": [
+        "plant_crop fails if the field has an active rotation plan and the crop is not the next expected crop in the sequence",
+        "plant_crop fails if the same crop family was planted in that field within the last 2 seasons (when rotation plan exists)",
+        "Perennial crops (is_cover_crop=false? Actually perennials are identified by crop_family? Check: perennial crops like alfalfa have is_cover_crop=false, but the exemption is based on a perennnial flag - assume CORN is not perennial. Check report: C9 says 'perennial crops' e.g., alfalfa, tree fruit. Alfalfa is LEGUME but can be perennial. The exemption should be encoded via an attribute. For testing, using alfalfa as example: planting alfalfa after alfalfa is allowed despite rotation plan)",
+        "create_field on an organic farm requires has_buffer_zone to be true",
+        "update_farm changing production_method from ORGANIC to CONVENTIONAL fails if any CropSeason in the past 2 years was certified organic and harvested",
+        "A FERTILIZING activity with a synthetic product on a TRANSITIONAL farm with organic_transition_date <3 years ago is blocked",
+        "plant_crop succeeds when rotation plan allows the crop and no family conflict"
+      ],
+      "quality_bar": "The implementation must satisfy this invariant across the scoped behavior, not only the listed representative checks."
+    },
+    {
+      "name": "Compliance Recording and Reporting",
+      "invariant": "Restricted-use pesticide applications are recorded with accurate compliance data within 14 days; late records are flagged.",
+      "scope": {
+        "tools": [
+          "complete_activity",
+          "generate_compliance_report"
+        ],
+        "entities": [
+          "ComplianceRecord",
+          "Product",
+          "Activity"
+        ],
+        "states": [
+          "SPRAYING COMPLETED",
+          "RUP product"
+        ]
+      },
+      "representative_checks": [
+        "Completing a SPRAYING activity that used a restricted-use product automatically creates a ComplianceRecord",
+        "The ComplianceRecord's record_created_date equals the current date (when complete_activity was called)",
+        "generate_compliance_report flags any ComplianceRecord where record_created_date - application_date > 14 days as 'late record'",
+        "A SPRAYING activity using only non-restricted-use products does not generate a ComplianceRecord",
+        "A SPRAYING activity completed with a restricted-use product sets phi_observed_days and phi_compliant based on the actual harvest date (or null if not yet harvested)",
+        "The total_amount_applied in ComplianceRecord matches the sum of ActivityProduct.total_amount for that activity"
+      ],
+      "quality_bar": "The implementation must satisfy this invariant across the scoped behavior, not only the listed representative checks."
+    },
+    {
+      "name": "Cross-Entity Dependency Enforcement",
+      "invariant": "Operations on one entity are blocked if dependent entities are in incompatible states, preventing orphaned references and inconsistent workflows.",
+      "scope": {
+        "tools": [
+          "update_season",
+          "delete_field",
+          "delete_product",
+          "create_activity",
+          "update_farm",
+          "delete_farm",
+          "register_equipment"
+        ],
+        "entities": [
+          "Season",
+          "CropSeason",
+          "Field",
+          "Product",
+          "Worker",
+          "Farm",
+          "Equipment"
+        ],
+        "states": [
+          "PLANNING",
+          "ACTIVE",
+          "OPERATIONAL",
+          "MAINTENANCE",
+          "BROKEN"
+        ]
+      },
+      "representative_checks": [
+        "update_season cannot transition a Season from PLANNING to ACTIVE if no CropSeason exists for that season",
+        "delete_field fails if the field has any CropSeason in non-terminal status (not HARVESTED, FAILED, or ABANDONED)",
+        "delete_product fails if any ActivityProduct record references the product (must deactivate instead)",
+        "create_activity assigning a worker fails if that worker has >40 completed activity hours in the past 7 days",
+        "delete_farm fails if any field belonging to the farm has an active/CropSeason",
+        "Equipment in MAINTENANCE or BROKEN status cannot be assigned to a new activity",
+        "update_farm changing production_method from ORGANIC to CONVENTIONAL fails if any CropSeason in the last 2 years was certified organic and harvested"
+      ],
+      "quality_bar": "The implementation must satisfy this invariant across the scoped behavior, not only the listed representative checks."
+    },
+    {
+      "name": "Temporal and Resource Constraints",
+      "invariant": "All operations respect temporal boundaries (season dates, equipment hours, sample age) and resource caps (max rates, yield limits).",
+      "scope": {
+        "tools": [
+          "create_season",
+          "plant_crop",
+          "record_harvest",
+          "add_product_to_activity",
+          "create_activity",
+          "get_fertilizer_recommendation",
+          "update_equipment_status"
+        ],
+        "entities": [
+          "Season",
+          "CropSeason",
+          "Product",
+          "Equipment",
+          "SoilSample",
+          "HarvestYield"
+        ],
+        "states": [
+          "OPERATIONAL"
+        ]
+      },
+      "representative_checks": [
+        "create_season fails if start_date + 30 days > end_date",
+        "plant_crop fails if planting_date is not within the parent Season's [start_date, end_date]",
+        "Harvest yield amount per acre (yield_amount / field.acres) exceeding crop-specific cap (e.g., 300 bu/acre for corn) triggers a warning but does not block the operation",
+        "add_product_to_activity fails if rate_per_acre exceeds the product's max allowed rate (derived from registration or agronomic guidelines)",
+        "Equipment cannot be assigned to two activities with overlapping time intervals (time-based conflict)",
+        "get_fertilizer_recommendation returns null/warning if the most recent soil sample on that field is older than 3 years",
+        "A new Season cannot overlap in time with an existing Season on the same farm"
+      ],
+      "quality_bar": "The implementation must satisfy this invariant across the scoped behavior, not only the listed representative checks."
+    },
+    {
+      "name": "BBCH Growth-Stage-Based Activity Windows",
+      "invariant": "Field operations are restricted to agronomically permitted crop growth stages defined by BBCH codes, preventing invalid or wasteful applications.",
+      "scope": {
+        "tools": [
+          "create_activity"
+        ],
+        "entities": [
+          "CropSeason",
+          "Activity"
+        ],
+        "states": [
+          "BBCH stage 0-99"
+        ]
+      },
+      "representative_checks": [
+        "create_activity with SPRAYING (pre-emergence herbicide) allowed only if the CropSeason's bbch_stage is between 0 and 9",
+        "create_activity with SPRAYING (post-emergence herbicide) allowed only if bbch_stage is between 10 and 19",
+        "create_activity with SPRAYING (fungicide T2) allowed only if bbch_stage is between 37 and 39",
+        "create_activity with HARVESTING allowed only if bbch_stage is between 80 and 99",
+        "create_activity with SCOUTING allowed at any BBCH stage (0-99)",
+        "Updating the BBCH stage of a CropSeason after an activity has been created does not retroactively invalidate that activity",
+        "create_activity with FERTILIZING (N sidedress) allowed only if bbch_stage is between 12 and 16"
+      ],
+      "quality_bar": "The implementation must satisfy this invariant across the scoped behavior, not only the listed representative checks."
+    }
+  ]
+}

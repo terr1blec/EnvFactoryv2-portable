@@ -1,0 +1,3259 @@
+{
+  "name": "DealFlow",
+  "description": "A Salesforce-inspired CRM environment managing customers, sales pipelines, marketing campaigns, products, quotes, orders, and approval workflows with lifecycle rules, cross-entity dependencies, and policy constraints.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "User",
+      "fields": [
+        {
+          "name": "user_id",
+          "type": "string",
+          "description": "Auto-generated unique identifier, prefix usr_"
+        },
+        {
+          "name": "username",
+          "type": "string",
+          "description": "Login name, 3-80 chars, alphanumeric, unique"
+        },
+        {
+          "name": "first_name",
+          "type": "string",
+          "description": "Given name, 1-50 chars"
+        },
+        {
+          "name": "last_name",
+          "type": "string",
+          "description": "Family name, 1-50 chars"
+        },
+        {
+          "name": "email",
+          "type": "string",
+          "description": "Valid email, unique"
+        },
+        {
+          "name": "is_active",
+          "type": "boolean",
+          "description": "Whether user can log in"
+        },
+        {
+          "name": "manager_id",
+          "type": "string",
+          "description": "FK to User, nullable"
+        },
+        {
+          "name": "profile_id",
+          "type": "string",
+          "description": "FK to Profile, nullable"
+        }
+      ]
+    },
+    {
+      "name": "Profile",
+      "fields": [
+        {
+          "name": "profile_id",
+          "type": "string",
+          "description": "Auto-generated, prefix pro_"
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "1-100 chars, unique"
+        },
+        {
+          "name": "permissions",
+          "type": "dict",
+          "description": "Key permissions map"
+        }
+      ]
+    },
+    {
+      "name": "Account",
+      "fields": [
+        {
+          "name": "account_id",
+          "type": "string",
+          "description": "Auto-generated, prefix acc_"
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "1-255 chars, required, case-insensitive unique"
+        },
+        {
+          "name": "type",
+          "type": "string",
+          "description": "Picklist: Prospect, Customer-Direct, etc.",
+          "default": "Prospect"
+        },
+        {
+          "name": "industry",
+          "type": "string",
+          "description": "Picklist from reference, nullable"
+        },
+        {
+          "name": "annual_revenue",
+          "type": "float",
+          "description": ">=0, nullable"
+        },
+        {
+          "name": "number_of_employees",
+          "type": "integer",
+          "description": ">=0, nullable"
+        },
+        {
+          "name": "billing_street",
+          "type": "string",
+          "description": "1-255 chars, nullable"
+        },
+        {
+          "name": "billing_city",
+          "type": "string",
+          "description": "1-50 chars, nullable"
+        },
+        {
+          "name": "billing_state",
+          "type": "string",
+          "description": "2-char state code, nullable"
+        },
+        {
+          "name": "billing_postal_code",
+          "type": "string",
+          "description": "5-10 chars, nullable"
+        },
+        {
+          "name": "billing_country",
+          "type": "string",
+          "description": "ISO alpha-2 code, nullable"
+        },
+        {
+          "name": "phone",
+          "type": "string",
+          "description": "10-20 chars, nullable"
+        },
+        {
+          "name": "website",
+          "type": "string",
+          "description": "Valid URL, max 255 chars, nullable"
+        },
+        {
+          "name": "parent_id",
+          "type": "string",
+          "description": "FK to Account, self-referential, nullable"
+        },
+        {
+          "name": "owner_id",
+          "type": "string",
+          "description": "FK to User"
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "Max 32,000 chars"
+        },
+        {
+          "name": "is_active",
+          "type": "boolean",
+          "description": "Whether account is active"
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "ISO 8601 timestamp"
+        }
+      ]
+    },
+    {
+      "name": "Contact",
+      "fields": [
+        {
+          "name": "contact_id",
+          "type": "string",
+          "description": "Auto-generated, prefix con_"
+        },
+        {
+          "name": "account_id",
+          "type": "string",
+          "description": "FK to Account, required"
+        },
+        {
+          "name": "first_name",
+          "type": "string",
+          "description": "1-50 chars, required"
+        },
+        {
+          "name": "last_name",
+          "type": "string",
+          "description": "1-50 chars, required"
+        },
+        {
+          "name": "email",
+          "type": "string",
+          "description": "Valid email, max 80 chars, nullable"
+        },
+        {
+          "name": "phone",
+          "type": "string",
+          "description": "10-20 chars, nullable"
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "description": "1-128 chars, nullable"
+        },
+        {
+          "name": "department",
+          "type": "string",
+          "description": "1-100 chars, nullable"
+        },
+        {
+          "name": "birthdate",
+          "type": "string",
+          "description": "ISO 8601 date, past, nullable"
+        },
+        {
+          "name": "lead_source",
+          "type": "string",
+          "description": "Picklist from reference, nullable"
+        },
+        {
+          "name": "reports_to_id",
+          "type": "string",
+          "description": "FK to Contact, nullable"
+        },
+        {
+          "name": "owner_id",
+          "type": "string",
+          "description": "FK to User"
+        },
+        {
+          "name": "is_active",
+          "type": "boolean",
+          "description": "Whether contact is active"
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "ISO 8601 timestamp"
+        }
+      ]
+    },
+    {
+      "name": "Lead",
+      "fields": [
+        {
+          "name": "lead_id",
+          "type": "string",
+          "description": "Auto-generated, prefix lea_"
+        },
+        {
+          "name": "first_name",
+          "type": "string",
+          "description": "1-50 chars, nullable"
+        },
+        {
+          "name": "last_name",
+          "type": "string",
+          "description": "1-50 chars, required"
+        },
+        {
+          "name": "company",
+          "type": "string",
+          "description": "1-255 chars, required"
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Picklist: Open-Not Contacted, Working-Contacted, Closed-Converted, Closed-Not Converted",
+          "default": "Open-Not Contacted"
+        },
+        {
+          "name": "email",
+          "type": "string",
+          "description": "Valid email, max 80 chars, nullable"
+        },
+        {
+          "name": "phone",
+          "type": "string",
+          "description": "10-20 chars, nullable"
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "description": "1-128 chars, nullable"
+        },
+        {
+          "name": "industry",
+          "type": "string",
+          "description": "Picklist from reference, nullable"
+        },
+        {
+          "name": "annual_revenue",
+          "type": "float",
+          "description": ">=0, nullable"
+        },
+        {
+          "name": "lead_source",
+          "type": "string",
+          "description": "Picklist: Web, Phone Referral, etc.",
+          "default": "Other"
+        },
+        {
+          "name": "rating",
+          "type": "string",
+          "description": "Picklist: Hot, Warm, Cold, nullable"
+        },
+        {
+          "name": "is_converted",
+          "type": "boolean",
+          "description": "Read-only, whether lead has been converted"
+        },
+        {
+          "name": "converted_account_id",
+          "type": "string",
+          "description": "FK to Account, read-only, nullable"
+        },
+        {
+          "name": "converted_contact_id",
+          "type": "string",
+          "description": "FK to Contact, read-only, nullable"
+        },
+        {
+          "name": "converted_opportunity_id",
+          "type": "string",
+          "description": "FK to Opportunity, read-only, nullable"
+        },
+        {
+          "name": "converted_date",
+          "type": "string",
+          "description": "ISO 8601 date, read-only, nullable"
+        },
+        {
+          "name": "owner_id",
+          "type": "string",
+          "description": "FK to User"
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "Max 32,000 chars"
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "ISO 8601 timestamp"
+        }
+      ]
+    },
+    {
+      "name": "Opportunity",
+      "fields": [
+        {
+          "name": "opportunity_id",
+          "type": "string",
+          "description": "Auto-generated, prefix opp_"
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "1-255 chars, required"
+        },
+        {
+          "name": "account_id",
+          "type": "string",
+          "description": "FK to Account, nullable"
+        },
+        {
+          "name": "stage_name",
+          "type": "string",
+          "description": "Picklist from sales process, required",
+          "default": "Prospecting"
+        },
+        {
+          "name": "close_date",
+          "type": "string",
+          "description": "ISO 8601 date, required"
+        },
+        {
+          "name": "amount",
+          "type": "float",
+          "description": ">=0, nullable"
+        },
+        {
+          "name": "probability",
+          "type": "float",
+          "description": "0-100, read-only unless overridden",
+          "default": "computed from stage"
+        },
+        {
+          "name": "expected_revenue",
+          "type": "float",
+          "description": "Computed: amount*probability/100, read-only"
+        },
+        {
+          "name": "forecast_category",
+          "type": "string",
+          "description": "Computed from stage, read-only"
+        },
+        {
+          "name": "lead_source",
+          "type": "string",
+          "description": "Picklist from reference, nullable"
+        },
+        {
+          "name": "type",
+          "type": "string",
+          "description": "Picklist: New Business, Existing Business, Upgrade",
+          "default": "New Business"
+        },
+        {
+          "name": "next_step",
+          "type": "string",
+          "description": "Max 255 chars, nullable"
+        },
+        {
+          "name": "is_closed",
+          "type": "boolean",
+          "description": "Computed from stage, read-only"
+        },
+        {
+          "name": "is_won",
+          "type": "boolean",
+          "description": "Computed from stage, read-only"
+        },
+        {
+          "name": "owner_id",
+          "type": "string",
+          "description": "FK to User"
+        },
+        {
+          "name": "pricebook2_id",
+          "type": "string",
+          "description": "FK to Pricebook2, nullable"
+        },
+        {
+          "name": "synced_quote_id",
+          "type": "string",
+          "description": "FK to Quote, nullable"
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "Max 32,000 chars"
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "ISO 8601 timestamp"
+        }
+      ]
+    },
+    {
+      "name": "OpportunityLineItem",
+      "fields": [
+        {
+          "name": "opportunity_line_item_id",
+          "type": "string",
+          "description": "Auto-generated, prefix oli_"
+        },
+        {
+          "name": "opportunity_id",
+          "type": "string",
+          "description": "FK to Opportunity, required"
+        },
+        {
+          "name": "pricebook_entry_id",
+          "type": "string",
+          "description": "FK to PricebookEntry, required"
+        },
+        {
+          "name": "product2_id",
+          "type": "string",
+          "description": "FK to Product2, denormalized"
+        },
+        {
+          "name": "quantity",
+          "type": "float",
+          "description": ">0, required",
+          "default": 1
+        },
+        {
+          "name": "unit_price",
+          "type": "float",
+          "description": ">=0, required"
+        },
+        {
+          "name": "total_price",
+          "type": "float",
+          "description": "Computed: quantity*unit_price, read-only"
+        },
+        {
+          "name": "discount_percent",
+          "type": "float",
+          "description": "0-100, nullable",
+          "default": 0
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "Max 255 chars"
+        }
+      ]
+    },
+    {
+      "name": "Product2",
+      "fields": [
+        {
+          "name": "product2_id",
+          "type": "string",
+          "description": "Auto-generated, prefix prd_"
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "1-255 chars, required"
+        },
+        {
+          "name": "product_code",
+          "type": "string",
+          "description": "1-100 chars, unique, required"
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "Max 32,000 chars"
+        },
+        {
+          "name": "is_active",
+          "type": "boolean",
+          "description": "Whether product is sellable",
+          "default": true
+        },
+        {
+          "name": "family",
+          "type": "string",
+          "description": "Picklist from reference, nullable"
+        }
+      ]
+    },
+    {
+      "name": "Pricebook2",
+      "fields": [
+        {
+          "name": "pricebook2_id",
+          "type": "string",
+          "description": "Auto-generated, prefix pb_"
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "1-255 chars, required, unique"
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "Max 32,000 chars"
+        },
+        {
+          "name": "is_active",
+          "type": "boolean",
+          "description": "Whether price book is active",
+          "default": true
+        },
+        {
+          "name": "is_standard",
+          "type": "boolean",
+          "description": "Read-only, whether this is the standard price book"
+        }
+      ]
+    },
+    {
+      "name": "PricebookEntry",
+      "fields": [
+        {
+          "name": "pricebook_entry_id",
+          "type": "string",
+          "description": "Auto-generated, prefix pbe_"
+        },
+        {
+          "name": "pricebook2_id",
+          "type": "string",
+          "description": "FK to Pricebook2, required"
+        },
+        {
+          "name": "product2_id",
+          "type": "string",
+          "description": "FK to Product2, required"
+        },
+        {
+          "name": "unit_price",
+          "type": "float",
+          "description": ">0, required"
+        },
+        {
+          "name": "is_active",
+          "type": "boolean",
+          "description": "Whether entry is active",
+          "default": true
+        },
+        {
+          "name": "use_standard_price",
+          "type": "boolean",
+          "description": "Whether to use standard price book's price",
+          "default": false
+        }
+      ]
+    },
+    {
+      "name": "Quote",
+      "fields": [
+        {
+          "name": "quote_id",
+          "type": "string",
+          "description": "Auto-generated, prefix qte_"
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "1-255 chars, required"
+        },
+        {
+          "name": "opportunity_id",
+          "type": "string",
+          "description": "FK to Opportunity, required"
+        },
+        {
+          "name": "pricebook2_id",
+          "type": "string",
+          "description": "FK to Pricebook2, required"
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Picklist: Draft, In Review, Approved, Rejected, Presented, Ordered",
+          "default": "Draft"
+        },
+        {
+          "name": "grand_total",
+          "type": "float",
+          "description": "Computed, read-only"
+        },
+        {
+          "name": "discount_percent",
+          "type": "float",
+          "description": "0-100, nullable",
+          "default": 0
+        },
+        {
+          "name": "billing_street",
+          "type": "string",
+          "description": "Max 255 chars, nullable"
+        },
+        {
+          "name": "billing_city",
+          "type": "string",
+          "description": "Max 50 chars, nullable"
+        },
+        {
+          "name": "billing_state",
+          "type": "string",
+          "description": "2-char state code, nullable"
+        },
+        {
+          "name": "billing_postal_code",
+          "type": "string",
+          "description": "5-10 chars, nullable"
+        },
+        {
+          "name": "billing_country",
+          "type": "string",
+          "description": "ISO alpha-2, nullable"
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "Max 32,000 chars"
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "ISO 8601 timestamp"
+        }
+      ]
+    },
+    {
+      "name": "QuoteLineItem",
+      "fields": [
+        {
+          "name": "quote_line_item_id",
+          "type": "string",
+          "description": "Auto-generated, prefix qli_"
+        },
+        {
+          "name": "quote_id",
+          "type": "string",
+          "description": "FK to Quote, required"
+        },
+        {
+          "name": "pricebook_entry_id",
+          "type": "string",
+          "description": "FK to PricebookEntry, required"
+        },
+        {
+          "name": "product2_id",
+          "type": "string",
+          "description": "FK to Product2, denormalized"
+        },
+        {
+          "name": "quantity",
+          "type": "float",
+          "description": ">0, required",
+          "default": 1
+        },
+        {
+          "name": "unit_price",
+          "type": "float",
+          "description": ">=0, required"
+        },
+        {
+          "name": "total_price",
+          "type": "float",
+          "description": "Computed, read-only"
+        },
+        {
+          "name": "discount_percent",
+          "type": "float",
+          "description": "0-100, nullable",
+          "default": 0
+        }
+      ]
+    },
+    {
+      "name": "Order",
+      "fields": [
+        {
+          "name": "order_id",
+          "type": "string",
+          "description": "Auto-generated, prefix ord_"
+        },
+        {
+          "name": "account_id",
+          "type": "string",
+          "description": "FK to Account, required"
+        },
+        {
+          "name": "opportunity_id",
+          "type": "string",
+          "description": "FK to Opportunity, nullable"
+        },
+        {
+          "name": "quote_id",
+          "type": "string",
+          "description": "FK to Quote, nullable"
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Picklist: Draft, Activated, Completed, Canceled",
+          "default": "Draft"
+        },
+        {
+          "name": "effective_date",
+          "type": "string",
+          "description": "ISO 8601 date, required"
+        },
+        {
+          "name": "total_amount",
+          "type": "float",
+          "description": "Computed, read-only"
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "Max 32,000 chars"
+        },
+        {
+          "name": "activated_at",
+          "type": "string",
+          "description": "ISO 8601, nullable"
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "ISO 8601 timestamp"
+        }
+      ]
+    },
+    {
+      "name": "Campaign",
+      "fields": [
+        {
+          "name": "campaign_id",
+          "type": "string",
+          "description": "Auto-generated, prefix cmp_"
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "1-255 chars, required"
+        },
+        {
+          "name": "type",
+          "type": "string",
+          "description": "Picklist: Email, Webinar, Trade Show, etc.",
+          "default": "Other"
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Picklist: Planned, In Progress, Completed, Aborted",
+          "default": "Planned"
+        },
+        {
+          "name": "start_date",
+          "type": "string",
+          "description": "ISO 8601 date, nullable"
+        },
+        {
+          "name": "end_date",
+          "type": "string",
+          "description": "ISO 8601 date, after start, nullable"
+        },
+        {
+          "name": "budgeted_cost",
+          "type": "float",
+          "description": ">=0, nullable"
+        },
+        {
+          "name": "actual_cost",
+          "type": "float",
+          "description": ">=0, nullable"
+        },
+        {
+          "name": "expected_revenue",
+          "type": "float",
+          "description": ">=0, nullable"
+        },
+        {
+          "name": "expected_response",
+          "type": "float",
+          "description": "0-100, nullable"
+        },
+        {
+          "name": "owner_id",
+          "type": "string",
+          "description": "FK to User"
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "Max 32,000 chars"
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "ISO 8601 timestamp"
+        }
+      ]
+    },
+    {
+      "name": "CampaignMember",
+      "fields": [
+        {
+          "name": "campaign_member_id",
+          "type": "string",
+          "description": "Auto-generated, prefix cmb_"
+        },
+        {
+          "name": "campaign_id",
+          "type": "string",
+          "description": "FK to Campaign, required"
+        },
+        {
+          "name": "lead_id",
+          "type": "string",
+          "description": "FK to Lead, mutually exclusive with contact_id, nullable"
+        },
+        {
+          "name": "contact_id",
+          "type": "string",
+          "description": "FK to Contact, mutually exclusive with lead_id, nullable"
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Picklist per campaign, default 'Sent'"
+        },
+        {
+          "name": "has_responded",
+          "type": "boolean",
+          "description": "Whether member has responded",
+          "default": false
+        },
+        {
+          "name": "response_date",
+          "type": "string",
+          "description": "ISO 8601 date, nullable"
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "ISO 8601 timestamp"
+        }
+      ]
+    },
+    {
+      "name": "Task",
+      "fields": [
+        {
+          "name": "task_id",
+          "type": "string",
+          "description": "Auto-generated, prefix tsk_"
+        },
+        {
+          "name": "subject",
+          "type": "string",
+          "description": "1-255 chars, required"
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Picklist: Not Started, In Progress, Completed, Deferred",
+          "default": "Not Started"
+        },
+        {
+          "name": "priority",
+          "type": "string",
+          "description": "Picklist: High, Normal, Low",
+          "default": "Normal"
+        },
+        {
+          "name": "who_id",
+          "type": "string",
+          "description": "FK to Lead or Contact, nullable"
+        },
+        {
+          "name": "what_id",
+          "type": "string",
+          "description": "FK to Account/Opportunity, nullable"
+        },
+        {
+          "name": "activity_date",
+          "type": "string",
+          "description": "ISO 8601 date, nullable"
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "Max 32,000 chars"
+        },
+        {
+          "name": "owner_id",
+          "type": "string",
+          "description": "FK to User"
+        },
+        {
+          "name": "is_closed",
+          "type": "boolean",
+          "description": "Whether completed",
+          "default": false
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "ISO 8601 timestamp"
+        }
+      ]
+    },
+    {
+      "name": "ApprovalSubmission",
+      "fields": [
+        {
+          "name": "approval_submission_id",
+          "type": "string",
+          "description": "Auto-generated, prefix aps_"
+        },
+        {
+          "name": "target_object_type",
+          "type": "string",
+          "description": "e.g., 'Opportunity'"
+        },
+        {
+          "name": "target_record_id",
+          "type": "string",
+          "description": "FK to the submitted record"
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Picklist: Pending, Approved, Rejected, Recalled",
+          "default": "Pending"
+        },
+        {
+          "name": "submitted_by_id",
+          "type": "string",
+          "description": "FK to User"
+        },
+        {
+          "name": "approver_id",
+          "type": "string",
+          "description": "FK to User, nullable"
+        },
+        {
+          "name": "comments",
+          "type": "string",
+          "description": "Max 32,000 chars"
+        },
+        {
+          "name": "is_locked",
+          "type": "boolean",
+          "description": "Whether target record is locked",
+          "default": true
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "ISO 8601 timestamp"
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "create_account",
+      "description": "Creates a new Account. Validates parent_id if provided (no circular reference). Default type: Prospect. Owner defaults to acting user. Returns Account object.",
+      "parameters": [
+        {
+          "name": "name",
+          "type": "string",
+          "description": "required",
+          "default": null
+        },
+        {
+          "name": "type",
+          "type": "string",
+          "description": "picklist",
+          "default": "Prospect"
+        },
+        {
+          "name": "industry",
+          "type": "string",
+          "description": "nullable",
+          "default": null
+        },
+        {
+          "name": "annual_revenue",
+          "type": "float",
+          "description": ">=0",
+          "default": null
+        },
+        {
+          "name": "number_of_employees",
+          "type": "integer",
+          "description": ">=0",
+          "default": null
+        },
+        {
+          "name": "billing_street",
+          "type": "string",
+          "description": "nullable",
+          "default": null
+        },
+        {
+          "name": "billing_city",
+          "type": "string",
+          "description": "nullable",
+          "default": null
+        },
+        {
+          "name": "billing_state",
+          "type": "string",
+          "description": "2-char, nullable",
+          "default": null
+        },
+        {
+          "name": "billing_postal_code",
+          "type": "string",
+          "description": "5-10 chars, nullable",
+          "default": null
+        },
+        {
+          "name": "billing_country",
+          "type": "string",
+          "description": "ISO alpha-2, nullable",
+          "default": null
+        },
+        {
+          "name": "phone",
+          "type": "string",
+          "description": "10-20 chars, nullable",
+          "default": null
+        },
+        {
+          "name": "website",
+          "type": "string",
+          "description": "URL, nullable",
+          "default": null
+        },
+        {
+          "name": "parent_id",
+          "type": "string",
+          "description": "FK to Account, nullable",
+          "default": null
+        },
+        {
+          "name": "owner_id",
+          "type": "string",
+          "description": "FK to User",
+          "default": null
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "max 32K",
+          "default": ""
+        }
+      ]
+    },
+    {
+      "name": "get_account",
+      "description": "Retrieves a full Account by ID.",
+      "parameters": [
+        {
+          "name": "account_id",
+          "type": "string",
+          "description": "required",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "update_account",
+      "description": "Updates mutable fields. Cannot introduce circular parent_id chain.",
+      "parameters": [
+        {
+          "name": "account_id",
+          "type": "string",
+          "description": "required",
+          "default": null
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "nullable",
+          "default": null
+        },
+        {
+          "name": "type",
+          "type": "string",
+          "description": "nullable",
+          "default": null
+        },
+        {
+          "name": "industry",
+          "type": "string",
+          "description": "nullable",
+          "default": null
+        },
+        {
+          "name": "annual_revenue",
+          "type": "float",
+          "description": "nullable",
+          "default": null
+        },
+        {
+          "name": "number_of_employees",
+          "type": "integer",
+          "description": "nullable",
+          "default": null
+        },
+        {
+          "name": "billing_street",
+          "type": "string",
+          "description": "nullable",
+          "default": null
+        },
+        {
+          "name": "billing_city",
+          "type": "string",
+          "description": "nullable",
+          "default": null
+        },
+        {
+          "name": "billing_state",
+          "type": "string",
+          "description": "nullable",
+          "default": null
+        },
+        {
+          "name": "billing_postal_code",
+          "type": "string",
+          "description": "nullable",
+          "default": null
+        },
+        {
+          "name": "billing_country",
+          "type": "string",
+          "description": "nullable",
+          "default": null
+        },
+        {
+          "name": "phone",
+          "type": "string",
+          "description": "nullable",
+          "default": null
+        },
+        {
+          "name": "website",
+          "type": "string",
+          "description": "nullable",
+          "default": null
+        },
+        {
+          "name": "parent_id",
+          "type": "string",
+          "description": "nullable",
+          "default": null
+        },
+        {
+          "name": "owner_id",
+          "type": "string",
+          "description": "nullable",
+          "default": null
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "nullable",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "delete_account",
+      "description": "Soft-deletes (is_active=false). Fails if account has Contacts, Opportunities, or Orders.",
+      "parameters": [
+        {
+          "name": "account_id",
+          "type": "string",
+          "description": "required",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "list_accounts",
+      "description": "Returns paginated list of Accounts filtered by optional criteria.",
+      "parameters": [
+        {
+          "name": "page",
+          "type": "integer",
+          "description": "default 1",
+          "default": 1
+        },
+        {
+          "name": "per_page",
+          "type": "integer",
+          "description": "default 200",
+          "default": 200
+        },
+        {
+          "name": "type",
+          "type": "string",
+          "description": "filter",
+          "default": null
+        },
+        {
+          "name": "industry",
+          "type": "string",
+          "description": "filter",
+          "default": null
+        },
+        {
+          "name": "parent_id",
+          "type": "string",
+          "description": "filter",
+          "default": null
+        },
+        {
+          "name": "owner_id",
+          "type": "string",
+          "description": "filter",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "create_contact",
+      "description": "Creates a Contact under an existing active Account. Validates email uniqueness.",
+      "parameters": [
+        {
+          "name": "account_id",
+          "type": "string",
+          "description": "required",
+          "default": null
+        },
+        {
+          "name": "first_name",
+          "type": "string",
+          "description": "1-50, required",
+          "default": null
+        },
+        {
+          "name": "last_name",
+          "type": "string",
+          "description": "1-50, required",
+          "default": null
+        },
+        {
+          "name": "email",
+          "type": "string",
+          "description": "nullable",
+          "default": null
+        },
+        {
+          "name": "phone",
+          "type": "string",
+          "description": "nullable",
+          "default": null
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "description": "nullable",
+          "default": null
+        },
+        {
+          "name": "department",
+          "type": "string",
+          "description": "nullable",
+          "default": null
+        },
+        {
+          "name": "birthdate",
+          "type": "string",
+          "description": "ISO date, past, nullable",
+          "default": null
+        },
+        {
+          "name": "lead_source",
+          "type": "string",
+          "description": "nullable",
+          "default": null
+        },
+        {
+          "name": "reports_to_id",
+          "type": "string",
+          "description": "FK to Contact, nullable",
+          "default": null
+        },
+        {
+          "name": "owner_id",
+          "type": "string",
+          "description": "FK to User",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "get_contact",
+      "description": "Retrieves a full Contact by ID.",
+      "parameters": [
+        {
+          "name": "contact_id",
+          "type": "string",
+          "description": "required",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "update_contact",
+      "description": "Updates mutable fields of a Contact.",
+      "parameters": [
+        {
+          "name": "contact_id",
+          "type": "string",
+          "description": "required",
+          "default": null
+        },
+        {
+          "name": "first_name",
+          "type": "string",
+          "description": "nullable",
+          "default": null
+        },
+        {
+          "name": "last_name",
+          "type": "string",
+          "description": "nullable",
+          "default": null
+        },
+        {
+          "name": "email",
+          "type": "string",
+          "description": "nullable",
+          "default": null
+        },
+        {
+          "name": "phone",
+          "type": "string",
+          "description": "nullable",
+          "default": null
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "description": "nullable",
+          "default": null
+        },
+        {
+          "name": "department",
+          "type": "string",
+          "description": "nullable",
+          "default": null
+        },
+        {
+          "name": "birthdate",
+          "type": "string",
+          "description": "nullable",
+          "default": null
+        },
+        {
+          "name": "lead_source",
+          "type": "string",
+          "description": "nullable",
+          "default": null
+        },
+        {
+          "name": "reports_to_id",
+          "type": "string",
+          "description": "nullable",
+          "default": null
+        },
+        {
+          "name": "owner_id",
+          "type": "string",
+          "description": "nullable",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "delete_contact",
+      "description": "Hard-deletes a Contact.",
+      "parameters": [
+        {
+          "name": "contact_id",
+          "type": "string",
+          "description": "required",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "list_contacts",
+      "description": "Returns paginated list of Contacts.",
+      "parameters": [
+        {
+          "name": "page",
+          "type": "integer",
+          "description": "default 1",
+          "default": 1
+        },
+        {
+          "name": "per_page",
+          "type": "integer",
+          "description": "default 200",
+          "default": 200
+        },
+        {
+          "name": "account_id",
+          "type": "string",
+          "description": "filter",
+          "default": null
+        },
+        {
+          "name": "email",
+          "type": "string",
+          "description": "filter",
+          "default": null
+        },
+        {
+          "name": "owner_id",
+          "type": "string",
+          "description": "filter",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "create_lead",
+      "description": "Creates a new Lead with default status Open-Not Contacted.",
+      "parameters": [
+        {
+          "name": "first_name",
+          "type": "string",
+          "description": "1-50, nullable",
+          "default": null
+        },
+        {
+          "name": "last_name",
+          "type": "string",
+          "description": "required",
+          "default": null
+        },
+        {
+          "name": "company",
+          "type": "string",
+          "description": "required",
+          "default": null
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "picklist",
+          "default": "Open-Not Contacted"
+        },
+        {
+          "name": "email",
+          "type": "string",
+          "description": "nullable",
+          "default": null
+        },
+        {
+          "name": "phone",
+          "type": "string",
+          "description": "nullable",
+          "default": null
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "description": "nullable",
+          "default": null
+        },
+        {
+          "name": "industry",
+          "type": "string",
+          "description": "nullable",
+          "default": null
+        },
+        {
+          "name": "annual_revenue",
+          "type": "float",
+          "description": "nullable",
+          "default": null
+        },
+        {
+          "name": "lead_source",
+          "type": "string",
+          "description": "picklist",
+          "default": "Other"
+        },
+        {
+          "name": "rating",
+          "type": "string",
+          "description": "Hot/Warm/Cold, nullable",
+          "default": null
+        },
+        {
+          "name": "owner_id",
+          "type": "string",
+          "description": "FK to User",
+          "default": null
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "max 32K",
+          "default": ""
+        }
+      ]
+    },
+    {
+      "name": "get_lead",
+      "description": "Retrieves a full Lead by ID.",
+      "parameters": [
+        {
+          "name": "lead_id",
+          "type": "string",
+          "description": "required",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "update_lead",
+      "description": "Updates mutable fields. Status transitions validated. Converted leads allow limited updates.",
+      "parameters": [
+        {
+          "name": "lead_id",
+          "type": "string",
+          "description": "required",
+          "default": null
+        },
+        {
+          "name": "first_name",
+          "type": "string",
+          "description": "nullable",
+          "default": null
+        },
+        {
+          "name": "last_name",
+          "type": "string",
+          "description": "nullable",
+          "default": null
+        },
+        {
+          "name": "company",
+          "type": "string",
+          "description": "nullable",
+          "default": null
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "picklist",
+          "default": null
+        },
+        {
+          "name": "email",
+          "type": "string",
+          "description": "nullable",
+          "default": null
+        },
+        {
+          "name": "phone",
+          "type": "string",
+          "description": "nullable",
+          "default": null
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "description": "nullable",
+          "default": null
+        },
+        {
+          "name": "industry",
+          "type": "string",
+          "description": "nullable",
+          "default": null
+        },
+        {
+          "name": "annual_revenue",
+          "type": "float",
+          "description": "nullable",
+          "default": null
+        },
+        {
+          "name": "lead_source",
+          "type": "string",
+          "description": "nullable",
+          "default": null
+        },
+        {
+          "name": "rating",
+          "type": "string",
+          "description": "nullable",
+          "default": null
+        },
+        {
+          "name": "owner_id",
+          "type": "string",
+          "description": "nullable",
+          "default": null
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "nullable",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "delete_lead",
+      "description": "Deletes a lead. Fails if lead is converted (is_converted=true).",
+      "parameters": [
+        {
+          "name": "lead_id",
+          "type": "string",
+          "description": "required",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "list_leads",
+      "description": "Returns paginated list of Leads.",
+      "parameters": [
+        {
+          "name": "page",
+          "type": "integer",
+          "description": "default 1",
+          "default": 1
+        },
+        {
+          "name": "per_page",
+          "type": "integer",
+          "description": "default 200",
+          "default": 200
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "filter",
+          "default": null
+        },
+        {
+          "name": "lead_source",
+          "type": "string",
+          "description": "filter",
+          "default": null
+        },
+        {
+          "name": "owner_id",
+          "type": "string",
+          "description": "filter",
+          "default": null
+        },
+        {
+          "name": "is_converted",
+          "type": "boolean",
+          "description": "filter",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "convert_lead",
+      "description": "Atomic lead conversion. Creates or reuses Account and Contact, optionally creates Opportunity. Migrates CampaignMembers. All-or-nothing transaction.",
+      "parameters": [
+        {
+          "name": "lead_id",
+          "type": "string",
+          "description": "required",
+          "default": null
+        },
+        {
+          "name": "account_id",
+          "type": "string",
+          "description": "optional reuse existing Account",
+          "default": null
+        },
+        {
+          "name": "contact_id",
+          "type": "string",
+          "description": "optional reuse existing Contact",
+          "default": null
+        },
+        {
+          "name": "create_opportunity",
+          "type": "boolean",
+          "description": "create Opportunity? default true",
+          "default": true
+        },
+        {
+          "name": "opportunity_name",
+          "type": "string",
+          "description": "optional",
+          "default": null
+        },
+        {
+          "name": "opportunity_stage",
+          "type": "string",
+          "description": "optional",
+          "default": null
+        },
+        {
+          "name": "opportunity_close_date",
+          "type": "string",
+          "description": "optional ISO date",
+          "default": null
+        },
+        {
+          "name": "converted_status",
+          "type": "string",
+          "description": "required, must be 'Closed-Converted'",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "create_opportunity",
+      "description": "Creates an Opportunity with initial stage, probability, and forecast category computed from stage.",
+      "parameters": [
+        {
+          "name": "name",
+          "type": "string",
+          "description": "required",
+          "default": null
+        },
+        {
+          "name": "account_id",
+          "type": "string",
+          "description": "nullable",
+          "default": null
+        },
+        {
+          "name": "stage_name",
+          "type": "string",
+          "description": "picklist from sales process, required",
+          "default": "Prospecting"
+        },
+        {
+          "name": "close_date",
+          "type": "string",
+          "description": "ISO date, required, not >90 days past",
+          "default": null
+        },
+        {
+          "name": "amount",
+          "type": "float",
+          "description": ">=0, nullable",
+          "default": null
+        },
+        {
+          "name": "lead_source",
+          "type": "string",
+          "description": "nullable",
+          "default": null
+        },
+        {
+          "name": "type",
+          "type": "string",
+          "description": "New Business/Existing Business/Upgrade",
+          "default": "New Business"
+        },
+        {
+          "name": "next_step",
+          "type": "string",
+          "description": "nullable",
+          "default": null
+        },
+        {
+          "name": "owner_id",
+          "type": "string",
+          "description": "FK to User",
+          "default": null
+        },
+        {
+          "name": "pricebook2_id",
+          "type": "string",
+          "description": "nullable",
+          "default": null
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "max 32K",
+          "default": ""
+        }
+      ]
+    },
+    {
+      "name": "get_opportunity",
+      "description": "Retrieves full Opportunity with computed fields.",
+      "parameters": [
+        {
+          "name": "opportunity_id",
+          "type": "string",
+          "description": "required",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "update_opportunity",
+      "description": "Updates mutable fields. Stage change recomputes probability/forecast. Fails if record is locked under approval.",
+      "parameters": [
+        {
+          "name": "opportunity_id",
+          "type": "string",
+          "description": "required",
+          "default": null
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "nullable",
+          "default": null
+        },
+        {
+          "name": "account_id",
+          "type": "string",
+          "description": "nullable",
+          "default": null
+        },
+        {
+          "name": "stage_name",
+          "type": "string",
+          "description": "picklist",
+          "default": null
+        },
+        {
+          "name": "close_date",
+          "type": "string",
+          "description": "ISO date",
+          "default": null
+        },
+        {
+          "name": "amount",
+          "type": "float",
+          "description": ">=0",
+          "default": null
+        },
+        {
+          "name": "probability",
+          "type": "float",
+          "description": "0-100, manual override",
+          "default": null
+        },
+        {
+          "name": "lead_source",
+          "type": "string",
+          "description": "nullable",
+          "default": null
+        },
+        {
+          "name": "type",
+          "type": "string",
+          "description": "nullable",
+          "default": null
+        },
+        {
+          "name": "next_step",
+          "type": "string",
+          "description": "nullable",
+          "default": null
+        },
+        {
+          "name": "owner_id",
+          "type": "string",
+          "description": "nullable",
+          "default": null
+        },
+        {
+          "name": "pricebook2_id",
+          "type": "string",
+          "description": "nullable",
+          "default": null
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "nullable",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "delete_opportunity",
+      "description": "Deletes an opportunity. Fails if it has Quotes/Orders or is under active approval.",
+      "parameters": [
+        {
+          "name": "opportunity_id",
+          "type": "string",
+          "description": "required",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "list_opportunities",
+      "description": "Paginated list of Opportunities with optional filters.",
+      "parameters": [
+        {
+          "name": "page",
+          "type": "integer",
+          "description": "default 1",
+          "default": 1
+        },
+        {
+          "name": "per_page",
+          "type": "integer",
+          "description": "default 200",
+          "default": 200
+        },
+        {
+          "name": "account_id",
+          "type": "string",
+          "description": "filter",
+          "default": null
+        },
+        {
+          "name": "stage_name",
+          "type": "string",
+          "description": "filter",
+          "default": null
+        },
+        {
+          "name": "owner_id",
+          "type": "string",
+          "description": "filter",
+          "default": null
+        },
+        {
+          "name": "is_closed",
+          "type": "boolean",
+          "description": "filter",
+          "default": null
+        },
+        {
+          "name": "close_date_from",
+          "type": "string",
+          "description": "filter",
+          "default": null
+        },
+        {
+          "name": "close_date_to",
+          "type": "string",
+          "description": "filter",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "add_product_to_opportunity",
+      "description": "Adds a product line item to an opportunity. Requires opportunity to have a pricebook. Validates pricebook_entry belongs to that pricebook.",
+      "parameters": [
+        {
+          "name": "opportunity_id",
+          "type": "string",
+          "description": "required",
+          "default": null
+        },
+        {
+          "name": "pricebook_entry_id",
+          "type": "string",
+          "description": "required",
+          "default": null
+        },
+        {
+          "name": "quantity",
+          "type": "float",
+          "description": ">0, default 1",
+          "default": 1
+        },
+        {
+          "name": "unit_price",
+          "type": "float",
+          "description": ">=0, optional override",
+          "default": null
+        },
+        {
+          "name": "discount_percent",
+          "type": "float",
+          "description": "0-100, default 0",
+          "default": 0
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "max 255",
+          "default": ""
+        }
+      ]
+    },
+    {
+      "name": "get_opportunity_products",
+      "description": "Returns list of OpportunityLineItems for an opportunity.",
+      "parameters": [
+        {
+          "name": "opportunity_id",
+          "type": "string",
+          "description": "required",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "update_opportunity_product",
+      "description": "Updates a line item's quantity, unit_price, discount_percent, or description.",
+      "parameters": [
+        {
+          "name": "opportunity_line_item_id",
+          "type": "string",
+          "description": "required",
+          "default": null
+        },
+        {
+          "name": "quantity",
+          "type": "float",
+          "description": ">0",
+          "default": null
+        },
+        {
+          "name": "unit_price",
+          "type": "float",
+          "description": ">=0",
+          "default": null
+        },
+        {
+          "name": "discount_percent",
+          "type": "float",
+          "description": "0-100",
+          "default": null
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "max 255",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "remove_opportunity_product",
+      "description": "Removes a line item from an opportunity.",
+      "parameters": [
+        {
+          "name": "opportunity_line_item_id",
+          "type": "string",
+          "description": "required",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "compute_forecast",
+      "description": "Computes forecast summary for a user/territory for a given period.",
+      "parameters": [
+        {
+          "name": "owner_id",
+          "type": "string",
+          "description": "required",
+          "default": null
+        },
+        {
+          "name": "period",
+          "type": "string",
+          "description": "YYYY-MM format",
+          "default": null
+        },
+        {
+          "name": "stage_filter",
+          "type": "string",
+          "description": "optional stage",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "create_product",
+      "description": "Creates a Product2. Automatically creates a PricebookEntry in the Standard Pricebook with the provided standard_price.",
+      "parameters": [
+        {
+          "name": "name",
+          "type": "string",
+          "description": "required",
+          "default": null
+        },
+        {
+          "name": "product_code",
+          "type": "string",
+          "description": "required, unique",
+          "default": null
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "max 32K",
+          "default": ""
+        },
+        {
+          "name": "is_active",
+          "type": "boolean",
+          "description": "default true",
+          "default": true
+        },
+        {
+          "name": "family",
+          "type": "string",
+          "description": "picklist from reference, nullable",
+          "default": null
+        },
+        {
+          "name": "standard_price",
+          "type": "float",
+          "description": "required for Standard Pricebook entry",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "get_product",
+      "description": "Retrieves a Product2 by ID.",
+      "parameters": [
+        {
+          "name": "product2_id",
+          "type": "string",
+          "description": "required",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "update_product",
+      "description": "Updates mutable fields of a Product2.",
+      "parameters": [
+        {
+          "name": "product2_id",
+          "type": "string",
+          "description": "required",
+          "default": null
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "nullable",
+          "default": null
+        },
+        {
+          "name": "product_code",
+          "type": "string",
+          "description": "nullable",
+          "default": null
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "nullable",
+          "default": null
+        },
+        {
+          "name": "is_active",
+          "type": "boolean",
+          "description": "nullable",
+          "default": null
+        },
+        {
+          "name": "family",
+          "type": "string",
+          "description": "nullable",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "list_products",
+      "description": "Paginated list of Products.",
+      "parameters": [
+        {
+          "name": "page",
+          "type": "integer",
+          "description": "default 1",
+          "default": 1
+        },
+        {
+          "name": "per_page",
+          "type": "integer",
+          "description": "default 200",
+          "default": 200
+        },
+        {
+          "name": "family",
+          "type": "string",
+          "description": "filter",
+          "default": null
+        },
+        {
+          "name": "is_active",
+          "type": "boolean",
+          "description": "filter",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "create_pricebook",
+      "description": "Creates a custom Pricebook2. The 'Standard Price Book' is system-managed.",
+      "parameters": [
+        {
+          "name": "name",
+          "type": "string",
+          "description": "required, unique",
+          "default": null
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "max 32K",
+          "default": ""
+        },
+        {
+          "name": "is_active",
+          "type": "boolean",
+          "description": "default true",
+          "default": true
+        }
+      ]
+    },
+    {
+      "name": "get_pricebook",
+      "description": "Retrieves a Pricebook2 with entry count.",
+      "parameters": [
+        {
+          "name": "pricebook2_id",
+          "type": "string",
+          "description": "required",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "add_pricebook_entry",
+      "description": "Adds a product to a pricebook. For non-standard pricebooks, the product must have a standard pricebook entry. If use_standard_price is true, unit_price is ignored.",
+      "parameters": [
+        {
+          "name": "pricebook2_id",
+          "type": "string",
+          "description": "required",
+          "default": null
+        },
+        {
+          "name": "product2_id",
+          "type": "string",
+          "description": "required",
+          "default": null
+        },
+        {
+          "name": "unit_price",
+          "type": "float",
+          "description": ">0, required unless use_standard_price",
+          "default": null
+        },
+        {
+          "name": "is_active",
+          "type": "boolean",
+          "description": "default true",
+          "default": true
+        },
+        {
+          "name": "use_standard_price",
+          "type": "boolean",
+          "description": "default false",
+          "default": false
+        }
+      ]
+    },
+    {
+      "name": "list_pricebook_entries",
+      "description": "Lists PricebookEntries for a given pricebook.",
+      "parameters": [
+        {
+          "name": "pricebook2_id",
+          "type": "string",
+          "description": "required",
+          "default": null
+        },
+        {
+          "name": "product2_id",
+          "type": "string",
+          "description": "filter",
+          "default": null
+        },
+        {
+          "name": "is_active",
+          "type": "boolean",
+          "description": "filter",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "create_quote",
+      "description": "Creates a Quote linked to an Opportunity. Copies billing address from Account. Optionally sets synced_quote_id on opportunity.",
+      "parameters": [
+        {
+          "name": "opportunity_id",
+          "type": "string",
+          "description": "required",
+          "default": null
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "required",
+          "default": null
+        },
+        {
+          "name": "pricebook2_id",
+          "type": "string",
+          "description": "required",
+          "default": null
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "picklist",
+          "default": "Draft"
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "max 32K",
+          "default": ""
+        }
+      ]
+    },
+    {
+      "name": "get_quote",
+      "description": "Retrieves a Quote with grand_total computed.",
+      "parameters": [
+        {
+          "name": "quote_id",
+          "type": "string",
+          "description": "required",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "update_quote_status",
+      "description": "Updates quote status with transition validation. Ordered requires opportunity Closed Won.",
+      "parameters": [
+        {
+          "name": "quote_id",
+          "type": "string",
+          "description": "required",
+          "default": null
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "required",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "add_quote_line_item",
+      "description": "Adds a line item to a quote. Price must come from quote's pricebook.",
+      "parameters": [
+        {
+          "name": "quote_id",
+          "type": "string",
+          "description": "required",
+          "default": null
+        },
+        {
+          "name": "pricebook_entry_id",
+          "type": "string",
+          "description": "required",
+          "default": null
+        },
+        {
+          "name": "quantity",
+          "type": "float",
+          "description": ">0, default 1",
+          "default": 1
+        },
+        {
+          "name": "unit_price",
+          "type": "float",
+          "description": ">=0, required",
+          "default": null
+        },
+        {
+          "name": "discount_percent",
+          "type": "float",
+          "description": "0-100, default 0",
+          "default": 0
+        }
+      ]
+    },
+    {
+      "name": "list_quote_line_items",
+      "description": "Lists all line items for a quote.",
+      "parameters": [
+        {
+          "name": "quote_id",
+          "type": "string",
+          "description": "required",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "create_order_from_quote",
+      "description": "Creates an Order from a Presented or Ordered quote. Sets quote status to Ordered. Requires opportunity Closed Won.",
+      "parameters": [
+        {
+          "name": "quote_id",
+          "type": "string",
+          "description": "required",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "create_campaign",
+      "description": "Creates a new Campaign.",
+      "parameters": [
+        {
+          "name": "name",
+          "type": "string",
+          "description": "required",
+          "default": null
+        },
+        {
+          "name": "type",
+          "type": "string",
+          "description": "picklist",
+          "default": "Other"
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "picklist",
+          "default": "Planned"
+        },
+        {
+          "name": "start_date",
+          "type": "string",
+          "description": "ISO date, nullable",
+          "default": null
+        },
+        {
+          "name": "end_date",
+          "type": "string",
+          "description": "ISO date, after start, nullable",
+          "default": null
+        },
+        {
+          "name": "budgeted_cost",
+          "type": "float",
+          "description": ">=0, nullable",
+          "default": null
+        },
+        {
+          "name": "actual_cost",
+          "type": "float",
+          "description": ">=0, nullable",
+          "default": null
+        },
+        {
+          "name": "expected_revenue",
+          "type": "float",
+          "description": ">=0, nullable",
+          "default": null
+        },
+        {
+          "name": "expected_response",
+          "type": "float",
+          "description": "0-100, nullable",
+          "default": null
+        },
+        {
+          "name": "owner_id",
+          "type": "string",
+          "description": "FK to User",
+          "default": null
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "max 32K",
+          "default": ""
+        }
+      ]
+    },
+    {
+      "name": "get_campaign",
+      "description": "Retrieves a Campaign with computed rollups (members, responses).",
+      "parameters": [
+        {
+          "name": "campaign_id",
+          "type": "string",
+          "description": "required",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "update_campaign",
+      "description": "Updates mutable Campaign fields.",
+      "parameters": [
+        {
+          "name": "campaign_id",
+          "type": "string",
+          "description": "required",
+          "default": null
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "nullable",
+          "default": null
+        },
+        {
+          "name": "type",
+          "type": "string",
+          "description": "nullable",
+          "default": null
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "nullable",
+          "default": null
+        },
+        {
+          "name": "start_date",
+          "type": "string",
+          "description": "nullable",
+          "default": null
+        },
+        {
+          "name": "end_date",
+          "type": "string",
+          "description": "nullable",
+          "default": null
+        },
+        {
+          "name": "budgeted_cost",
+          "type": "float",
+          "description": "nullable",
+          "default": null
+        },
+        {
+          "name": "actual_cost",
+          "type": "float",
+          "description": "nullable",
+          "default": null
+        },
+        {
+          "name": "expected_revenue",
+          "type": "float",
+          "description": "nullable",
+          "default": null
+        },
+        {
+          "name": "expected_response",
+          "type": "float",
+          "description": "nullable",
+          "default": null
+        },
+        {
+          "name": "owner_id",
+          "type": "string",
+          "description": "nullable",
+          "default": null
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "nullable",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "list_campaigns",
+      "description": "Paginated list of Campaigns.",
+      "parameters": [
+        {
+          "name": "page",
+          "type": "integer",
+          "description": "default 1",
+          "default": 1
+        },
+        {
+          "name": "per_page",
+          "type": "integer",
+          "description": "default 200",
+          "default": 200
+        },
+        {
+          "name": "type",
+          "type": "string",
+          "description": "filter",
+          "default": null
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "filter",
+          "default": null
+        },
+        {
+          "name": "owner_id",
+          "type": "string",
+          "description": "filter",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "add_campaign_member",
+      "description": "Adds a Lead or Contact to a campaign. Enforces uniqueness per (campaign, lead) or (campaign, contact). If contact exists with same email, updates.",
+      "parameters": [
+        {
+          "name": "campaign_id",
+          "type": "string",
+          "description": "required",
+          "default": null
+        },
+        {
+          "name": "lead_id",
+          "type": "string",
+          "description": "mutually exclusive with contact_id",
+          "default": null
+        },
+        {
+          "name": "contact_id",
+          "type": "string",
+          "description": "mutually exclusive with lead_id",
+          "default": null
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "default 'Sent'",
+          "default": "Sent"
+        }
+      ]
+    },
+    {
+      "name": "update_campaign_member_status",
+      "description": "Updates member status. If new status has has_responded=true and previous didn't, sets response_date.",
+      "parameters": [
+        {
+          "name": "campaign_member_id",
+          "type": "string",
+          "description": "required",
+          "default": null
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "required",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "list_campaign_members",
+      "description": "Paginated list of campaign members.",
+      "parameters": [
+        {
+          "name": "campaign_id",
+          "type": "string",
+          "description": "required",
+          "default": null
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "filter",
+          "default": null
+        },
+        {
+          "name": "has_responded",
+          "type": "boolean",
+          "description": "filter",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "create_task",
+      "description": "Creates a Task linked to a Lead/Contact (who_id) and/or a record (what_id).",
+      "parameters": [
+        {
+          "name": "subject",
+          "type": "string",
+          "description": "required",
+          "default": null
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "picklist",
+          "default": "Not Started"
+        },
+        {
+          "name": "priority",
+          "type": "string",
+          "description": "picklist",
+          "default": "Normal"
+        },
+        {
+          "name": "who_id",
+          "type": "string",
+          "description": "FK to Lead or Contact",
+          "default": null
+        },
+        {
+          "name": "what_id",
+          "type": "string",
+          "description": "FK to Account/Opportunity/etc",
+          "default": null
+        },
+        {
+          "name": "activity_date",
+          "type": "string",
+          "description": "ISO date",
+          "default": null
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "max 32K",
+          "default": ""
+        },
+        {
+          "name": "owner_id",
+          "type": "string",
+          "description": "FK to User",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "update_task",
+      "description": "Updates mutable Task fields.",
+      "parameters": [
+        {
+          "name": "task_id",
+          "type": "string",
+          "description": "required",
+          "default": null
+        },
+        {
+          "name": "subject",
+          "type": "string",
+          "description": "nullable",
+          "default": null
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "nullable",
+          "default": null
+        },
+        {
+          "name": "priority",
+          "type": "string",
+          "description": "nullable",
+          "default": null
+        },
+        {
+          "name": "who_id",
+          "type": "string",
+          "description": "nullable",
+          "default": null
+        },
+        {
+          "name": "what_id",
+          "type": "string",
+          "description": "nullable",
+          "default": null
+        },
+        {
+          "name": "activity_date",
+          "type": "string",
+          "description": "nullable",
+          "default": null
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "nullable",
+          "default": null
+        },
+        {
+          "name": "owner_id",
+          "type": "string",
+          "description": "nullable",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "list_tasks",
+      "description": "Paginated list of Tasks.",
+      "parameters": [
+        {
+          "name": "page",
+          "type": "integer",
+          "description": "default 1",
+          "default": 1
+        },
+        {
+          "name": "per_page",
+          "type": "integer",
+          "description": "default 200",
+          "default": 200
+        },
+        {
+          "name": "who_id",
+          "type": "string",
+          "description": "filter",
+          "default": null
+        },
+        {
+          "name": "what_id",
+          "type": "string",
+          "description": "filter",
+          "default": null
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "filter",
+          "default": null
+        },
+        {
+          "name": "owner_id",
+          "type": "string",
+          "description": "filter",
+          "default": null
+        },
+        {
+          "name": "is_closed",
+          "type": "boolean",
+          "description": "filter",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "submit_for_approval",
+      "description": "Submits a record for approval. Creates ApprovalSubmission, locks target record. Use manager chain if no approver_id.",
+      "parameters": [
+        {
+          "name": "target_object_type",
+          "type": "string",
+          "description": "e.g., 'Opportunity'",
+          "default": null
+        },
+        {
+          "name": "target_record_id",
+          "type": "string",
+          "description": "required",
+          "default": null
+        },
+        {
+          "name": "comments",
+          "type": "string",
+          "description": "max 32K",
+          "default": ""
+        },
+        {
+          "name": "approver_id",
+          "type": "string",
+          "description": "optional specific approver",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "approve_record",
+      "description": "Approves a pending approval submission. Sets status to Approved, unlocks target record.",
+      "parameters": [
+        {
+          "name": "approval_submission_id",
+          "type": "string",
+          "description": "required",
+          "default": null
+        },
+        {
+          "name": "comments",
+          "type": "string",
+          "description": "max 32K",
+          "default": ""
+        }
+      ]
+    },
+    {
+      "name": "reject_record",
+      "description": "Rejects a pending approval submission. Sets status to Rejected, unlocks target record.",
+      "parameters": [
+        {
+          "name": "approval_submission_id",
+          "type": "string",
+          "description": "required",
+          "default": null
+        },
+        {
+          "name": "comments",
+          "type": "string",
+          "description": "max 32K",
+          "default": ""
+        }
+      ]
+    },
+    {
+      "name": "recall_approval",
+      "description": "Recalls a pending approval. Only the original submitter can recall. Sets status to Recalled, unlocks target record.",
+      "parameters": [
+        {
+          "name": "approval_submission_id",
+          "type": "string",
+          "description": "required",
+          "default": null
+        },
+        {
+          "name": "comments",
+          "type": "string",
+          "description": "max 32K",
+          "default": ""
+        }
+      ]
+    },
+    {
+      "name": "get_approval_submission",
+      "description": "Retrieves an ApprovalSubmission by ID.",
+      "parameters": [
+        {
+          "name": "approval_submission_id",
+          "type": "string",
+          "description": "required",
+          "default": null
+        }
+      ]
+    }
+  ],
+  "rubrics": [
+    {
+      "name": "Lead Conversion Atomicity and Integrity",
+      "invariant": "Lead conversion is an all-or-nothing transaction that atomically creates or reuses Account/Contact/Opportunity, migrates campaign memberships, and marks the lead converted without leaving orphaned records.",
+      "scope": {
+        "tools": [
+          "convert_lead"
+        ],
+        "entities": [
+          "Lead",
+          "Account",
+          "Contact",
+          "Opportunity",
+          "CampaignMember"
+        ],
+        "states": [
+          "lead_conversion"
+        ]
+      },
+      "representative_checks": [
+        "Converting a lead fails with LeadAlreadyConverted if is_converted is true.",
+        "If the Account creation inside convert_lead fails, no partial records (Contact, Opportunity) remain; lead stays unconverted.",
+        "After successful conversion, the lead's is_converted=true, and converted_account_id, converted_contact_id, converted_opportunity_id are set.",
+        "Existing CampaignMembers for the lead are migrated to the new contact (lead_id becomes null, contact_id populated).",
+        "A converted lead cannot be deleted.",
+        "Reusing an existing Account/Contact via account_id/contact_id validates that the referenced records exist."
+      ],
+      "quality_bar": "The implementation must satisfy this invariant across all conversion scenarios, including error paths and partial failures, not only the listed representative checks."
+    },
+    {
+      "name": "Pricebook Prerequisite and Product Entry Consistency",
+      "invariant": "A product must have an active PricebookEntry in the Standard Pricebook before it can be added to any custom pricebook or used in opportunity/quote line items.",
+      "scope": {
+        "tools": [
+          "create_product",
+          "add_pricebook_entry",
+          "add_product_to_opportunity",
+          "add_quote_line_item"
+        ],
+        "entities": [
+          "Product2",
+          "Pricebook2",
+          "PricebookEntry",
+          "OpportunityLineItem",
+          "QuoteLineItem"
+        ],
+        "states": [
+          "pricing_lifecycle"
+        ]
+      },
+      "representative_checks": [
+        "add_pricebook_entry to a non-standard pricebook fails with ProductNotInStandardPricebook if the product has no active standard entry.",
+        "create_product automatically creates a standard pricebook entry with the provided standard_price.",
+        "add_product_to_opportunity fails if the opportunity has no pricebook2_id set.",
+        "add_product_to_opportunity validates that the pricebook_entry belongs to the opportunity's pricebook; mismatch fails.",
+        "A custom pricebook entry can use the standard price via use_standard_price=true, ignoring the provided unit_price.",
+        "Opportunity line items cannot mix products from different pricebooks."
+      ],
+      "quality_bar": "The implementation must enforce the prerequisite chain across all entry creation points, not only the checks listed."
+    },
+    {
+      "name": "Opportunity Stage Lifecycle and Forecast Integrity",
+      "invariant": "Opportunity stage transitions follow a defined state machine with auto-computed probability, forecast category, and revenue; terminal stages (Closed Won/Lost) are irreversible.",
+      "scope": {
+        "tools": [
+          "create_opportunity",
+          "update_opportunity"
+        ],
+        "entities": [
+          "Opportunity"
+        ],
+        "states": [
+          "stage_progression",
+          "pipeline_forecast"
+        ]
+      },
+      "representative_checks": [
+        "Creating an opportunity sets probability and forecast_category based on the initial stage_name.",
+        "Moving from an open stage to another open stage updates probability and forecast_category accordingly.",
+        "Moving to Closed Won sets is_won=true and freezes close_date; subsequent updates to close_date are rejected.",
+        "Moving from Closed Won or Closed Lost to any other stage fails.",
+        "Expected revenue is recalculated whenever amount or probability changes (expected_revenue = amount * probability / 100).",
+        "Manual override of probability persists across stage changes until explicitly reset."
+      ],
+      "quality_bar": "The implementation must enforce all stage machine rules and computed field consistency across creation, update, and stage transitions."
+    },
+    {
+      "name": "Approval Workflow Locking and Lifecycle",
+      "invariant": "Records submitted for approval are locked from edits; approval lifecycle transitions (submit, approve, reject, recall) are valid and correctly manage lock/unlock state.",
+      "scope": {
+        "tools": [
+          "submit_for_approval",
+          "approve_record",
+          "reject_record",
+          "recall_approval",
+          "update_opportunity",
+          "update_quote_status"
+        ],
+        "entities": [
+          "ApprovalSubmission",
+          "Opportunity",
+          "Quote"
+        ],
+        "states": [
+          "approval_states",
+          "record_locked"
+        ]
+      },
+      "representative_checks": [
+        "submit_for_approval sets is_locked=true on the target record; subsequent updates to that record fail with RecordLocked.",
+        "approve_record sets the submission status to Approved and unlocks the target record.",
+        "reject_record sets status to Rejected and unlocks.",
+        "recall_approval can only be called by the original submitter; otherwise fails.",
+        "Submitting the same record while an active approval exists (Pending status) fails.",
+        "After approval, the record can be updated again normally."
+      ],
+      "quality_bar": "The implementation must enforce lock/unlock and status transitions for all approval actions across different record types and edge cases."
+    },
+    {
+      "name": "Discount Policy and Threshold Enforcement",
+      "invariant": "Discounts exceeding 40% require prior approval; discounts above 90% are rejected outright; thresholds apply uniformly to line items and quote-level discounts.",
+      "scope": {
+        "tools": [
+          "add_product_to_opportunity",
+          "update_opportunity_product",
+          "add_quote_line_item",
+          "update_quote_status",
+          "create_quote",
+          "update_opportunity"
+        ],
+        "entities": [
+          "OpportunityLineItem",
+          "QuoteLineItem",
+          "Opportunity",
+          "Quote"
+        ],
+        "states": [
+          "discount_application"
+        ]
+      },
+      "representative_checks": [
+        "Adding a line item with discount_percent >40 but ≤90 without an approved approval submission fails.",
+        "Updating a line item discount to >40 fails without approval.",
+        "Any discount >90 is always rejected, even with an approved submission.",
+        "Quote-level discount_percent >40 also requires approval; otherwise update_quote_status fails.",
+        "An approved submission allows discount up to 90%.",
+        "Line item total_price is correctly computed after applying discount."
+      ],
+      "quality_bar": "The implementation must enforce discount thresholds consistently across creation, update, and approval interactions for both opportunity line items and quote line items."
+    },
+    {
+      "name": "Campaign Member Uniqueness and Migration",
+      "invariant": "A lead or contact can be a member of a campaign only once; campaign memberships migrate automatically from lead to contact upon lead conversion.",
+      "scope": {
+        "tools": [
+          "add_campaign_member",
+          "update_campaign_member_status",
+          "convert_lead"
+        ],
+        "entities": [
+          "CampaignMember",
+          "Lead",
+          "Contact",
+          "Campaign"
+        ],
+        "states": [
+          "campaign_membership",
+          "lead_conversion"
+        ]
+      },
+      "representative_checks": [
+        "add_campaign_member with an existing (campaign_id, lead_id) pair fails with DuplicateMember.",
+        "add_campaign_member with an existing (campaign_id, contact_id) pair fails.",
+        "After successful convert_lead, campaign members originally linked to the lead (lead_id) are updated: lead_id becomes null and contact_id is set to the new contact's ID.",
+        "If the same person (by email) exists as both a lead member and a contact member in the same campaign, add_campaign_member updates the existing record instead of creating a duplicate.",
+        "Migration preserves the original campaign member status and has_responded flag."
+      ],
+      "quality_bar": "The implementation must enforce uniqueness and migration across campaign member creation and lead conversion, including edge cases of lead/contact overlap."
+    },
+    {
+      "name": "Quote-to-Order Lifecycle and Dependency",
+      "invariant": "An order can only be created from a quote with status Presented or Ordered, and the associated opportunity must be Closed Won; quote status transitions are validated.",
+      "scope": {
+        "tools": [
+          "create_order_from_quote",
+          "update_quote_status",
+          "create_quote"
+        ],
+        "entities": [
+          "Quote",
+          "Order",
+          "Opportunity"
+        ],
+        "states": [
+          "quote_status",
+          "order_status",
+          "opportunity_stage"
+        ]
+      },
+      "representative_checks": [
+        "create_order_from_quote fails if quote status is not Presented or Ordered.",
+        "Creating an order sets quote status to Ordered; subsequent updates to quote are restricted.",
+        "create_order_from_quote requires the associated opportunity to be in Closed Won stage; fails otherwise.",
+        "Quote status transitions are validated: Draft→In Review→Approved→Presented→Ordered; Rejected can return to Draft; Ordered is terminal.",
+        "Order status transitions follow Draft→Activated→Completed/Canceled; Completed is terminal.",
+        "After order creation, the quote's grand_total and line items are copied to the Order's total_amount and OrderItems."
+      ],
+      "quality_bar": "The implementation must enforce all quote-to-order prerequisites and status synchronization, including failure cases and irreversible transitions."
+    },
+    {
+      "name": "Account Hierarchy and Referential Integrity",
+      "invariant": "Account parent_id must not create cycles, must not exceed depth limits, and accounts with active child accounts cannot be deactivated.",
+      "scope": {
+        "tools": [
+          "create_account",
+          "update_account",
+          "delete_account"
+        ],
+        "entities": [
+          "Account"
+        ],
+        "states": [
+          "account_hierarchy",
+          "active_status"
+        ]
+      },
+      "representative_checks": [
+        "Setting a parent_id chain that creates a cycle (e.g., A→B→C→A) fails.",
+        "Account depth exceeding 500 levels fails validation.",
+        "Deactivating (is_active=false) an account that has active child accounts fails.",
+        "parent_id must reference an existing active account; referencing a deactivated or nonexistent account fails.",
+        "An account cannot be its own parent.",
+        "Updating parent_id to introduce a cycle is rejected."
+      ],
+      "quality_bar": "The implementation must enforce cycle detection, depth limit, and parent/child status consistency for all account creation and update operations."
+    }
+  ]
+}
