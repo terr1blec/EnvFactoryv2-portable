@@ -1,0 +1,1224 @@
+{
+  "name": "GameStore",
+  "description": "A digital game publishing and distribution platform modeled on Steamworks. Developers publish apps (games, DLC, demos), manage store pages, builds, and branches; players purchase packages, submit reviews, collect achievements, trade virtual items on the community market, and engage with workshop content. The environment enforces realistic business rules, state machines, and cross-entity dependencies typical of a large game storefront.",
+  "domain": "gaming",
+  "entities": [
+    {
+      "name": "Developer",
+      "fields": [
+        {
+          "name": "developer_id",
+          "type": "string",
+          "description": "Unique identifier (e.g., 'dev_xxx')"
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Display name (1-200 chars)"
+        },
+        {
+          "name": "email",
+          "type": "string",
+          "description": "Contact email"
+        },
+        {
+          "name": "website",
+          "type": "string",
+          "description": "Developer website URL"
+        },
+        {
+          "name": "is_active",
+          "type": "boolean",
+          "description": "Whether account is active"
+        }
+      ]
+    },
+    {
+      "name": "App",
+      "fields": [
+        {
+          "name": "app_id",
+          "type": "integer",
+          "description": "Unique app identifier (uint32)"
+        },
+        {
+          "name": "developer_id",
+          "type": "string",
+          "description": "Owning developer"
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "App name (unique per developer)"
+        },
+        {
+          "name": "type",
+          "type": "string",
+          "description": "game, dlc, demo, soundtrack, tool, video"
+        },
+        {
+          "name": "is_free",
+          "type": "boolean",
+          "description": "Whether the app is free"
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "draft, review_pending, approved, rejected, released, retired"
+        },
+        {
+          "name": "release_date",
+          "type": "string",
+          "description": "ISO 8601 release date"
+        },
+        {
+          "name": "parent_app_id",
+          "type": "integer",
+          "description": "For DLC/demo/soundtrack, parent app ID"
+        },
+        {
+          "name": "platforms",
+          "type": "list",
+          "description": "List of platforms (windows, mac, linux)"
+        },
+        {
+          "name": "genres",
+          "type": "list",
+          "description": "Genre tags"
+        },
+        {
+          "name": "categories",
+          "type": "list",
+          "description": "Category tags"
+        },
+        {
+          "name": "short_description",
+          "type": "string",
+          "description": "Store tagline"
+        },
+        {
+          "name": "detailed_description",
+          "type": "string",
+          "description": "Full HTML description"
+        },
+        {
+          "name": "header_image_url",
+          "type": "string",
+          "description": "Store header image"
+        }
+      ]
+    },
+    {
+      "name": "Package",
+      "fields": [
+        {
+          "name": "package_id",
+          "type": "integer",
+          "description": "Unique package ID"
+        },
+        {
+          "name": "app_ids",
+          "type": "list",
+          "description": "Apps included in this package"
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Package display name"
+        },
+        {
+          "name": "base_price_cents",
+          "type": "integer",
+          "description": "Base price in USD cents"
+        },
+        {
+          "name": "final_price_cents",
+          "type": "integer",
+          "description": "Current effective price after discount"
+        },
+        {
+          "name": "discount_percent",
+          "type": "integer",
+          "description": "Applied discount percentage"
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "ISO 4217 currency code"
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "active, disabled, pending_review"
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "ISO 8601 timestamp"
+        }
+      ]
+    },
+    {
+      "name": "Player",
+      "fields": [
+        {
+          "name": "player_id",
+          "type": "string",
+          "description": "Unique player identifier (e.g., 'player_xxx')"
+        },
+        {
+          "name": "steam_id",
+          "type": "string",
+          "description": "17-digit numeric SteamID"
+        },
+        {
+          "name": "username",
+          "type": "string",
+          "description": "Unique display handle"
+        },
+        {
+          "name": "wallet_balance_cents",
+          "type": "integer",
+          "description": "Steam Wallet balance in cents"
+        },
+        {
+          "name": "country_code",
+          "type": "string",
+          "description": "ISO 3166-1 alpha-2 billing country"
+        }
+      ]
+    },
+    {
+      "name": "License",
+      "fields": [
+        {
+          "name": "license_id",
+          "type": "string",
+          "description": "Unique license ID"
+        },
+        {
+          "name": "player_id",
+          "type": "string",
+          "description": "License owner"
+        },
+        {
+          "name": "package_id",
+          "type": "integer",
+          "description": "Purchased package"
+        },
+        {
+          "name": "grant_type",
+          "type": "string",
+          "description": "purchase, auto_grant, gift, free_weekend, store_purchase"
+        },
+        {
+          "name": "granted_at",
+          "type": "string",
+          "description": "ISO 8601 timestamp"
+        }
+      ]
+    },
+    {
+      "name": "Review",
+      "fields": [
+        {
+          "name": "review_id",
+          "type": "string",
+          "description": "Unique review ID"
+        },
+        {
+          "name": "player_id",
+          "type": "string",
+          "description": "Author"
+        },
+        {
+          "name": "app_id",
+          "type": "integer",
+          "description": "Reviewed app"
+        },
+        {
+          "name": "recommended",
+          "type": "boolean",
+          "description": "True = thumbs up, false = thumbs down"
+        },
+        {
+          "name": "review_text",
+          "type": "string",
+          "description": "Review content (max 10,000 chars)"
+        },
+        {
+          "name": "playtime_at_review_minutes",
+          "type": "integer",
+          "description": "Player playtime when review was written"
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "ISO 8601 timestamp"
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "ISO 8601 timestamp"
+        }
+      ]
+    },
+    {
+      "name": "AchievementDefinition",
+      "fields": [
+        {
+          "name": "achievement_id",
+          "type": "string",
+          "description": "Unique achievement ID"
+        },
+        {
+          "name": "app_id",
+          "type": "integer",
+          "description": "Associated app"
+        },
+        {
+          "name": "api_name",
+          "type": "string",
+          "description": "Internal name (unique per app)"
+        },
+        {
+          "name": "display_name",
+          "type": "string",
+          "description": "Player-facing name"
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "How to unlock"
+        },
+        {
+          "name": "hidden",
+          "type": "boolean",
+          "description": "Whether hidden until unlocked"
+        }
+      ]
+    },
+    {
+      "name": "PlayerAchievement",
+      "fields": [
+        {
+          "name": "player_id",
+          "type": "string",
+          "description": "Player"
+        },
+        {
+          "name": "achievement_id",
+          "type": "string",
+          "description": "Achievement definition"
+        },
+        {
+          "name": "unlocked",
+          "type": "boolean",
+          "description": "Whether unlocked"
+        },
+        {
+          "name": "unlock_time",
+          "type": "string",
+          "description": "ISO 8601 timestamp if unlocked"
+        }
+      ]
+    },
+    {
+      "name": "ItemDefinition",
+      "fields": [
+        {
+          "name": "itemdef_id",
+          "type": "integer",
+          "description": "Unique item definition ID within app (1-999,999)"
+        },
+        {
+          "name": "app_id",
+          "type": "integer",
+          "description": "Owning app"
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Item display name"
+        },
+        {
+          "name": "type",
+          "type": "string",
+          "description": "item, bundle, generator, playtimegenerator, tag_generator"
+        },
+        {
+          "name": "marketable",
+          "type": "boolean",
+          "description": "Can be sold on market"
+        },
+        {
+          "name": "tradable",
+          "type": "boolean",
+          "description": "Can be traded between players"
+        },
+        {
+          "name": "exchange_recipe",
+          "type": "string",
+          "description": "Crafting recipe string"
+        },
+        {
+          "name": "bundle_contents",
+          "type": "string",
+          "description": "Bundle/generator expansion rules"
+        },
+        {
+          "name": "promo_rules",
+          "type": "string",
+          "description": "Promotion grant rules"
+        }
+      ]
+    },
+    {
+      "name": "InventoryItem",
+      "fields": [
+        {
+          "name": "item_instance_id",
+          "type": "string",
+          "description": "Unique instance ID"
+        },
+        {
+          "name": "app_id",
+          "type": "integer",
+          "description": "Owning app"
+        },
+        {
+          "name": "player_id",
+          "type": "string",
+          "description": "Owner"
+        },
+        {
+          "name": "itemdef_id",
+          "type": "integer",
+          "description": "Item definition reference"
+        },
+        {
+          "name": "quantity",
+          "type": "integer",
+          "description": "Quantity if stackable"
+        },
+        {
+          "name": "state",
+          "type": "string",
+          "description": "normal, in_trade, in_market_listing, escrow"
+        },
+        {
+          "name": "tradable_after",
+          "type": "string",
+          "description": "ISO 8601 when trade restriction lifts"
+        },
+        {
+          "name": "marketable_after",
+          "type": "string",
+          "description": "ISO 8601 when market restriction lifts"
+        }
+      ]
+    },
+    {
+      "name": "MarketListing",
+      "fields": [
+        {
+          "name": "listing_id",
+          "type": "string",
+          "description": "Unique listing ID"
+        },
+        {
+          "name": "item_instance_id",
+          "type": "string",
+          "description": "Item listed (for sell orders)"
+        },
+        {
+          "name": "player_id",
+          "type": "string",
+          "description": "Seller (sell order) or buyer (buy order)"
+        },
+        {
+          "name": "listing_type",
+          "type": "string",
+          "description": "sell_order or buy_order"
+        },
+        {
+          "name": "price_cents",
+          "type": "integer",
+          "description": "Price per item in cents"
+        },
+        {
+          "name": "quantity",
+          "type": "integer",
+          "description": "Quantity offered"
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "active, filled, cancelled, expired"
+        },
+        {
+          "name": "steam_fee_cents",
+          "type": "integer",
+          "description": "Platform fee (computed)"
+        }
+      ]
+    },
+    {
+      "name": "TradeOffer",
+      "fields": [
+        {
+          "name": "trade_id",
+          "type": "string",
+          "description": "Unique trade ID"
+        },
+        {
+          "name": "sender_id",
+          "type": "string",
+          "description": "Sender player"
+        },
+        {
+          "name": "receiver_id",
+          "type": "string",
+          "description": "Receiver player"
+        },
+        {
+          "name": "sender_items",
+          "type": "list",
+          "description": "Item instance IDs offered by sender"
+        },
+        {
+          "name": "receiver_items",
+          "type": "list",
+          "description": "Item instance IDs offered by receiver"
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "pending, accepted, declined, cancelled, countered, expired"
+        }
+      ]
+    },
+    {
+      "name": "GameServer",
+      "fields": [
+        {
+          "name": "server_id",
+          "type": "string",
+          "description": "Unique server ID"
+        },
+        {
+          "name": "developer_id",
+          "type": "string",
+          "description": "Owning developer"
+        },
+        {
+          "name": "app_id",
+          "type": "integer",
+          "description": "Game this server runs"
+        },
+        {
+          "name": "memo",
+          "type": "string",
+          "description": "Descriptive label"
+        },
+        {
+          "name": "login_token",
+          "type": "string",
+          "description": "GSLT token (shown only once)"
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "offline, online, banned, expired"
+        },
+        {
+          "name": "player_count",
+          "type": "integer",
+          "description": "Current players online"
+        }
+      ]
+    },
+    {
+      "name": "WorkshopItem",
+      "fields": [
+        {
+          "name": "item_id",
+          "type": "string",
+          "description": "Unique UGC item ID"
+        },
+        {
+          "name": "app_id",
+          "type": "integer",
+          "description": "Parent game"
+        },
+        {
+          "name": "creator_id",
+          "type": "string",
+          "description": "Player who created it"
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "description": "Item title"
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "Item description"
+        },
+        {
+          "name": "visibility",
+          "type": "string",
+          "description": "public, friends_only, private"
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "published, hidden, removed"
+        },
+        {
+          "name": "subscriber_count",
+          "type": "integer",
+          "description": "Number of subscribers"
+        }
+      ]
+    },
+    {
+      "name": "SaleEvent",
+      "fields": [
+        {
+          "name": "sale_id",
+          "type": "string",
+          "description": "Unique sale ID"
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Sale name"
+        },
+        {
+          "name": "type",
+          "type": "string",
+          "description": "seasonal, themed_festival, daily_deal, weekend_deal, free_weekend, publisher_weekend"
+        },
+        {
+          "name": "app_ids",
+          "type": "list",
+          "description": "Participating apps"
+        },
+        {
+          "name": "discount_percent",
+          "type": "integer",
+          "description": "Discount percentage (0-100)"
+        },
+        {
+          "name": "start_time",
+          "type": "string",
+          "description": "ISO 8601 start"
+        },
+        {
+          "name": "end_time",
+          "type": "string",
+          "description": "ISO 8601 end"
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "scheduled, active, completed, cancelled"
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "create_developer",
+      "description": "Creates a new developer/publisher account. Validates name uniqueness.",
+      "parameters": [
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Display name (1-200 chars)",
+          "default": null
+        },
+        {
+          "name": "email",
+          "type": "string",
+          "description": "Contact email",
+          "default": null
+        },
+        {
+          "name": "website",
+          "type": "string",
+          "description": "Developer website URL (optional)",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "create_app",
+      "description": "Creates a new application in 'draft' status. Name must be unique per developer. DLC/demo/soundtrack require a parent app.",
+      "parameters": [
+        {
+          "name": "developer_id",
+          "type": "string",
+          "description": "Owning developer ID",
+          "default": null
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "App name",
+          "default": null
+        },
+        {
+          "name": "type",
+          "type": "string",
+          "description": "game, dlc, demo, soundtrack, tool, video",
+          "default": "game"
+        },
+        {
+          "name": "parent_app_id",
+          "type": "integer",
+          "description": "Parent app for DLC/demo/soundtrack",
+          "default": null
+        },
+        {
+          "name": "is_free",
+          "type": "boolean",
+          "description": "Free app flag",
+          "default": false
+        },
+        {
+          "name": "platforms",
+          "type": "list",
+          "description": "List of platforms (windows, mac, linux)",
+          "default": [
+            "windows"
+          ]
+        },
+        {
+          "name": "genres",
+          "type": "list",
+          "description": "Genre tags from reference list",
+          "default": null
+        },
+        {
+          "name": "categories",
+          "type": "list",
+          "description": "Category tags from reference list",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "submit_app_for_review",
+      "description": "Submits a draft app for review. Validates store page completeness (short description, detailed description, header image, at least one category, at least one genre, at least one screenshot). Changes status to 'review_pending'.",
+      "parameters": [
+        {
+          "name": "app_id",
+          "type": "integer",
+          "description": "App ID to submit",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "release_app",
+      "description": "Releases an approved app. Sets status to 'released', release_date to now. Requires at least one package and a build on the default branch.",
+      "parameters": [
+        {
+          "name": "app_id",
+          "type": "integer",
+          "description": "App ID to release",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "create_package",
+      "description": "Creates a purchasable package. Base price must meet minimum threshold ($0.99 equivalent). All app_ids must exist and belong to the same developer.",
+      "parameters": [
+        {
+          "name": "developer_id",
+          "type": "string",
+          "description": "Developer creating the package",
+          "default": null
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Package display name",
+          "default": null
+        },
+        {
+          "name": "app_ids",
+          "type": "list",
+          "description": "List of app IDs included",
+          "default": null
+        },
+        {
+          "name": "base_price_cents",
+          "type": "integer",
+          "description": "Base price in USD cents (>= 0)",
+          "default": null
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "Currency code (e.g., USD)",
+          "default": "USD"
+        }
+      ]
+    },
+    {
+      "name": "update_package_price",
+      "description": "Updates base price. Enforces 30-day discount cooldown after a price increase, and 30-day release price lock (cannot increase within 30 days of release).",
+      "parameters": [
+        {
+          "name": "package_id",
+          "type": "integer",
+          "description": "Package ID",
+          "default": null
+        },
+        {
+          "name": "base_price_cents",
+          "type": "integer",
+          "description": "New base price",
+          "default": null
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "Currency code",
+          "default": "USD"
+        }
+      ]
+    },
+    {
+      "name": "purchase_package",
+      "description": "Purchases a package for a player. Deducts wallet balance. Creates a License. Validates player does not already own the package, and that developer accounts cannot purchase their own packages.",
+      "parameters": [
+        {
+          "name": "player_id",
+          "type": "string",
+          "description": "Purchasing player",
+          "default": null
+        },
+        {
+          "name": "package_id",
+          "type": "integer",
+          "description": "Package ID",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "submit_review",
+      "description": "Submits a player review for an app. Player must own the app and have at least 5 minutes playtime. Only one review per player per app; updates existing review if resubmitted.",
+      "parameters": [
+        {
+          "name": "player_id",
+          "type": "string",
+          "description": "Review author",
+          "default": null
+        },
+        {
+          "name": "app_id",
+          "type": "integer",
+          "description": "Reviewed app",
+          "default": null
+        },
+        {
+          "name": "recommended",
+          "type": "boolean",
+          "description": "Thumbs up (true) or down (false)",
+          "default": null
+        },
+        {
+          "name": "review_text",
+          "type": "string",
+          "description": "Review content (max 10,000 chars)",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "define_achievement",
+      "description": "Creates a new achievement definition for an app. api_name must be unique per app.",
+      "parameters": [
+        {
+          "name": "app_id",
+          "type": "integer",
+          "description": "App ID",
+          "default": null
+        },
+        {
+          "name": "api_name",
+          "type": "string",
+          "description": "Internal name",
+          "default": null
+        },
+        {
+          "name": "display_name",
+          "type": "string",
+          "description": "Player-facing name",
+          "default": null
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "How to unlock",
+          "default": null
+        },
+        {
+          "name": "hidden",
+          "type": "boolean",
+          "description": "Whether hidden until unlocked",
+          "default": false
+        }
+      ]
+    },
+    {
+      "name": "unlock_achievement",
+      "description": "Unlocks an achievement for a player. Idempotent. Player must own the app.",
+      "parameters": [
+        {
+          "name": "player_id",
+          "type": "string",
+          "description": "Player ID",
+          "default": null
+        },
+        {
+          "name": "achievement_id",
+          "type": "string",
+          "description": "Achievement definition ID",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "grant_item",
+      "description": "Grants inventory items to a player. Resolves bundles and generators. Checks purchase_limit and promo_rules. Player must own the app.",
+      "parameters": [
+        {
+          "name": "developer_id",
+          "type": "string",
+          "description": "Developer granting the item",
+          "default": null
+        },
+        {
+          "name": "player_id",
+          "type": "string",
+          "description": "Target player",
+          "default": null
+        },
+        {
+          "name": "app_id",
+          "type": "integer",
+          "description": "App that defines the item",
+          "default": null
+        },
+        {
+          "name": "itemdef_id",
+          "type": "integer",
+          "description": "Item definition ID",
+          "default": null
+        },
+        {
+          "name": "quantity",
+          "type": "integer",
+          "description": "Number to grant",
+          "default": 1
+        }
+      ]
+    },
+    {
+      "name": "exchange_items",
+      "description": "Performs an item crafting/exchange recipe atomically. Consumes material items and creates result items. Validates recipe match.",
+      "parameters": [
+        {
+          "name": "player_id",
+          "type": "string",
+          "description": "Player performing exchange",
+          "default": null
+        },
+        {
+          "name": "app_id",
+          "type": "integer",
+          "description": "App ID",
+          "default": null
+        },
+        {
+          "name": "target_itemdef_id",
+          "type": "integer",
+          "description": "Result item definition ID",
+          "default": null
+        },
+        {
+          "name": "material_item_instance_ids",
+          "type": "list",
+          "description": "List of item instance IDs to consume",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "create_market_listing",
+      "description": "Creates a sell order for an item. Item must be marketable, marketable_after must have passed, and item state must be 'normal'. Calculates steam fee. Item state becomes 'in_market_listing'.",
+      "parameters": [
+        {
+          "name": "player_id",
+          "type": "string",
+          "description": "Seller",
+          "default": null
+        },
+        {
+          "name": "item_instance_id",
+          "type": "string",
+          "description": "Item to list",
+          "default": null
+        },
+        {
+          "name": "price_cents",
+          "type": "integer",
+          "description": "Price in cents",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "create_trade_offer",
+      "description": "Creates a pending trade offer between two players. Validates all items are tradable, in 'normal' state, and tradable_after has passed. Cannot trade with self. Transitions items to 'in_trade' state.",
+      "parameters": [
+        {
+          "name": "sender_id",
+          "type": "string",
+          "description": "Sender player",
+          "default": null
+        },
+        {
+          "name": "receiver_id",
+          "type": "string",
+          "description": "Receiver player",
+          "default": null
+        },
+        {
+          "name": "sender_items",
+          "type": "list",
+          "description": "List of item instance IDs from sender",
+          "default": null
+        },
+        {
+          "name": "receiver_items",
+          "type": "list",
+          "description": "List of item instance IDs from receiver",
+          "default": null
+        },
+        {
+          "name": "message",
+          "type": "string",
+          "description": "Optional message (max 500 chars)",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "accept_trade_offer",
+      "description": "Accepts a pending trade. Transfers ownership of all items, updates states. Applies trade holds if any item has remaining restriction.",
+      "parameters": [
+        {
+          "name": "trade_id",
+          "type": "string",
+          "description": "Trade offer ID",
+          "default": null
+        },
+        {
+          "name": "receiver_id",
+          "type": "string",
+          "description": "Receiver confirming acceptance",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "create_game_server",
+      "description": "Creates a game server account (GSLT) for an app. Developer must own the app. Max 1,000 servers per developer.",
+      "parameters": [
+        {
+          "name": "developer_id",
+          "type": "string",
+          "description": "Developer ID",
+          "default": null
+        },
+        {
+          "name": "app_id",
+          "type": "integer",
+          "description": "Game app ID",
+          "default": null
+        },
+        {
+          "name": "memo",
+          "type": "string",
+          "description": "Descriptive label (1-200 chars)",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "delete_game_server",
+      "description": "Deletes a game server account. Server must be in 'offline' state. Irreversible.",
+      "parameters": [
+        {
+          "name": "server_id",
+          "type": "string",
+          "description": "Server ID",
+          "default": null
+        },
+        {
+          "name": "developer_id",
+          "type": "string",
+          "description": "Developer ID",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "create_workshop_item",
+      "description": "Creates a new workshop item for an app. Player must own the app. Max 1,000 items per player per app.",
+      "parameters": [
+        {
+          "name": "player_id",
+          "type": "string",
+          "description": "Creator player",
+          "default": null
+        },
+        {
+          "name": "app_id",
+          "type": "integer",
+          "description": "App ID",
+          "default": null
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "description": "Item title (1-200 chars)",
+          "default": null
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "Item description (max 50,000 chars)",
+          "default": null
+        },
+        {
+          "name": "visibility",
+          "type": "string",
+          "description": "public, friends_only, private",
+          "default": "public"
+        },
+        {
+          "name": "tags",
+          "type": "list",
+          "description": "User-defined tags",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "create_sale_event",
+      "description": "Creates a promotional sale event. Validates no overlapping active sales for same apps, discount_percent within maximum tier allowed, and duration limits per sale type.",
+      "parameters": [
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Sale name",
+          "default": null
+        },
+        {
+          "name": "type",
+          "type": "string",
+          "description": "Sale type (e.g., seasonal, daily_deal)",
+          "default": null
+        },
+        {
+          "name": "app_ids",
+          "type": "list",
+          "description": "Participating apps",
+          "default": null
+        },
+        {
+          "name": "discount_percent",
+          "type": "integer",
+          "description": "Discount percentage (0-100)",
+          "default": null
+        },
+        {
+          "name": "start_time",
+          "type": "string",
+          "description": "ISO 8601 start time (future)",
+          "default": null
+        },
+        {
+          "name": "end_time",
+          "type": "string",
+          "description": "ISO 8601 end time (after start)",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "activate_sale",
+      "description": "Activates a scheduled sale. Applies discounts to packages. Checks no overlapping active sales.",
+      "parameters": [
+        {
+          "name": "sale_id",
+          "type": "string",
+          "description": "Sale event ID",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "init_microtransaction",
+      "description": "Initiates an in-game purchase. Reserves funds from player wallet (pending). Player must own the app.",
+      "parameters": [
+        {
+          "name": "player_id",
+          "type": "string",
+          "description": "Player ID",
+          "default": null
+        },
+        {
+          "name": "app_id",
+          "type": "integer",
+          "description": "App ID",
+          "default": null
+        },
+        {
+          "name": "amount_cents",
+          "type": "integer",
+          "description": "Amount in cents",
+          "default": null
+        },
+        {
+          "name": "item_id",
+          "type": "string",
+          "description": "Optional item being purchased",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "finalize_microtransaction",
+      "description": "Finalizes an initiated microtransaction, deducting funds from wallet.",
+      "parameters": [
+        {
+          "name": "transaction_id",
+          "type": "string",
+          "description": "Transaction ID",
+          "default": null
+        }
+      ]
+    }
+  ]
+}

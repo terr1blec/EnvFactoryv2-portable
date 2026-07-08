@@ -1,0 +1,1574 @@
+{
+  "name": "GridFlow",
+  "description": "Distributed Energy Resource Management (DERM) platform for managing customer sites with solar, battery, EV charger, and HVAC assets; enrolling in demand response programs; dispatching batteries against time-of-use tariffs; and monitoring energy production/consumption.",
+  "domain": "energy",
+  "entities": [
+    {
+      "name": "Site",
+      "fields": [
+        {
+          "name": "site_id",
+          "type": "string",
+          "description": "Unique site identifier (prefix: site_)"
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Customer-facing site name (1-200 chars)"
+        },
+        {
+          "name": "address",
+          "type": "string",
+          "description": "Physical street address (1-500 chars)"
+        },
+        {
+          "name": "utility_id",
+          "type": "string",
+          "description": "Utility company identifier (e.g., PGE, SCE)"
+        },
+        {
+          "name": "tariff_id",
+          "type": "string",
+          "description": "FK to Tariff, nullable"
+        },
+        {
+          "name": "capacity_kw",
+          "type": "float",
+          "description": "Maximum grid interconnection capacity (1.0-10000.0)"
+        },
+        {
+          "name": "net_metering_enabled",
+          "type": "boolean",
+          "description": "Whether net metering credits are active"
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Lifecycle state: active, inactive, pending_commissioning, decommissioned"
+        },
+        {
+          "name": "timezone",
+          "type": "string",
+          "description": "IANA timezone identifier"
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "ISO 8601 creation timestamp"
+        }
+      ]
+    },
+    {
+      "name": "EnergyAsset",
+      "fields": [
+        {
+          "name": "asset_id",
+          "type": "string",
+          "description": "Unique asset identifier (prefix: asset_)"
+        },
+        {
+          "name": "site_id",
+          "type": "string",
+          "description": "FK to Site"
+        },
+        {
+          "name": "type",
+          "type": "string",
+          "description": "Device type: battery, solar_inverter, ev_charger, hvac"
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Asset display name (1-200 chars)"
+        },
+        {
+          "name": "manufacturer",
+          "type": "string",
+          "description": "OEM name (1-100 chars)"
+        },
+        {
+          "name": "model",
+          "type": "string",
+          "description": "Device model number (1-100 chars)"
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Connectivity/health: online, offline, faulted, maintenance, commissioning"
+        },
+        {
+          "name": "firmware_version",
+          "type": "string",
+          "description": "Current firmware version (1-50 chars)"
+        },
+        {
+          "name": "last_telemetry_at",
+          "type": "string",
+          "description": "Timestamp of last data received, nullable"
+        },
+        {
+          "name": "settings",
+          "type": "dict",
+          "description": "Writable device settings (type-specific)"
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "Installation/creation timestamp"
+        }
+      ]
+    },
+    {
+      "name": "BatteryAsset",
+      "fields": [
+        {
+          "name": "capacity_kwh",
+          "type": "float",
+          "description": "Total energy capacity in kWh (1.0-100000.0)"
+        },
+        {
+          "name": "usable_capacity_kwh",
+          "type": "float",
+          "description": "Usable energy capacity (1.0-100000.0)"
+        },
+        {
+          "name": "min_soc_pct",
+          "type": "float",
+          "description": "Minimum allowed state of charge (0.0-20.0)"
+        },
+        {
+          "name": "max_charge_power_kw",
+          "type": "float",
+          "description": "Maximum charge rate in kW (0.1-10000.0)"
+        },
+        {
+          "name": "max_discharge_power_kw",
+          "type": "float",
+          "description": "Maximum discharge rate in kW (0.1-10000.0)"
+        },
+        {
+          "name": "round_trip_efficiency_pct",
+          "type": "float",
+          "description": "Round-trip efficiency (70.0-99.0)"
+        },
+        {
+          "name": "soc_pct",
+          "type": "float",
+          "description": "Current state of charge (0.0-100.0)"
+        },
+        {
+          "name": "current_power_kw",
+          "type": "float",
+          "description": "Current power flow (positive=discharge, negative=charge)"
+        },
+        {
+          "name": "charge_discharge_cycles",
+          "type": "integer",
+          "description": "Accumulated cycle count (0-999999)"
+        }
+      ]
+    },
+    {
+      "name": "SolarInverterAsset",
+      "fields": [
+        {
+          "name": "peak_power_kw",
+          "type": "float",
+          "description": "DC peak power rating (0.1-10000.0)"
+        },
+        {
+          "name": "current_production_kw",
+          "type": "float",
+          "description": "Current AC output (0.0+)"
+        },
+        {
+          "name": "daily_yield_kwh",
+          "type": "float",
+          "description": "Today's energy production (0.0+)"
+        },
+        {
+          "name": "total_yield_kwh",
+          "type": "float",
+          "description": "Lifetime energy production (0.0+)"
+        },
+        {
+          "name": "mppt_strings",
+          "type": "integer",
+          "description": "Number of MPPT inputs (1-12)"
+        },
+        {
+          "name": "is_read_only",
+          "type": "boolean",
+          "description": "Always true; solar inverters are read-only"
+        }
+      ]
+    },
+    {
+      "name": "EVChargerAsset",
+      "fields": [
+        {
+          "name": "max_power_kw",
+          "type": "float",
+          "description": "Maximum charging power (1.0-350.0)"
+        },
+        {
+          "name": "connector_type",
+          "type": "string",
+          "description": "Connector standard: J1772, CCS, CHAdeMO, NACS, Type2"
+        },
+        {
+          "name": "charging_status",
+          "type": "string",
+          "description": "Session state: idle, charging, scheduled, complete, faulted"
+        },
+        {
+          "name": "session_power_kw",
+          "type": "float",
+          "description": "Current charging power (0.0+)"
+        },
+        {
+          "name": "session_energy_kwh",
+          "type": "float",
+          "description": "Energy delivered in current session (0.0+)"
+        }
+      ]
+    },
+    {
+      "name": "Meter",
+      "fields": [
+        {
+          "name": "meter_id",
+          "type": "string",
+          "description": "Unique meter identifier (prefix: meter_)"
+        },
+        {
+          "name": "site_id",
+          "type": "string",
+          "description": "FK to Site"
+        },
+        {
+          "name": "utility_meter_id",
+          "type": "string",
+          "description": "Utility's identifier for this meter, nullable (1-50 chars)"
+        },
+        {
+          "name": "direction",
+          "type": "string",
+          "description": "What the meter measures: net, production_only, consumption_only"
+        },
+        {
+          "name": "interval_minutes",
+          "type": "integer",
+          "description": "Meter reading interval (1, 5, 15, 30, 60)"
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Operational status: active, inactive, faulted"
+        },
+        {
+          "name": "reading",
+          "type": "float",
+          "description": "Latest net power reading in kW (positive=import, negative=export)"
+        }
+      ]
+    },
+    {
+      "name": "MeterReading",
+      "fields": [
+        {
+          "name": "reading_id",
+          "type": "string",
+          "description": "Unique reading identifier (prefix: rdg_)"
+        },
+        {
+          "name": "meter_id",
+          "type": "string",
+          "description": "FK to Meter"
+        },
+        {
+          "name": "start_time",
+          "type": "string",
+          "description": "Interval start (ISO 8601)"
+        },
+        {
+          "name": "end_time",
+          "type": "string",
+          "description": "Interval end (must be after start)"
+        },
+        {
+          "name": "import_kwh",
+          "type": "float",
+          "description": "Energy imported from grid (0.0+)"
+        },
+        {
+          "name": "export_kwh",
+          "type": "float",
+          "description": "Energy exported to grid (0.0+)"
+        },
+        {
+          "name": "net_kwh",
+          "type": "float",
+          "description": "import - export"
+        },
+        {
+          "name": "quality",
+          "type": "string",
+          "description": "Reading quality: valid, estimated, invalid, substituted"
+        }
+      ]
+    },
+    {
+      "name": "Tariff",
+      "fields": [
+        {
+          "name": "tariff_id",
+          "type": "string",
+          "description": "Unique tariff identifier (prefix: tar_)"
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Tariff name (e.g., PG&E E-TOU-C)"
+        },
+        {
+          "name": "utility_id",
+          "type": "string",
+          "description": "Issuing utility (1-100 chars)"
+        },
+        {
+          "name": "customer_class",
+          "type": "string",
+          "description": "residential, commercial, industrial"
+        },
+        {
+          "name": "peak_kwh_rate",
+          "type": "float",
+          "description": "Price per kWh during peak periods (0.0+)"
+        },
+        {
+          "name": "off_peak_kwh_rate",
+          "type": "float",
+          "description": "Price per kWh during off-peak periods (0.0+)"
+        },
+        {
+          "name": "partial_peak_kwh_rate",
+          "type": "float",
+          "description": "Price per kWh during partial-peak periods (0.0+)"
+        },
+        {
+          "name": "peak_periods",
+          "type": "list",
+          "description": "Schedule: [{days, start_hour, end_hour}]"
+        },
+        {
+          "name": "demand_charge_kw",
+          "type": "float",
+          "description": "Demand charge per kW (0.0+)"
+        },
+        {
+          "name": "net_export_rate",
+          "type": "float",
+          "description": "Rate paid for energy exported to grid (0.0+)"
+        },
+        {
+          "name": "monthly_fee",
+          "type": "float",
+          "description": "Fixed monthly service fee (0.0+)"
+        },
+        {
+          "name": "effective_date",
+          "type": "string",
+          "description": "When tariff takes effect (ISO 8601 date)"
+        },
+        {
+          "name": "expiration_date",
+          "type": "string",
+          "description": "When tariff expires, nullable (ISO 8601 date)"
+        }
+      ]
+    },
+    {
+      "name": "DemandResponseProgram",
+      "fields": [
+        {
+          "name": "program_id",
+          "type": "string",
+          "description": "Unique program identifier (prefix: drp_)"
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Program name (1-200 chars)"
+        },
+        {
+          "name": "utility_id",
+          "type": "string",
+          "description": "Operating utility (1-100 chars)"
+        },
+        {
+          "name": "program_type",
+          "type": "string",
+          "description": "price_based, incentive_based, emergency, capacity_bidding"
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "active, inactive, pending_approval, retired"
+        },
+        {
+          "name": "min_reduction_kw",
+          "type": "float",
+          "description": "Minimum load reduction required per event (0.0+)"
+        },
+        {
+          "name": "max_events_per_year",
+          "type": "integer",
+          "description": "Maximum events per site per year (1-365)"
+        },
+        {
+          "name": "max_event_duration_hours",
+          "type": "float",
+          "description": "Maximum duration of a single event (0.5-24.0)"
+        },
+        {
+          "name": "notification_lead_minutes",
+          "type": "integer",
+          "description": "Minimum advance notice (5-1440)"
+        },
+        {
+          "name": "penalty_for_non_compliance",
+          "type": "float",
+          "description": "Penalty per kWh of shortfall (0.0-100.0)"
+        },
+        {
+          "name": "incentive_rate",
+          "type": "float",
+          "description": "Incentive per kWh reduced (0.0+)"
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "Creation timestamp"
+        }
+      ]
+    },
+    {
+      "name": "DREvent",
+      "fields": [
+        {
+          "name": "event_id",
+          "type": "string",
+          "description": "Unique event identifier (prefix: dre_)"
+        },
+        {
+          "name": "program_id",
+          "type": "string",
+          "description": "FK to DemandResponseProgram"
+        },
+        {
+          "name": "site_ids",
+          "type": "list",
+          "description": "FK to Site, min 1"
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "scheduled, active, completed, cancelled, expired"
+        },
+        {
+          "name": "start_time",
+          "type": "string",
+          "description": "When load reduction starts (ISO 8601)"
+        },
+        {
+          "name": "end_time",
+          "type": "string",
+          "description": "When load reduction ends (ISO 8601)"
+        },
+        {
+          "name": "target_reduction_kw",
+          "type": "float",
+          "description": "Load reduction target per site (0.0+)"
+        },
+        {
+          "name": "actual_reduction_kw",
+          "type": "float",
+          "description": "Measured reduction, nullable (0.0+)"
+        },
+        {
+          "name": "payload_type",
+          "type": "string",
+          "description": "PRICE, LOAD_SHED, CAPACITY"
+        },
+        {
+          "name": "payload_value",
+          "type": "float",
+          "description": "Price $/kWh or load kW target"
+        },
+        {
+          "name": "opt_status",
+          "type": "string",
+          "description": "opt_in, opt_out, pending, not_applicable"
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "When the event was created"
+        }
+      ]
+    },
+    {
+      "name": "DispatchSchedule",
+      "fields": [
+        {
+          "name": "schedule_id",
+          "type": "string",
+          "description": "Unique schedule identifier (prefix: sch_)"
+        },
+        {
+          "name": "asset_id",
+          "type": "string",
+          "description": "FK to BatteryAsset"
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "active, completed, cancelled, failed"
+        },
+        {
+          "name": "slots",
+          "type": "list",
+          "description": "Array of schedule slots (max 96)"
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "Creation timestamp"
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "create_site",
+      "description": "Creates a new site in pending_commissioning status. Validates tariff_id if provided. Returns the created Site object.",
+      "parameters": [
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Customer-facing site name",
+          "default": null
+        },
+        {
+          "name": "address",
+          "type": "string",
+          "description": "Physical street address",
+          "default": null
+        },
+        {
+          "name": "utility_id",
+          "type": "string",
+          "description": "Utility company identifier",
+          "default": null
+        },
+        {
+          "name": "capacity_kw",
+          "type": "float",
+          "description": "Maximum grid interconnection capacity",
+          "default": null
+        },
+        {
+          "name": "timezone",
+          "type": "string",
+          "description": "IANA timezone identifier",
+          "default": null
+        },
+        {
+          "name": "net_metering_enabled",
+          "type": "boolean",
+          "description": "Whether net metering credits are active",
+          "default": false
+        },
+        {
+          "name": "tariff_id",
+          "type": "string",
+          "description": "Tariff identifier, nullable",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "get_site",
+      "description": "Retrieves full site details with asset summary (counts per type, total capacity).",
+      "parameters": [
+        {
+          "name": "site_id",
+          "type": "string",
+          "description": "Unique site identifier",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "update_site",
+      "description": "Updates mutable site fields. Cannot transition from decommissioned. Status transitions validated by state machine. Activation requires at least one registered asset.",
+      "parameters": [
+        {
+          "name": "site_id",
+          "type": "string",
+          "description": "Unique site identifier",
+          "default": null
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "New site name",
+          "default": null
+        },
+        {
+          "name": "address",
+          "type": "string",
+          "description": "New address",
+          "default": null
+        },
+        {
+          "name": "utility_id",
+          "type": "string",
+          "description": "New utility identifier",
+          "default": null
+        },
+        {
+          "name": "capacity_kw",
+          "type": "float",
+          "description": "New capacity",
+          "default": null
+        },
+        {
+          "name": "tariff_id",
+          "type": "string",
+          "description": "New tariff identifier",
+          "default": null
+        },
+        {
+          "name": "net_metering_enabled",
+          "type": "boolean",
+          "description": "Net metering flag",
+          "default": null
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "New lifecycle state",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "list_sites",
+      "description": "Paginated list of sites with optional filters.",
+      "parameters": [
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Filter by status",
+          "default": null
+        },
+        {
+          "name": "utility_id",
+          "type": "string",
+          "description": "Filter by utility",
+          "default": null
+        },
+        {
+          "name": "page",
+          "type": "integer",
+          "description": "Page number",
+          "default": 1
+        },
+        {
+          "name": "per_page",
+          "type": "integer",
+          "description": "Items per page",
+          "default": 20
+        }
+      ]
+    },
+    {
+      "name": "delete_site",
+      "description": "Soft-deletes a site by setting status to decommissioned. Fails if site has active DR events or running DispatchSchedules.",
+      "parameters": [
+        {
+          "name": "site_id",
+          "type": "string",
+          "description": "Unique site identifier",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "register_asset",
+      "description": "Registers a new energy asset at a site. Site must be active or pending_commissioning. Type-specific validations on required fields.",
+      "parameters": [
+        {
+          "name": "site_id",
+          "type": "string",
+          "description": "Parent site identifier",
+          "default": null
+        },
+        {
+          "name": "type",
+          "type": "string",
+          "description": "Device type: battery, solar_inverter, ev_charger, hvac",
+          "default": null
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Asset display name",
+          "default": null
+        },
+        {
+          "name": "manufacturer",
+          "type": "string",
+          "description": "OEM name",
+          "default": null
+        },
+        {
+          "name": "model",
+          "type": "string",
+          "description": "Device model number",
+          "default": null
+        },
+        {
+          "name": "capacity_kwh",
+          "type": "float",
+          "description": "Battery capacity (required if type=battery)",
+          "default": null
+        },
+        {
+          "name": "peak_power_kw",
+          "type": "float",
+          "description": "Solar peak power (required if type=solar_inverter)",
+          "default": null
+        },
+        {
+          "name": "max_power_kw",
+          "type": "float",
+          "description": "EV charger max power (required if type=ev_charger)",
+          "default": null
+        },
+        {
+          "name": "connector_type",
+          "type": "string",
+          "description": "EV charger connector type",
+          "default": null
+        },
+        {
+          "name": "mppt_strings",
+          "type": "integer",
+          "description": "Solar MPPT strings (default 2)",
+          "default": null
+        },
+        {
+          "name": "min_soc_pct",
+          "type": "float",
+          "description": "Battery min SOC percentage",
+          "default": 5.0
+        },
+        {
+          "name": "usable_capacity_kwh",
+          "type": "float",
+          "description": "Battery usable capacity",
+          "default": null
+        },
+        {
+          "name": "max_charge_power_kw",
+          "type": "float",
+          "description": "Battery max charge power",
+          "default": null
+        },
+        {
+          "name": "max_discharge_power_kw",
+          "type": "float",
+          "description": "Battery max discharge power",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "get_asset",
+      "description": "Returns full device state including live telemetry. Returns type-specific subclass based on asset type.",
+      "parameters": [
+        {
+          "name": "asset_id",
+          "type": "string",
+          "description": "Unique asset identifier",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "update_asset_settings",
+      "description": "Writes sparse device settings. Only writable keys accepted; read-only keys rejected.",
+      "parameters": [
+        {
+          "name": "asset_id",
+          "type": "string",
+          "description": "Unique asset identifier",
+          "default": null
+        },
+        {
+          "name": "settings",
+          "type": "dict",
+          "description": "Key-value map of settings to update",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "list_assets",
+      "description": "Lists assets with optional filters.",
+      "parameters": [
+        {
+          "name": "site_id",
+          "type": "string",
+          "description": "Filter by site",
+          "default": null
+        },
+        {
+          "name": "type",
+          "type": "string",
+          "description": "Filter by asset type",
+          "default": null
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Filter by status",
+          "default": null
+        },
+        {
+          "name": "page",
+          "type": "integer",
+          "description": "Page number",
+          "default": 1
+        },
+        {
+          "name": "per_page",
+          "type": "integer",
+          "description": "Items per page",
+          "default": 20
+        }
+      ]
+    },
+    {
+      "name": "remove_asset",
+      "description": "Removes an asset. Fails if asset has active DispatchSchedule (battery only).",
+      "parameters": [
+        {
+          "name": "asset_id",
+          "type": "string",
+          "description": "Unique asset identifier",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "get_battery_state",
+      "description": "Returns current battery state: soc_pct, current_power_kw, capacity_kwh, grid_mode, charge_discharge_cycles. Asset must be type=battery.",
+      "parameters": [
+        {
+          "name": "asset_id",
+          "type": "string",
+          "description": "Battery asset identifier",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "dispatch_battery",
+      "description": "Sends an immediate push command to a battery. Async: returns action_id. Validates command against capabilities. on_conflict controls overlap behavior. Power changes are ramped if change >50% max power/minute.",
+      "parameters": [
+        {
+          "name": "asset_id",
+          "type": "string",
+          "description": "Battery asset identifier",
+          "default": null
+        },
+        {
+          "name": "command",
+          "type": "string",
+          "description": "charge, discharge, idle, auto",
+          "default": null
+        },
+        {
+          "name": "power_kw",
+          "type": "float",
+          "description": "Power rate (null = device maximum)",
+          "default": null
+        },
+        {
+          "name": "target_soc_pct",
+          "type": "float",
+          "description": "Target SOC (null = no target)",
+          "default": null
+        },
+        {
+          "name": "duration_minutes",
+          "type": "integer",
+          "description": "Duration (null = indefinite)",
+          "default": null
+        },
+        {
+          "name": "on_conflict",
+          "type": "string",
+          "description": "cancel_and_replace, queue_after, raise",
+          "default": "cancel_and_replace"
+        }
+      ]
+    },
+    {
+      "name": "set_battery_schedule",
+      "description": "Sets or replaces the battery's dispatch schedule. Clears previous schedule on cancel_and_replace conflict. Max 96 slots.",
+      "parameters": [
+        {
+          "name": "asset_id",
+          "type": "string",
+          "description": "Battery asset identifier",
+          "default": null
+        },
+        {
+          "name": "slots",
+          "type": "list",
+          "description": "Array of schedule slots with start_time, end_time, command, power_kw, target_soc_pct",
+          "default": null
+        },
+        {
+          "name": "on_conflict",
+          "type": "string",
+          "description": "cancel_and_replace, queue_after",
+          "default": "cancel_and_replace"
+        }
+      ]
+    },
+    {
+      "name": "get_battery_schedule",
+      "description": "Returns the currently active schedule.",
+      "parameters": [
+        {
+          "name": "asset_id",
+          "type": "string",
+          "description": "Battery asset identifier",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "clear_battery_schedule",
+      "description": "Cancels and removes the current schedule.",
+      "parameters": [
+        {
+          "name": "asset_id",
+          "type": "string",
+          "description": "Battery asset identifier",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "get_action_status",
+      "description": "Polls the status of an asynchronous dispatch action.",
+      "parameters": [
+        {
+          "name": "action_id",
+          "type": "string",
+          "description": "Action identifier from dispatch_battery",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "get_solar_state",
+      "description": "Returns current solar production: current_production_kw, daily_yield_kwh, total_yield_kwh. Asset must be type=solar_inverter (read-only).",
+      "parameters": [
+        {
+          "name": "asset_id",
+          "type": "string",
+          "description": "Solar inverter asset identifier",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "get_ev_charger_state",
+      "description": "Returns EV charger state: charging_status, session_power_kw, session_energy_kwh, connector_type. Asset must be type=ev_charger.",
+      "parameters": [
+        {
+          "name": "asset_id",
+          "type": "string",
+          "description": "EV charger asset identifier",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "set_ev_charger",
+      "description": "Start or stop EV charging. Optionally cap charging power. Session automatically stops after 8 hours unless scheduled.",
+      "parameters": [
+        {
+          "name": "asset_id",
+          "type": "string",
+          "description": "EV charger asset identifier",
+          "default": null
+        },
+        {
+          "name": "command",
+          "type": "string",
+          "description": "charge, idle",
+          "default": null
+        },
+        {
+          "name": "power_kw",
+          "type": "float",
+          "description": "Charging power cap (null = max)",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "get_meter",
+      "description": "Returns meter details and latest reading.",
+      "parameters": [
+        {
+          "name": "meter_id",
+          "type": "string",
+          "description": "Unique meter identifier",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "list_meters",
+      "description": "Lists meters for a site or all.",
+      "parameters": [
+        {
+          "name": "site_id",
+          "type": "string",
+          "description": "Filter by site",
+          "default": null
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Filter by status",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "get_meter_readings",
+      "description": "Returns interval reading data for the time range. Max range 90 days. Granularity must match meter interval_minutes.",
+      "parameters": [
+        {
+          "name": "meter_id",
+          "type": "string",
+          "description": "Meter identifier",
+          "default": null
+        },
+        {
+          "name": "start_time",
+          "type": "string",
+          "description": "ISO 8601 start",
+          "default": null
+        },
+        {
+          "name": "end_time",
+          "type": "string",
+          "description": "ISO 8601 end",
+          "default": null
+        },
+        {
+          "name": "granularity_minutes",
+          "type": "integer",
+          "description": "Must match meter interval",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "get_site_energy_summary",
+      "description": "Daily summary: total_import_kwh, total_export_kwh, net_kwh, peak_import_kw, peak_export_kw, estimated_cost. Requires tariff assignment.",
+      "parameters": [
+        {
+          "name": "site_id",
+          "type": "string",
+          "description": "Site identifier",
+          "default": null
+        },
+        {
+          "name": "date",
+          "type": "string",
+          "description": "Date in YYYY-MM-DD format",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "get_live_site_flow",
+      "description": "Real-time snapshot: grid_import_kw, grid_export_kw, solar_production_kw, battery_power_kw, consumption_kw, net_load_kw.",
+      "parameters": [
+        {
+          "name": "site_id",
+          "type": "string",
+          "description": "Site identifier",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "create_dr_program",
+      "description": "Creates a new DR program in active status.",
+      "parameters": [
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Program name",
+          "default": null
+        },
+        {
+          "name": "utility_id",
+          "type": "string",
+          "description": "Operating utility",
+          "default": null
+        },
+        {
+          "name": "program_type",
+          "type": "string",
+          "description": "price_based, incentive_based, emergency, capacity_bidding",
+          "default": null
+        },
+        {
+          "name": "min_reduction_kw",
+          "type": "float",
+          "description": "Minimum load reduction per event",
+          "default": null
+        },
+        {
+          "name": "max_events_per_year",
+          "type": "integer",
+          "description": "Maximum events per site per year",
+          "default": null
+        },
+        {
+          "name": "max_event_duration_hours",
+          "type": "float",
+          "description": "Maximum event duration",
+          "default": null
+        },
+        {
+          "name": "notification_lead_minutes",
+          "type": "integer",
+          "description": "Minimum advance notice",
+          "default": null
+        },
+        {
+          "name": "penalty_for_non_compliance",
+          "type": "float",
+          "description": "Penalty per kWh shortfall",
+          "default": null
+        },
+        {
+          "name": "incentive_rate",
+          "type": "float",
+          "description": "Incentive per kWh reduced",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "list_dr_programs",
+      "description": "Lists available DR programs with optional filters.",
+      "parameters": [
+        {
+          "name": "utility_id",
+          "type": "string",
+          "description": "Filter by utility",
+          "default": null
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Filter by status",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "get_dr_program",
+      "description": "Full program details.",
+      "parameters": [
+        {
+          "name": "program_id",
+          "type": "string",
+          "description": "Program identifier",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "enroll_site_in_program",
+      "description": "Enrolls an active site. Fails if site capacity < program min_reduction_kw or site has only solar assets for programs requiring active load reduction.",
+      "parameters": [
+        {
+          "name": "site_id",
+          "type": "string",
+          "description": "Site identifier",
+          "default": null
+        },
+        {
+          "name": "program_id",
+          "type": "string",
+          "description": "Program identifier",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "unenroll_site_from_program",
+      "description": "Removes enrollment. Fails if site has active events for this program.",
+      "parameters": [
+        {
+          "name": "site_id",
+          "type": "string",
+          "description": "Site identifier",
+          "default": null
+        },
+        {
+          "name": "program_id",
+          "type": "string",
+          "description": "Program identifier",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "create_dr_event",
+      "description": "Creates a DR event for specific enrolled sites. Validates all sites are enrolled, lead time, max duration, annual caps.",
+      "parameters": [
+        {
+          "name": "program_id",
+          "type": "string",
+          "description": "Program identifier",
+          "default": null
+        },
+        {
+          "name": "site_ids",
+          "type": "list",
+          "description": "List of site identifiers",
+          "default": null
+        },
+        {
+          "name": "start_time",
+          "type": "string",
+          "description": "ISO 8601 start",
+          "default": null
+        },
+        {
+          "name": "end_time",
+          "type": "string",
+          "description": "ISO 8601 end",
+          "default": null
+        },
+        {
+          "name": "target_reduction_kw",
+          "type": "float",
+          "description": "Load reduction target per site",
+          "default": null
+        },
+        {
+          "name": "payload_type",
+          "type": "string",
+          "description": "PRICE, LOAD_SHED, CAPACITY",
+          "default": "LOAD_SHED"
+        },
+        {
+          "name": "payload_value",
+          "type": "float",
+          "description": "Price or load value",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "get_dr_event",
+      "description": "Returns event details, site opt statuses, and actual reduction.",
+      "parameters": [
+        {
+          "name": "event_id",
+          "type": "string",
+          "description": "Event identifier",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "list_dr_events",
+      "description": "Lists DR events with filters.",
+      "parameters": [
+        {
+          "name": "program_id",
+          "type": "string",
+          "description": "Filter by program",
+          "default": null
+        },
+        {
+          "name": "site_id",
+          "type": "string",
+          "description": "Filter by site",
+          "default": null
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Filter by status",
+          "default": null
+        },
+        {
+          "name": "from_time",
+          "type": "string",
+          "description": "Filter events starting after",
+          "default": null
+        },
+        {
+          "name": "to_time",
+          "type": "string",
+          "description": "Filter events starting before",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "opt_site_in_event",
+      "description": "Site voluntarily opts into an event. Only if event is scheduled and site is enrolled.",
+      "parameters": [
+        {
+          "name": "event_id",
+          "type": "string",
+          "description": "Event identifier",
+          "default": null
+        },
+        {
+          "name": "site_id",
+          "type": "string",
+          "description": "Site identifier",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "opt_site_out_event",
+      "description": "Site opts out of an event.",
+      "parameters": [
+        {
+          "name": "event_id",
+          "type": "string",
+          "description": "Event identifier",
+          "default": null
+        },
+        {
+          "name": "site_id",
+          "type": "string",
+          "description": "Site identifier",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "cancel_dr_event",
+      "description": "Cancels an event. Only if status is scheduled.",
+      "parameters": [
+        {
+          "name": "event_id",
+          "type": "string",
+          "description": "Event identifier",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "report_event_results",
+      "description": "Calculates actual_reduction_kw per site from meter readings during event window vs baseline. Requires at least 80% meter data coverage. Applies penalty if reduction < 80% of target.",
+      "parameters": [
+        {
+          "name": "event_id",
+          "type": "string",
+          "description": "Event identifier",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "create_tariff",
+      "description": "Creates a new tariff. Validates period schedule and date range. Name must be unique per utility.",
+      "parameters": [
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Tariff name",
+          "default": null
+        },
+        {
+          "name": "utility_id",
+          "type": "string",
+          "description": "Issuing utility",
+          "default": null
+        },
+        {
+          "name": "customer_class",
+          "type": "string",
+          "description": "residential, commercial, industrial",
+          "default": null
+        },
+        {
+          "name": "peak_kwh_rate",
+          "type": "float",
+          "description": "Peak rate",
+          "default": null
+        },
+        {
+          "name": "off_peak_kwh_rate",
+          "type": "float",
+          "description": "Off-peak rate",
+          "default": null
+        },
+        {
+          "name": "partial_peak_kwh_rate",
+          "type": "float",
+          "description": "Partial-peak rate",
+          "default": null
+        },
+        {
+          "name": "peak_periods",
+          "type": "list",
+          "description": "Schedule periods",
+          "default": null
+        },
+        {
+          "name": "demand_charge_kw",
+          "type": "float",
+          "description": "Demand charge per kW",
+          "default": 0.0
+        },
+        {
+          "name": "net_export_rate",
+          "type": "float",
+          "description": "Export rate",
+          "default": null
+        },
+        {
+          "name": "monthly_fee",
+          "type": "float",
+          "description": "Monthly service fee",
+          "default": 0.0
+        },
+        {
+          "name": "effective_date",
+          "type": "string",
+          "description": "Effective date",
+          "default": null
+        },
+        {
+          "name": "expiration_date",
+          "type": "string",
+          "description": "Expiration date",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "get_tariff",
+      "description": "Retrieves tariff details.",
+      "parameters": [
+        {
+          "name": "tariff_id",
+          "type": "string",
+          "description": "Tariff identifier",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "list_tariffs",
+      "description": "Lists available tariffs.",
+      "parameters": [
+        {
+          "name": "utility_id",
+          "type": "string",
+          "description": "Filter by utility",
+          "default": null
+        },
+        {
+          "name": "customer_class",
+          "type": "string",
+          "description": "Filter by customer class",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "list_alerts",
+      "description": "Lists alerts with optional filters.",
+      "parameters": [
+        {
+          "name": "site_id",
+          "type": "string",
+          "description": "Filter by site",
+          "default": null
+        },
+        {
+          "name": "severity",
+          "type": "string",
+          "description": "info, warning, critical",
+          "default": null
+        },
+        {
+          "name": "alert_type",
+          "type": "string",
+          "description": "Alert category",
+          "default": null
+        },
+        {
+          "name": "resolved",
+          "type": "boolean",
+          "description": "Filter by resolved status",
+          "default": false
+        },
+        {
+          "name": "page",
+          "type": "integer",
+          "description": "Page number",
+          "default": 1
+        },
+        {
+          "name": "per_page",
+          "type": "integer",
+          "description": "Items per page",
+          "default": 20
+        }
+      ]
+    },
+    {
+      "name": "acknowledge_alert",
+      "description": "Marks an alert as acknowledged.",
+      "parameters": [
+        {
+          "name": "alert_id",
+          "type": "string",
+          "description": "Alert identifier",
+          "default": null
+        }
+      ]
+    }
+  ]
+}
