@@ -10,8 +10,8 @@ class Attempt:
     trajectory: List[Message] = field(default_factory=list)
     final_state: State = field(default_factory=dict)
     state_diff: str = ""
-    llm_judge_decision: bool = False
-    rubric_fcn_decision: Optional[bool] = None
+    judge_decision: bool = False
+    grade_score: Optional[float] = None
 
 
 @dataclass
@@ -25,20 +25,22 @@ class Task:
 
     attempts: List[Attempt] = field(default_factory=list)
     best_attempt: Optional[Attempt] = None
-    acc: float = 0.0
+    judge_acc: float = 0.0
 
-    rubric: str = ""
-    rubric_acc: float = 0.0
+    grade_fcn: str = ""
+    grade_acc: float = 0.0
+
+    consistency: float = 0.0  # Soft judge↔grade agreement in [0, 1]
 
     @property
     def successful_attempts(self) -> List[Attempt]:
-        """Attempts the evaluator judged correct."""
-        return [a for a in self.attempts if a.llm_judge_decision]
+        """Attempts the judge decided correct."""
+        return [a for a in self.attempts if a.judge_decision]
 
     @property
     def solvable(self) -> bool:
-        """Whether the evaluator judged any attempt correct."""
-        return any(a.llm_judge_decision for a in self.attempts)
+        """Whether the judge decided any attempt correct."""
+        return any(a.judge_decision for a in self.attempts)
 
 
 @dataclass

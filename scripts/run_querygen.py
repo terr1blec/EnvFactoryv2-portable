@@ -5,13 +5,13 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from src.gen.query_gen import QueryGen, QueryGenConfig, QueryGenMode
+from src.gen.query_gen import QueryGen, QueryGenConfig
 
 logger = logging.getLogger(__name__)
 
 # Batch configuration
 CONCURRENCY = 5
-SEEDS = range(104, 105)
+SEEDS = range(110, 111)
 CKPT_PATH = None
 
 
@@ -23,24 +23,23 @@ def build_config(seed: int) -> QueryGenConfig:
         seed_model="deepseek",
         evolve_model="deepseek",
         solve_model="deepseek",
-        evaluate_model="deepseek",
+        judge_model="deepseek",
         select_model="deepseek",
-        user_model="deepseek",
+        grade_model="deepseek",
 
         # Pipeline Configuration
-        mode=QueryGenMode.NoUser,
         max_retries=3,
         max_iterations=20,
         max_agent_turns=15,
-        max_turns=2,
+        max_turns=1,
 
         # Environment Sampling
         sample_strategy="naive",
         min_envs=1,
-        max_envs=2,
+        max_envs=1,
         seed=seed,
 
-        # Solve / Evaluate
+        # Solve / Judge
         pass_k=8,
         max_solve_turns=20,
         max_interaction_turns=5,
@@ -63,7 +62,7 @@ def build_config(seed: int) -> QueryGenConfig:
         model_family="DeepSeek-V4",
 
         # File Management
-        save_folder="data/queries",
+        save_folder="data/queries_v1",
         environment_config_path="configs/environment_config.json",
     )
 

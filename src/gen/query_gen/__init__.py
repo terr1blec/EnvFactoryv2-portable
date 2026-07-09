@@ -18,7 +18,7 @@ from agents import Agent, Runner, set_tracing_disabled
 from src.gen import Gen, GenConfig
 from src.tools.tool_manager import ToolManager
 from src.tools.tool_template import render_tools
-from src.tools.tool_rubric_fcn import compile_rubric_fcn, validate_rubric_fcn
+from src.tools.tool_grade import compile_grade_fcn
 from src.utils.decorator import retry
 from src.utils.diff import diff_dict
 from src.utils.parser import to_bool
@@ -35,9 +35,9 @@ from src.gen.query_gen.prompts import (
     SEED_AGENT_USER_PROMPT,
     EVOLVE_AGENT_PROMPT, EVOLVE_PROPOSE_USER_PROMPT, EVOLVE_MUTATE_USER_PROMPT, EVOLVE_REPAIR_USER_PROMPT,
     SOLVE_AGENT_PROMPT,
-    EVALUATE_AGENT_PROMPT, EVALUATE_AGENT_USER_PROMPT,
+    JUDGE_AGENT_PROMPT, JUDGE_AGENT_USER_PROMPT,
     SELECT_AGENT_PROMPT, SELECT_AGENT_USER_PROMPT,
-    RUBRIC_AGENT_PROMPT, RUBRIC_AGENT_USER_PROMPT,
+    GRADE_AGENT_PROMPT, GRADE_AGENT_USER_PROMPT, GRADE_AGENT_MUTATE_PROMPT
 )
 
 load_dotenv()
@@ -51,11 +51,6 @@ class QueryGenState(Enum):
     Terminated = "terminate"
 
 
-class QueryGenMode(Enum):
-    NoUser = "no_user"
-    User = "user"
-
-
 @dataclass
 class QueryGenConfig(GenConfig):
     # Model configuration
@@ -63,9 +58,9 @@ class QueryGenConfig(GenConfig):
     seed_model: str = "deepseek"
     evolve_model: str = "deepseek"
     solve_model: str = "deepseek"
-    evaluate_model: str = "deepseek"
+    judge_model: str = "deepseek"
     select_model: str = "deepseek"
-    rubric_model: str = "deepseek"
+    grade_model: str = "deepseek"
     user_model: str = "deepseek"
 
     # Pipeline configuration
@@ -73,7 +68,6 @@ class QueryGenConfig(GenConfig):
     max_iterations: int = 20
     max_agent_turns: int = 15
     max_turns: int = 3
-    mode: QueryGenMode | str = QueryGenMode.NoUser
 
     # Environment sampling
     sample_strategy: str = "naive"
@@ -81,7 +75,7 @@ class QueryGenConfig(GenConfig):
     max_envs: int = 4
     seed: int = 42
 
-    # Solve / Evaluate
+    # Solve / Judge
     pass_k: int = 8
     max_solve_turns: int = 8
     max_interaction_turns: int = 5
@@ -103,8 +97,6 @@ class QueryGenConfig(GenConfig):
         self.sketch_folder = Path(self.sketch_folder)
         self.save_folder = Path(self.save_folder)
         self.save_folder.mkdir(parents=True, exist_ok=True)
-
-        self.mode = QueryGenMode(self.mode) if isinstance(self.mode, str) else self.mode
 
 
 @dataclass
@@ -139,9 +131,9 @@ class QueryGen(Gen):
         self.seed_model = self._load_model(self.config.seed_model)
         self.evolve_model = self._load_model(self.config.evolve_model)
         self.solve_model = self._load_model(self.config.solve_model)
-        self.evaluate_model = self._load_model(self.config.evaluate_model)
+        self.judge_model = self._load_model(self.config.judge_model)
         self.select_model = self._load_model(self.config.select_model)
-        self.rubric_model = self._load_model(self.config.rubric_model)
+        self.grade_model = self._load_model(self.config.grade_model)
         self.user_model = self._load_model(self.config.user_model)
         self.model_settings = self._load_model_setting()
 
@@ -172,11 +164,11 @@ class QueryGen(Gen):
             model_settings=self.model_settings,
             instructions=get_solve_agent_instructions,
         )
-        self.evaluate_agent = Agent(
-            name="EvaluateAgent",
-            model=self.evaluate_model,
+        self.judge_agent = Agent(
+            name="JudgeAgent",
+            model=self.judge_model,
             model_settings=self.model_settings,
-            instructions=EVALUATE_AGENT_PROMPT,
+            instructions=JUDGE_AGENT_PROMPT,
         )
         self.select_agent = Agent(
             name="SelectAgent",
@@ -184,11 +176,11 @@ class QueryGen(Gen):
             model_settings=self.model_settings,
             instructions=SELECT_AGENT_PROMPT,
         )
-        self.rubric_agent = Agent(
-            name="RubricAgent",
-            model=self.rubric_model,
+        self.grade_agent = Agent(
+            name="GradeAgent",
+            model=self.grade_model,
             model_settings=self.model_settings,
-            instructions=RUBRIC_AGENT_PROMPT,
+            instructions=GRADE_AGENT_PROMPT,
         )
 
     def _prepare_assistent_context(self, context: QueryGenContext) -> None:
@@ -217,8 +209,8 @@ class QueryGen(Gen):
                 blocks.append(f"## {env}\n" + "\n".join(changes))
         return "\n\n".join(blocks) if blocks else "No environment state changed."
 
-    def _truncate_tool_response(self, text: str) -> str:
-        """Truncate overly long tool response."""
+    def _truncate_step(self, text: str) -> str:
+        """Truncate overly long step."""
         max_len = self.config.max_tool_response_len
         if len(text) <= max_len:
             return text
@@ -237,24 +229,36 @@ class QueryGen(Gen):
         for i, step in enumerate(trajectory):
             role, content = step["role"], step["content"]
             if role == "tool_response":
-                content = json.dumps([self._truncate_tool_response(r) for r in content], ensure_ascii=False)
+                content = json.dumps([self._truncate_step(r) for r in content], ensure_ascii=False)
             elif role == "tool_call":
                 content = json.dumps(content, ensure_ascii=False)
+            elif role == "assistant":
+                content = self._truncate_step(content)
             lines.append(f"- {i+1}. [{role}] {content}")
         return "\n".join(lines)
 
-    def _render_trajectories(self, task: Task, max_correct: int = 2, max_failed: int = 2) -> str:
-        """Render trajectories for a task."""
-        successful = task.successful_attempts[:max_correct]
-        failed = [a for a in task.attempts if not a.llm_judge_decision][:max_failed]
-        blocks = [
-            f"## Successful Attempt {i+1}\n{self._format_trajectory(a.trajectory)}\n"
-            for i, a in enumerate(successful)
-        ]
-        blocks += [
-            f"## Failed Attempt {i+1}\n{self._format_trajectory(a.trajectory)}"
-            for i, a in enumerate(failed)
-        ]
+    def _render_attempts(self, task: Task, max_correct: int = 2, max_failed: int = 2) -> str:
+        """Render attempts preserving original order — beyond-limit attempts show heading only."""
+        blocks = []
+        correct = failed = 0
+        for i, attempt in enumerate(task.attempts):
+            if attempt.judge_decision:
+                show_detail = correct < max_correct
+                correct += 1
+            else:
+                show_detail = failed < max_failed
+                failed += 1
+            verdict = "Correct" if attempt.judge_decision else "Failed"
+            if show_detail:
+                blocks.append(
+                    f"## Attempt {i} (Judge: {verdict})\n"
+                    f"{self._format_trajectory(attempt.trajectory)}"
+                )
+            else:
+                blocks.append(
+                    f"## Attempt {i} (Judge: {verdict})\n"
+                    f"The attempt detail is hidden."
+                )
         return "\n\n".join(blocks) if blocks else "No trajectories."
 
     def _render_history(self, context: QueryGenContext) -> str:
@@ -390,14 +394,14 @@ class QueryGen(Gen):
                 prompt = EVOLVE_REPAIR_USER_PROMPT.format(
                     query=task.query,
                     n_total=len(task.attempts),
-                    trajectories=self._render_trajectories(task, max_failed=3),
+                    failed_attempts=self._render_attempts(task, max_failed=3),
                 )
             else:
                 prompt = EVOLVE_MUTATE_USER_PROMPT.format(
                     query=task.query,
                     n_correct=len(task.successful_attempts),
                     n_total=len(task.attempts),
-                    trajectories=self._render_trajectories(task),
+                    attempts=self._render_attempts(task),
                 )
 
         # Run the agent
@@ -443,40 +447,40 @@ class QueryGen(Gen):
 
         # Judge each attempt
         decisions = await asyncio.gather(
-            *(self._evaluate_one(context, k, sub_id=f"{self.evaluate_agent.name}:{turn_idx}:{task.evolve_step}:{k}")
+            *(self._judge_one(context, k, sub_id=f"{self.judge_agent.name}:{turn_idx}:{task.evolve_step}:{k}")
             for k in range(len(task.attempts))),
             return_exceptions=True,
         )
         for attempt, decision in zip(task.attempts, decisions):
-            attempt.llm_judge_decision = to_bool(decision)
+            attempt.judge_decision = to_bool(decision)
 
-        task.acc = sum(a.llm_judge_decision for a in task.attempts) / len(task.attempts) if task.attempts else 0.0
+        task.judge_acc = sum(a.judge_decision for a in task.attempts) / len(task.attempts) if task.attempts else 0.0
         self.logger.logger.info(
             "🎯 Accuracy: %.2f (%d/%d) | Evolve Step %d",
-            task.acc, len(task.successful_attempts), len(task.attempts), task.evolve_step,
+            task.judge_acc, len(task.successful_attempts), len(task.attempts), task.evolve_step,
         )
 
         if task.solvable:
             # Select the best attempt
             sub_id = f"{self.select_agent.name}:{turn_idx}:{task.evolve_step}"
             try:
-                await self._select_one(context, sub_id=sub_id)
+                await self._select(context, sub_id=sub_id)
             except Exception as e:
                 self.logger.logger.warning("⚠️ Select fell back to the first correct attempt: %s", e)
             if task.best_attempt is None:
-                task.best_attempt = next(a for a in task.attempts if a.llm_judge_decision)
-            if turn.best_task is None or task.acc < turn.best_task.acc:
+                task.best_attempt = next(a for a in task.attempts if a.judge_decision)
+            if turn.best_task is None or task.judge_acc < turn.best_task.judge_acc:
                 turn.best_task = task
 
-            # Design executable rubric functions
-            sub_id = f"{self.rubric_agent.name}:{turn_idx}:{task.evolve_step}"
+            # Design the graded reward function
+            sub_id = f"{self.grade_agent.name}:{turn_idx}:{task.evolve_step}"
             try:
-                await self._design_rubrics(context, sub_id=sub_id)
+                await self._grade(context, sub_id=sub_id)
             except Exception as e:
-                self.logger.logger.warning("⚠️ Rubric functions generation failed: %s", e)
+                self.logger.logger.warning("⚠️ Grade function generation failed: %s", e)
 
         # Evolve again
-        accepted = 0.0 < task.acc <= self.config.accept_threshold
+        accepted = 0.0 < task.judge_acc <= self.config.accept_threshold
         if not (task.evolve_step >= self.config.max_evolve or accepted):
             return QueryGenState.Evolving
 
@@ -486,7 +490,7 @@ class QueryGen(Gen):
             return QueryGenState.Terminated
 
         # Commit the finished turn
-        self.logger.logger.info("🏁 Finish evolving with best acc %.2f.", turn.best_task.acc)
+        self.logger.logger.info("🏁 Finish evolving with best acc %.2f.", turn.best_task.judge_acc)
         turn.final_state = turn.best_task.best_attempt.final_state
         context.turns.append(turn)
 
@@ -503,6 +507,7 @@ class QueryGen(Gen):
             self.logger.logger.info("➡️ Turn %d succeed; starting the next turn.", len(context.turns))
             context.current_turn = None
             return QueryGenState.Evolving
+
         return QueryGenState.Terminated
 
     async def _solve_one(self, context: QueryGenContext, k: int, *, sub_id: str) -> Tuple[List[dict], Dict[str, dict]]:
@@ -562,6 +567,10 @@ class QueryGen(Gen):
                         "content": output.final_output,
                     })
                     if parser.is_tool_call_attempt(output.final_output):
+                        trajectory.append({
+                            "role": "user",
+                            "content": TOOL_PARSE_ERROR,
+                        })
                         prompt = TOOL_PARSE_ERROR
                         continue
                     break
@@ -573,18 +582,18 @@ class QueryGen(Gen):
 
         return trajectory, final_state
 
-    @retry("evaluate_agent")
-    async def _evaluate_one(self, context: QueryGenContext, k: int, *, sub_id: str) -> bool:
+    @retry("judge_agent")
+    async def _judge_one(self, context: QueryGenContext, k: int, *, sub_id: str) -> bool:
         """Judge the k-th attempt of the current task."""
         # Prepare session and prompt
         task = context.current_turn.current_task
         attempt = task.attempts[k]
-        agent = self.evaluate_agent
+        agent = self.judge_agent
         session = self.context_manager.get_session(id=context.id, sub_id=sub_id)
         history_steps = await self.context_manager.get_session_steps(id=context.id, sub_id=sub_id)
         prompt = self.context_manager.get_prompt(id=context.id, sub_id=sub_id)
         if prompt is None:
-            prompt = EVALUATE_AGENT_USER_PROMPT.format(
+            prompt = JUDGE_AGENT_USER_PROMPT.format(
                 scenario=context.scenario,
                 history=self._render_history(context),
                 query=task.query,
@@ -605,10 +614,10 @@ class QueryGen(Gen):
         return output_json["decision"]
 
     @retry("select_agent")
-    async def _select_one(self, context: QueryGenContext, *, sub_id: str) -> None:
+    async def _select(self, context: QueryGenContext, *, sub_id: str) -> None:
         """Pick the gold attempt among the successful ones for the current task."""
         task = context.current_turn.current_task
-        correct_idx = [k for k, a in enumerate(task.attempts) if a.llm_judge_decision]
+        correct_idx = [k for k, a in enumerate(task.attempts) if a.judge_decision]
 
         # Skip the failed task
         if len(correct_idx) <= 1:
@@ -645,23 +654,23 @@ class QueryGen(Gen):
         assert 0 <= selected_idx < len(correct_idx), f"<selection> must be an integer in [0, {len(correct_idx) - 1}]."
         task.best_attempt = task.attempts[correct_idx[selected_idx]]
 
-    @retry("rubric_agent")
-    async def _design_rubrics(self, context: QueryGenContext, *, sub_id: str) -> None:
-        """Design executable rubric functions to evaluate an attempt."""
+    @retry("grade_agent")
+    async def _grade(self, context: QueryGenContext, *, sub_id: str) -> None:
+        """Design a grade function (GATES + POINTS) for current task."""
         task = context.current_turn.current_task
         best_attempt = task.best_attempt
 
         # Prepare session and prompt
-        agent = self.rubric_agent
+        agent = self.grade_agent
         session = self.context_manager.get_session(id=context.id, sub_id=sub_id)
         history_steps = await self.context_manager.get_session_steps(id=context.id, sub_id=sub_id)
         prompt = self.context_manager.get_prompt(id=context.id, sub_id=sub_id)
         if prompt is None:
-            prompt = RUBRIC_AGENT_USER_PROMPT.format(
+            prompt = GRADE_AGENT_USER_PROMPT.format(
                 query=task.query,
                 goals=task.goals,
                 answer=task.answer,
-                attempts=self._render_trajectories(task, max_correct=4, max_failed=4),
+                attempts=self._render_attempts(task, max_correct=3, max_failed=3),
                 best_final_state=json.dumps(best_attempt.final_state, ensure_ascii=False, indent=2),
                 best_state_diff=best_attempt.state_diff,
             )
@@ -672,18 +681,39 @@ class QueryGen(Gen):
         )
         output_json = await self.log(id=context.id, sub_id=sub_id, agent=agent, output=output, history=history_steps)
 
-        # Compile and validate the rubrics function
-        assert "rubrics" in output_json, "Your final output must include the XML tag <rubrics></rubrics>."
-        code = output_json["rubrics"]
-        rubric_fcn = compile_rubric_fcn(code)
-        issues = validate_rubric_fcn(rubric_fcn, task.attempts)
-        task.rubric = code
-        task.rubric_acc = 1 - len(issues) / len(task.attempts)
+        # Compile the grade function
+        assert "grade" in output_json, "Your final output must include the XML tag <grade></grade>."
+        code = output_json["grade"]
+        grade_fcn = compile_grade_fcn(code)
 
-        if task.rubric_acc > 0.5:
-            self.logger.logger.info(f"⚠️ Good rubric functions with acc = {task.rubric_acc}")
-        else:
-            self.logger.logger.info(f"⚠️ Bad rubric functions with acc = {task.rubric_acc}")
+        # Run the grade function
+        acc = gap = 0
+        summary = []
+        for i, attempt in enumerate(task.attempts):
+            grade_score = grade_fcn.grade(attempt.trajectory, attempt.final_state)
+            attempt.grade_score = grade_score
+            gap += abs(int(attempt.judge_decision) - grade_score)
+            acc += grade_score
+            summary.append(
+                f"Attempt {i} | Judge Decision {attempt.judge_decision} | Grade Score {grade_score} |"
+            )
+
+        # Compute metrics
+        grade_acc = acc / len(task.attempts)
+        consistency = 1 - gap / len(task.attempts)
+
+        if not task.grade_fcn or consistency > task.consistency:
+            task.grade_fcn = code
+            task.grade_acc = grade_acc
+            task.consistency = consistency
+
+        self.logger.logger.info("🧮 Grade ACC = %.2f | Consistency = %.2f%s", task.grade_acc, task.consistency)
+
+        # Mutate the grade function
+        assert task.consistency > 0.8, GRADE_AGENT_MUTATE_PROMPT.format(
+            consistency=task.consistency,
+            summary="\n".join(summary),
+        )
 
     async def terminate(self, context: QueryGenContext, completed: bool = False, error: Optional[str] = None) -> None:
         """Persist final artifacts, dump the run log, and close sessions."""
@@ -692,7 +722,6 @@ class QueryGen(Gen):
         # Save the sample
         sample = {
             "id": context.id,
-            "mode": self.config.mode.value,
             "completed": completed,
             "error": error,
             "envs": context.envs,

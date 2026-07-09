@@ -6,6 +6,8 @@ import json
 import logging
 import os
 import sys
+import types
+import typing
 from functools import lru_cache
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -14,6 +16,10 @@ from .tool_schema import OpenAIFunctionToolSchema, build_schema_from_fn
 
 logger = logging.getLogger(__name__)
 logger.setLevel(os.getenv("LOGGING_LEVEL", "INFO"))
+
+
+ALLOWED_TYPES = (str, int, float, bool, list, dict)
+ALLOWED_UNION_TYPES = (typing.Union, types.UnionType)
 
 
 class ToolManager:
@@ -34,29 +40,24 @@ class ToolManager:
 
     def _load_config(self, config_path: str) -> None:
         """Load tool servers from the environment registry."""
-        config_path = Path(config_path).expanduser().resolve()
-        project_root = config_path.parent.parent
         with open(config_path, "r", encoding="utf-8") as f:
             servers = json.load(f)
 
-        for server_name, server_path in servers.items():
-            self._register_server(server_name, self._resolve_server_path(server_path, project_root))
+        for server_name, server_info in servers.items():
+            self._register_server(
+                server_name = server_name,
+                server_path = server_info["path"],
+            )
 
         logger.info(f"✅ Load {len(self._servers)} / {len(servers)} servers from {config_path}.")
 
-    @staticmethod
-    def _resolve_server_path(server_path: str, project_root: Path) -> str:
-        """Resolve registry paths relative to the project root, not process cwd."""
-        path = Path(server_path).expanduser()
-        if not path.is_absolute():
-            path = project_root / path
-        return str(path.resolve())
 
     def _register_server(self, server_name: str, server_path: str) -> None:
         """Register a tool server and extract its schemas."""
         try:
             module = self._load_module(server_name, server_path)
             tool_class = self._get_tool_class(module)
+            self.validate_server(tool_class)
             database_schema = self._get_database_schema(module)
             instance = tool_class({})
             tools = self._get_tools(instance)
@@ -77,7 +78,7 @@ class ToolManager:
             self._tool_schemas[full_name] = schema
 
     # ------------------------------------------------------------------
-    # Module loading & introspection
+    # Module loading
     # ------------------------------------------------------------------
 
     @staticmethod
@@ -118,10 +119,54 @@ class ToolManager:
                 tools[name] = (schema, method)
         return tools
 
+    # ------------------------------------------------------------------
+    # Validation
+    # ------------------------------------------------------------------
+
     @staticmethod
-    def validate_server(tool_class) -> List[str]:
-        """Validate the server by checking tool schemas."""
+    def _is_allowed_param_type(ann) -> bool:
+        """Check whether a paramter type hint is allowed."""
+        if ann is inspect.Parameter.empty:
+            return False
+        if ann is typing.Any:
+            return False
+        if ann in ALLOWED_TYPES:
+            return True
+
+        # Recursively check union types
+        origin = typing.get_origin(ann)
+        if origin in ALLOWED_UNION_TYPES: # Optional, Union
+            non_none = [a for a in typing.get_args(ann) if a is not type(None)]
+            return len(non_none) >= 1 and all(ToolManager._is_allowed_param_type(a) for a in non_none)
+        if origin in (list, dict): # List, Dict
+            return True
+        return False
+
+    @staticmethod
+    def _validate_param_types(tool_name: str, params: list, resolved_hints: Optional[Dict[str, Any]] = None) -> List[str]:
+        """Validate type hints for each parameters."""
         errors: List[str] = []
+        for p in params:
+            ann = resolved_hints.get(p.name, p.annotation) if resolved_hints else p.annotation
+            if ann is inspect.Parameter.empty:
+                errors.append(
+                    f"- Tool `{tool_name}` parameter `{p.name}` has no type hint."
+                )
+            elif not ToolManager._is_allowed_param_type(ann):
+                type_name = getattr(ann, "__name__", str(ann))
+                errors.append(
+                    f"- Tool `{tool_name}` parameter `{p.name}` is annotated as unallowed `{type_name}`."
+                    f"Allowed: str/int/float/bool/list/dict/Optional."
+                )
+        return errors
+
+    @staticmethod
+    def validate_server(tool_class):
+        """Validate the server by 1) Instantiate from empty dict; 2) Check type hints; 3) Build schema."""
+
+        errors: List[str] = []
+
+        # Instantiate from empty dict
         try:
             instance = tool_class({})
         except Exception as e:
@@ -130,11 +175,29 @@ class ToolManager:
         for name, method in inspect.getmembers(instance, predicate=inspect.ismethod):
             if not getattr(method, "_is_agent_tool", False):
                 continue
+
+            # Resolve string annotations (handles `from __future__ import annotations`)
             try:
-                build_schema_from_fn(method, name)
+                resolved_hints = typing.get_type_hints(method)
+            except Exception:
+                resolved_hints = None
+
+            # Check type hints
+            signature = inspect.signature(method)
+            params = [param for name, param in signature.parameters.items() if name != "self"]
+            type_errors = ToolManager._validate_param_types(name, params, resolved_hints)
+            if type_errors:
+                errors.extend(type_errors)
+                continue
+
+            # Build schema from function
+            try:
+                schema = build_schema_from_fn(method, name)
             except Exception as e:
                 errors.append(f"- Tool `{name}` cannot be loaded as an agent tool: {e}")
-        return errors
+
+        if errors:
+            raise ValueError("Fail to validate the implemented code:\n" + "\n".join(errors))
 
     # ------------------------------------------------------------------
     # Tool schemas

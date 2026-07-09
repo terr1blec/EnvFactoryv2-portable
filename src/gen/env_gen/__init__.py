@@ -16,19 +16,19 @@ from src.utils.code import get_namespace
 from src.utils.decorator import retry
 from src.utils.agent_tools import (
     search, batch_search, extract, get_sub_domains,
-    read_sketch, write_code, inspect_code, edit_code, write_test, execute_test,
+    read_sketch, write_code, write_test, execute_test,
 )
 from src.gen.env_gen.prompts import (
     RESEARCH_AGENT_USER_PROMPT,
     DRAFT_AGENT_USER_PROMPT,
     CODE_AGENT_PROMPT, CODE_AGENT_USER_PROMPT,
     BASIC_GUIDELINES,
-    EVALUATE_AGENT_PROMPT, EVALUATE_AGENT_USER_PROMPT,
-    TEST_AGENT_PROMPT, TEST_AGENT_USER_PROMPT,
+    VALIDATE_AGENT_USER_PROMPT,
 )
 from src.gen.env_gen.instructions import (
     get_research_agent_instructions,
     get_draft_agent_instructions,
+    get_validate_agent_instructions,
 )
 from src.utils.mapping import AVAILABLE_DOMAINS
 from src.utils.sketch import load_sketches_from_config
@@ -41,8 +41,7 @@ class EnvGenState(Enum):
     Researching = "research"
     Drafting = "draft"
     Coding = "code"
-    Evaluating = "evaluate"
-    Testing = "test"
+    Validating = "validate"
     Terminated = "terminate"
 
 
@@ -63,8 +62,7 @@ class EnvGenConfig(GenConfig):
     research_model: str = "deepseek"
     draft_model: str = "deepseek"
     code_model: str = "deepseek-pro"
-    evaluate_model: str = "deepseek"
-    test_model: str = "deepseek"
+    validate_model: str = "deepseek"
 
     # Pipeline Configuration
     max_retries: int = 3
@@ -120,8 +118,7 @@ class EnvGen(Gen):
         self.research_model = self._load_model(self.config.research_model)
         self.draft_model = self._load_model(self.config.draft_model)
         self.code_model = self._load_model(self.config.code_model)
-        self.evaluate_model = self._load_model(self.config.evaluate_model)
-        self.test_model = self._load_model(self.config.test_model)
+        self.validate_model = self._load_model(self.config.validate_model)
         self.model_settings = self._load_model_setting()
 
     def load_agents(self):
@@ -144,19 +141,13 @@ class EnvGen(Gen):
             model=self.code_model,
             model_settings=self.model_settings,
             instructions=CODE_AGENT_PROMPT,
-            tools=[write_code, inspect_code, edit_code],
+            tools=[write_code],
         )
-        self.evaluate_agent = Agent(
-            name="EvaluateAgent",
-            model=self.evaluate_model,
+        self.validate_agent = Agent(
+            name="ValidateAgent",
+            model=self.validate_model,
             model_settings=self.model_settings,
-            instructions=EVALUATE_AGENT_PROMPT,
-        )
-        self.test_agent = Agent(
-            name="TestAgent",
-            model=self.test_model,
-            model_settings=self.model_settings,
-            instructions=TEST_AGENT_PROMPT,
+            instructions=get_validate_agent_instructions,
             tools=[write_test, execute_test],
         )
 
@@ -250,21 +241,19 @@ class EnvGen(Gen):
         namespace = get_namespace(code)
         assert "DATABASE_SCHEMA" in namespace, "Please define `DATABASE_SCHEMA = [Model1, Model2, ...]` in the end of code."
         assert "TOOL_CLASS" in namespace, "Please define `TOOL_CLASS = EnvName` in the end of code."
-        errors = ToolManager.validate_server(namespace["TOOL_CLASS"])
-        assert not errors, ("Fail to validate the implemented code:\n" + "\n".join(errors))
-
+        ToolManager.validate_server(namespace["TOOL_CLASS"])
         context.extra_info["code"] = code
-        return EnvGenState.Evaluating
+        return EnvGenState.Validating
 
-    @retry("evaluate_agent")
-    async def evaluate(self, context: EnvGenContext) -> EnvGenState:
-        """Evaluate the generated code against guidelines and requirements."""
+    @retry("validate_agent")
+    async def validate(self, context: EnvGenContext) -> EnvGenState:
+        """Validate the code evaluating each guideline and generating test cases."""
         code = context.extra_info.get("code")
         if not code:
             return EnvGenState.Coding
 
         # Prepare session and prompt
-        agent = self.evaluate_agent
+        agent = self.validate_agent
         session = self.context_manager.get_session(id=context.id, sub_id=agent.name)
         history_steps = await self.context_manager.get_session_steps(id=context.id, sub_id=agent.name)
         prompt = self.context_manager.get_prompt(id=context.id, sub_id=agent.name)
@@ -272,41 +261,7 @@ class EnvGen(Gen):
             draft_guidelines = [g for g in context.extra_info.get("guidelines", []) if isinstance(g, str) and g.strip()]
             guidelines = BASIC_GUIDELINES + draft_guidelines
             guidelines_text = "\n".join(f"{i}. {item}" for i, item in enumerate(guidelines, 1))
-            prompt = EVALUATE_AGENT_USER_PROMPT.format(code=code, guidelines=guidelines_text)
-
-        # Run the agent
-        output = await Runner.run(
-            agent, input=prompt, session=session, context=context, max_turns=self.config.max_agent_turns,
-        )
-        output_json = await self.log(id=context.id, sub_id=agent.name, agent=agent, output=output, history=history_steps)
-
-        # Validate the agent output and route feedback back to code agent on failure
-        assert "decision" in output_json, "Your final output must include the XML tag <decision></decision>."
-        if not output_json["decision"]:
-            assert "feedback" in output_json, "Your final output must include the XML tag <feedback></feedback> when decision is false."
-            self.context_manager.set_prompt(id=context.id, sub_id=self.code_agent.name, new_prompt=output_json["feedback"])
-            next_state = EnvGenState.Coding
-        else:
-            next_state = EnvGenState.Testing
-
-        # Reset so that the next code version is evaluated fresh
-        self.context_manager.close_session(id=context.id, sub_id=agent.name)
-        return next_state
-
-    @retry("test_agent")
-    async def test(self, context: EnvGenContext) -> EnvGenState:
-        """Generate test cases, run them via execute_test, and judge the environment."""
-        code = context.extra_info.get("code")
-        if not code:
-            return EnvGenState.Coding
-
-        # Prepare session and prompt
-        agent = self.test_agent
-        session = self.context_manager.get_session(id=context.id, sub_id=agent.name)
-        history_steps = await self.context_manager.get_session_steps(id=context.id, sub_id=agent.name)
-        prompt = self.context_manager.get_prompt(id=context.id, sub_id=agent.name)
-        if prompt is None:
-            prompt = TEST_AGENT_USER_PROMPT.format(code=code)
+            prompt = VALIDATE_AGENT_USER_PROMPT.format(code=code, guidelines=guidelines_text)
 
         # Run the agent
         output = await Runner.run(
@@ -323,7 +278,7 @@ class EnvGen(Gen):
         else:
             next_state = EnvGenState.Terminated
 
-        # Reset so that the next code version is evaluated fresh
+        # Reset so that the next code version is validated fresh
         self.context_manager.close_session(id=context.id, sub_id=agent.name)
         return next_state
 
@@ -352,7 +307,8 @@ class EnvGen(Gen):
             tool_path.write_text(code, encoding="utf-8")
             self.logger.logger.info("✅ Tool saved to %s", tool_path)
 
-        # 2. On success, register the environment in the config: {EnvName: tool_path}
+        # 2. On success, register the environment in the config:
+        #    {EnvName: {"mode": ..., "version": ..., "path": tool_path}}
         if success:
             config_path = self.config.environment_config_path
             try:
@@ -361,9 +317,11 @@ class EnvGen(Gen):
                     registry = {}
             except (json.JSONDecodeError, OSError):
                 registry = {}
-            # Store a POSIX-style path so the registry stays portable across OSes
-            # (str(Path) would emit backslashes on Windows).
-            registry[env_name] = tool_path.as_posix()
+            registry[env_name] = {
+                "mode": self.config.mode.value,
+                "version": "v1",
+                "path": tool_path.as_posix(),
+            }
             config_path.write_text(
                 json.dumps(registry, ensure_ascii=False, indent=2), encoding="utf-8"
             )
@@ -400,10 +358,8 @@ class EnvGen(Gen):
                     state = await self.draft(context)
                 elif state == EnvGenState.Coding:
                     state = await self.code(context)
-                elif state == EnvGenState.Evaluating:
-                    state = await self.evaluate(context)
-                elif state == EnvGenState.Testing:
-                    state = await self.test(context)
+                elif state == EnvGenState.Validating:
+                    state = await self.validate(context)
                 elif state == EnvGenState.Terminated:
                     break
         except Exception as e:

@@ -352,6 +352,30 @@ async def ddgs_search(
 # Code Execution Tools
 # ═══════════════════════════════════════════════════════════════════════════
 
+
+# Force child Python processes to emit UTF-8 on stdio
+_SUBPROCESS_ENV = {**os.environ, "PYTHONUTF8": "1", "PYTHONIOENCODING": "utf-8"}
+
+
+async def _run_python(cmd: List[str], stdin: Optional[str] = None) -> subprocess.CompletedProcess:
+    """Run a Python child process off the event loop and capture its output.
+
+    Child stdio is pinned to UTF-8 and decoded with `errors="replace"`, so output
+    is consistent and a stray non-UTF-8 byte can never crash a reader thread —
+    identical behavior on Windows, macOS, and Linux.
+    """
+    return await asyncio.to_thread(
+        subprocess.run,
+        cmd,
+        input=stdin,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        env=_SUBPROCESS_ENV,
+    )
+
+
 @function_tool(timeout=60.0)
 async def execute_python(
     code: Annotated[str, Field(description="The Python source code to execute.")],
@@ -362,13 +386,7 @@ async def execute_python(
     Use this to run scripts, check computations, or validate code.
     """
     try:
-        # Run the blocking subprocess off the event loop so tools can run concurrently.
-        result = await asyncio.to_thread(
-            subprocess.run,
-            [sys.executable, "-c", code],
-            capture_output=True,
-            text=True,
-        )
+        result = await _run_python([sys.executable, "-c", code])
     except Exception as e:
         return f'<execution>\nError: {e}\n</execution>'
 
@@ -380,6 +398,7 @@ async def execute_python(
         f'<stderr>\n{stderr}\n</stderr>\n'
         f'</execution>'
     )
+
 
 @function_tool(timeout=60.0)
 async def execute_python_file(
@@ -397,12 +416,7 @@ async def execute_python_file(
         return f'<execution>\nError: Path is not a file: {file_path}\n</execution>'
 
     try:
-        result = await asyncio.to_thread(
-            subprocess.run,
-            [sys.executable, str(path)],
-            capture_output=True,
-            text=True,
-        )
+        result = await _run_python([sys.executable, str(path)])
     except Exception as e:
         return f'<execution>\nError: {e}\n</execution>'
 
@@ -651,15 +665,7 @@ async def execute_test(ctx: RunContextWrapper) -> str:
 
     # Run
     try:
-        result = await asyncio.to_thread(
-            subprocess.run,
-            [sys.executable, "-"],
-            input=combined_code,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-        )
-
+        result = await _run_python([sys.executable, "-"], stdin=combined_code)
     except Exception as e:
         return f'<execution>\nError: {e}\n</execution>'
 

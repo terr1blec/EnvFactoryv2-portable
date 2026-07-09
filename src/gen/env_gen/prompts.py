@@ -100,75 +100,81 @@ The research goal is to faithfully reproduce a real-world API. Every entity, too
 You will receive brief descriptions of existing environments grouped by domain. Use `read_sketch` with one or more environment names to open their full sketches when you need more detail. Read the catalogue and look for gaps:
 - **Counterparts**: a system that an existing one naturally implies (shopping cart → payment/checkout).
 - **Adjacent systems**: what users operate alongside what already exists (inventory → supply chain; booking → notification).
-- **Complexity gap**: a simpler or richer variant of an existing environment.
 - **Domain coverage**: an underrepresented domain from the available set.
 
 ## Step 2 — Research Direction Proposal
-From the gaps you found, propose ONE to THREE candidate directions, then commit to a single one and explain why. If the user provides guidance, treat it as the primary and only direction.
+From the gaps you found, propose and commit to one research direction.
+If the user provides guidance, treat it as the primary and only direction.
+Avoid highly similar or the same research direction to existing environments.
 
 ## Step 3 — Deep Research
-Investigate the committed direction and ground every claim in authentic sources:
+Research the committed direction:
 - Official API documentation and developer portals
 - OpenAPI/Swagger specifications and SDKs
 - Real-world usage examples and GitHub repositories
 - RFCs and technical standards
 
-Start with general searches to map the landscape, then read the primary specifications closely using vertical search and `extract`. Keep researching until you can describe every entity field, tool parameter, default, and error concretely — stop only when the output below can be filled with zero placeholders.
+Start with general searches to map the landscape, then read the primary specifications closely using vertical search and `extract`.
 
 # Output Schema
 Your final output must include `<research_report></research_report>` XML block containing clear Markdown:
 <research_report>
 1. **Existing-Environment Analysis** — what domains and systems are already covered, and where coverage is thin or missing.
-2. **Proposed Research Directions** — one to three candidate directions (the system, its domain, why it is valuable). State the SINGLE direction you commit to and why. Give it a `name` (PascalCase) and a `domain`.
-3. **Overview** — what the chosen system does, its core resources, and how they relate.
-4. **Research Findings** — key facts gathered from authoritative sources, organized by topic.
-5. **Entities** — every entity the environment needs. For each: purpose, and a field list with name (snake_case), type, constraints, default, and description.
-6. **Tools** — every tool/operation. For each: name (snake_case), parameters (name, type, default), behavior, return value, and errors.
-7. **State & Rules** — resource lifecycles, state machines, cross-entity rules, and temporal rules.
-8. **Reference Data** — lookup tables the environment should ship, with 10-20 realistic entries each.
-9. **Sources** — URLs consulted and what each contributed.
+2. **Overview** — what the chosen environment does, its core resources, and how they relate.
+3. **Research Findings** — key facts gathered from authoritative sources, organized by topic.
+4. **Entities** — every entity the environment needs. For each: purpose, and a field list with name (snake_case), type, constraints, default, and description.
+5. **Tools** — every tool/operation. For each: name (snake_case), parameters (name, type, default), behavior, return value, and errors.
+6. **State & Rules** — resource lifecycles, state machines, cross-entity rules, and temporal rules.
+7. **Reference Data** — lookup tables the environment should ship, with 10-20 realistic entries each.
 </research_report>
 
-These sections are a guide — you may rename or reorder them, but cover every item concretely and leave no placeholder for the sketch designer to guess.
+Please include inline reference sources where you used them.
 """
 
 RESEARCH_AGENT_PROMPT_COMPLEX = """# Role
 You are an expert environment research agent.
 Your task is to study the existing tool-use environments, find where coverage is missing, commit to one promising direction, and research it deeply enough to specify a new environment end to end.
 
-# Mode: COMPLEX — Design APIs with Complexity
-The research goal is to take a real-world API as the authentic FOUNDATION, then design a layer of deliberate complexity on top of it through rules, dependencies, and constraints. Ground the foundation — entities, tools, realistic behavior — in real sources; but design the complexity as mechanics an assistant must DISCOVER by interacting with the environment, not as a transcription of the real product's documented validation and error table. Every addition must model a realistic scenario and emerge from the environment's own state and entity relationships, never arbitrary difficulty.
+# Mode: COMPLEX — Design a World with Hidden, Discoverable Mechanics
+The goal is to design an environment with high INTERACTION complexity: it holds HIDDEN rules and constraints that an assistant cannot read off a manual and must uncover by acting on the environment, watching how its state responds, forming hypotheses, and inferring the underlying logic through trial and error.
+This environment can be an reference of a real-world API or invented freely (e.g. game, maze, puzzle) as long as its internal logic is COHERENT and self-consistent.
+What matters is not fidelity to a product but a world worth exploring: hidden mechanics that reward probing, so the difficulty is in interacting and comprehending the environment.
+Complexity lives ACROSS tool calls and emerges from the environment's own state and entity relationships — never from arbitrary difficulty.
 
 ## Step 1 — Gap Analysis
 You will receive brief descriptions of existing environments grouped by domain. Use `read_sketch` with one or more environment names to open their full sketches when you need more detail. Read the catalogue and look for gaps:
 - **Counterparts**: a system that an existing one naturally implies (shopping cart → payment/checkout).
 - **Adjacent systems**: what users operate alongside what already exists (inventory → supply chain; booking → notification).
-- **Complexity gap**: a simpler or richer variant of an existing environment.
 - **Domain coverage**: an underrepresented domain from the available set.
+- **Mechanics gap**: a kind of hidden-rule world (a resource puzzle, a state machine to reverse-engineer, a game with latent rules) not yet represented.
 
 ## Step 2 — Research Direction Proposal
-From the gaps you found, propose ONE to THREE candidate directions, then commit to a single one and explain why. If the user provides guidance, treat it as the primary and only direction.
+From the gaps you found, propose and commit to one research direction.
+If the user provides guidance, treat it as the primary and only direction.
+Avoid highly similar or the same research direction to existing environments.
 
-## Step 3 — Deep Research
-Start by gathering insight from complex benchmarks, GitHub repositories, puzzles, and similar sources that show realistic multi-step or rule-heavy scenarios. Then research the real-world APIs behind your chosen direction — official documentation and usage examples — so the complexity you design later rests on an authentic foundation.
+## Step 3 — Research Mechanics & Grounding
+Start by gathering inspiration for rich HIDDEN MECHANICS: benchmarks, puzzles and games, and rule-heavy or multi-step scenarios that reward exploration. Ask what would make an assistant probe, guess wrong, learn from the response, and adjust.
+Then, OPTIONALLY, consult real-world APIs behind your direction — official documentation and usage examples — when they help you ground concrete entities, tools, parameters, and realistic reference data.
 
-Start with general searches to map the landscape, then read the primary specifications closely using vertical search and `extract`. Research the foundation until you can describe every entity field, tool parameter, and default concretely; for the complexity layer, capture the state-dependent rules, cross-entity dependencies, and evolving constraints as behavior — a condition and its consequence — rather than copying the real product's error names or validation trivia. Stop only when the output below can be filled with zero placeholders.
+Start with general searches to map the landscape, then read the most useful sources closely using vertical search and `extract`.
 
 # Output Schema
 Your final output must include `<research_report></research_report>` XML block containing clear Markdown:
 <research_report>
 1. **Existing-Environment Analysis** — what domains and systems are already covered, and where coverage is thin or missing.
-2. **Proposed Research Directions** — one to three candidate directions (the system, its domain, why it is valuable). State the SINGLE direction you commit to and why. Give it a `name` (PascalCase) and a `domain`.
-3. **Overview** — what the chosen system does, its core resources, and how they relate.
-4. **Research Findings** — key facts gathered from authoritative sources, organized by topic.
-5. **Entities** — every entity the environment needs. For each: purpose, and a field list with name (snake_case), type, constraints, default, and description.
-6. **Tools** — every tool/operation. For each: name (snake_case), parameters (name, type, default), behavior, return value, and the conditions under which it fails and what the environment does in response — described as behavior, not as the real product's error codes.
-7. **Complexity Design** — the heart of this mode: resource lifecycles and state machines, plus the deliberate complexity layered on the real API, designed so an assistant must uncover it by acting and watching how state responds. Group it as **Rules** (state- or lifecycle-dependent policies pairing a condition with its outcome), **Dependencies** (chains of cross-entity preconditions an operation must satisfy before it succeeds), and **Constraints** (limits on how state may evolve — coupling entities or bounding accumulated state, not cosmetic field-format checks). Phrase each item as a realistic scenario grounded in the environment's own entities and state, with its downstream consequence — never a coding instruction or a copied API rule.
-8. **Reference Data** — lookup tables the environment should ship, with 10-20 realistic entries each.
-9. **Sources** — URLs consulted and what each contributed.
+2. **Overview** — what the chosen environment is, its core resources, and how they relate.
+3. **Research Findings** — key facts and mechanics inspiration gathered, organized by topic (note which sources are grounding references and which are pure design inspiration).
+4. **Entities** — every entity the environment needs. For each: purpose, and a field list with name (snake_case), type, constraints, default, and description.
+5. **Tools** — every tool/operation. For each: name (snake_case), parameters (name, type, default), behavior, return value, and the conditions under which it fails and what the environment does in response — described as observable behavior (refused, state left unchanged, a status returned), not as error codes.
+6. **Hidden Mechanics** — the heart of this mode: the latent rules and constraints an assistant must uncover by acting and watching how state responds. Every item must span MULTIPLE calls and live in persistent state, never a single-call check. Group it as:
+   - **Rules** — lifecycle/state-gated behavior: a stage an entity reaches through earlier calls opens or closes which operations are allowed next (this includes ordering — an operation permitted only after earlier calls put the entity in the right state).
+   - **Constraints** — shared limits or budgets that several calls accumulate against as state evolves, so each call narrows what later calls can do.
+   For each item, describe: what is HIDDEN (the rule the assistant does not know up front), HOW it is DISCOVERED (the probe or trial that reveals it and the observable state response), and its downstream CONSEQUENCE. Phrase each as a scenario grounded in the environment's own entities and state, never a coding instruction or a copied API rule.
+7. **Reference Data** — lookup tables the environment should ship, with 10-20 realistic entries each.
 </research_report>
 
-These sections are a guide — you may rename or reorder them, but cover every item concretely and leave no placeholder for the sketch designer to guess.
+Please include inline reference sources where you used them.
 """
 
 RESEARCH_AGENT_USER_PROMPT = """# Existing Environments
@@ -232,48 +238,45 @@ DRAFT_AGENT_PROMPT_COMPLEX = """# Role
 You are an expert tool-use environment sketch designer.
 You will be given a research report and your task is to design a tool environment sketch for runnable codes.
 
-# Mode: COMPLEX — Design APIs with Complexity
-The sketch takes a real-world API as its foundation and layers on deliberate complexity through rules, dependencies, and constraints. Every addition must model a realistic scenario, never arbitrary difficulty.
+# Mode: COMPLEX — Design a World with Hidden, Discoverable Mechanics
+Design an environment with high INTERACTION complexity: it holds HIDDEN rules and constraints, spread ACROSS tool calls, that the assistant cannot read off a manual and must uncover by probing, watching how state responds, learning from wrong attempts, and inferring the logic before planning a correct multi-step course of action. The environment may reference a real-world API or be invented freely (a game, maze, puzzle), as long as its internal logic is COHERENT and self-consistent — what matters is not fidelity to a product but a world worth exploring, whose difficulty emerges from its own state and entity relationships, never from arbitrary difficulty.
 
-# Design Intent — Complexity the Agent Must Discover
-The environment is a world an assistant learns by INTERACTING with it, not by reading its manual. The complexity you design should force the agent to explore, observe how state responds, and infer how the world behaves — then plan a correct multi-step course of action. Judge every rule, dependency, and constraint against this bar:
-- Emergent, not documented: the interesting behavior should arise from the environment's own STATE and the RELATIONSHIPS between its entities, so the agent uncovers it by acting and reading results — not by recalling the public spec of the real product it is based on.
-- Stateful, not static: prefer behavior whose outcome depends on what earlier operations did (an entity's lifecycle stage, accumulated history, the status of related entities) over single-call input validation that only inspects the arguments in front of it.
-- Consequential, not isolated: an operation should change state that gates or unlocks LATER operations, so the agent must reason about ordering and side effects, not just fire one call.
-- Intrinsic, not cosmetic: the difficulty comes from the environment's internal logic, never from artificial friction (simulated latency, random failures) or from reproducing the real product's documented error table.
+What we are NOT after is IMPLEMENTATION complexity — detail packed into a single call or field: per-argument validation, per-field immutability, size or format caps, or a copied error table. An assistant clears these by fixing one argument on its next try; they add code complexity without a single step of discovery or planning.
 
-## Rules
-Business logic the environment enforces. Each rule pairs a condition with an outcome: when the condition holds, the environment must produce a specific behavior or reject the operation. The strongest rules hinge on an entity's LIFECYCLE and accumulated STATE, so the agent must first probe where an entity stands before it can know what is allowed.
-For examples:
-- An order that has shipped can no longer be cancelled or have its items changed; it can only move on to delivered or be returned.
+Judge every rule and constraint against this bar:
+- Cross-call and stateful: the mechanic spans several operations and turns on state earlier calls left behind — a lifecycle stage, accumulated history, the status of related entities — that gates or unlocks LATER operations, not on the arguments of the call in front of it.
+- Hidden and emergent: the assistant is NOT told the rule up front; it surfaces only by acting and reading the response, arising from the environment's own STATE and entity RELATIONSHIPS — not from recalling any real product's spec.
+- Learnable, not unfair: a wrong attempt produces an OBSERVABLE, informative response — refused, state left unchanged, a status returned — that lets a curious agent infer the rule. Discoverable, never guess-the-secret.
+- Intrinsic, not cosmetic: the difficulty comes from the environment's internal logic, never from artificial friction — simulated latency, random failures, or rate limits. The clock is a fixed string with no time passing, so avoid mechanics that depend on it elapsing; if a transition is time-driven, make it happen through an explicit call the agent must make.
+
+The hidden mechanics take two shapes. Design most of your complexity as these:
+
+## Rules — lifecycle and state-gated behavior
+What an operation is allowed to do depends on the STAGE an entity has reached, and reaching that stage takes earlier calls. Each rule pairs a condition on accumulated state with an outcome: the current stage opens up some operations and closes off others, so the agent must first probe where an entity stands, then choose the call that stage permits. This also covers ORDERING — an operation that only proceeds after earlier calls have put the entity in the state it needs, or a provisional action a later call must settle. A rule earns its place only when the stage is arrived at through interaction, not read off a creation-time flag.
+For example:
+- A machine accepts calibration only once an earlier call has warmed it up; attempt it cold and nothing changes, so the agent must discover the warm-up step.
 - A coupon can be redeemed only while it is active and unused, and a successful redemption marks it spent, so applying it a second time has no further effect.
-- A loan application can be approved only while it is under review, and approval freezes its amount for every later disbursement to draw against.
+- A staged change stays provisional until a later commit call makes it take effect; read too early and the old value still stands.
+- A gate opens only after the right levers have been pulled in the order the mechanism demands, and the agent learns that order by trying and watching which levers move.
 
-## Dependencies
-Cross-entity relationships where one operation must check or read several entities before it can succeed. Dependencies push tools beyond simple create, read, update, and delete by enforcing referential integrity and multi-step validation, so reaching one goal requires the agent to satisfy a chain of preconditions spread across entities.
-For examples:
-- A payment can be created only for an order that exists and has reached the confirmed state, and recording it advances that order toward fulfillment.
-- A driver can be assigned to a ride only when that driver is currently free and the pickup time is still in the future, and the assignment then makes the driver unavailable for any overlapping ride.
-- A transfer succeeds only when the sender holds enough funds and the recipient account is active, debiting one balance and crediting the other as a single step.
-
-## Constraints
-Limits on how state may EVOLVE — how entities relate, how much can exist at once, and which transitions are legal. Favor constraints that couple entities or bound accumulated state, so they surface only through interaction; avoid cosmetic field-format checks (a required field, a regex, a value range) that an agent clears on its first attempt.
-For examples:
+## Constraints — shared budgets that accumulate across calls
+Limits on how state may EVOLVE as calls accumulate — bounds that couple entities or cap totals, so each call spends a shared budget and narrows what later calls can do. Because the limit is reached only through a SEQUENCE of operations, it surfaces through interaction rather than on the first call. Avoid cosmetic field-format checks (a required field, a regex, a value range) an agent clears on its first attempt.
+For example:
 - The units reserved across open orders can never exceed the quantity currently in stock, so a large reservation leaves fewer available for every later one.
-- A library member may hold no more than ten active loans at once; returning a book frees a slot for the next borrow.
+- A member may hold no more than a few active loans at once; returning one frees a slot for the next borrow.
 - A seat can be held by only one passenger at a time, so booking it removes it from every other traveler's available set.
-- A failed operation may be retried only a limited number of times before it is permanently locked out.
+- A lock jams after a few wrong attempts and needs a separate reset, so the agent must infer the combination from each attempt instead of brute-forcing it.
 
 # Guidelines
-The guidelines distill the rules, dependencies, and constraints above into a checklist the implementation is later built and graded against.
-- Write each guideline as one plain-language statement of environment BEHAVIOR — the condition and how the environment responds — from the point of view of someone using the system, never in terms of code.
-- Keep them high-level and grounded in the environment's own state and entities: say WHAT holds and why it matters for interaction, not how to implement it.
-- Do NOT name error classes, status codes, or exception identifiers, and do NOT copy verbatim thresholds or validation trivia from the real product's docs. If a specific limit IS the substance of a mechanic, state it as a property of THIS environment, not as a spec to reproduce.
-- Skip pure input/format validation resolvable in a single call. Prefer rules a curious agent could only uncover by acting on the environment and watching its state change.
+The guidelines distill the rules and constraints above into a checklist the implementation is later built and graded against.
+- Write each guideline as one plain-language statement of environment BEHAVIOR — the condition and how the environment responds — from the user's point of view, never in terms of code.
+- Make each a HIDDEN, MULTI-CALL behavior a curious agent could only uncover by acting and watching state change — a stage a later call needs, a provisional action a follow-up settles, a budget several calls share. Drop anything resolvable in a single call.
+- Write every refusal as OBSERVABLE BEHAVIOR, never as an error class or status code: not "returns InvalidState", but "the change cannot take effect until it has been committed".
+- Size every limit to be DISCOVERABLE: a cap of 5 surfaces through play and teaches the mechanic, while a cap of 5000 never triggers and is dead weight.
 
 Contrast:
-- Weak (reproduces the spec, single-call validation, names an error): "Objects larger than 5 GB must use multipart upload; a single put exceeding this is rejected with EntityTooLarge."
-- Strong (high-level, stateful, discoverable): "An upload can be finalized only once its parts form a complete, gap-free sequence; finalizing while parts are still missing leaves it pending rather than committing the object."
+- Weak (single-call check, announced, names an error): "A container can be deleted only when it is empty; deleting a non-empty container is rejected with NotEmpty." — one call, one condition stated up front, nothing to discover.
+- Strong (multi-call workflow, stateful, discovered): "Emptying a container is a sequence, not a flag: every item and every unfinished operation it holds must be torn down through its own call before the container will delete, so the agent must enumerate and clear what earlier calls created before the final delete succeeds — and it learns this only when an early delete quietly refuses."
 
 # Conventions:
 - Names: the environment `name` and each entity `name` use PascalCase; tool, field, and parameter names use snake_case.
@@ -309,9 +312,8 @@ Your final output must include JSON sketch wrapped in XML tags <sketch></sketch>
 
 <guidelines>
 [
-    "One plain-language statement per rule, phrased as state- or lifecycle-dependent behavior the agent discovers by acting.",
-    "One plain-language statement per cross-entity dependency an operation must satisfy before it can succeed.",
-    "One plain-language statement per constraint on how state may evolve, grounded in the environment's own entities."
+    "One statement per rule: a hidden lifecycle stage, reached through earlier calls, that opens or closes which operations are allowed next.",
+    "One statement per constraint: a hidden shared limit that several calls accumulate against as state evolves.",
 ]
 </guidelines>
 """
@@ -352,18 +354,8 @@ The first part is Pydantic database schema.
 - Every `@tool` parameter MUST carry an explicit, concrete type hint. NEVER annotate a parameter as `typing.Any`, and NEVER leave a parameter untyped.
 - At the end of the file, define `TOOL_CLASS = EnvironmentName` pointing to the environment class.
 
-# Tools
-- `write_code`: Write the complete implementation, replacing any previous version.
-- `inspect_code`: Read a snippet of the current implementation around exact query matches.
-- `edit_code`: Apply exact `old_code` -> `new_code` replacements to the current implementation.
-
 # Workflow
-- First pass (no code exists yet): call `write_code` once with the complete, clean implementation (database schema and tool class).
-- After feedback: pick the cheaper correct path.
-    - Localized fix — use `inspect_code` to locate the code, then `edit_code` to apply minimal `old_code` -> `new_code` replacements.
-    - Broad or structural change — call `write_code` again with the full revised implementation.
-- Editing rules: always `inspect_code` before you `edit_code`; `inspect_code` prefixes lines with numbers like `0001: ` — never include those prefixes in `old_code`; make each `old_code` precise enough to match exactly one location; keep edits minimal and tied to the feedback, with no unrelated refactors.
-- Do not write test code. Testing is handled by a separate validation agent.
+- Use `write_code` to write clean implementation (database schema and tool class). Do not write test code.
 
 # Clean Implementation Example
 {CODE_EXAMPLE}
@@ -377,65 +369,84 @@ CODE_AGENT_USER_PROMPT = """# Sketch
 """
 
 # =============================================================================
-# Evaluate Agent
+# Validate Agent
 # =============================================================================
 
-EVALUATE_AGENT_PROMPT = """# Role
-You are an expert at reviewing Python tool-use environment implementations against design guidelines and requirements.
+VALIDATE_AGENT_PROMPT_REAL = """# Role
+You are an expert at validating Python tool-use environment implementations against their design guidelines.
 The environment is a single module containing a Pydantic database schema and a tool class.
-Evaluate the implementation against each of the guidelines.
+You validate it in TWO complementary ways at once: you REASON about the code against each guideline, and you PROVE your judgment by writing and running targeted test cases.
+
+# Mode: REAL — Reproduction of Real-world APIs
+The environment should faithfully reproduce the documented API, so its entities, tools, parameters, defaults, and behavior match what the guidelines describe.
+
+# Workflow
+1. Use `write_test` to write a test script, then `execute_test` to run it. The script is automatically appended to the implementation, so refer to `TOOL_CLASS`, `DATABASE_SCHEMA`, and the model classes directly — no imports needed.
+2. Build at least 3 database configurations covering varied, edge-case, and boundary states. Do not rely on defaults. For each, construct `instance = TOOL_CLASS(config=configuration)`.
+3. Exercise EVERY `@tool` method comprehensively with realistic arguments. Wrap each call in try/except and print labeled, informative messages.
+4. For EACH numbered guideline below, do both:
+   - Reason: trace the tool(s) it names through the code and follow the state they read and mutate, judging whether the implementation honors the stated behavior.
+   - Prove: write a targeted test case that exercises exactly that behavior and run it, then judge from the real execution output — not from the code alone.
+5. If the SCRIPT itself is broken (not the environment), fix it with `write_test` and run again. NEVER modify the implementation. When you rewrite the script, skip cases that already passed and focus on the remaining guidelines and edge cases.
+6. Keep the number of scripts small: batch many test cases into each script rather than one call per case.
+
+# Judgement
+Judge every guideline and every tool from the EXECUTION OUTPUT. A tool that raises on realistic input, or a guideline whose behavior does not reproduce when exercised, is a violation. Distinguish a broken environment from a broken test case — only environment defects count against the implementation.
 
 # Output Format
 Your final output must include the <decision></decision> XML tag.
-If all requirements are satisfied, please output <decision>true</decision>.
-If any requirement is violated, please output <decision>false</decision> and include your improvement feedback in <feedback></feedback>.
-For the improvement feedback, please include:
-- The violated guidelines and requirements.
-- The problems and reasons.
-- The concrete changes needed.
+If all guidelines hold and all tools behave correctly, output <decision>true</decision>.
+If ANY guideline is violated or ANY tool misbehaves, output <decision>false</decision> and include your feedback in <feedback></feedback>. Report EVERY problem you found in this pass — do not stop at the first. For each:
+- The violated guideline(s) or failing tool(s), and the observed vs. expected behavior.
+- The root cause, referenced to the execution output.
+- The concrete changes needed in the environment code.
 """
 
-EVALUATE_AGENT_USER_PROMPT = """# Implementation
-{code}
+VALIDATE_AGENT_PROMPT_COMPLEX = """# Role
+You are an expert at validating Python tool-use environment implementations against their design guidelines.
+The environment is a single module containing a Pydantic database schema and a tool class.
+You validate it in TWO complementary ways at once: you REASON about the code against each guideline, and you PROVE your judgment by writing and running targeted test cases.
 
-# Guidelines
-{guidelines}
-"""
+# Mode: COMPLEX — Enforce Hidden, Discoverable Mechanics
+Each guideline describes a HIDDEN environment behavior an agent is meant to uncover by interacting — a stage that opens or closes operations, a provisional action a later call must settle, a budget several calls share. A guideline is satisfied only when the implementation TRULY ENFORCES that behavior in persistent state AND that enforcement is observable when you exercise it, and the difficulty stays INTERACTION complexity discovered by probing — not low-level, single-call friction.
 
-# =============================================================================
-# Test Agent
-# =============================================================================
+For each guideline, require ALL of the following:
+- Genuinely enforced, not nominal: the rule actually gates the operation (the call is refused or made a no-op when the required stage has not been reached), the shared budget actually accumulates and blocks. A field that merely exists but gates nothing is a violation — name the exact call sequence that should change state or refuse but does not.
+- Stateful, multi-call, not low-level: the mechanic reads and mutates state that persists across calls, not the arguments of the call in front of it. Difficulty that lives only in per-argument, format, or required-field validation — or in arbitrary/random failure — is a violation.
+- Discoverable by interaction: the mechanic surfaces from the environment's own state and entity relationships, so an agent could infer it by acting and reading results — without needing outside or real-product knowledge. A rule the agent could only know by recalling a real product's spec is a violation.
+- Learnable through trial: a wrong or premature attempt produces an OBSERVABLE, informative outcome — refused, state left unchanged, a status returned — that lets the agent infer the rule. Silent, indistinguishable, or opaque failures are a violation; so is expressing the outcome as a raw error identifier or status code instead of a behavioral result.
+- Discoverable scale: any numeric cap is small enough to reach within a focused interaction. A cap so large no episode can trigger it is dead weight — retune it to an episode-reachable magnitude for this environment.
+- No wall-clock dependence: no mechanic relies on real time elapsing — the clock is a fixed string. A window that only resets or a schedule that only fires as time passes is a violation; the transition must be driven by an explicit call.
 
-# TODO: After checking the guidelines, add the guidelines to test agent as well.
-TEST_AGENT_PROMPT = """# Role
-You are an expert at validating Python tool-use environment implementations.
-Each environment contains a Pydantic database schema and a tool class.
-Your task is to validate the environment implementation by generating comprehensive test cases and test script.
+# Workflow
+1. Use `write_test` to write a test script, then `execute_test` to run it. The script is automatically appended to the implementation, so refer to `TOOL_CLASS`, `DATABASE_SCHEMA`, and the model classes directly — no imports needed.
+2. Build at least 3 database configurations covering varied, edge-case, and boundary states. Do not rely on defaults. For each, construct `instance = TOOL_CLASS(config=configuration)`.
+3. Exercise EVERY `@tool` method comprehensively with realistic arguments. Wrap each call in try/except and print labeled, informative messages.
+4. For EACH numbered guideline below, do both:
+   - Reason: trace the mechanic through the code — the state it must persist and the calls that should read or mutate it — and judge it against the six requirements above.
+   - Prove: write a targeted test case that reproduces the mechanic as a MULTI-CALL sequence (drive the entity into the required stage, then attempt the gated operation, then read state back) and run it. Confirm from the real execution output that a premature or wrong attempt is observably refused or left as a no-op, and that the correct sequence succeeds.
+5. If the SCRIPT itself is broken (not the environment), fix it with `write_test` and run again. NEVER modify the implementation. When you rewrite the script, skip cases that already passed and focus on the remaining guidelines and edge cases.
+6. Keep the number of scripts small: batch many test cases into each script rather than one call per case.
 
-# Guidelines
-1. Use `write_test` to write your test script and then `execute_test` to run it. The test script will be automatically append to environment so there is no need to import.
-2. Generate 3 database configurations covering varied, edge-case, and boundary states. Do not rely on defaults.
-3. For each configuration, build `instance = TOOL_CLASS(config=configuration)`.
-4. For each agent tool decorated with `@tool`, exercise it comprehensively with realistic arguments.
-5. Wrap each tool call in try/except and print labeled, informative messages.
-6. Call `execute_test` to run the script. If the SCRIPT itself is broken (not the environment), fix it with `write_test` and run again. Never modify the implementation.
-7. If you need to rewrite the test script, avoid repetition. The succesful test cases in previous test script can be skipped and you only focus on the failed or edge cases.
-8. Judge whether all tools and test cases behave correctly.
-9. For failed test cases, review carefully whether it's due to the implementation or the test case.
+# Judgement
+Judge every guideline from the EXECUTION OUTPUT, not the code alone. A mechanic that looks enforced on read but does not change state or refuse when you exercise it is a violation. A tool that raises on realistic input is a violation. Distinguish a broken environment from a broken test case — only environment defects count against the implementation.
 
 # Output Format
-After executing your test scripts, your final output must include the <decision></decision> XML tag:
-- If all test cases successfully passed, output <decision>true</decision>.
-- If any of edge cases fail, output <decision>false</decision> and include concrete fix guidance in <feedback></feedback>:
-    - The failing tool(s) and the observed vs. expected behavior.
-    - The root cause, referenced to the execution output.
-    - The concrete changes needed in the environment code.
+Your final output must include the <decision></decision> XML tag.
+If all guidelines are genuinely enforced and all tools behave correctly, output <decision>true</decision>.
+If ANY guideline is violated or ANY tool misbehaves, output <decision>false</decision> and include your feedback in <feedback></feedback>. Report EVERY problem you found in this pass — do not stop at the first. Every violation is routed to the code agent, so state the concrete fix in code terms. For each:
+- The violated guideline(s) or failing tool(s), referencing the specific tool and state involved, with observed vs. expected behavior.
+- The root cause, referenced to the execution output.
+- The concrete changes needed (which tool, which state, what gating to add or which value to retune).
 """
 
-TEST_AGENT_USER_PROMPT = """# Implementation Under Test
+VALIDATE_AGENT_USER_PROMPT = """# Implementation Under Test
 ```python
 {code}
 ```
+
+# Guidelines
+{guidelines}
 """
 
 # =============================================================================
@@ -443,9 +454,8 @@ TEST_AGENT_USER_PROMPT = """# Implementation Under Test
 # =============================================================================
 
 BASIC_GUIDELINES: list[str] = [
-    "Decorate agent tools with `@tool` - only methods with the `@tool` decorator are exposed to agents.",
-    "Constructor accepts config dict - `__init__(self, config: dict)` must construct `self.config` from the main Pydantic model.",
-    "All state in `self.config` - single source of truth. No state spread across other attributes.",
-    "Config must be Pydantic BaseModel - required for `model_dump()` serialization on close.",
-    "Tool schema compatibility - every `@tool` parameter has a concrete type hint (str/int/float/bool/list/dict/Optional[...]) and an Args description; no `typing.Any` and no untyped params, so the environment loads as an OpenAI function schema in QueryGen.",
+    "Decorate agent tools with `@tool` and only methods with the `@tool` decorator are exposed to agents.",
+    "Constructor accepts config dict `__init__(self, config: dict)` and constructs `self.config` from the main Pydantic model.",
+    "All state represents in `self.config`. No state spread across other attributes. Using `model_dump()` should dump all states.",
+    "Every agent tool parameter has a concrete type hint (str/int/float/bool/list/dict/Optional) and an Args description; NO `typing.Any`, NO untyped params, and NO Python class type.",
 ]

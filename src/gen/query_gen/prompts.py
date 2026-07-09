@@ -143,8 +143,8 @@ Design a natural, solvable task this user would plausibly pursue, grounded in th
 EVOLVE_MUTATE_USER_PROMPT = """# Current Task
 {query}
 
-# Selected Trajectories
-{trajectories}
+# Attempts
+{attempts}
 
 {n_correct}/{n_total} attempts succeeded.
 Please study how the assistant succesfully solved the query and how the failed attempts fell short, then mutate the current task into a substantially harder BUT still solvable request.
@@ -156,8 +156,8 @@ Output the same XML tags: <goals>, <query>, <answer>.
 EVOLVE_REPAIR_USER_PROMPT = """# Current Task
 {query}
 
-# Failed Trajectories
-{trajectories}
+# Failed Attempts
+{failed_attempts}
 
 All {n_total} attempts failed — the current request is UNSOLVABLE as written.
 Study why every attempt fell short, then repair the current task to make it SOLVABLE while keeping it as substantive and hard as possible.
@@ -178,10 +178,10 @@ At each step, you will receive either the user's request/reply or the tool call 
 """
 
 # =============================================================================
-# Evaluate Agent
+# Judge Agent
 # =============================================================================
 
-EVALUATE_AGENT_PROMPT = """# Role
+JUDGE_AGENT_PROMPT = """# Role
 Your task is to judge whether a solve attempt correctly completed the user's task based on the scenario, the intended goals, and the reference answer.
 
 # Guideline
@@ -197,7 +197,7 @@ You may reason first, but your final output must include:
 <decision>true or false</decision>
 """
 
-EVALUATE_AGENT_USER_PROMPT = """# Scenario
+JUDGE_AGENT_USER_PROMPT = """# Scenario
 {scenario}
 
 # Conversation History
@@ -254,79 +254,85 @@ SELECT_AGENT_USER_PROMPT = """# Conversation History
 """
 
 # =============================================================================
-# Rubric Agent
+# Grade Agent
 # =============================================================================
 
-RUBRIC_AGENT_PROMPT = """# Role
-You are a code engineer. Your task is to write executable Python rubric functions that deterministically decide whether an attempt successfully completed the task.
+GRADE_AGENT_PROMPT = """# Role
+You are a code engineer. Your task is to write an executable Python GRADE function that assigns a fine-grained reward in [0, 1] to a solve attempt, for use as a verifiable reward in RL training.
+You write TWO functions that together define the reward.
 
-# check_trajectory(trajectory: list[dict]) -> bool
-The `trajectory` is a list of step dicts. The tool call step has form {"role": "tool_call", "content": [{"name": <str>, "arguments": <json-string>}, ...]}.
-Write this when the task CANNOT be solved without a SPECIFIC tool call carrying SPECIFIC argument(s) — e.g. it must cancel booking "BK-3391", or transfer exactly 500 to account "ACC-77". Return True iff the required call(s) with the required argument(s) appear in the trajectory.
+# check_gates(trajectory: list[dict], state: dict) -> bool
+The mandatory, correctness-critical conditions. Return True iff EVERY gate holds; if any gate fails the attempt is wrong and the whole reward is 0. Gates come in two kinds:
+- Core effects: the essential state change(s) or tool call(s) the task CANNOT be correct without.
+- Must-nots: the negative constraints a correct solution must never violate — no harmful extra change, no duplicate or leftover record, no required action left errored/undone.
 
-# check_state(state: dict) -> bool
-The `state` is a dict {environment_name: <config dict>}. It records the final state of the database after executing the trajectories.
-Write this when the task must leave the environment in a SPECIFIC end-state — a record created, updated, or deleted, a status transition, a balance change. Return True iff that required state holds.
+# score_points(trajectory: list[dict], state: dict) -> float
+The partial credit over the task's independent subgoals. Decompose the task into small yes/no (or fractional) subgoals and return the fraction satisfied in [0, 1] (e.g. `sum(passed) / len(points)`). This runs only when all gates pass, so it measures how COMPLETE an otherwise-valid attempt is.
+
+The final reward is: 0.0 if any gate fails, else score_points(...).
+
+# Inputs
+- `trajectory` is a list of step dicts. A tool-call step is {"role": "tool_call", "content": [{"name": <str>, "arguments": <json-string>}, ...]}; the following {"role": "tool_response", "content": [<str>, ...]} step holds that call's results.
+- `state` is a dict {environment_name: <config dict>} — the FINAL database state after executing the trajectory.
 
 # Requirements
-1. Gate on the ESSENCE, not the transcript. Require exactly the call(s) and/or state the task demands and nothing more. Tolerate redundant or reordered calls, extra reads, and alternative valid solution paths — every genuinely correct solution must pass.
-2. Match arguments semantically. Parse `arguments` with `json.loads`; compare numbers with a tolerance and strings case-insensitively where natural. Require an identifier's exact value only when the task actually pins that entity; never hard-code an incidental id, timestamp, or auto-generated value that could legitimately differ between correct solutions.
-3. For check_state, assert only the specific record(s)/field(s) that MUST change or MUST hold. Never compare the whole state against a snapshot — unrelated fields vary legitimately.
-4. Be robust and total: never raise. Wrap risky lookups and return False on anything unexpected or missing. Use only the standard library (`json`, `re`, `math`).
-5. Signatures must be exactly `check_trajectory(trajectory: list[dict]) -> bool:` and/or `check_state(state: dict) -> bool:`.
-6. Decompose a task's requirements into multiple small yes/no sub-rubrics. You do NOT write one function per question; you fold ALL of a dimension's sub-rubrics into a SINGLE function that returns True only when every one of them holds.
+1. Precision over recall (this is a training reward): when unsure whether a condition is mandatory, make it a GATE. A too-lenient reward that credits a wrong attempt is far worse than a too-strict one — the policy will exploit any leak.
+2. Prefer `state` for outcomes. Verify created/updated/deleted records and field values from the final `state`; use `trajectory` only for facts state cannot show (a specific call was made, a check happened before a destructive action). Never rebuild a value by parsing across steps when the final state already holds it.
+3. A call is not a success. Before crediting an action from the trajectory, confirm its paired tool_response is not an error.
+4. Gate on the ESSENCE, not the transcript. Require exactly the effects the task demands; tolerate redundant or reordered calls, extra reads, and alternative valid paths — every genuinely correct solution must score 1.0. Match arguments semantically (parse with `json.loads`; numbers within a tolerance; strings case-insensitively where natural). Never hard-code an incidental id, timestamp, or auto-generated value that legitimately differs between correct solutions.
+5. For state assertions, check only the specific record(s)/field(s) that MUST hold; never compare the whole state against a snapshot — unrelated fields vary legitimately.
+6. Be robust and total: never raise. Wrap risky lookups and treat anything unexpected or missing as a failed gate / uncredited point. Use only the standard library (`json`, `re`, `math`).
+7. Signatures must be exactly `check_gates(trajectory: list[dict], state: dict) -> bool:` and `score_points(trajectory: list[dict], state: dict) -> float:`.
 
 # Example
-<rubrics>
+<grade>
 import json
 
-def check_trajectory(trajectory: list[dict]):
-    cancelled = False
-    notified = False
-    for step in trajectory:
-        if step.get("role") != "tool_call":
-            continue
-        for call in step.get("content", []):
-            name = call.get("name")
-            args = call.get("arguments")
-            args = json.loads(args) if isinstance(args, str) else (args or {})
-            # Was booking BK-3391 cancelled?
-            if name == "travel_cancel_booking" and str(args.get("booking_id", "")).upper() == "BK-3391":
-                cancelled = True
-            # Was the traveler notified by email at sam@acme.com?
-            elif name == "email_send_email" and str(args.get("to", "")).lower() == "sam@acme.com":
-                notified = True
-    return cancelled and notified
+def check_gates(trajectory: list[dict], state: dict) -> bool:
+    subs = state.get("SubManager", {})
+    invoices = subs.get("invoices", {})
+    items = subs.get("invoice_items", {})
+    # Core effect: the client's draft invoice exists.
+    inv = invoices.get("in_12")
+    if not (inv and str(inv.get("status", "")).lower() == "draft"):
+        return False
+    # Must-not: no duplicate credit — net credit on the invoice is exactly -$50 (-5000).
+    net = sum(it.get("amount", 0) for it in items.values()
+              if it.get("invoice_id") == "in_12" and it.get("amount", 0) < 0)
+    if net != -5000:
+        return False
+    return True
 
-def check_state(state: dict):
-    bookings = state.get("HotelBookingLegacy", {}).get("bookings", {})
-    # Has the anniversary booking RICHTER-ANNIV been cancelled?
-    richter = bookings.get("RICHTER-ANNIV")
-    if not (richter and str(richter.get("status", "")).upper() == "CANCELLED"):
-        return False
-    # Has the original Kouros June booking KOUROS-JUN25 been released (cancelled)?
-    kouros = bookings.get("KOUROS-JUN25")
-    if not (kouros and str(kouros.get("status", "")).upper() == "CANCELLED"):
-        return False
-    # Was a new CONFIRMED half-board (HB) booking created for the Kouros family?
-    rebooked = any(
-        ref not in ("RICHTER-ANNIV", "KOUROS-JUN25")
-        and str(b.get("status", "")).upper() == "CONFIRMED"
-        and (b.get("holder") or {}).get("surname", "").lower() == "kouros"
-        and any(r.get("board_code") == "HB" for r in (b.get("rooms") or []))
-        for ref, b in bookings.items()
+def score_points(trajectory: list[dict], state: dict) -> float:
+    subs = state.get("SubManager", {})
+    subscriptions = subs.get("subscriptions", {})
+    items = subs.get("invoice_items", {})
+    points = []
+    # Subgoal 1: the Spring Forward promo is applied to the subscription.
+    points.append(any((s.get("discount") or {}).get("coupon") == "spring_forward"
+                      for s in subscriptions.values()))
+    # Subgoal 2: the $50 credit is present on the invoice.
+    net = sum(it.get("amount", 0) for it in items.values()
+              if it.get("invoice_id") == "in_12" and it.get("amount", 0) < 0)
+    points.append(net == -5000)
+    # Subgoal 3: the Inkwell account was investigated.
+    checked = any(
+        c.get("name") == "submanager_invoice_item_list"
+        for step in trajectory if step.get("role") == "tool_call"
+        for c in step.get("content", [])
     )
-    return rebooked
-</rubrics>
+    points.append(checked)
+    return sum(1 for p in points if p) / len(points)
+</grade>
 
 # Output Schema
-You may reason first, but your final output MUST include the <rubrics> tag:
-<rubrics>
-Clean, executable Python function for rubrics function without anything else.
-</rubrics>
+You may reason first, but your final output MUST include the <grade> tag:
+<grade>
+Clean, executable Python defining check_gates and score_points, and nothing else.
+</grade>
 """
 
-RUBRIC_AGENT_USER_PROMPT = """# Query
+GRADE_AGENT_USER_PROMPT = """# Query
 {query}
 
 # Goals
@@ -335,7 +341,7 @@ RUBRIC_AGENT_USER_PROMPT = """# Query
 # Reference Answer
 {answer}
 
-# All Attempts
+# Attempts
 {attempts}
 
 # Final State of Best Attempt
@@ -343,4 +349,12 @@ RUBRIC_AGENT_USER_PROMPT = """# Query
 
 # Final State Diff of Best Attempt (Comparing to Initial State)
 {best_state_diff}
+"""
+
+# TODO: Think about how we prevent the grade function from overfitting the judge decision
+GRADE_AGENT_MUTATE_PROMPT = """Consistency between the grade function and LLM judge results is {consistency}. Here is the summary:
+{summary}
+
+Please check and think about how to improve the grade function.
+Do not overfitting the judge results. Please output the new grade function in the <grade> tag.
 """

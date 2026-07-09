@@ -17,13 +17,12 @@ async def main():
         research_model="deepseek",
         draft_model="deepseek",
         code_model="deepseek",
-        evaluate_model="deepseek",
-        test_model="deepseek",
+        validate_model="deepseek",
 
         # Pipeline Configuration
-        mode="complex",
+        mode="real",
         max_retries=3,
-        max_iterations=20,
+        max_iterations=12,
         max_agent_turns=20,
 
         # Model Settings

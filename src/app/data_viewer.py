@@ -101,6 +101,42 @@ def find_sample_index(sample_id, indices):
 
 
 # ---------- Parsing ----------
+def _judge_decision(attempt):
+    """Judge verdict (new field), falling back to the legacy llm_judge_decision."""
+    decision = attempt.get('judge_decision')
+    return decision if decision is not None else attempt.get('llm_judge_decision')
+
+
+def _judge_acc(task):
+    """Judge accuracy (new field), falling back to the legacy acc."""
+    return task.get('judge_acc', task.get('acc', 0.0))
+
+
+def _grade_decision(attempt):
+    """Grade full-credit verdict, derived from grade_score, then legacy fields."""
+    score = attempt.get('grade_score')
+    if score is not None:
+        return score >= 1.0
+    if attempt.get('grade_decision') is not None:  # legacy explicit verdict
+        return attempt.get('grade_decision')
+    return attempt.get('rubric_fcn_decision')
+
+
+def _grade_code(task):
+    """Grade function source (new field), falling back to legacy grade/rubric."""
+    return task.get('grade_fcn') or task.get('grade') or task.get('rubric', '')
+
+
+def _grade_acc(task):
+    """Grade accuracy (new field), falling back to legacy rubric_acc."""
+    return task.get('grade_acc', task.get('rubric_acc', 0.0))
+
+
+def _consistency(task):
+    """Task-level consistency (judge↔grade agreement)."""
+    return task.get('consistency', 0.0)
+
+
 def _task_sig(task):
     """Cheap identity of a task, used to spot the best_task copy among the tasks."""
     if not isinstance(task, dict):
@@ -115,20 +151,20 @@ def _attempt_sig(attempt):
     return (
         len(attempt.get('trajectory', []) or []),
         attempt.get('state_diff', ''),
-        attempt.get('llm_judge_decision'),
-        attempt.get('rubric_fcn_decision'),
+        _judge_decision(attempt),
+        _grade_decision(attempt),
     )
 
 
 def _attempt_counts(attempts):
-    """Tally judge/rubric outcomes over a task's attempts."""
+    """Tally judge/grade outcomes over a task's attempts."""
     n = len(attempts)
-    correct = sum(1 for a in attempts if a.get('llm_judge_decision'))
-    graded = sum(1 for a in attempts if a.get('rubric_fcn_decision') is not None)
+    correct = sum(1 for a in attempts if _judge_decision(a))
+    graded = sum(1 for a in attempts if _grade_decision(a) is not None)
     disagree = sum(
         1 for a in attempts
-        if a.get('rubric_fcn_decision') is not None
-        and a.get('rubric_fcn_decision') != a.get('llm_judge_decision')
+        if _grade_decision(a) is not None
+        and _grade_decision(a) != _judge_decision(a)
     )
     return {'n': n, 'correct': correct, 'graded': graded, 'disagree': disagree}
 
@@ -156,9 +192,10 @@ def parse_sample_data(raw, file_path=None):
                 'task_idx': ki,
                 'evolve_step': task.get('evolve_step', 0),
                 'mode': task.get('mode', ''),
-                'acc': task.get('acc', 0.0),
-                'rubric_acc': task.get('rubric_acc', 0.0),
-                'has_rubric': bool(task.get('rubric')),
+                'acc': _judge_acc(task),
+                'rubric_acc': _grade_acc(task),
+                'consistency': _consistency(task),
+                'has_rubric': bool(_grade_code(task)),
                 'n_attempts': counts['n'],
                 'n_correct': counts['correct'],
                 'n_disagree': counts['disagree'],
@@ -303,6 +340,7 @@ def build_accuracy_summary(sample_data, selected_turn, selected_step):
             'correct': card['n_correct'],
             'judge_acc': card['acc'],
             'rubric_acc': card['rubric_acc'],
+            'consistency': card['consistency'],
             'has_rubric': card['has_rubric'],
             'is_best': card['is_best'],
         })
@@ -312,6 +350,7 @@ def build_accuracy_summary(sample_data, selected_turn, selected_step):
         'correct': tot_correct,
         'judge_acc': (tot_correct / tot_attempts) if tot_attempts else 0.0,
         'rubric_acc': (sum(c['rubric_acc'] for c in best_cards) / len(best_cards)) if best_cards else 0.0,
+        'consistency': (sum(c['consistency'] for c in best_cards) / len(best_cards)) if best_cards else 0.0,
         'has_rubric': bool(best_cards),
     }
     return rows, total
@@ -478,8 +517,9 @@ def api_sample_task(sample_id, turn_idx, task_idx):
             continue
         attempts.append({
             'index': i,
-            'llm_judge_decision': bool(attempt.get('llm_judge_decision')),
-            'rubric_fcn_decision': attempt.get('rubric_fcn_decision'),
+            'llm_judge_decision': bool(_judge_decision(attempt)),
+            'rubric_fcn_decision': _grade_decision(attempt),
+            'grade_score': attempt.get('grade_score'),
             'trajectory': attempt.get('trajectory', []),
             'state_diff': attempt.get('state_diff', ''),
             'is_best': best_sig is not None and _attempt_sig(attempt) == best_sig,
@@ -492,11 +532,12 @@ def api_sample_task(sample_id, turn_idx, task_idx):
         'query': task.get('query', ''),
         'goals': task.get('goals', ''),
         'answer': task.get('answer', ''),
-        'rubric': task.get('rubric', ''),
+        'rubric': _grade_code(task),
         'evolve_step': task.get('evolve_step', 0),
         'mode': task.get('mode', ''),
-        'acc': task.get('acc', 0.0),
-        'rubric_acc': task.get('rubric_acc', 0.0),
+        'acc': _judge_acc(task),
+        'rubric_acc': _grade_acc(task),
+        'consistency': _consistency(task),
         'attempts': attempts,
     })
 
