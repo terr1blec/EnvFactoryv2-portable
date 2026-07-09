@@ -12,3 +12,8 @@ def get_seed_agent_instructions(context: RunContextWrapper, agent: Agent) -> str
 def get_solve_agent_instructions(context: RunContextWrapper, agent: Agent) -> str:
     """Get the SolveAgent system prompt."""
     return context.context.assistant_prompt
+
+
+def get_agent_judge_teacher_instructions(context: RunContextWrapper, agent: Agent) -> str:
+    """Get the Agent-as-a-Judge teacher system prompt."""
+    return context.context.agent_judge_teacher_prompt

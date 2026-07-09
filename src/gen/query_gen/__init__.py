@@ -27,7 +27,11 @@ from src.utils.sketch import load_sketch
 from src.utils.agent_tools import (
     search, batch_search, extract, get_sub_domains, read_sketch,
 )
-from src.gen.query_gen.instructions import get_seed_agent_instructions, get_solve_agent_instructions
+from src.gen.query_gen.instructions import (
+    get_agent_judge_teacher_instructions,
+    get_seed_agent_instructions,
+    get_solve_agent_instructions,
+)
 from src.gen.query_gen.query import Turn, Task, Attempt
 from src.gen.query_gen.prompts import (
     TOOL_PARSE_ERROR,
@@ -36,6 +40,7 @@ from src.gen.query_gen.prompts import (
     EVOLVE_AGENT_PROMPT, EVOLVE_PROPOSE_USER_PROMPT, EVOLVE_MUTATE_USER_PROMPT, EVOLVE_REPAIR_USER_PROMPT,
     SOLVE_AGENT_PROMPT,
     JUDGE_AGENT_PROMPT, JUDGE_AGENT_USER_PROMPT,
+    AGENT_JUDGE_TEACHER_PROMPT, AGENT_JUDGE_TEACHER_USER_PROMPT,
     SELECT_AGENT_PROMPT, SELECT_AGENT_USER_PROMPT,
     GRADE_AGENT_PROMPT, GRADE_AGENT_USER_PROMPT, GRADE_AGENT_MUTATE_PROMPT
 )
@@ -59,6 +64,7 @@ class QueryGenConfig(GenConfig):
     evolve_model: str = "deepseek"
     solve_model: str = "deepseek"
     judge_model: str = "deepseek"
+    agent_judge_teacher_model: str = "deepseek"
     select_model: str = "deepseek"
     grade_model: str = "deepseek"
     user_model: str = "deepseek"
@@ -80,6 +86,7 @@ class QueryGenConfig(GenConfig):
     max_solve_turns: int = 8
     max_interaction_turns: int = 5
     max_tool_response_len: int = 1024
+    run_agent_judge_teacher: bool = False
 
     # Difficulty evolution
     max_evolve: int = 3
@@ -110,6 +117,7 @@ class QueryGenContext:
     init_state: Dict[str, dict] = field(default_factory=dict)
     assistant_tools: List[dict] = field(default_factory=list)
     assistant_prompt: str = ""
+    agent_judge_teacher_prompt: str = ""
 
     # Turns
     turns: List[Turn] = field(default_factory=list)
@@ -132,6 +140,7 @@ class QueryGen(Gen):
         self.evolve_model = self._load_model(self.config.evolve_model)
         self.solve_model = self._load_model(self.config.solve_model)
         self.judge_model = self._load_model(self.config.judge_model)
+        self.agent_judge_teacher_model = self._load_model(self.config.agent_judge_teacher_model)
         self.select_model = self._load_model(self.config.select_model)
         self.grade_model = self._load_model(self.config.grade_model)
         self.user_model = self._load_model(self.config.user_model)
@@ -170,6 +179,12 @@ class QueryGen(Gen):
             model_settings=self.model_settings,
             instructions=JUDGE_AGENT_PROMPT,
         )
+        self.agent_judge_teacher_agent = Agent(
+            name="AgentJudgeTeacher",
+            model=self.agent_judge_teacher_model,
+            model_settings=self.model_settings,
+            instructions=get_agent_judge_teacher_instructions,
+        )
         self.select_agent = Agent(
             name="SelectAgent",
             model=self.select_model,
@@ -187,8 +202,11 @@ class QueryGen(Gen):
         """Get assistant tools and system prompt."""
         tools = self.tool_manager.filter_tools(context.envs)
         context.assistant_tools = tools
-        instruction = SOLVE_AGENT_PROMPT
-        context.assistant_prompt = self.template.build_system(instruction, tools)
+        context.assistant_prompt = self.template.build_system(SOLVE_AGENT_PROMPT, tools)
+        context.agent_judge_teacher_prompt = self.template.build_system(
+            AGENT_JUDGE_TEACHER_PROMPT,
+            tools,
+        )
 
     def _render_environments(self, env_names: List[str]) -> str:
         """Render the sampled environments (name, domain, description) for the PlanAgent."""
@@ -460,6 +478,32 @@ class QueryGen(Gen):
             task.judge_acc, len(task.successful_attempts), len(task.attempts), task.evolve_step,
         )
 
+        # Optional Agent-as-a-Judge teacher path. This is intentionally separate
+        # from the existing offline judge labels used by the generator.
+        if self.config.run_agent_judge_teacher:
+            teacher_results = await asyncio.gather(
+                *(self._agent_judge_teacher_one(
+                    context, k,
+                    sub_id=f"{self.agent_judge_teacher_agent.name}:{turn_idx}:{task.evolve_step}:{k}",
+                ) for k in range(len(task.attempts))),
+                return_exceptions=True,
+            )
+            for k, result in enumerate(teacher_results):
+                if isinstance(result, Exception):
+                    self.logger.logger.warning("AgentJudgeTeacher attempt %d failed: %s", k, result)
+            teacher_decisions = [
+                a.agent_judge_teacher_decision
+                for a in task.attempts
+                if a.agent_judge_teacher_decision is not None
+            ]
+            if teacher_decisions:
+                self.logger.logger.info(
+                    "AgentJudgeTeacher ACC: %.2f (%d/%d)",
+                    sum(teacher_decisions) / len(teacher_decisions),
+                    sum(teacher_decisions),
+                    len(teacher_decisions),
+                )
+
         if task.solvable:
             # Select the best attempt
             sub_id = f"{self.select_agent.name}:{turn_idx}:{task.evolve_step}"
@@ -581,6 +625,96 @@ class QueryGen(Gen):
                 final_state[env] = self.tool_manager.close_client(client_id)
 
         return trajectory, final_state
+
+    @retry("agent_judge_teacher_agent")
+    async def _agent_judge_teacher_one(self, context: QueryGenContext, k: int, *, sub_id: str) -> None:
+        """Run the active Agent-as-a-Judge teacher on one candidate final state."""
+        task = context.current_turn.current_task
+        attempt = task.attempts[k]
+        agent = self.agent_judge_teacher_agent
+        parser = self.template.tool_parser
+        session = self.context_manager.get_session(id=context.id, sub_id=sub_id)
+        init_state = deepcopy(attempt.final_state)
+        prompt = self.context_manager.get_prompt(id=context.id, sub_id=sub_id)
+        if prompt is None:
+            prompt = AGENT_JUDGE_TEACHER_USER_PROMPT.format(
+                scenario=context.scenario,
+                history=self._render_history(context),
+                query=task.query,
+                goals=task.goals,
+                answer=task.answer,
+                trajectory=self._format_trajectory(attempt.trajectory),
+            )
+
+        trajectory = [{"role": "user", "content": prompt}]
+        client_ids = {}
+        final_state = deepcopy(init_state)
+        output_json = {}
+
+        def get_client(env: str) -> str:
+            client_id = client_ids.get(env)
+            if client_id is None:
+                client_id = f"{env}-{context.id}-agent-judge-teacher-{k}"
+                self.tool_manager.get_or_create_client(client_id, init_state[env])
+                client_ids[env] = client_id
+            return client_id
+
+        try:
+            for _ in range(self.config.max_solve_turns):
+                history_steps = await self.context_manager.get_session_steps(context.id, sub_id)
+                output = await Runner.run(
+                    agent, input=prompt, session=session, context=context, max_turns=self.config.max_agent_turns,
+                )
+                output_json = await self.log(id=context.id, sub_id=sub_id, agent=agent, output=output, history=history_steps)
+                reasoning_content = output_json["reasoning_content"]
+                tool_calls = parser.extract_tool_calls(output.final_output)
+
+                if tool_calls:
+                    trajectory.append({
+                        "role": "tool_call",
+                        "reasoning_content": reasoning_content,
+                        "content": [{"name": tc.name, "arguments": tc.arguments} for tc in tool_calls],
+                    })
+                    tool_responses = []
+                    for tc in tool_calls:
+                        server = self.tool_manager.resolve_server(tc.name)
+                        tool_responses.append(self.tool_manager.call_tool(get_client(server), tc.name, tc.arguments))
+                    trajectory.append({
+                        "role": "tool_response",
+                        "content": tool_responses,
+                    })
+                    prompt = parser.format_tool_responses(tool_responses)
+                else:
+                    trajectory.append({
+                        "role": "assistant",
+                        "reasoning_content": reasoning_content,
+                        "content": output.final_output,
+                    })
+                    if parser.is_tool_call_attempt(output.final_output):
+                        trajectory.append({
+                            "role": "user",
+                            "content": TOOL_PARSE_ERROR,
+                        })
+                        prompt = TOOL_PARSE_ERROR
+                        continue
+                    break
+        finally:
+            for env, client_id in client_ids.items():
+                final_state[env] = self.tool_manager.close_client(client_id)
+
+        attempt.agent_judge_teacher_trajectory = trajectory
+        attempt.agent_judge_teacher_state_diff = self._render_state_diff(init_state, final_state)
+        if attempt.agent_judge_teacher_state_diff != "No environment state changed.":
+            self.logger.logger.warning(
+                "AgentJudgeTeacher mutated environment while judging attempt %d: %s",
+                k,
+                attempt.agent_judge_teacher_state_diff,
+            )
+
+        assert "decision" in output_json, "Your final output must include the XML tag <decision></decision>."
+        assert "evidence" in output_json, "Your final output must include the XML tag <evidence></evidence>."
+        attempt.agent_judge_teacher_decision = to_bool(output_json["decision"])
+        attempt.agent_judge_teacher_evidence = output_json["evidence"]
 
     @retry("judge_agent")
     async def _judge_one(self, context: QueryGenContext, k: int, *, sub_id: str) -> bool:

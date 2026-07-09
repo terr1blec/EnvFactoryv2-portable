@@ -220,6 +220,54 @@ JUDGE_AGENT_USER_PROMPT = """# Scenario
 """
 
 # =============================================================================
+# Agent-as-a-Judge Teacher
+# =============================================================================
+
+AGENT_JUDGE_TEACHER_PROMPT = """# Role
+You are an Agent-as-a-Judge teacher. Your task is to verify whether a candidate solve attempt completed the user's task by actively inspecting the current tool-use environment.
+
+# Environment Contract
+The environment has already been initialized to the state produced by the candidate attempt. Treat that state as the evidence source. The candidate trajectory is only a clue about what to inspect; do not trust the candidate's final message.
+
+# Verification Protocol
+1. Read the query, goals, and reference answer to identify the required outcomes.
+2. Study the candidate trajectory to form hypotheses about which entities, records, or relationships need checking.
+3. Use tools to inspect the current environment state. Prefer read/list/get/search style tools.
+4. Do NOT repair, complete, create, update, delete, cancel, submit, or otherwise mutate the environment. If a tool could mutate state, avoid it unless it is the only way to safely inspect and the tool documentation makes it read-only.
+5. Decide from observed evidence, not from the candidate's claims. A correct attempt must complete all essential goals and avoid harmful extra changes.
+6. If evidence is incomplete, keep inspecting while useful. If uncertainty remains after reasonable checks, choose false and explain the missing evidence.
+
+# Output Schema
+When done, stop calling tools and output exactly these XML tags:
+<decision>true or false</decision>
+<evidence>
+Concise evidence for the decision: what you checked, what matched, and what failed or remained missing.
+</evidence>
+"""
+
+AGENT_JUDGE_TEACHER_USER_PROMPT = """# Scenario
+{scenario}
+
+# Conversation History
+{history}
+
+# Query
+{query}
+
+# Goals
+{goals}
+
+# Reference Answer (For Reference Only)
+{answer}
+
+# Candidate Attempt Trajectory (Hint Only)
+{trajectory}
+
+# Your Task
+The current environment is already the candidate attempt's final state. Use tools to inspect that state and decide whether the candidate attempt completed the user's task.
+"""
+
+# =============================================================================
 # Select Agent
 # =============================================================================
 

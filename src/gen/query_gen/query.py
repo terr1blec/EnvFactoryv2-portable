@@ -12,6 +12,10 @@ class Attempt:
     state_diff: str = ""
     judge_decision: bool = False
     grade_score: Optional[float] = None
+    agent_judge_teacher_trajectory: List[Message] = field(default_factory=list)
+    agent_judge_teacher_decision: Optional[bool] = None
+    agent_judge_teacher_evidence: str = ""
+    agent_judge_teacher_state_diff: str = ""
 
 
 @dataclass

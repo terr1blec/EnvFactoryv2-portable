@@ -13,6 +13,7 @@ logger = logging.getLogger(__name__)
 CONCURRENCY = 5
 SEEDS = range(110, 111)
 CKPT_PATH = None
+RUN_AGENT_JUDGE_TEACHER = False
 
 
 def build_config(seed: int) -> QueryGenConfig:
@@ -24,6 +25,7 @@ def build_config(seed: int) -> QueryGenConfig:
         evolve_model="deepseek",
         solve_model="deepseek",
         judge_model="deepseek",
+        agent_judge_teacher_model="deepseek",
         select_model="deepseek",
         grade_model="deepseek",
 
@@ -43,6 +45,7 @@ def build_config(seed: int) -> QueryGenConfig:
         pass_k=8,
         max_solve_turns=20,
         max_interaction_turns=5,
+        run_agent_judge_teacher=RUN_AGENT_JUDGE_TEACHER,
 
         # Difficulty Evolution
         max_evolve=3,
