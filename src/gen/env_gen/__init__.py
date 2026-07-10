@@ -23,12 +23,11 @@ from src.gen.env_gen.prompts import (
     DRAFT_AGENT_USER_PROMPT,
     CODE_AGENT_PROMPT, CODE_AGENT_USER_PROMPT,
     BASIC_GUIDELINES,
-    VALIDATE_AGENT_USER_PROMPT,
+    VALIDATE_AGENT_PROMPT, VALIDATE_AGENT_USER_PROMPT,
 )
 from src.gen.env_gen.instructions import (
     get_research_agent_instructions,
     get_draft_agent_instructions,
-    get_validate_agent_instructions,
 )
 from src.utils.mapping import AVAILABLE_DOMAINS
 from src.utils.sketch import load_sketches_from_config
@@ -147,7 +146,7 @@ class EnvGen(Gen):
             name="ValidateAgent",
             model=self.validate_model,
             model_settings=self.model_settings,
-            instructions=get_validate_agent_instructions,
+            instructions=VALIDATE_AGENT_PROMPT,
             tools=[write_test, execute_test],
         )
 
@@ -223,8 +222,10 @@ class EnvGen(Gen):
         prompt = self.context_manager.get_prompt(id=context.id, sub_id=agent.name)
         if prompt is None:
             sketch = json.dumps(context.extra_info["sketch"], ensure_ascii=False, indent=2)
+            research_report = context.extra_info["research_report"]
             guidelines = context.extra_info["guidelines"]
             prompt = CODE_AGENT_USER_PROMPT.format(
+                research_report=research_report,
                 sketch=sketch,
                 design_guidelines="\n".join(guidelines) if guidelines else "None",
             )
@@ -308,7 +309,6 @@ class EnvGen(Gen):
             self.logger.logger.info("✅ Tool saved to %s", tool_path)
 
         # 2. On success, register the environment in the config:
-        #    {EnvName: {"mode": ..., "version": ..., "path": tool_path}}
         if success:
             config_path = self.config.environment_config_path
             try:

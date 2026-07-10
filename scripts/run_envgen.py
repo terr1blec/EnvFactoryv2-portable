@@ -20,7 +20,7 @@ async def main():
         validate_model="deepseek",
 
         # Pipeline Configuration
-        mode="real",
+        mode="complex",
         max_retries=3,
         max_iterations=12,
         max_agent_turns=20,
@@ -42,7 +42,7 @@ async def main():
         research_folder="envs/research",
         sketch_folder="envs/sketches",
         tool_folder="envs/tools",
-        environment_config_path="configs/environment_config.json",
+        environment_config_path="configs/environment_config_v1.json",
     )
 
     # Run pipeline

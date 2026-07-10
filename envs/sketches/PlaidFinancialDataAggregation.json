@@ -1,0 +1,729 @@
+{
+  "name": "PlaidFinancialDataAggregation",
+  "description": "Financial data aggregation platform for linking bank accounts and retrieving account data, transactions, balances, auth numbers, and identity information.",
+  "domain": "finance",
+  "entities": [
+    {
+      "name": "Item",
+      "fields": [
+        {
+          "name": "item_id",
+          "type": "string",
+          "description": "Plaid's unique identifier for the Item."
+        },
+        {
+          "name": "access_token",
+          "type": "string",
+          "description": "Permanent token used to authenticate product requests."
+        },
+        {
+          "name": "institution_id",
+          "type": "string",
+          "description": "Plaid institution ID (e.g., ins_109508)."
+        },
+        {
+          "name": "institution_name",
+          "type": "string",
+          "description": "Human-readable institution name."
+        },
+        {
+          "name": "billed_products",
+          "type": "list",
+          "description": "Products billed for this Item."
+        },
+        {
+          "name": "available_products",
+          "type": "list",
+          "description": "Products available but not yet accessed."
+        },
+        {
+          "name": "products",
+          "type": "list",
+          "description": "Products added to the Item."
+        },
+        {
+          "name": "update_type",
+          "type": "string",
+          "description": "Whether user interaction is needed for updates: 'background' or 'user_present_required'."
+        },
+        {
+          "name": "webhook",
+          "type": "string",
+          "description": "Webhook URL for event notifications, or null."
+        },
+        {
+          "name": "error",
+          "type": "dict",
+          "description": "Current error state with error_type, error_code, error_message; null if healthy."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "ISO 8601 datetime when the Item was created."
+        },
+        {
+          "name": "consent_expiration_time",
+          "type": "string",
+          "description": "ISO 8601 datetime when consent expires (EU/UK only), or null."
+        }
+      ]
+    },
+    {
+      "name": "Account",
+      "fields": [
+        {
+          "name": "account_id",
+          "type": "string",
+          "description": "Plaid's unique identifier for the account."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Account name assigned by user or institution."
+        },
+        {
+          "name": "official_name",
+          "type": "string",
+          "description": "Official name as given by the financial institution."
+        },
+        {
+          "name": "type",
+          "type": "string",
+          "description": "High-level account type: depository, credit, loan, investment, other."
+        },
+        {
+          "name": "subtype",
+          "type": "string",
+          "description": "Specific account subtype, e.g., checking, savings, credit card."
+        },
+        {
+          "name": "mask",
+          "type": "string",
+          "description": "Last 2-4 alphanumeric characters of the account number."
+        },
+        {
+          "name": "persistent_account_id",
+          "type": "string",
+          "description": "Cross-Item persistent ID for tokenized accounts (TAN institutions only)."
+        },
+        {
+          "name": "verification_status",
+          "type": "string",
+          "description": "Auth verification status."
+        },
+        {
+          "name": "balances",
+          "type": "dict",
+          "description": "AccountBalance object with available, current, limit, currency codes."
+        },
+        {
+          "name": "owners",
+          "type": "list",
+          "description": "List of IdentityOwner objects (only present in identity_get response)."
+        }
+      ]
+    },
+    {
+      "name": "AccountBalance",
+      "fields": [
+        {
+          "name": "available",
+          "type": "float",
+          "description": "Funds available to withdraw; null if not calculated."
+        },
+        {
+          "name": "current",
+          "type": "float",
+          "description": "Total funds in or owed by the account."
+        },
+        {
+          "name": "limit",
+          "type": "float",
+          "description": "Credit limit (credit) or overdraft limit (depository); null if not applicable."
+        },
+        {
+          "name": "iso_currency_code",
+          "type": "string",
+          "description": "ISO 4217 currency code, e.g., 'USD'."
+        },
+        {
+          "name": "unofficial_currency_code",
+          "type": "string",
+          "description": "Non-ISO currency code, e.g., 'BTC'."
+        },
+        {
+          "name": "last_updated_datetime",
+          "type": "string",
+          "description": "ISO 8601 datetime when balance was last updated (Capital One only); null otherwise."
+        }
+      ]
+    },
+    {
+      "name": "Transaction",
+      "fields": [
+        {
+          "name": "transaction_id",
+          "type": "string",
+          "description": "Plaid's unique identifier for the transaction."
+        },
+        {
+          "name": "account_id",
+          "type": "string",
+          "description": "Plaid account ID that owns the transaction."
+        },
+        {
+          "name": "amount",
+          "type": "float",
+          "description": "Settled value; positive = money out, negative = money in."
+        },
+        {
+          "name": "iso_currency_code",
+          "type": "string",
+          "description": "ISO 4217 currency code, e.g., 'USD'."
+        },
+        {
+          "name": "unofficial_currency_code",
+          "type": "string",
+          "description": "Non-ISO currency code, e.g., 'BTC'."
+        },
+        {
+          "name": "date",
+          "type": "string",
+          "description": "Posted date (YYYY-MM-DD)."
+        },
+        {
+          "name": "authorized_date",
+          "type": "string",
+          "description": "Date transaction was authorized (YYYY-MM-DD); null if not available."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Merchant name or transaction description."
+        },
+        {
+          "name": "merchant_name",
+          "type": "string",
+          "description": "Enriched merchant name; null if not available."
+        },
+        {
+          "name": "original_description",
+          "type": "string",
+          "description": "Raw description from financial institution; requires opt-in."
+        },
+        {
+          "name": "pending",
+          "type": "boolean",
+          "description": "Whether the transaction is pending/unsettled."
+        },
+        {
+          "name": "pending_transaction_id",
+          "type": "string",
+          "description": "Links pending to posted transaction; null if not pending."
+        },
+        {
+          "name": "payment_channel",
+          "type": "string",
+          "description": "How payment was made: 'online', 'in store', 'other'."
+        },
+        {
+          "name": "personal_finance_category",
+          "type": "dict",
+          "description": "ML-enriched category with primary, detailed, confidence_level."
+        },
+        {
+          "name": "location",
+          "type": "dict",
+          "description": "Location data: address, city, region, postal_code, country, lat, lon."
+        },
+        {
+          "name": "payment_meta",
+          "type": "dict",
+          "description": "Payment metadata: reference number, payee, payer, payment processor."
+        },
+        {
+          "name": "check_number",
+          "type": "string",
+          "description": "Check number for check transactions; null otherwise."
+        },
+        {
+          "name": "logo_url",
+          "type": "string",
+          "description": "URL to 100x100 PNG merchant logo; null if not available."
+        },
+        {
+          "name": "website",
+          "type": "string",
+          "description": "Merchant website; null if not available."
+        },
+        {
+          "name": "personal_finance_category_icon_url",
+          "type": "string",
+          "description": "URL to 100x100 PNG category icon; null if not available."
+        },
+        {
+          "name": "counterparties",
+          "type": "list",
+          "description": "List of extracted merchant/financial institution entities."
+        },
+        {
+          "name": "transaction_type",
+          "type": "string",
+          "description": "Deprecated; use payment_channel."
+        },
+        {
+          "name": "transaction_code",
+          "type": "string",
+          "description": "EU/international transaction code: adjustment, atm, bank charge, etc."
+        }
+      ]
+    },
+    {
+      "name": "AuthNumbers",
+      "fields": [
+        {
+          "name": "ach",
+          "type": "list",
+          "description": "List of ACHNumber objects with routing and account numbers."
+        },
+        {
+          "name": "eft",
+          "type": "list",
+          "description": "List of EFTNumber objects for Canada."
+        },
+        {
+          "name": "international",
+          "type": "list",
+          "description": "List of InternationalNumber objects with IBAN and BIC."
+        },
+        {
+          "name": "bacs",
+          "type": "list",
+          "description": "List of BacsNumber objects for UK."
+        }
+      ]
+    },
+    {
+      "name": "ACHNumber",
+      "fields": [
+        {
+          "name": "account_id",
+          "type": "string",
+          "description": "Plaid account ID."
+        },
+        {
+          "name": "account",
+          "type": "string",
+          "description": "ACH account number."
+        },
+        {
+          "name": "routing",
+          "type": "string",
+          "description": "ACH routing number."
+        },
+        {
+          "name": "wire_routing",
+          "type": "string",
+          "description": "Wire routing number."
+        },
+        {
+          "name": "is_tokenized_account_number",
+          "type": "boolean",
+          "description": "Whether the account number is tokenized."
+        }
+      ]
+    },
+    {
+      "name": "EFTNumber",
+      "fields": [
+        {
+          "name": "account_id",
+          "type": "string",
+          "description": "Plaid account ID."
+        },
+        {
+          "name": "account",
+          "type": "string",
+          "description": "EFT account number."
+        },
+        {
+          "name": "institution",
+          "type": "string",
+          "description": "EFT institution number."
+        },
+        {
+          "name": "branch",
+          "type": "string",
+          "description": "EFT branch number."
+        }
+      ]
+    },
+    {
+      "name": "InternationalNumber",
+      "fields": [
+        {
+          "name": "account_id",
+          "type": "string",
+          "description": "Plaid account ID."
+        },
+        {
+          "name": "iban",
+          "type": "string",
+          "description": "IBAN identifier."
+        },
+        {
+          "name": "bic",
+          "type": "string",
+          "description": "BIC/SWIFT code."
+        }
+      ]
+    },
+    {
+      "name": "BacsNumber",
+      "fields": [
+        {
+          "name": "account_id",
+          "type": "string",
+          "description": "Plaid account ID."
+        },
+        {
+          "name": "account",
+          "type": "string",
+          "description": "Bacs account number."
+        },
+        {
+          "name": "sort_code",
+          "type": "string",
+          "description": "Bacs sort code."
+        }
+      ]
+    },
+    {
+      "name": "IdentityOwner",
+      "fields": [
+        {
+          "name": "names",
+          "type": "list",
+          "description": "List of account holder names (joint accounts list all)."
+        },
+        {
+          "name": "phone_numbers",
+          "type": "list",
+          "description": "List of dicts with data, primary, type (home, work, mobile, office, other)."
+        },
+        {
+          "name": "emails",
+          "type": "list",
+          "description": "List of dicts with data, primary, type (primary, secondary, other)."
+        },
+        {
+          "name": "addresses",
+          "type": "list",
+          "description": "List of dicts with city, region, street, postal_code, country, and primary flag."
+        }
+      ]
+    },
+    {
+      "name": "LinkToken",
+      "fields": [
+        {
+          "name": "link_token",
+          "type": "string",
+          "description": "The temporary token to pass to Plaid Link (prefix: link-sandbox- or link-)."
+        },
+        {
+          "name": "expiration",
+          "type": "string",
+          "description": "ISO 8601 datetime; token expires in 4 hours."
+        },
+        {
+          "name": "link_token_id",
+          "type": "string",
+          "description": "Permanent ID of the link token."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "item_create",
+      "description": "Creates a new Item in sandbox by generating a public_token and exchanging it for an access_token. Returns access_token, item_id, institution_id, and institution_name.",
+      "parameters": [
+        {
+          "name": "institution_id",
+          "type": "string",
+          "description": "Sandbox institution ID.",
+          "default": "ins_109508"
+        },
+        {
+          "name": "initial_products",
+          "type": "list",
+          "description": "Products to enable for this Item.",
+          "default": [
+            "transactions",
+            "auth",
+            "identity"
+          ]
+        },
+        {
+          "name": "username",
+          "type": "string",
+          "description": "Sandbox test username.",
+          "default": "user_good"
+        },
+        {
+          "name": "password",
+          "type": "string",
+          "description": "Sandbox test password.",
+          "default": "pass_good"
+        },
+        {
+          "name": "transactions_days_requested",
+          "type": "integer",
+          "description": "Days of transaction history (1-730).",
+          "default": 90
+        }
+      ]
+    },
+    {
+      "name": "item_get",
+      "description": "Retrieves details about an Item including products, status, and error state. Returns the full Item object plus status object.",
+      "parameters": [
+        {
+          "name": "access_token",
+          "type": "string",
+          "description": "Access token of the Item.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "item_remove",
+      "description": "Removes an Item, invalidating the access_token permanently. Returns request_id.",
+      "parameters": [
+        {
+          "name": "access_token",
+          "type": "string",
+          "description": "Access token to invalidate.",
+          "default": null
+        },
+        {
+          "name": "reason",
+          "type": "string",
+          "description": "Removal reason: FRAUD_FIRST_PARTY, FRAUD_FALSE_IDENTITY, FRAUD_ABUSE, FRAUD_OTHER, CONNECTION_IS_NON_FUNCTIONAL, OTHER.",
+          "default": null
+        },
+        {
+          "name": "reason_note",
+          "type": "string",
+          "description": "Additional context (max 512 chars).",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "item_rotate_access_token",
+      "description": "Invalidates the current access_token and returns a new one. Returns new_access_token and request_id.",
+      "parameters": [
+        {
+          "name": "access_token",
+          "type": "string",
+          "description": "Current access token.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "item_list",
+      "description": "Lists all Items with pagination. Returns items, total_count, and request_id.",
+      "parameters": [
+        {
+          "name": "limit",
+          "type": "integer",
+          "description": "Max records (1-100).",
+          "default": 25
+        },
+        {
+          "name": "starting_after",
+          "type": "string",
+          "description": "Cursor for pagination (item_id).",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "accounts_get",
+      "description": "Retrieves accounts for an Item with cached balances. Returns accounts array, item, and request_id.",
+      "parameters": [
+        {
+          "name": "access_token",
+          "type": "string",
+          "description": "Item access token.",
+          "default": null
+        },
+        {
+          "name": "account_ids",
+          "type": "list",
+          "description": "Filter to specific accounts (optional).",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "auth_get",
+      "description": "Retrieves bank account and routing numbers for ACH transfers. Returns accounts, numbers (ach, eft, international, bacs), item, and request_id.",
+      "parameters": [
+        {
+          "name": "access_token",
+          "type": "string",
+          "description": "Item access token.",
+          "default": null
+        },
+        {
+          "name": "account_ids",
+          "type": "list",
+          "description": "Filter to specific accounts (optional).",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "transactions_sync",
+      "description": "Retrieves incremental transaction updates since the last sync. Returns added, modified, removed transactions, accounts, next_cursor, has_more, and request_id.",
+      "parameters": [
+        {
+          "name": "access_token",
+          "type": "string",
+          "description": "Item access token.",
+          "default": null
+        },
+        {
+          "name": "cursor",
+          "type": "string",
+          "description": "Cursor from previous sync for incremental updates; null for first call.",
+          "default": null
+        },
+        {
+          "name": "count",
+          "type": "integer",
+          "description": "Number of updates to fetch (1-500).",
+          "default": 100
+        },
+        {
+          "name": "include_original_description",
+          "type": "boolean",
+          "description": "Include raw transaction description from institution.",
+          "default": false
+        },
+        {
+          "name": "days_requested",
+          "type": "integer",
+          "description": "Days of history to request on first sync (1-730).",
+          "default": 90
+        }
+      ]
+    },
+    {
+      "name": "transactions_refresh",
+      "description": "Forces an on-demand refresh of transaction data. Returns request_id.",
+      "parameters": [
+        {
+          "name": "access_token",
+          "type": "string",
+          "description": "Item access token.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "transactions_recurring_get",
+      "description": "Retrieves recurring transaction streams (subscriptions, regular income, etc.). Returns inflow_streams and outflow_streams.",
+      "parameters": [
+        {
+          "name": "access_token",
+          "type": "string",
+          "description": "Item access token.",
+          "default": null
+        },
+        {
+          "name": "account_ids",
+          "type": "list",
+          "description": "Accounts to analyze.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "identity_get",
+      "description": "Retrieves account holder identity information (name, addresses, phone numbers, emails). Returns accounts with owners, item, and request_id.",
+      "parameters": [
+        {
+          "name": "access_token",
+          "type": "string",
+          "description": "Item access token.",
+          "default": null
+        },
+        {
+          "name": "account_ids",
+          "type": "list",
+          "description": "Filter to specific accounts (optional).",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "sandbox_transactions_create",
+      "description": "Creates custom transactions for testing in sandbox. Returns array of created transactions and request_id.",
+      "parameters": [
+        {
+          "name": "access_token",
+          "type": "string",
+          "description": "Item access token.",
+          "default": null
+        },
+        {
+          "name": "transactions",
+          "type": "list",
+          "description": "Array of transaction dicts with account_id, amount, date, name, and optional fields.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "sandbox_item_reset_login",
+      "description": "Forces an Item into ITEM_LOGIN_REQUIRED error state for testing update mode. Returns request_id.",
+      "parameters": [
+        {
+          "name": "access_token",
+          "type": "string",
+          "description": "Item access token.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "sandbox_item_set_verification_status",
+      "description": "Sets the micro-deposit verification status for an Item (Auth testing). Returns request_id.",
+      "parameters": [
+        {
+          "name": "access_token",
+          "type": "string",
+          "description": "Item access token.",
+          "default": null
+        },
+        {
+          "name": "account_id",
+          "type": "string",
+          "description": "Account to set status on.",
+          "default": null
+        },
+        {
+          "name": "verification_status",
+          "type": "string",
+          "description": "One of: automatically_verified, verification_expired, verification_failed.",
+          "default": null
+        }
+      ]
+    }
+  ]
+}

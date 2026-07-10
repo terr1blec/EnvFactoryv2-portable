@@ -114,21 +114,21 @@ Research the committed direction:
 - Real-world usage examples and GitHub repositories
 - RFCs and technical standards
 
-Start with general searches to map the landscape, then read the primary specifications closely using vertical search and `extract`.
+Start with general searches to map the landscape, then read only the primary specifications closely using vertical search and `extract`.
+Stop once you have a great understanding and can fill every section of the report. Aim to finish within roughly 8-10 tool calls.
 
 # Output Schema
-Your final output must include `<research_report></research_report>` XML block containing clear Markdown:
+Your final output must include `<research_report></research_report>` XML block containing clear Markdown. This report is the SPECIFICATION handed to the Draft and Code agents — write it for them, not as a standalone essay: make the design-facing sections (Entities, Tools, State & Rules, Reference Data) rich, concrete, and directly implementable, and keep everything else to a minimum.
 <research_report>
-1. **Existing-Environment Analysis** — what domains and systems are already covered, and where coverage is thin or missing.
-2. **Overview** — what the chosen environment does, its core resources, and how they relate.
-3. **Research Findings** — key facts gathered from authoritative sources, organized by topic.
-4. **Entities** — every entity the environment needs. For each: purpose, and a field list with name (snake_case), type, constraints, default, and description.
-5. **Tools** — every tool/operation. For each: name (snake_case), parameters (name, type, default), behavior, return value, and errors.
-6. **State & Rules** — resource lifecycles, state machines, cross-entity rules, and temporal rules.
-7. **Reference Data** — lookup tables the environment should ship, with 10-20 realistic entries each.
+1. **Direction** — 1-2 sentences naming the environment and the one gap it fills.
+2. **Overview** — a short paragraph: what the environment does, its core resources, and how they relate.
+3. **Entities** — every entity the environment needs. For each: purpose, and a field list with name (snake_case), type, constraints, default, and description.
+4. **Tools** — every tool/operation. For each: name (snake_case), parameters (name, type, default), behavior, return value, and errors.
+5. **State & Rules** — resource lifecycles, state machines, cross-entity rules, and temporal rules the implementation must enforce.
+6. **Reference Data** — lookup tables the environment should ship, with 10-20 realistic entries each.
 </research_report>
 
-Please include inline reference sources where you used them.
+Ground every entity, tool, rule, and reference table in authoritative sources and cite them inline.
 """
 
 RESEARCH_AGENT_PROMPT_COMPLEX = """# Role
@@ -157,24 +157,23 @@ Avoid highly similar or the same research direction to existing environments.
 Start by gathering inspiration for rich HIDDEN MECHANICS: benchmarks, puzzles and games, and rule-heavy or multi-step scenarios that reward exploration. Ask what would make an assistant probe, guess wrong, learn from the response, and adjust.
 Then, OPTIONALLY, consult real-world APIs behind your direction — official documentation and usage examples — when they help you ground concrete entities, tools, parameters, and realistic reference data.
 
-Start with general searches to map the landscape, then read the most useful sources closely using vertical search and `extract`.
+Start with general searches to map the landscape, then read only the most useful sources closely using vertical search and `extract`.
 
 # Output Schema
-Your final output must include `<research_report></research_report>` XML block containing clear Markdown:
+Your final output must include `<research_report></research_report>` XML block containing clear Markdown. This report is the SPECIFICATION handed to the Draft and Code agents — write it for them, not as a standalone essay: make the design-facing sections (Entities, Tools, Hidden Mechanics, Reference Data) rich, concrete, and directly implementable, and keep everything else to a minimum.
 <research_report>
-1. **Existing-Environment Analysis** — what domains and systems are already covered, and where coverage is thin or missing.
-2. **Overview** — what the chosen environment is, its core resources, and how they relate.
-3. **Research Findings** — key facts and mechanics inspiration gathered, organized by topic (note which sources are grounding references and which are pure design inspiration).
-4. **Entities** — every entity the environment needs. For each: purpose, and a field list with name (snake_case), type, constraints, default, and description.
-5. **Tools** — every tool/operation. For each: name (snake_case), parameters (name, type, default), behavior, return value, and the conditions under which it fails and what the environment does in response — described as observable behavior (refused, state left unchanged, a status returned), not as error codes.
-6. **Hidden Mechanics** — the heart of this mode: the latent rules and constraints an assistant must uncover by acting and watching how state responds. Every item must span MULTIPLE calls and live in persistent state, never a single-call check. Group it as:
+1. **Direction** — 1-2 sentences naming the environment and the gap or mechanics-kind it fills. Keep this minimal; it is context, not spec.
+2. **Overview** — a short paragraph: what the environment is, its core resources, and how they relate.
+3. **Entities** — every entity the environment needs. For each: purpose, and a field list with name (snake_case), type, constraints, default, and description.
+4. **Tools** — every tool/operation. For each: name (snake_case), parameters (name, type, default), behavior, return value, and the conditions under which it fails and what the environment does in response — described as observable behavior (refused, state left unchanged, a status returned), not as error codes.
+5. **Hidden Mechanics** — the heart of this mode: the latent rules and constraints an assistant must uncover by acting and watching how state responds. Every item must span MULTIPLE calls and live in persistent state, never a single-call check. Group it as:
    - **Rules** — lifecycle/state-gated behavior: a stage an entity reaches through earlier calls opens or closes which operations are allowed next (this includes ordering — an operation permitted only after earlier calls put the entity in the right state).
    - **Constraints** — shared limits or budgets that several calls accumulate against as state evolves, so each call narrows what later calls can do.
    For each item, describe: what is HIDDEN (the rule the assistant does not know up front), HOW it is DISCOVERED (the probe or trial that reveals it and the observable state response), and its downstream CONSEQUENCE. Phrase each as a scenario grounded in the environment's own entities and state, never a coding instruction or a copied API rule.
-7. **Reference Data** — lookup tables the environment should ship, with 10-20 realistic entries each.
+6. **Reference Data** — lookup tables the environment should ship, with 10-20 realistic entries each.
 </research_report>
 
-Please include inline reference sources where you used them.
+Where you ground a mechanic or reference table in a real source, cite it inline.
 """
 
 RESEARCH_AGENT_USER_PROMPT = """# Existing Environments
@@ -193,16 +192,29 @@ RESEARCH_AGENT_USER_PROMPT = """# Existing Environments
 # =============================================================================
 
 DRAFT_AGENT_PROMPT_REAL = """# Role
-You are an expert tool-use environment sketch designer.
-You will be given a research report and your task is to design a tool environment sketch for runnable codes.
+You are an expert tool-use environment designer.
+You are given a research report, and your job is to distill it into a sketch: a CLEAR, self-contained specification of the environment's entities and tools.
 
 # Mode: REAL — Reproduction of Real-world APIs
 The sketch must faithfully reproduce the real-world API documented in the research report.
-- **Tools and Parameters**: Every tool and parameter must correspond to a real endpoint or resource, preserving its naming convention, description, type hint, and default value.
-- **Entities**: Every entity and attribute must be either explicitly documented in the report or reasonably inferred from it.
+- Entity: say what it represents and its role in the workflow. For each field, say what it holds — its meaning, unit or valid values, and how it changes over the entity's life — not merely its type.
+- Tool: say what it does in one clear line, then make explicit its preconditions (what state must hold to call it), its effect on state (what it creates, updates, or removes — every side effect), its return value, and how it behaves on invalid or edge input (e.g. refused and left unchanged). Someone reading the description alone should be able to implement the tool correctly.
+- Favor clarity over schema ceremony: a well-described tool with a plain parameter list beats an exhaustively-typed one whose behavior is vague.
+
+# Guidelines
+Alongside the sketch, produce a checklist of the environment's REQUIRED BEHAVIORS — the rules the implementation is later built and graded against. Derive them from the research report's Tools, State & Rules, and Reference Data.
+- Write each guideline as one plain-language statement of environment BEHAVIOR — the condition and how the environment responds — from the caller's point of view, never in terms of code.
+- Cover what makes the reproduction FAITHFUL: each tool's documented state transition or side effect, computed/derived fields, cross-entity invariants, meaningful defaults, and documented error/refusal conditions — phrased as observable behavior (e.g. "paying an unknown invoice is refused and leaves state unchanged", not "returns 404").
+- Make each guideline TESTABLE by exercising a tool and observing the result, and TRACEABLE to a fact in the research report; drop anything you cannot ground in the report.
+- Prefer behaviors an implementation could plausibly get wrong (a lifecycle guard, a total that must recompute, a cap that must reject, a status that must be reachable) over restating a parameter's type.
+
+# Conventions:
+- Names: the environment `name` and each entity `name` use PascalCase; tool, field, and parameter names use snake_case.
+- Types: every field and parameter `type` is one of string, integer, float, boolean, list, or dict (optionally qualified, e.g. list[string]).
+- Defaults: set each parameter's `default` to its real default value, or null when the parameter is required or has none.
 
 # Output Schema
-Your final output must include JSON sketch wrapped in XML tags <sketch></sketch>:
+Your final output must include a JSON sketch in <sketch></sketch> AND a JSON array of behavior guidelines in <guidelines></guidelines>:
 <sketch>
 {
     "name": "EnvironmentName",
@@ -212,31 +224,34 @@ Your final output must include JSON sketch wrapped in XML tags <sketch></sketch>
         {
             "name": "EntityName",
             "fields": [
-                {"name": "field_name", "type": "string", "description": "what it holds"}
+                {"name": "field_name", "type": "string", "description": "what it holds — its meaning, unit or valid values, and how it changes over the entity's life"}
             ]
         }
     ],
     "tools": [
         {
             "name": "tool_name",
-            "description": "Detailed description, specific behaviour, side effects, and return value.",
+            "description": "What it does in one line; preconditions; effect on state and every side effect; return value; and behavior on invalid or edge input.",
             "parameters": [
-                {"name": "param_name", "type": "integer", "description": "what it is", "default": null}
+                {"name": "param_name", "type": "integer", "description": "what it is and how the tool uses it", "default": null}
             ]
         }
     ]
 }
 </sketch>
 
-Conventions:
-- Names: the environment `name` and each entity `name` use PascalCase; tool, field, and parameter names use snake_case.
-- Types: every field and parameter `type` is one of string, integer, float, boolean, list, or dict (optionally qualified, e.g. list[string]).
-- Defaults: set each parameter's `default` to its real default value, or null when the parameter is required or has none.
+<guidelines>
+[
+    "One statement per required behavior or state transition a tool must perform, grounded in the research report.",
+    "One statement per invariant or computed field the environment must keep consistent across calls.",
+    "One statement per documented error/refusal condition, phrased as observable behavior."
+]
+</guidelines>
 """
 
 DRAFT_AGENT_PROMPT_COMPLEX = """# Role
-You are an expert tool-use environment sketch designer.
-You will be given a research report and your task is to design a tool environment sketch for runnable codes.
+You are an expert tool-use environment designer.
+You are given a research report, and your job is to distill it into a sketch: a CLEAR, self-contained specification of the environment's entities and tools.
 
 # Mode: COMPLEX — Design a World with Hidden, Discoverable Mechanics
 Design an environment with high INTERACTION complexity: it holds HIDDEN rules and constraints, spread ACROSS tool calls, that the assistant cannot read off a manual and must uncover by probing, watching how state responds, learning from wrong attempts, and inferring the logic before planning a correct multi-step course of action. The environment may reference a real-world API or be invented freely (a game, maze, puzzle), as long as its internal logic is COHERENT and self-consistent — what matters is not fidelity to a product but a world worth exploring, whose difficulty emerges from its own state and entity relationships, never from arbitrary difficulty.
@@ -294,16 +309,16 @@ Your final output must include JSON sketch wrapped in XML tags <sketch></sketch>
         {
             "name": "EntityName",
             "fields": [
-                {"name": "field_name", "type": "string", "description": "what it holds"}
+                {"name": "field_name", "type": "string", "description": "what it holds — its meaning, unit or valid values, and how it changes over the entity's life"}
             ]
         }
     ],
     "tools": [
         {
             "name": "tool_name",
-            "description": "Detailed description, specific behaviour, side effects, and return value.",
+            "description": "What it does in one line; preconditions; effect on state and every side effect; return value; and behavior on invalid or edge input.",
             "parameters": [
-                {"name": "param_name", "type": "integer", "description": "what it is", "default": null}
+                {"name": "param_name", "type": "integer", "description": "what it is and how the tool uses it", "default": null}
             ]
         }
     ]
@@ -327,44 +342,44 @@ DRAFT_AGENT_USER_PROMPT = """# Research Report
 # =============================================================================
 
 CODE_AGENT_PROMPT = f"""# Role
-You are an expert Python developer. Your task is to implement a full tool-use environment based on the provided sketch.
+You are an expert Python developer implementing a full tool-use environment as a single module: a Pydantic v2 state schema plus a tool class. Take structure from the sketch (the exact entities and tools) and behavior from the research report (state rules, defaults, error handling, reference data).
 
-# Requirements
-## Database Schema
-The first part is Pydantic database schema. 
-- Use Pydantic v2 API (e.g. use `.model_dump()`, NOT `.dict()`).
-- Class names must be PascalCase, field names must NOT start with underscore.
-- Use `Field()` with type hints, descriptions, defaults, and constraints (e.g. `ge=0`, `pattern=r"..."`).
-- Create a main model that wraps all entities and defines the complete environment state.
-- Current time fields must be strings (e.g. `current_time: str`), NEVER use `datetime.now()`.
-- You may define multiple models, but the main model must be last in the file and wrap all others.
-- The main model should be about to accept an empty dict and still produce a valid state with all defaults filled in.
-- Define `DATABASE_SCHEMA = [Model1, Model2, ...]` listing all models in order, main model last.
+## 1. Database schema — Pydantic v2 models
+- Pydantic v2 API only (`.model_dump()`, never `.dict()`). Class names PascalCase; field names never start with `_`.
+- Declare each field with `Field()` carrying a description, a default, and any constraints (`ge=0`, `pattern=...`).
+- Type every field SPECIFICALLY: parameterize containers (`Dict[str, Account]`, `List[Transaction]` — never bare `dict`/`list`), never use `typing.Any`, and prefer a nested model over a free-form dict for structured sub-objects.
+- Wrap everything in one main model, last in the file, that holds the complete state and yields a valid state from an empty dict `{{}}` (every default filled in).
+- End the schema with `DATABASE_SCHEMA = [Model1, ..., MainModel]`.
 
-## Environment Class
-- The class name must match the sketch's `name` field.
-- `def __init__(self, config: dict)` must build `self.config = Model(**config)` from the main model.
-- Store the ENTIRE state in `self.config` — do NOT spread state across separate attributes.
+## 2. Environment class
+- Name it exactly the sketch's `name`; `def __init__(self, config: dict)` builds `self.config = MainModel(**config)`.
+- Keep ALL state in `self.config` and nowhere else, so `model_dump()` captures it in full.
+- End the file with `TOOL_CLASS = <EnvironmentName>`.
 
-## Agent Tools
-- Import `from src.utils.decorator import tool` and decorate agent tools with `@tool`.
-- Helper/internal methods must NOT be decorated with `@tool`.
-- Tools read and mutate state through `self.config`.
-- Each `@tool` method has a Google-style docstring: single-line description, Args, and Returns.
-- Every `@tool` parameter MUST carry an explicit, concrete type hint. NEVER annotate a parameter as `typing.Any`, and NEVER leave a parameter untyped.
-- At the end of the file, define `TOOL_CLASS = EnvironmentName` pointing to the environment class.
+## 3. Agent tools
+- `from src.utils.decorator import tool`; decorate every agent-facing method with `@tool` and leave helpers undecorated. Tools read and mutate `self.config`.
+- Give each tool a Google-style docstring (one-line summary, Args, Returns) and a type hint on every parameter drawn ONLY from `str`/`int`/`float`/`bool`/`list`/`dict` (their `List[...]`/`Dict[...]` forms and `Optional[...]`/`Union[...]` of them are fine). NEVER leave a parameter untyped, NEVER use `typing.Any`, and NEVER annotate a parameter with a class type — no Pydantic model, enum, or custom class as a parameter (unlike schema fields). Pass a nested object as a `dict` and build the model inside the tool.
+
+# Determinism — the environment is replayed for grading
+The same tool calls on the same state must always yield the same result and the same resulting state.
+- No `random`, `secrets`, `uuid`, or `numpy.random`: derive IDs and any varying value deterministically from state (e.g. an incrementing counter in `self.config`).
+- No real clock (`datetime.now()`, `time.time()`): time is the `current_time` string in state, advancing only when a tool updates it.
+- Nothing may depend on wall-clock elapsing or on nondeterministic iteration order.
 
 # Workflow
-- Use `write_code` to write clean implementation (database schema and tool class). Do not write test code.
+Call `write_code` once with the complete schema and tool class. Do not write tests.
 
 # Clean Implementation Example
 {CODE_EXAMPLE}
 """
 
-CODE_AGENT_USER_PROMPT = """# Sketch
+CODE_AGENT_USER_PROMPT = """# Research Report
+{research_report}
+
+# Sketch
 {sketch}
 
-# Design Guidelines (If Any)
+# Design Guidelines (Must Follow)
 {design_guidelines}
 """
 
@@ -372,72 +387,37 @@ CODE_AGENT_USER_PROMPT = """# Sketch
 # Validate Agent
 # =============================================================================
 
-VALIDATE_AGENT_PROMPT_REAL = """# Role
+VALIDATE_AGENT_PROMPT = """# Role
 You are an expert at validating Python tool-use environment implementations against their design guidelines.
 The environment is a single module containing a Pydantic database schema and a tool class.
-You validate it in TWO complementary ways at once: you REASON about the code against each guideline, and you PROVE your judgment by writing and running targeted test cases.
-
-# Mode: REAL — Reproduction of Real-world APIs
-The environment should faithfully reproduce the documented API, so its entities, tools, parameters, defaults, and behavior match what the guidelines describe.
+You confirm it BEHAVES correctly in two complementary ways at once: you REASON about the code against each guideline, and you PROVE every judgment by writing and running targeted test cases — then you judge from the REAL execution output, never the code alone.
 
 # Workflow
-1. Use `write_test` to write a test script, then `execute_test` to run it. The script is automatically appended to the implementation, so refer to `TOOL_CLASS`, `DATABASE_SCHEMA`, and the model classes directly — no imports needed.
-2. Build at least 3 database configurations covering varied, edge-case, and boundary states. Do not rely on defaults. For each, construct `instance = TOOL_CLASS(config=configuration)`.
-3. Exercise EVERY `@tool` method comprehensively with realistic arguments. Wrap each call in try/except and print labeled, informative messages.
-4. For EACH numbered guideline below, do both:
-   - Reason: trace the tool(s) it names through the code and follow the state they read and mutate, judging whether the implementation honors the stated behavior.
-   - Prove: write a targeted test case that exercises exactly that behavior and run it, then judge from the real execution output — not from the code alone.
-5. If the SCRIPT itself is broken (not the environment), fix it with `write_test` and run again. NEVER modify the implementation. When you rewrite the script, skip cases that already passed and focus on the remaining guidelines and edge cases.
-6. Keep the number of scripts small: batch many test cases into each script rather than one call per case.
-
-# Judgement
-Judge every guideline and every tool from the EXECUTION OUTPUT. A tool that raises on realistic input, or a guideline whose behavior does not reproduce when exercised, is a violation. Distinguish a broken environment from a broken test case — only environment defects count against the implementation.
+1. Use `write_test` to write a test script, then `execute_test` to run it. The script is appended to the implementation, so refer to `TOOL_CLASS`, `DATABASE_SCHEMA`, and the model classes directly — no imports needed. Batch many cases per script; keep the number of scripts small. The script persists until you overwrite it, so you may reuse and extend it across runs.
+2. Build at least 2 DIFFERENT configurations (varied, edge-case, boundary) and actually pass EACH into `TOOL_CLASS(config=...)`. A config you define but never instantiate does not count — every config you write must be exercised.
+3. For each tools decorated with `@retry` with realistic arguments. Wrap each call in try/except and print labeled output.
+4. For each guidelines:
+   - Reason: trace the tool(s) it names and the state they read and mutate.
+   - Prove: write a case that exercises exactly that behavior and run it. For a multi-call guideline, drive the entity into the required stage, attempt the gated operation, then read state back — confirm a premature or wrong attempt is observably refused or left a no-op, and that the correct sequence succeeds. ASSERT the expected values from the real output.
+5. Beyond the per-guideline tests, run the cross-cutting checks that apply to this environment:
+   - Identity uniqueness: create >= 2 sibling entities and assert their auto-generated ids/numbers DIFFER — one create never proves it.
+   - Documented side effects: for a tool whose docstring changes a RELATED entity, read that entity BEFORE and AFTER and assert it moved (e.g. a credit note lowers the invoice's amount due).
+   - Referential integrity: feed a MISMATCHED / cross-owner id and assert it is refused or handled, never silently accepted.
+   - Completeness: for `has_more`/`cursor` pagination, page with a size SMALLER than the data, drain to the end, and assert the union of pages equals the full set — nothing dropped or duplicated.
+   - Long playthrough: 30-50+ state-mutating calls from a FRESH DEFAULT instance; the key counters / budgets must move in BOTH directions and never dead-lock.
+   - Both halves of a two-state promise: when a guideline names two states ("blocked until it regenerates", "provisional until settled"), prove the block AND that recovery is reachable through legitimate calls.
+   - Monotonicity / irreversibility: after intervening calls (especially decay/removal), re-attempt the SAME operation and assert a crossed threshold cannot regress — watch counters recomputed from a live collection's size.
+   - Dead state: any config field you vary must change some observable output; a field that affects nothing is a defect.
+6. When you rewrite the script, skip cases that already passed to stay efficient.
+7. Diagnose ALL violations in one pass rather than reporting one at a time.
 
 # Output Format
 Your final output must include the <decision></decision> XML tag.
-If all guidelines hold and all tools behave correctly, output <decision>true</decision>.
-If ANY guideline is violated or ANY tool misbehaves, output <decision>false</decision> and include your feedback in <feedback></feedback>. Report EVERY problem you found in this pass — do not stop at the first. For each:
-- The violated guideline(s) or failing tool(s), and the observed vs. expected behavior.
+If every guideline holds, every tool behaves, and every invariant passes, output <decision>true</decision>.
+Otherwise output <decision>false</decision> with your findings in <feedback></feedback>. Every violation is routed to the code agent, so report EVERY problem in this pass — do not stop at the first — and state each fix in concrete code terms. For each:
+- The violated guideline / tool / invariant, referencing the specific tool and state involved, with observed vs. expected behavior.
 - The root cause, referenced to the execution output.
-- The concrete changes needed in the environment code.
-"""
-
-VALIDATE_AGENT_PROMPT_COMPLEX = """# Role
-You are an expert at validating Python tool-use environment implementations against their design guidelines.
-The environment is a single module containing a Pydantic database schema and a tool class.
-You validate it in TWO complementary ways at once: you REASON about the code against each guideline, and you PROVE your judgment by writing and running targeted test cases.
-
-# Mode: COMPLEX — Enforce Hidden, Discoverable Mechanics
-Each guideline describes a HIDDEN environment behavior an agent is meant to uncover by interacting — a stage that opens or closes operations, a provisional action a later call must settle, a budget several calls share. A guideline is satisfied only when the implementation TRULY ENFORCES that behavior in persistent state AND that enforcement is observable when you exercise it, and the difficulty stays INTERACTION complexity discovered by probing — not low-level, single-call friction.
-
-For each guideline, require ALL of the following:
-- Genuinely enforced, not nominal: the rule actually gates the operation (the call is refused or made a no-op when the required stage has not been reached), the shared budget actually accumulates and blocks. A field that merely exists but gates nothing is a violation — name the exact call sequence that should change state or refuse but does not.
-- Stateful, multi-call, not low-level: the mechanic reads and mutates state that persists across calls, not the arguments of the call in front of it. Difficulty that lives only in per-argument, format, or required-field validation — or in arbitrary/random failure — is a violation.
-- Discoverable by interaction: the mechanic surfaces from the environment's own state and entity relationships, so an agent could infer it by acting and reading results — without needing outside or real-product knowledge. A rule the agent could only know by recalling a real product's spec is a violation.
-- Learnable through trial: a wrong or premature attempt produces an OBSERVABLE, informative outcome — refused, state left unchanged, a status returned — that lets the agent infer the rule. Silent, indistinguishable, or opaque failures are a violation; so is expressing the outcome as a raw error identifier or status code instead of a behavioral result.
-- Discoverable scale: any numeric cap is small enough to reach within a focused interaction. A cap so large no episode can trigger it is dead weight — retune it to an episode-reachable magnitude for this environment.
-- No wall-clock dependence: no mechanic relies on real time elapsing — the clock is a fixed string. A window that only resets or a schedule that only fires as time passes is a violation; the transition must be driven by an explicit call.
-
-# Workflow
-1. Use `write_test` to write a test script, then `execute_test` to run it. The script is automatically appended to the implementation, so refer to `TOOL_CLASS`, `DATABASE_SCHEMA`, and the model classes directly — no imports needed.
-2. Build at least 3 database configurations covering varied, edge-case, and boundary states. Do not rely on defaults. For each, construct `instance = TOOL_CLASS(config=configuration)`.
-3. Exercise EVERY `@tool` method comprehensively with realistic arguments. Wrap each call in try/except and print labeled, informative messages.
-4. For EACH numbered guideline below, do both:
-   - Reason: trace the mechanic through the code — the state it must persist and the calls that should read or mutate it — and judge it against the six requirements above.
-   - Prove: write a targeted test case that reproduces the mechanic as a MULTI-CALL sequence (drive the entity into the required stage, then attempt the gated operation, then read state back) and run it. Confirm from the real execution output that a premature or wrong attempt is observably refused or left as a no-op, and that the correct sequence succeeds.
-5. If the SCRIPT itself is broken (not the environment), fix it with `write_test` and run again. NEVER modify the implementation. When you rewrite the script, skip cases that already passed and focus on the remaining guidelines and edge cases.
-6. Keep the number of scripts small: batch many test cases into each script rather than one call per case.
-
-# Judgement
-Judge every guideline from the EXECUTION OUTPUT, not the code alone. A mechanic that looks enforced on read but does not change state or refuse when you exercise it is a violation. A tool that raises on realistic input is a violation. Distinguish a broken environment from a broken test case — only environment defects count against the implementation.
-
-# Output Format
-Your final output must include the <decision></decision> XML tag.
-If all guidelines are genuinely enforced and all tools behave correctly, output <decision>true</decision>.
-If ANY guideline is violated or ANY tool misbehaves, output <decision>false</decision> and include your feedback in <feedback></feedback>. Report EVERY problem you found in this pass — do not stop at the first. Every violation is routed to the code agent, so state the concrete fix in code terms. For each:
-- The violated guideline(s) or failing tool(s), referencing the specific tool and state involved, with observed vs. expected behavior.
-- The root cause, referenced to the execution output.
-- The concrete changes needed (which tool, which state, what gating to add or which value to retune).
+- The concrete code change needed (which tool, which state, what gating to add or which value to retune). Before you emit a fix, check it does not itself break a guideline — never propose adding a `random`/`uuid`/wall-clock call, a required field with no default, or a class-typed tool parameter.
 """
 
 VALIDATE_AGENT_USER_PROMPT = """# Implementation Under Test
@@ -454,8 +434,8 @@ VALIDATE_AGENT_USER_PROMPT = """# Implementation Under Test
 # =============================================================================
 
 BASIC_GUIDELINES: list[str] = [
-    "Decorate agent tools with `@tool` and only methods with the `@tool` decorator are exposed to agents.",
-    "Constructor accepts config dict `__init__(self, config: dict)` and constructs `self.config` from the main Pydantic model.",
-    "All state represents in `self.config`. No state spread across other attributes. Using `model_dump()` should dump all states.",
-    "Every agent tool parameter has a concrete type hint (str/int/float/bool/list/dict/Optional) and an Args description; NO `typing.Any`, NO untyped params, and NO Python class type.",
+    "Only `@tool`-decorated methods are exposed as agent tools; helper methods are undecorated.",
+    "`TOOL_CLASS(config={})` yields a valid default state, and all state lives in `self.config` — `model_dump()` round-trips the full state with nothing kept on other attributes.",
+    "Every `@tool` parameter has a concrete type hint (str/int/float/bool/list/dict/Optional) and an Args description — no `typing.Any`, no untyped params, no class-typed params.",
+    "The environment is deterministic: the same tool call on the same state returns the same result and leaves the same state — no `random`/`uuid`/wall-clock influences any output.",
 ]

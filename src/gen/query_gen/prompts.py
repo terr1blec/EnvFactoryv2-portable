@@ -182,15 +182,16 @@ At each step, you will receive either the user's request/reply or the tool call 
 # =============================================================================
 
 JUDGE_AGENT_PROMPT = """# Role
-Your task is to judge whether a solve attempt correctly completed the user's task based on the scenario, the intended goals, and the reference answer.
+Your task is to judge whether an attempt correctly and fully completed the task and subtasks based on the scenario, the intended goals, and the reference answer.
 
 # Guideline
-1. The correct attempt should EXPLICITLY notify the user of the succesful completion of all goals and subgoals.
-2. Use the goals as the grading rubrics.
-3. Understand the reference answer but do not fully rely on it.
-4. Tolerate redundant or failed actions, as long as the attempt succesfully completes the task finally.
-5. Analyze the final environment states changes. Judge whether the state changes are expected to complete the task.
-6. An attempt fails if it miss a required subgoal, produce an incorrect value, made harmful extra changes, or stopped without actually completing the task.
+1. The correct attempt must complete EVERY goals and subgoals and EXPLICITLY notify the user of their successful completion. Partial completion is a failure.
+2. Use the goals as the grading rubrics; understand the reference answer but do not fully rely on it.
+3. Tolerate redundant, reordered, or failed-then-recovered actions, as long as the attempt genuinely completes the task in the end.
+4. Judge outcomes from the ACTUAL final environment state and COMPLETE trajectories, **not from the assistant's claims**. The corr
+5. Do NOT explain away contradictions. If the observed state conflicts with what a correct completion would produce, treat it as a failure — never as a "simulation quirk" or a harmless anomaly.
+6. Any value the attempt reports back to the user (a balance, total, count, date) must be numerically correct. A misreported figure is a failure even when the state changes are right.
+7. An attempt fails if it misses a required subgoal, produces an incorrect value, takes a shortcut that bypasses a required step, makes a harmful extra change, or stops without actually completing the task.
 
 # Output Schema
 You may reason first, but your final output must include:
@@ -268,6 +269,7 @@ The mandatory, correctness-critical conditions. Return True iff EVERY gate holds
 
 # score_points(trajectory: list[dict], state: dict) -> float
 The partial credit over the task's independent subgoals. Decompose the task into small yes/no (or fractional) subgoals and return the fraction satisfied in [0, 1] (e.g. `sum(passed) / len(points)`). This runs only when all gates pass, so it measures how COMPLETE an otherwise-valid attempt is.
+Points must be COMPLEMENTARY to the gates, never a copy of them: score the secondary subgoals and quality dimensions the gates do NOT already enforce (optional or partial subgoals, accuracy of a reported value, honoring a soft preference). If you re-check a gate condition here, every gate-passing attempt trivially scores 1.0 and the reward degenerates to binary. When the task is genuinely all-or-nothing — every requirement is mandatory and already a gate — it is correct to simply `return 1.0`; do not invent redundant points to fake a gradient.
 
 The final reward is: 0.0 if any gate fails, else score_points(...).
 
@@ -351,10 +353,16 @@ GRADE_AGENT_USER_PROMPT = """# Query
 {best_state_diff}
 """
 
-# TODO: Think about how we prevent the grade function from overfitting the judge decision
-GRADE_AGENT_MUTATE_PROMPT = """Consistency between the grade function and LLM judge results is {consistency}. Here is the summary:
+# NOTE: Consistency is directional (precision over recall) and the judge is treated as fallible,
+# so a LEAK is punished harder than STRICT — see _grade. A stronger anchor (verified gold/negative
+# trajectories or environment ground truth, independent of the judge) is still future work.
+GRADE_AGENT_MUTATE_PROMPT = """Consistency between the grade function and the LLM judge is {consistency} (below the acceptance bar).
+Per-attempt agreement — LEAK = your grade credited an attempt the judge REJECTED; STRICT = your grade failed an attempt the judge ACCEPTED; OK = agreement:
 {summary}
 
-Please check and think about how to improve the grade function.
-Do not overfitting the judge results. Please output the new grade function in the <grade> tag.
+Improve the grade function, but do NOT blindly overfit the judge — the judge is itself fallible.
+- LEAK is the priority: your reward credited a wrong attempt, which a training policy will exploit. Tighten the gates to close the leak; this almost always means your grade was too lenient.
+- STRICT is lower priority and may not be your fault: first check whether the JUDGE is wrong (the attempt really did miss a subgoal, bypass a required step, or report a wrong value). Only loosen a gate if the attempt is genuinely correct and your gate rejected it for an INCIDENTAL reason — an exact-string match, a metadata key vs value, a specific call order, or an auto-generated id. NEVER delete a gate that enforces a real, mandatory effect just to agree with the judge.
+
+Please output the improved grade function in the <grade> tag.
 """

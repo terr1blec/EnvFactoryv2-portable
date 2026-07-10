@@ -1,0 +1,1227 @@
+{
+  "name": "StripeInvoicing",
+  "description": "Stripe Invoicing API – a billing system for creating, finalizing, sending, and collecting payment on invoices. Supports the full lifecycle: draft → open → paid/uncollectible/void, invoice items, and credit notes.",
+  "domain": "finance",
+  "entities": [
+    {
+      "name": "Customer",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Unique identifier (prefix cus_)"
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Customer's name"
+        },
+        {
+          "name": "email",
+          "type": "string",
+          "description": "Customer's email address"
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "Default currency (ISO 4217 lowercase)"
+        }
+      ]
+    },
+    {
+      "name": "Invoice",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Unique identifier (prefix in_)"
+        },
+        {
+          "name": "customer",
+          "type": "string",
+          "description": "ID of the Customer being billed"
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "Three-letter ISO currency code"
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Lifecycle status: draft, open, paid, uncollectible, void"
+        },
+        {
+          "name": "amount_due",
+          "type": "integer",
+          "description": "Final amount due after credits and starting balance"
+        },
+        {
+          "name": "amount_paid",
+          "type": "integer",
+          "description": "Amount paid so far"
+        },
+        {
+          "name": "amount_remaining",
+          "type": "integer",
+          "description": "Difference between amount_due and amount_paid"
+        },
+        {
+          "name": "amount_overpaid",
+          "type": "integer",
+          "description": "Amount overpaid, credited to customer balance"
+        },
+        {
+          "name": "subtotal",
+          "type": "integer",
+          "description": "Total before discounts and taxes"
+        },
+        {
+          "name": "total",
+          "type": "integer",
+          "description": "Total after discounts and taxes"
+        },
+        {
+          "name": "starting_balance",
+          "type": "integer",
+          "description": "Customer credit balance applied to this invoice"
+        },
+        {
+          "name": "ending_balance",
+          "type": "integer",
+          "description": "Customer credit balance after this invoice"
+        },
+        {
+          "name": "collection_method",
+          "type": "string",
+          "description": "charge_automatically or send_invoice"
+        },
+        {
+          "name": "auto_advance",
+          "type": "boolean",
+          "description": "Whether Stripe auto-advances the invoice"
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "Memo/description visible to customer"
+        },
+        {
+          "name": "due_date",
+          "type": "integer",
+          "description": "Unix timestamp for due date (for send_invoice)"
+        },
+        {
+          "name": "days_until_due",
+          "type": "integer",
+          "description": "Days until due (for send_invoice)"
+        },
+        {
+          "name": "statement_descriptor",
+          "type": "string",
+          "description": "Bank statement descriptor (max 22 chars)"
+        },
+        {
+          "name": "footer",
+          "type": "string",
+          "description": "Footer text on invoice"
+        },
+        {
+          "name": "customer_name",
+          "type": "string",
+          "description": "Customer name at finalization"
+        },
+        {
+          "name": "customer_email",
+          "type": "string",
+          "description": "Customer email at finalization"
+        },
+        {
+          "name": "customer_phone",
+          "type": "string",
+          "description": "Customer phone at finalization"
+        },
+        {
+          "name": "customer_address",
+          "type": "dict",
+          "description": "Customer address at finalization"
+        },
+        {
+          "name": "customer_tax_exempt",
+          "type": "string",
+          "description": "none, exempt, or reverse"
+        },
+        {
+          "name": "customer_tax_ids",
+          "type": "list",
+          "description": "Array of tax ID objects"
+        },
+        {
+          "name": "default_payment_method",
+          "type": "string",
+          "description": "Payment method for auto-charge"
+        },
+        {
+          "name": "default_tax_rates",
+          "type": "list",
+          "description": "Default tax rate IDs applied"
+        },
+        {
+          "name": "discounts",
+          "type": "list",
+          "description": "Discount IDs applied"
+        },
+        {
+          "name": "custom_fields",
+          "type": "list",
+          "description": "Up to 4 custom fields {name, value}"
+        },
+        {
+          "name": "billing_reason",
+          "type": "string",
+          "description": "Reason: manual, subscription, etc."
+        },
+        {
+          "name": "attempt_count",
+          "type": "integer",
+          "description": "Number of payment attempts"
+        },
+        {
+          "name": "attempted",
+          "type": "boolean",
+          "description": "Whether payment was attempted"
+        },
+        {
+          "name": "charge",
+          "type": "string",
+          "description": "ID of the latest Charge"
+        },
+        {
+          "name": "payment_intent",
+          "type": "string",
+          "description": "ID of the PaymentIntent"
+        },
+        {
+          "name": "hosted_invoice_url",
+          "type": "string",
+          "description": "URL for hosted invoice page"
+        },
+        {
+          "name": "invoice_pdf",
+          "type": "string",
+          "description": "URL for invoice PDF"
+        },
+        {
+          "name": "number",
+          "type": "string",
+          "description": "Auto-generated invoice number"
+        },
+        {
+          "name": "receipt_number",
+          "type": "string",
+          "description": "Receipt number"
+        },
+        {
+          "name": "status_transitions",
+          "type": "dict",
+          "description": "Timestamps for status changes"
+        },
+        {
+          "name": "post_payment_credit_notes_amount",
+          "type": "integer",
+          "description": "Total credit note amount after payment"
+        },
+        {
+          "name": "pre_payment_credit_notes_amount",
+          "type": "integer",
+          "description": "Total credit note amount before payment"
+        },
+        {
+          "name": "next_payment_attempt",
+          "type": "integer",
+          "description": "Timestamp of next auto-payment attempt"
+        },
+        {
+          "name": "metadata",
+          "type": "dict",
+          "description": "Key-value store (max 50 keys)"
+        },
+        {
+          "name": "created",
+          "type": "integer",
+          "description": "Creation Unix timestamp"
+        },
+        {
+          "name": "livemode",
+          "type": "boolean",
+          "description": "Test mode flag"
+        }
+      ]
+    },
+    {
+      "name": "InvoiceItem",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Unique identifier (prefix ii_)"
+        },
+        {
+          "name": "customer",
+          "type": "string",
+          "description": "Customer to bill"
+        },
+        {
+          "name": "invoice",
+          "type": "string",
+          "description": "Invoice ID if attached to a specific invoice, null if pending"
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "Currency (ISO 4217)"
+        },
+        {
+          "name": "amount",
+          "type": "integer",
+          "description": "Amount in smallest currency unit (can be negative)"
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "Description shown on invoice"
+        },
+        {
+          "name": "quantity",
+          "type": "integer",
+          "description": "Quantity of items"
+        },
+        {
+          "name": "discountable",
+          "type": "boolean",
+          "description": "Whether discounts can apply"
+        },
+        {
+          "name": "discounts",
+          "type": "list",
+          "description": "Discounts applied"
+        },
+        {
+          "name": "period",
+          "type": "dict",
+          "description": "Service period {start, end} as Unix timestamps"
+        },
+        {
+          "name": "proration",
+          "type": "boolean",
+          "description": "Whether auto-created as a proration"
+        },
+        {
+          "name": "metadata",
+          "type": "dict",
+          "description": "Key-value store"
+        },
+        {
+          "name": "date",
+          "type": "integer",
+          "description": "Creation Unix timestamp"
+        },
+        {
+          "name": "created",
+          "type": "integer",
+          "description": "Creation Unix timestamp"
+        },
+        {
+          "name": "livemode",
+          "type": "boolean",
+          "description": "Test mode flag"
+        }
+      ]
+    },
+    {
+      "name": "InvoiceLineItem",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Unique identifier (prefix il_)"
+        },
+        {
+          "name": "invoice",
+          "type": "string",
+          "description": "ID of parent invoice"
+        },
+        {
+          "name": "amount",
+          "type": "integer",
+          "description": "Amount in smallest currency unit"
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "Currency"
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "Description"
+        },
+        {
+          "name": "quantity",
+          "type": "integer",
+          "description": "Quantity"
+        },
+        {
+          "name": "period",
+          "type": "dict",
+          "description": "Service period {start, end} Unix timestamps"
+        },
+        {
+          "name": "discountable",
+          "type": "boolean",
+          "description": "Whether discounts can apply"
+        },
+        {
+          "name": "discounts",
+          "type": "list",
+          "description": "Discounts applied"
+        },
+        {
+          "name": "metadata",
+          "type": "dict",
+          "description": "Key-value store"
+        },
+        {
+          "name": "parent",
+          "type": "dict",
+          "description": "Parent source details"
+        },
+        {
+          "name": "proration",
+          "type": "boolean",
+          "description": "Whether this is a proration"
+        },
+        {
+          "name": "type",
+          "type": "string",
+          "description": "Source type: invoiceitem or subscription"
+        }
+      ]
+    },
+    {
+      "name": "CreditNote",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Unique identifier (prefix cn_)"
+        },
+        {
+          "name": "invoice",
+          "type": "string",
+          "description": "Invoice this credit note applies to"
+        },
+        {
+          "name": "customer",
+          "type": "string",
+          "description": "Customer"
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "Currency"
+        },
+        {
+          "name": "amount",
+          "type": "integer",
+          "description": "Total amount of the credit note"
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "issued or void"
+        },
+        {
+          "name": "type",
+          "type": "string",
+          "description": "pre_payment or post_payment"
+        },
+        {
+          "name": "reason",
+          "type": "string",
+          "description": "Reason: duplicate, fraudulent, order_change, product_unsatisfactory"
+        },
+        {
+          "name": "memo",
+          "type": "string",
+          "description": "Customer-facing memo"
+        },
+        {
+          "name": "refund_amount",
+          "type": "integer",
+          "description": "Amount refunded to payment method"
+        },
+        {
+          "name": "credit_amount",
+          "type": "integer",
+          "description": "Amount credited to customer balance"
+        },
+        {
+          "name": "out_of_band_amount",
+          "type": "integer",
+          "description": "Amount credited outside Stripe"
+        },
+        {
+          "name": "refunds",
+          "type": "list",
+          "description": "Refunds associated"
+        },
+        {
+          "name": "subtotal",
+          "type": "integer",
+          "description": "Amount excluding tax"
+        },
+        {
+          "name": "total",
+          "type": "integer",
+          "description": "Total including tax"
+        },
+        {
+          "name": "number",
+          "type": "string",
+          "description": "Auto-generated credit note number"
+        },
+        {
+          "name": "pdf",
+          "type": "string",
+          "description": "URL to PDF"
+        },
+        {
+          "name": "metadata",
+          "type": "dict",
+          "description": "Key-value store"
+        },
+        {
+          "name": "created",
+          "type": "integer",
+          "description": "Creation Unix timestamp"
+        },
+        {
+          "name": "voided_at",
+          "type": "integer",
+          "description": "When voided (Unix timestamp)"
+        },
+        {
+          "name": "livemode",
+          "type": "boolean",
+          "description": "Test mode flag"
+        }
+      ]
+    },
+    {
+      "name": "CreditNoteLineItem",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Unique identifier (prefix cnli_)"
+        },
+        {
+          "name": "credit_note",
+          "type": "string",
+          "description": "Parent credit note ID"
+        },
+        {
+          "name": "type",
+          "type": "string",
+          "description": "invoice_line_item or custom_line_item"
+        },
+        {
+          "name": "invoice_line_item",
+          "type": "string",
+          "description": "Invoice line item being credited (if type=invoice_line_item)"
+        },
+        {
+          "name": "amount",
+          "type": "integer",
+          "description": "Gross amount being credited"
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "Description"
+        },
+        {
+          "name": "quantity",
+          "type": "integer",
+          "description": "Quantity being credited"
+        },
+        {
+          "name": "unit_amount",
+          "type": "integer",
+          "description": "Unit price"
+        },
+        {
+          "name": "tax_rates",
+          "type": "list",
+          "description": "Tax rates applied"
+        },
+        {
+          "name": "discount_amounts",
+          "type": "list",
+          "description": "Discounts applied"
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "invoice_create",
+      "description": "Create a draft invoice for a customer. Returns the Invoice object with status 'draft'. Optionally includes pending invoice items.",
+      "parameters": [
+        {
+          "name": "customer",
+          "type": "string",
+          "description": "Customer ID (cus_xxx)",
+          "default": null
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "ISO 4217 currency code",
+          "default": "usd"
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "Memo/description, max 500 chars",
+          "default": null
+        },
+        {
+          "name": "collection_method",
+          "type": "string",
+          "description": "'charge_automatically' or 'send_invoice'",
+          "default": "charge_automatically"
+        },
+        {
+          "name": "auto_advance",
+          "type": "boolean",
+          "description": "Whether to auto-advance the invoice",
+          "default": false
+        },
+        {
+          "name": "due_date",
+          "type": "integer",
+          "description": "Unix timestamp for due date (only for send_invoice)",
+          "default": null
+        },
+        {
+          "name": "days_until_due",
+          "type": "integer",
+          "description": "Days until due (for send_invoice)",
+          "default": null
+        },
+        {
+          "name": "statement_descriptor",
+          "type": "string",
+          "description": "Bank statement descriptor, max 22 chars",
+          "default": null
+        },
+        {
+          "name": "footer",
+          "type": "string",
+          "description": "Footer text on invoice",
+          "default": null
+        },
+        {
+          "name": "default_payment_method",
+          "type": "string",
+          "description": "PaymentMethod ID",
+          "default": null
+        },
+        {
+          "name": "default_tax_rates",
+          "type": "list",
+          "description": "Array of tax rate IDs",
+          "default": []
+        },
+        {
+          "name": "discounts",
+          "type": "list",
+          "description": "Array of discount IDs",
+          "default": []
+        },
+        {
+          "name": "metadata",
+          "type": "dict",
+          "description": "Key-value pairs",
+          "default": {}
+        },
+        {
+          "name": "custom_fields",
+          "type": "list",
+          "description": "Up to 4 custom fields, each {name, value}",
+          "default": null
+        },
+        {
+          "name": "pending_invoice_items_behavior",
+          "type": "string",
+          "description": "'include' or 'exclude' pending items",
+          "default": "include"
+        }
+      ]
+    },
+    {
+      "name": "invoice_retrieve",
+      "description": "Retrieve a single invoice by ID.",
+      "parameters": [
+        {
+          "name": "invoice",
+          "type": "string",
+          "description": "Invoice ID (in_xxx)",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "invoice_update",
+      "description": "Update a draft invoice. Only works on invoices with status 'draft'.",
+      "parameters": [
+        {
+          "name": "invoice",
+          "type": "string",
+          "description": "Invoice ID",
+          "default": null
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "New description",
+          "default": null
+        },
+        {
+          "name": "collection_method",
+          "type": "string",
+          "description": "'charge_automatically' or 'send_invoice'",
+          "default": null
+        },
+        {
+          "name": "auto_advance",
+          "type": "boolean",
+          "description": "Whether to auto-advance",
+          "default": null
+        },
+        {
+          "name": "due_date",
+          "type": "integer",
+          "description": "New due date",
+          "default": null
+        },
+        {
+          "name": "days_until_due",
+          "type": "integer",
+          "description": "New days until due",
+          "default": null
+        },
+        {
+          "name": "statement_descriptor",
+          "type": "string",
+          "description": "New descriptor",
+          "default": null
+        },
+        {
+          "name": "footer",
+          "type": "string",
+          "description": "New footer",
+          "default": null
+        },
+        {
+          "name": "default_payment_method",
+          "type": "string",
+          "description": "New default payment method",
+          "default": null
+        },
+        {
+          "name": "metadata",
+          "type": "dict",
+          "description": "New metadata",
+          "default": null
+        },
+        {
+          "name": "custom_fields",
+          "type": "list",
+          "description": "New custom fields",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "invoice_list",
+      "description": "List invoices with optional filtering and pagination.",
+      "parameters": [
+        {
+          "name": "customer",
+          "type": "string",
+          "description": "Filter by customer ID",
+          "default": null
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Filter by status (draft, open, paid, uncollectible, void)",
+          "default": null
+        },
+        {
+          "name": "collection_method",
+          "type": "string",
+          "description": "Filter by collection method",
+          "default": null
+        },
+        {
+          "name": "limit",
+          "type": "integer",
+          "description": "Max records (1-100)",
+          "default": 10
+        },
+        {
+          "name": "starting_after",
+          "type": "string",
+          "description": "Cursor for pagination (invoice ID)",
+          "default": null
+        },
+        {
+          "name": "ending_before",
+          "type": "string",
+          "description": "Cursor for reverse pagination (invoice ID)",
+          "default": null
+        },
+        {
+          "name": "created",
+          "type": "dict",
+          "description": "Filter by creation time range, e.g. {gt: 1234567890, lt: 1234567899}",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "invoice_delete",
+      "description": "Delete a draft invoice. Irreversible. Only works on invoices with status 'draft' and not for subscription invoices.",
+      "parameters": [
+        {
+          "name": "invoice",
+          "type": "string",
+          "description": "Invoice ID",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "invoice_finalize",
+      "description": "Finalize a draft invoice, moving it to 'open' status. Creates a PaymentIntent, generates hosted invoice URL and PDF, assigns invoice number.",
+      "parameters": [
+        {
+          "name": "invoice",
+          "type": "string",
+          "description": "Invoice ID",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "invoice_pay",
+      "description": "Pay an open (or uncollectible) invoice. Supports paid_out_of_band and optional payment_method override.",
+      "parameters": [
+        {
+          "name": "invoice",
+          "type": "string",
+          "description": "Invoice ID",
+          "default": null
+        },
+        {
+          "name": "payment_method",
+          "type": "string",
+          "description": "PaymentMethod ID to use (optional)",
+          "default": null
+        },
+        {
+          "name": "paid_out_of_band",
+          "type": "boolean",
+          "description": "Whether payment was made outside Stripe",
+          "default": false
+        },
+        {
+          "name": "paid_off_stripe_amount",
+          "type": "integer",
+          "description": "Amount paid outside Stripe (requires paid_out_of_band=true)",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "invoice_send",
+      "description": "Send an invoice to the customer for manual payment. Only works for open invoices with collection_method='send_invoice'.",
+      "parameters": [
+        {
+          "name": "invoice",
+          "type": "string",
+          "description": "Invoice ID",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "invoice_void",
+      "description": "Void an invoice. Only for open or uncollectible invoices. Reverses associated PaymentIntent and credit notes.",
+      "parameters": [
+        {
+          "name": "invoice",
+          "type": "string",
+          "description": "Invoice ID",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "invoice_mark_uncollectible",
+      "description": "Mark an open invoice as uncollectible (bad debt). Sets status to 'uncollectible'.",
+      "parameters": [
+        {
+          "name": "invoice",
+          "type": "string",
+          "description": "Invoice ID",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "invoice_search",
+      "description": "Search invoices by query string.",
+      "parameters": [
+        {
+          "name": "query",
+          "type": "string",
+          "description": "Search query (searches number, customer name, email, metadata)",
+          "default": null
+        },
+        {
+          "name": "limit",
+          "type": "integer",
+          "description": "Max records (1-100)",
+          "default": 10
+        }
+      ]
+    },
+    {
+      "name": "invoiceitem_create",
+      "description": "Create an invoice item. If 'invoice' is provided, adds it to that draft invoice. Otherwise queues it for the customer's next invoice.",
+      "parameters": [
+        {
+          "name": "customer",
+          "type": "string",
+          "description": "Customer ID",
+          "default": null
+        },
+        {
+          "name": "amount",
+          "type": "integer",
+          "description": "Amount in cents (can be negative for credits)",
+          "default": null
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "Currency (ISO 4217)",
+          "default": "usd"
+        },
+        {
+          "name": "invoice",
+          "type": "string",
+          "description": "Invoice ID to add item to (must be draft)",
+          "default": null
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "Description, max 500 chars",
+          "default": null
+        },
+        {
+          "name": "quantity",
+          "type": "integer",
+          "description": "Quantity",
+          "default": 1
+        },
+        {
+          "name": "discountable",
+          "type": "boolean",
+          "description": "Whether discounts can apply",
+          "default": true
+        },
+        {
+          "name": "period",
+          "type": "dict",
+          "description": "Service period {start, end} as Unix timestamps",
+          "default": null
+        },
+        {
+          "name": "metadata",
+          "type": "dict",
+          "description": "Key-value pairs",
+          "default": {}
+        }
+      ]
+    },
+    {
+      "name": "invoiceitem_retrieve",
+      "description": "Retrieve an invoice item by ID.",
+      "parameters": [
+        {
+          "name": "invoiceitem",
+          "type": "string",
+          "description": "InvoiceItem ID (ii_xxx)",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "invoiceitem_update",
+      "description": "Update an invoice item. Only possible before it's attached to a finalized invoice.",
+      "parameters": [
+        {
+          "name": "invoiceitem",
+          "type": "string",
+          "description": "InvoiceItem ID",
+          "default": null
+        },
+        {
+          "name": "amount",
+          "type": "integer",
+          "description": "New amount (can be negative)",
+          "default": null
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "New description",
+          "default": null
+        },
+        {
+          "name": "quantity",
+          "type": "integer",
+          "description": "New quantity",
+          "default": null
+        },
+        {
+          "name": "period",
+          "type": "dict",
+          "description": "New service period {start, end}",
+          "default": null
+        },
+        {
+          "name": "discountable",
+          "type": "boolean",
+          "description": "New discountable flag",
+          "default": null
+        },
+        {
+          "name": "metadata",
+          "type": "dict",
+          "description": "New metadata",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "invoiceitem_list",
+      "description": "List invoice items with filtering and pagination.",
+      "parameters": [
+        {
+          "name": "customer",
+          "type": "string",
+          "description": "Filter by customer ID",
+          "default": null
+        },
+        {
+          "name": "invoice",
+          "type": "string",
+          "description": "Filter by invoice ID",
+          "default": null
+        },
+        {
+          "name": "limit",
+          "type": "integer",
+          "description": "Max records (1-100)",
+          "default": 10
+        },
+        {
+          "name": "starting_after",
+          "type": "string",
+          "description": "Cursor for pagination",
+          "default": null
+        },
+        {
+          "name": "ending_before",
+          "type": "string",
+          "description": "Cursor for reverse pagination",
+          "default": null
+        },
+        {
+          "name": "created",
+          "type": "dict",
+          "description": "Filter by creation time range",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "invoiceitem_delete",
+      "description": "Delete an invoice item. Only allowed if not yet on a finalized invoice.",
+      "parameters": [
+        {
+          "name": "invoiceitem",
+          "type": "string",
+          "description": "InvoiceItem ID",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "credit_note_create",
+      "description": "Issue a credit note to adjust the amount of an open or paid invoice. Can include line items or a flat amount.",
+      "parameters": [
+        {
+          "name": "invoice",
+          "type": "string",
+          "description": "Invoice ID (must be open or paid)",
+          "default": null
+        },
+        {
+          "name": "amount",
+          "type": "integer",
+          "description": "Total credit amount (alternative to lines)",
+          "default": null
+        },
+        {
+          "name": "reason",
+          "type": "string",
+          "description": "Reason: duplicate, fraudulent, order_change, product_unsatisfactory",
+          "default": null
+        },
+        {
+          "name": "memo",
+          "type": "string",
+          "description": "Customer-facing memo, max 500 chars",
+          "default": null
+        },
+        {
+          "name": "lines",
+          "type": "list",
+          "description": "Array of line items: {type, invoice_line_item?, amount?, quantity?, unit_amount?, description?, tax_rates?}",
+          "default": null
+        },
+        {
+          "name": "credit_amount",
+          "type": "integer",
+          "description": "Amount to credit to customer balance",
+          "default": 0
+        },
+        {
+          "name": "refund_amount",
+          "type": "integer",
+          "description": "Amount to refund to payment method",
+          "default": 0
+        },
+        {
+          "name": "out_of_band_amount",
+          "type": "integer",
+          "description": "Amount credited outside Stripe",
+          "default": 0
+        },
+        {
+          "name": "metadata",
+          "type": "dict",
+          "description": "Key-value pairs",
+          "default": {}
+        }
+      ]
+    },
+    {
+      "name": "credit_note_retrieve",
+      "description": "Retrieve a credit note by ID.",
+      "parameters": [
+        {
+          "name": "credit_note",
+          "type": "string",
+          "description": "CreditNote ID (cn_xxx)",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "credit_note_update",
+      "description": "Update a credit note's metadata and memo.",
+      "parameters": [
+        {
+          "name": "credit_note",
+          "type": "string",
+          "description": "CreditNote ID",
+          "default": null
+        },
+        {
+          "name": "metadata",
+          "type": "dict",
+          "description": "New metadata",
+          "default": null
+        },
+        {
+          "name": "memo",
+          "type": "string",
+          "description": "New memo",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "credit_note_list",
+      "description": "List credit notes with optional filtering and pagination.",
+      "parameters": [
+        {
+          "name": "invoice",
+          "type": "string",
+          "description": "Filter by invoice ID",
+          "default": null
+        },
+        {
+          "name": "customer",
+          "type": "string",
+          "description": "Filter by customer ID",
+          "default": null
+        },
+        {
+          "name": "limit",
+          "type": "integer",
+          "description": "Max records (1-100)",
+          "default": 10
+        },
+        {
+          "name": "starting_after",
+          "type": "string",
+          "description": "Cursor for pagination",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "credit_note_void",
+      "description": "Void a credit note. Only works on credit notes for open invoices. Reverses the adjustment.",
+      "parameters": [
+        {
+          "name": "credit_note",
+          "type": "string",
+          "description": "CreditNote ID",
+          "default": null
+        }
+      ]
+    }
+  ]
+}

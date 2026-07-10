@@ -1,0 +1,306 @@
+{
+  "name": "TheAlchemistsAtelier",
+  "description": "An alchemical crafting laboratory where the assistant discovers hidden recipes and alchemical principles by combining ingredients, observing results, and inferring the underlying rules of transmutation.",
+  "domain": "gaming",
+  "entities": [
+    {
+      "name": "Ingredient",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Unique identifier, prefix ing_"
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Human-readable name (unique, 2-50 chars)"
+        },
+        {
+          "name": "category",
+          "type": "string",
+          "description": "One of: base, refined, compound, essence, catalyst"
+        },
+        {
+          "name": "tier",
+          "type": "integer",
+          "description": "Complexity tier 1-10 (1=basic, 10=magnum opus)"
+        },
+        {
+          "name": "purity",
+          "type": "float",
+          "description": "Quality 0.0-1.0, inherited from parents (hidden)"
+        },
+        {
+          "name": "yield_quantity",
+          "type": "integer",
+          "description": "Units produced when created (1-10)"
+        },
+        {
+          "name": "is_catalyst",
+          "type": "boolean",
+          "description": "If true, enables reactions without being consumed"
+        },
+        {
+          "name": "catalyst_uses_remaining",
+          "type": "integer",
+          "description": "Number of uses left before depletion (null = not a catalyst or unlimited, hidden)"
+        },
+        {
+          "name": "decay_timer",
+          "type": "integer",
+          "description": "Experiments this ingredient survives before degrading (null = never decays, hidden)"
+        },
+        {
+          "name": "created_at_step",
+          "type": "integer",
+          "description": "Step number when first discovered (hidden)"
+        }
+      ]
+    },
+    {
+      "name": "Experiment",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Unique identifier, prefix exp_"
+        },
+        {
+          "name": "step_number",
+          "type": "integer",
+          "description": "Sequential experiment number"
+        },
+        {
+          "name": "ingredient_a_id",
+          "type": "string",
+          "description": "ID of first ingredient used"
+        },
+        {
+          "name": "ingredient_b_id",
+          "type": "string",
+          "description": "ID of second ingredient used"
+        },
+        {
+          "name": "tool_id",
+          "type": "string",
+          "description": "ID of tool used"
+        },
+        {
+          "name": "result_ingredient_id",
+          "type": "string",
+          "description": "ID of resulting ingredient (null if failed)"
+        },
+        {
+          "name": "success",
+          "type": "boolean",
+          "description": "Whether combination produced a new substance"
+        },
+        {
+          "name": "byproduct",
+          "type": "string",
+          "description": "Any byproduct created (e.g., 'residue'; null if none)"
+        },
+        {
+          "name": "essence_cost",
+          "type": "integer",
+          "description": "How much essence was consumed"
+        },
+        {
+          "name": "observation",
+          "type": "string",
+          "description": "Textual description of what happened"
+        }
+      ]
+    },
+    {
+      "name": "Tool",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Unique identifier, prefix tl_"
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Tool name (2-40 chars)"
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "What the tool does"
+        },
+        {
+          "name": "required_tier",
+          "type": "integer",
+          "description": "Minimum ingredient tier this tool can handle"
+        },
+        {
+          "name": "essence_multiplier",
+          "type": "float",
+          "description": "Modifies essence cost (hidden)"
+        },
+        {
+          "name": "available",
+          "type": "boolean",
+          "description": "Whether the tool is unlocked"
+        }
+      ]
+    },
+    {
+      "name": "AtelierState",
+      "fields": [
+        {
+          "name": "essence",
+          "type": "integer",
+          "description": "Mana-like resource (max 100, regenerates 1/step)"
+        },
+        {
+          "name": "discovery_count",
+          "type": "integer",
+          "description": "Total unique ingredients discovered"
+        },
+        {
+          "name": "step_count",
+          "type": "integer",
+          "description": "Total experiments performed"
+        },
+        {
+          "name": "milestones_unlocked",
+          "type": "list",
+          "description": "List of milestone strings reached (e.g., 'milestone_10')"
+        },
+        {
+          "name": "residue_stored",
+          "type": "integer",
+          "description": "Accumulated from failed experiments"
+        },
+        {
+          "name": "essence_regeneration_rate",
+          "type": "integer",
+          "description": "Essence recovered per step (base 1)"
+        }
+      ]
+    },
+    {
+      "name": "Recipe",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Unique identifier, prefix rcp_"
+        },
+        {
+          "name": "ingredient_a_id",
+          "type": "string",
+          "description": "ID of first ingredient"
+        },
+        {
+          "name": "ingredient_b_id",
+          "type": "string",
+          "description": "ID of second ingredient"
+        },
+        {
+          "name": "optional_tool_id",
+          "type": "string",
+          "description": "ID of required tool (null = any works)"
+        },
+        {
+          "name": "result_id",
+          "type": "string",
+          "description": "ID of resulting ingredient"
+        },
+        {
+          "name": "discovered_at_step",
+          "type": "integer",
+          "description": "Step when recipe was first used successfully"
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "examine_atelier",
+      "description": "Returns the current atelier state: essence, step count, discovery count, available tools, known ingredients, known recipes, and residue stored. No cost.",
+      "parameters": []
+    },
+    {
+      "name": "examine_ingredient",
+      "description": "Inspects a specific ingredient in detail. Returns visible properties (name, category, tier) and a descriptive observation that may hint at hidden properties like purity or decay. No essence cost.",
+      "parameters": [
+        {
+          "name": "ingredient_id",
+          "type": "string",
+          "description": "ID of the ingredient to examine",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "combine",
+      "description": "Attempts to combine two ingredients using a tool. Consumes essence. May succeed (produce a new ingredient) or fail (produce residue). The observation text reveals insights about hidden mechanics.",
+      "parameters": [
+        {
+          "name": "ingredient_a",
+          "type": "string",
+          "description": "ID of first ingredient",
+          "default": null
+        },
+        {
+          "name": "ingredient_b",
+          "type": "string",
+          "description": "ID of second ingredient",
+          "default": null
+        },
+        {
+          "name": "tool",
+          "type": "string",
+          "description": "Tool to use (default: mortar_and_pestle)",
+          "default": "mortar_and_pestle"
+        }
+      ]
+    },
+    {
+      "name": "describe_experiment",
+      "description": "Returns the full experiment record for a past experiment, including the detailed observation text that may contain clues about hidden rules. No essence cost.",
+      "parameters": [
+        {
+          "name": "experiment_id",
+          "type": "string",
+          "description": "ID of the experiment to inspect",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "list_experiments",
+      "description": "Lists experiments performed, with optional filters. Returns a chronological list with summary info. No essence cost.",
+      "parameters": [
+        {
+          "name": "success_only",
+          "type": "boolean",
+          "description": "Filter to only successful experiments",
+          "default": false
+        },
+        {
+          "name": "ingredient_id",
+          "type": "string",
+          "description": "Filter to experiments involving this ingredient",
+          "default": null
+        },
+        {
+          "name": "limit",
+          "type": "integer",
+          "description": "Maximum number of results",
+          "default": 25
+        }
+      ]
+    },
+    {
+      "name": "transmute_residue",
+      "description": "Attempts to transmute accumulated residue into a useful substance. Consumes 5 residue. Only available when residue_stored >= 5. Produces a random low-tier ingredient on success. No essence cost.",
+      "parameters": []
+    }
+  ]
+}

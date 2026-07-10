@@ -85,6 +85,11 @@ class QueryGenConfig(GenConfig):
     max_evolve: int = 3
     accept_threshold: float = 0.5
 
+    # Judge and Grade Consistency
+    consistency_threshold: float = 0.6
+    leak_penalty: float = 1.5    # grade score > judge score
+    strict_penalty: float = 1.0  # grade score < judge score
+
     # File management
     environment_config_path: str = "config/environment_config.json"
     sketch_folder: str = "envs/sketches"
@@ -687,30 +692,36 @@ class QueryGen(Gen):
         grade_fcn = compile_grade_fcn(code)
 
         # Run the grade function
-        acc = gap = 0
+        acc = penalty = 0.0
         summary = []
         for i, attempt in enumerate(task.attempts):
             grade_score = grade_fcn.grade(attempt.trajectory, attempt.final_state)
             attempt.grade_score = grade_score
-            gap += abs(int(attempt.judge_decision) - grade_score)
+            judge_score = int(attempt.judge_decision)
+            if grade_score > judge_score:
+                kind, penalty = "LEAK", penalty + self.config.leak_penalty * (grade_score - judge_score)
+            elif grade_score < judge_score:
+                kind, penalty = "STRICT", penalty + self.config.strict_penalty * (judge_score - grade_score)
+            else:
+                kind = "Match"
             acc += grade_score
             summary.append(
-                f"Attempt {i} | Judge Decision {attempt.judge_decision} | Grade Score {grade_score} |"
+                f"Attempt {i} | Judge Decision {attempt.judge_decision} | Grade Score {grade_score} | {kind}"
             )
 
         # Compute metrics
         grade_acc = acc / len(task.attempts)
-        consistency = 1 - gap / len(task.attempts)
+        consistency = max(0.0, 1 - penalty / len(task.attempts))
 
         if not task.grade_fcn or consistency > task.consistency:
             task.grade_fcn = code
             task.grade_acc = grade_acc
             task.consistency = consistency
 
-        self.logger.logger.info("🧮 Grade ACC = %.2f | Consistency = %.2f%s", task.grade_acc, task.consistency)
+        self.logger.logger.info("🧮 Grade ACC = %.2f | Consistency = %.2f", task.grade_acc, task.consistency)
 
         # Mutate the grade function
-        assert task.consistency > 0.8, GRADE_AGENT_MUTATE_PROMPT.format(
+        assert task.consistency > self.config.consistency_threshold, GRADE_AGENT_MUTATE_PROMPT.format(
             consistency=task.consistency,
             summary="\n".join(summary),
         )
