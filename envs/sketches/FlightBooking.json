@@ -1,65 +1,45 @@
 {
   "name": "FlightBooking",
-  "description": "A complex flight booking system simulating an airline booking platform with search, pricing, booking, ancillaries, payment, ticketing, cancellation, and change management.",
+  "description": "A flight booking environment inspired by the Amadeus Self-Service API. It manages the full lifecycle of flight reservations: searching flights, confirming pricing, creating bookings, retrieving orders, and canceling unticketed orders. Core resources are Airport, Airline, FlightOffer, FlightOrder, Traveler, and Location reference data.",
   "domain": "travel",
   "entities": [
-    {
-      "name": "Aircraft",
-      "fields": [
-        {
-          "name": "aircraft_code",
-          "type": "string",
-          "description": "IATA 3-character aircraft code (e.g., '320', '738')"
-        },
-        {
-          "name": "model_name",
-          "type": "string",
-          "description": "Manufacturer and model (e.g., 'Airbus A320')"
-        },
-        {
-          "name": "capacity_total",
-          "type": "integer",
-          "description": "Total seat capacity of the aircraft"
-        },
-        {
-          "name": "capacity_per_cabin",
-          "type": "dict",
-          "description": "Mapping of cabin type to seat count (e.g., {'ECONOMY': 150, 'BUSINESS': 30})"
-        },
-        {
-          "name": "range_km",
-          "type": "integer",
-          "description": "Maximum flight range in kilometers"
-        }
-      ]
-    },
     {
       "name": "Airport",
       "fields": [
         {
           "name": "iata_code",
           "type": "string",
-          "description": "IATA 3-letter airport code (e.g., 'JFK')"
+          "description": "IATA airport code (exactly 3 uppercase alphanumeric). Primary identifier, unique, set at creation and never changes."
         },
         {
           "name": "name",
           "type": "string",
-          "description": "Full airport name"
+          "description": "Full airport name (e.g., 'London Heathrow Airport'), 1–100 characters, set at creation and never changes."
         },
         {
-          "name": "city",
+          "name": "city_name",
           "type": "string",
-          "description": "City location"
+          "description": "City where airport is located (e.g., 'London'), set at creation and never changes."
         },
         {
-          "name": "country",
+          "name": "country_code",
           "type": "string",
-          "description": "ISO 3166-1 alpha-2 country code"
+          "description": "ISO 3166-1 alpha-2 country code (e.g., 'GB'), set at creation and never changes."
         },
         {
-          "name": "timezone",
+          "name": "latitude",
+          "type": "float",
+          "description": "Latitude in decimal degrees, range -90 to 90, set at creation and never changes."
+        },
+        {
+          "name": "longitude",
+          "type": "float",
+          "description": "Longitude in decimal degrees, range -180 to 180, set at creation and never changes."
+        },
+        {
+          "name": "timezone_offset",
           "type": "string",
-          "description": "IANA timezone identifier (e.g., 'America/New_York')"
+          "description": "UTC offset string (e.g., '+01:00'), set at creation and never changes."
         }
       ]
     },
@@ -67,189 +47,19 @@
       "name": "Airline",
       "fields": [
         {
-          "name": "airline_code",
+          "name": "iata_code",
           "type": "string",
-          "description": "IATA 2-letter airline code (e.g., 'AA')"
+          "description": "IATA airline designator (exactly 2 uppercase alphanumeric). Unique, set at creation and never changes."
         },
         {
           "name": "name",
           "type": "string",
-          "description": "Full airline name"
+          "description": "Full airline name (e.g., 'British Airways'), set at creation and never changes."
         },
         {
-          "name": "alliance",
+          "name": "icao_code",
           "type": "string",
-          "description": "Airline alliance (STAR_ALLIANCE, ONEWORLD, SKYTEAM, or null)"
-        },
-        {
-          "name": "base_airport",
-          "type": "string",
-          "description": "Hub airport IATA code"
-        }
-      ]
-    },
-    {
-      "name": "Route",
-      "fields": [
-        {
-          "name": "origin",
-          "type": "string",
-          "description": "Departure airport IATA code"
-        },
-        {
-          "name": "destination",
-          "type": "string",
-          "description": "Arrival airport IATA code"
-        },
-        {
-          "name": "distance_km",
-          "type": "integer",
-          "description": "Great-circle distance in km"
-        },
-        {
-          "name": "typical_duration_min",
-          "type": "integer",
-          "description": "Average flight time in minutes"
-        },
-        {
-          "name": "is_active",
-          "type": "boolean",
-          "description": "Whether the route is currently operated"
-        }
-      ]
-    },
-    {
-      "name": "Flight",
-      "fields": [
-        {
-          "name": "flight_id",
-          "type": "string",
-          "description": "Unique flight identifier (UUID)"
-        },
-        {
-          "name": "flight_number",
-          "type": "string",
-          "description": "Flight number including airline code (e.g., 'AA100')"
-        },
-        {
-          "name": "airline_code",
-          "type": "string",
-          "description": "Operating carrier IATA code"
-        },
-        {
-          "name": "aircraft_code",
-          "type": "string",
-          "description": "Aircraft type code"
-        },
-        {
-          "name": "origin",
-          "type": "string",
-          "description": "Departure airport IATA code"
-        },
-        {
-          "name": "destination",
-          "type": "string",
-          "description": "Arrival airport IATA code"
-        },
-        {
-          "name": "departure_datetime",
-          "type": "string",
-          "description": "Scheduled departure datetime (ISO 8601, local time at origin)"
-        },
-        {
-          "name": "arrival_datetime",
-          "type": "string",
-          "description": "Scheduled arrival datetime (ISO 8601, local time at destination)"
-        },
-        {
-          "name": "status",
-          "type": "string",
-          "description": "Flight status: SCHEDULED, BOARDING, DEPARTED, ARRIVED, CANCELLED, DELAYED"
-        },
-        {
-          "name": "available_seats",
-          "type": "dict",
-          "description": "Mapping of fare class code to available seat count (e.g., {'Y': 50, 'M': 20})"
-        }
-      ]
-    },
-    {
-      "name": "FareClass",
-      "fields": [
-        {
-          "name": "fare_class_code",
-          "type": "string",
-          "description": "Single letter booking class code (e.g., 'Y', 'M', 'Q')"
-        },
-        {
-          "name": "cabin",
-          "type": "string",
-          "description": "Cabin class: FIRST, BUSINESS, PREMIUM_ECONOMY, ECONOMY"
-        },
-        {
-          "name": "name",
-          "type": "string",
-          "description": "Descriptive name (e.g., 'Economy Flex')"
-        },
-        {
-          "name": "base_price",
-          "type": "float",
-          "description": "Base fare price in cents"
-        },
-        {
-          "name": "currency",
-          "type": "string",
-          "description": "ISO 4217 currency code"
-        },
-        {
-          "name": "is_refundable",
-          "type": "boolean",
-          "description": "Whether the fare can be refunded"
-        },
-        {
-          "name": "is_changeable",
-          "type": "boolean",
-          "description": "Whether the fare can be changed"
-        },
-        {
-          "name": "change_fee",
-          "type": "float",
-          "description": "Fee charged for changes (in cents)"
-        },
-        {
-          "name": "cancellation_fee",
-          "type": "float",
-          "description": "Fee charged for cancellation (in cents)"
-        },
-        {
-          "name": "advance_purchase_days",
-          "type": "integer",
-          "description": "Minimum days before departure to book"
-        },
-        {
-          "name": "min_stay_days",
-          "type": "integer",
-          "description": "Minimum stay requirement for round trips"
-        },
-        {
-          "name": "max_stay_days",
-          "type": "integer",
-          "description": "Maximum stay limit for round trips"
-        },
-        {
-          "name": "included_bags",
-          "type": "integer",
-          "description": "Number of checked bags included"
-        },
-        {
-          "name": "eligible_for_upgrade",
-          "type": "boolean",
-          "description": "Whether upgrade is possible"
-        },
-        {
-          "name": "blackout_dates",
-          "type": "list",
-          "description": "Dates when this fare class is not available (list of YYYY-MM-DD strings)"
+          "description": "ICAO three-letter code (e.g., 'BAW'), nullable, set at creation and never changes."
         }
       ]
     },
@@ -257,632 +67,343 @@
       "name": "FlightOffer",
       "fields": [
         {
-          "name": "offer_id",
+          "name": "id",
           "type": "string",
-          "description": "Unique offer identifier (UUID)"
+          "description": "Unique offer identifier within the session, auto-generated with pattern 'off_' + alphanumeric. Ephemeral, not persisted across sessions."
         },
         {
-          "name": "flight_id",
+          "name": "source",
           "type": "string",
-          "description": "Reference to the flight"
+          "description": "Source system, one of 'GDS' or 'DIRECT'. Default 'GDS'."
         },
         {
-          "name": "fare_class_code",
+          "name": "instant_ticketing_required",
+          "type": "boolean",
+          "description": "If true, the offer must be ticketed immediately upon booking. Default false."
+        },
+        {
+          "name": "one_way",
+          "type": "boolean",
+          "description": "Whether the itinerary is one-way (true) or round-trip (false). Default false."
+        },
+        {
+          "name": "last_ticketing_date",
           "type": "string",
-          "description": "Booking class code for this offer"
+          "description": "ISO 8601 date (YYYY-MM-DD) by which the offer must be ticketed; after this date the fare is no longer valid. Set at search time and does not change."
         },
         {
-          "name": "total_price",
-          "type": "float",
-          "description": "Total price including all taxes and fees (in cents)"
-        },
-        {
-          "name": "base_price",
-          "type": "float",
-          "description": "Base fare portion (in cents)"
-        },
-        {
-          "name": "taxes",
-          "type": "float",
-          "description": "Taxes (in cents)"
-        },
-        {
-          "name": "fees",
-          "type": "float",
-          "description": "Carrier/service fees (in cents)"
-        },
-        {
-          "name": "currency",
-          "type": "string",
-          "description": "ISO 4217 currency code"
-        },
-        {
-          "name": "available_seats",
+          "name": "number_of_bookable_seats",
           "type": "integer",
-          "description": "Seats available at this fare (capped at 9)"
+          "description": "Remaining bookable seats at this fare, 0–9. Automatically decrements as bookings are made; 0 means sold out."
         },
         {
-          "name": "expires_at",
-          "type": "string",
-          "description": "Offer expiration datetime (ISO 8601)"
+          "name": "itineraries",
+          "type": "list",
+          "description": "List of itinerary objects (1–2 items). Each object has duration (string) and segments (list of segment objects with departure, arrival, carrier_code, number, aircraft_code, operating_carrier_code, duration, number_of_stops, blacklisted_in_eu)."
         },
         {
-          "name": "fare_rules_summary",
+          "name": "price",
           "type": "dict",
-          "description": "Key fare rules: refundable, changeable, change_fee, cancel_fee, advance_purchase, min_stay, max_stay, included_bags"
+          "description": "Price object containing currency (3-letter string), total (decimal string), base (decimal string), fees (list of fee objects), grand_total (decimal string)."
+        },
+        {
+          "name": "validating_airline_codes",
+          "type": "list",
+          "description": "List of 1–5 IATA airline codes that can validate (ticket) this offer."
+        },
+        {
+          "name": "traveler_pricings",
+          "type": "list",
+          "description": "List of TravelerPricing objects (1–9 items). Each has traveler_id, fare_option ('STANDARD'), traveler_type (e.g., 'ADULT'), price (price object), fare_details_by_segment (list)."
         }
       ]
     },
     {
-      "name": "Passenger",
+      "name": "FlightOrder",
       "fields": [
         {
-          "name": "passenger_id",
+          "name": "id",
           "type": "string",
-          "description": "Unique passenger identifier (UUID)"
+          "description": "Unique flight order ID, auto-generated URL-safe base64 string. Persisted across sessions."
         },
         {
-          "name": "first_name",
+          "name": "type",
           "type": "string",
-          "description": "Given name(s)"
+          "description": "Always 'flight-order'. Resource type discriminator."
         },
         {
-          "name": "last_name",
+          "name": "flight_offers",
+          "type": "list",
+          "description": "List of FlightOffer objects (1+ items) that were priced and booked. Stored as part of the order."
+        },
+        {
+          "name": "travelers",
+          "type": "list",
+          "description": "List of Traveler objects (1–9 items) submitted at booking."
+        },
+        {
+          "name": "associated_records",
+          "type": "list",
+          "description": "List of AssociatedRecord objects (0+). Each has reference (6-char alphanumeric PNR), creation_date (ISO 8601 datetime), origin_system_code ('GDS'), flight_offer_id (string)."
+        },
+        {
+          "name": "state",
           "type": "string",
-          "description": "Surname"
+          "description": "Current state of the order: 'CREATED' (initial), 'CONFIRMED', 'TICKETED', or 'CANCELLED'. Transitions as per state machine."
+        },
+        {
+          "name": "ticketing_agreement",
+          "type": "object",
+          "description": "Nullable object with option ('DELAY_TO_CANCEL' or 'TICKET_IMMEDIATELY') and delay (string e.g., '6D'). Set at creation if provided."
+        },
+        {
+          "name": "queuing_office_id",
+          "type": "string",
+          "description": "Nullable Amadeus office ID for queue management."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "ISO 8601 datetime when the order was created, auto-set on creation."
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "ISO 8601 datetime of last modification, auto-updated on state changes or other updates."
+        },
+        {
+          "name": "cancelled_at",
+          "type": "string",
+          "description": "ISO 8601 datetime when the order was cancelled, nullable; set when state becomes 'CANCELLED'."
+        }
+      ]
+    },
+    {
+      "name": "Traveler",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Traveler index within the order, e.g., '1', '2', etc. Set at booking."
         },
         {
           "name": "date_of_birth",
           "type": "string",
-          "description": "Date of birth (YYYY-MM-DD)"
+          "description": "ISO 8601 date (YYYY-MM-DD) of the traveler."
+        },
+        {
+          "name": "name",
+          "type": "object",
+          "description": "Object with first_name (string) and last_name (string)."
         },
         {
           "name": "gender",
           "type": "string",
-          "description": "Gender: M, F, or X"
+          "description": "Gender, one of 'MALE' or 'FEMALE'."
         },
         {
-          "name": "passport_number",
-          "type": "string",
-          "description": "Passport number (nullable)"
+          "name": "contact",
+          "type": "object",
+          "description": "Object with email_address (string) and phones (list of phone objects: device_type, country_calling_code, number)."
         },
         {
-          "name": "passport_expiry",
-          "type": "string",
-          "description": "Passport expiration date (nullable)"
-        },
-        {
-          "name": "nationality",
-          "type": "string",
-          "description": "ISO 3166-1 alpha-2 nationality country code (nullable)"
-        },
-        {
-          "name": "email",
-          "type": "string",
-          "description": "Contact email (nullable)"
-        },
-        {
-          "name": "phone",
-          "type": "string",
-          "description": "Contact phone (nullable)"
-        },
-        {
-          "name": "passenger_type",
-          "type": "string",
-          "description": "ADULT, CHILD, or INFANT"
-        },
-        {
-          "name": "associated_adult_id",
-          "type": "string",
-          "description": "Passenger ID of the adult carrying this infant (nullable, required for infants)"
+          "name": "documents",
+          "type": "list",
+          "description": "List of Document objects (0+), each representing a travel document like passport. Not specified further but part of real API."
         }
       ]
     },
     {
-      "name": "Booking",
+      "name": "Location",
       "fields": [
         {
-          "name": "booking_id",
+          "name": "id",
           "type": "string",
-          "description": "Unique booking identifier (UUID)"
+          "description": "Identifier with prefix 'A' for airport or 'C' for city plus IATA code, e.g., 'ALHR', 'CLON'."
         },
         {
-          "name": "booking_reference",
+          "name": "iata_code",
           "type": "string",
-          "description": "6-character alphanumeric PNR locator code"
+          "description": "IATA location code (3 uppercase chars)."
         },
         {
-          "name": "status",
+          "name": "name",
           "type": "string",
-          "description": "Booking status: PENDING, BOOKED, TICKETED, CANCELLED, REFUNDED, FAILED, FLOWN"
+          "description": "Location name (airport or city name)."
         },
         {
-          "name": "offer_id",
+          "name": "subtype",
           "type": "string",
-          "description": "Reference to the originating flight offer"
+          "description": "Location type: 'AIRPORT' or 'CITY'."
         },
         {
-          "name": "flight_id",
+          "name": "detailed_name",
           "type": "string",
-          "description": "Reference to the booked flight"
-        },
-        {
-          "name": "fare_class_code",
-          "type": "string",
-          "description": "Booked fare class code"
-        },
-        {
-          "name": "passenger_ids",
-          "type": "list",
-          "description": "List of passenger IDs on this booking"
-        },
-        {
-          "name": "ancillary_ids",
-          "type": "list",
-          "description": "List of ancillary service IDs attached"
-        },
-        {
-          "name": "total_price",
-          "type": "float",
-          "description": "Total amount due (in cents)"
-        },
-        {
-          "name": "amount_paid",
-          "type": "float",
-          "description": "Amount already paid (in cents)"
-        },
-        {
-          "name": "currency",
-          "type": "string",
-          "description": "ISO 4217 currency code"
-        },
-        {
-          "name": "payment_id",
-          "type": "string",
-          "description": "Reference to associated payment (nullable)"
-        },
-        {
-          "name": "ticket_numbers",
-          "type": "list",
-          "description": "Issued e-ticket numbers"
-        },
-        {
-          "name": "created_at",
-          "type": "string",
-          "description": "Booking creation timestamp (ISO 8601)"
-        },
-        {
-          "name": "ticketing_deadline",
-          "type": "string",
-          "description": "Deadline to issue tickets (ISO 8601)"
-        },
-        {
-          "name": "segment_status",
-          "type": "string",
-          "description": "GDS segment status code (HK, KK, HL, HX, SC, NS)"
-        }
-      ]
-    },
-    {
-      "name": "Payment",
-      "fields": [
-        {
-          "name": "payment_id",
-          "type": "string",
-          "description": "Unique payment identifier (UUID)"
-        },
-        {
-          "name": "booking_id",
-          "type": "string",
-          "description": "Reference to the booking"
-        },
-        {
-          "name": "amount",
-          "type": "float",
-          "description": "Transaction amount (in cents)"
-        },
-        {
-          "name": "currency",
-          "type": "string",
-          "description": "ISO 4217 currency code"
-        },
-        {
-          "name": "status",
-          "type": "string",
-          "description": "Payment status: PENDING, REQUIRES_ACTION, SUCCEEDED, FAILED, REFUNDED"
-        },
-        {
-          "name": "payment_method",
-          "type": "string",
-          "description": "CREDIT_CARD, DEBIT_CARD, or WALLET"
-        },
-        {
-          "name": "stripe_secret_key",
-          "type": "string",
-          "description": "Payment intent secret for client-side confirmation (nullable)"
-        },
-        {
-          "name": "transaction_id",
-          "type": "string",
-          "description": "Provider transaction reference (nullable)"
-        },
-        {
-          "name": "created_at",
-          "type": "string",
-          "description": "Creation timestamp (ISO 8601)"
-        },
-        {
-          "name": "refunded_amount",
-          "type": "float",
-          "description": "Amount refunded if any (in cents)"
-        }
-      ]
-    },
-    {
-      "name": "AncillaryService",
-      "fields": [
-        {
-          "name": "ancillary_id",
-          "type": "string",
-          "description": "Unique ancillary identifier (UUID)"
-        },
-        {
-          "name": "service_type",
-          "type": "string",
-          "description": "SEAT, BAGGAGE, MEAL, PRIORITY_BOARDING, LOUNGE_ACCESS, or TRAVEL_INSURANCE"
-        },
-        {
-          "name": "description",
-          "type": "string",
-          "description": "Human-readable description"
-        },
-        {
-          "name": "price",
-          "type": "float",
-          "description": "Price in cents"
-        },
-        {
-          "name": "currency",
-          "type": "string",
-          "description": "ISO 4217 currency code"
-        },
-        {
-          "name": "is_chargeable",
-          "type": "boolean",
-          "description": "Whether this service costs extra"
-        },
-        {
-          "name": "segment_index",
-          "type": "integer",
-          "description": "Which flight segment this applies to (0-based)"
-        },
-        {
-          "name": "passenger_id",
-          "type": "string",
-          "description": "Which passenger this is for"
-        },
-        {
-          "name": "seat_number",
-          "type": "string",
-          "description": "Specific seat assignment (e.g., '14A'), nullable"
-        }
-      ]
-    },
-    {
-      "name": "CancellationQuote",
-      "fields": [
-        {
-          "name": "quote_id",
-          "type": "string",
-          "description": "Unique quote identifier (UUID)"
-        },
-        {
-          "name": "booking_id",
-          "type": "string",
-          "description": "Reference to the booking"
-        },
-        {
-          "name": "refund_amount",
-          "type": "float",
-          "description": "Amount refundable after fees (in cents)"
-        },
-        {
-          "name": "penalty_amount",
-          "type": "float",
-          "description": "Cancellation/change fee deducted (in cents)"
-        },
-        {
-          "name": "is_eligible_for_refund",
-          "type": "boolean",
-          "description": "Whether any refund is possible"
-        },
-        {
-          "name": "expires_at",
-          "type": "string",
-          "description": "Quote validity expiration (ISO 8601)"
-        },
-        {
-          "name": "fare_rules_applied",
-          "type": "list",
-          "description": "List of fare rule categories applied in this quote"
+          "description": "Formatted name e.g., 'LONDON HEATHROW (LHR) United Kingdom'."
         }
       ]
     }
   ],
   "tools": [
     {
-      "name": "search_flights",
-      "description": "Search for available flights between airports on a given date. Returns priced offers (FlightOffer objects) sorted by total_price ascending. Validates airports, route, date, and passenger counts.",
+      "name": "search_flight_offers",
+      "description": "Searches the simulated GDS inventory and returns up to max_results FlightOffer objects matching the criteria. Requires valid IATA codes (must be in airports reference data) and date in YYYY-MM-DD format. If no offers match, returns an empty list. Preconditions: none. Effect: generates fresh offers from current inventory; no persistent side effects. Return: {data: [FlightOffer], meta: {count: int}}. Errors: 400 if origin_location_code or destination_location_code is invalid (not in airports table), or if date format invalid, or if adults + children > 9; 500 on internal error.",
       "parameters": [
         {
-          "name": "origin",
+          "name": "origin_location_code",
           "type": "string",
-          "description": "Origin IATA airport code",
+          "description": "IATA airport/city code of origin (e.g., 'MAD'). Required.",
           "default": null
         },
         {
-          "name": "destination",
+          "name": "destination_location_code",
           "type": "string",
-          "description": "Destination IATA airport code",
+          "description": "IATA airport/city code of destination (e.g., 'ATH'). Required.",
           "default": null
         },
         {
           "name": "departure_date",
           "type": "string",
-          "description": "Date of departure in YYYY-MM-DD format",
-          "default": null
-        },
-        {
-          "name": "passengers",
-          "type": "dict",
-          "description": "Passenger composition: {adults: int, children: int, infants: int}",
+          "description": "Departure date in YYYY-MM-DD format. Required.",
           "default": null
         },
         {
           "name": "return_date",
           "type": "string",
-          "description": "Return date for round trips (YYYY-MM-DD, optional)",
+          "description": "Return date for round-trip. If omitted, one-way search.",
           "default": null
         },
         {
-          "name": "cabin_class",
+          "name": "adults",
+          "type": "integer",
+          "description": "Number of adult passengers (1–9).",
+          "default": 1
+        },
+        {
+          "name": "children",
+          "type": "integer",
+          "description": "Number of children (0–8).",
+          "default": 0
+        },
+        {
+          "name": "max_results",
+          "type": "integer",
+          "description": "Maximum number of flight offers to return (1–50).",
+          "default": 10
+        },
+        {
+          "name": "currency_code",
           "type": "string",
-          "description": "Filter by cabin class (ECONOMY, BUSINESS, FIRST, PREMIUM_ECONOMY)",
+          "description": "ISO 4217 currency code, e.g., 'EUR'.",
+          "default": "EUR"
+        },
+        {
+          "name": "non_stop",
+          "type": "boolean",
+          "description": "If true, only return direct (non-stop) flights.",
+          "default": false
+        }
+      ]
+    },
+    {
+      "name": "price_flight_offer",
+      "description": "Revalidates the flight offer against live inventory. Simulates a hidden price-check: with 10% probability the total price increases by 5–15%; with 5% probability the offer becomes no longer bookable (number_of_bookable_seats becomes 0); otherwise price and availability are confirmed as originally returned. Precondition: flight_offer must be a valid FlightOffer object (e.g., from search_flight_offers). Effect: returns updated FlightOffer with possibly changed price/availability. No persistent side effects on the environment (offer is not stored). Return: {data: {type: 'flight-offers-pricing', flight_offers: [FlightOffer], booking_requirements: ...}}. Errors: 400 if flight_offer structure is invalid (missing type field or malformed); 500 on internal error.",
+      "parameters": [
+        {
+          "name": "flight_offer",
+          "type": "object",
+          "description": "The complete FlightOffer object as returned by search_flight_offers. Required.",
           "default": null
         },
         {
-          "name": "max_price",
-          "type": "float",
-          "description": "Maximum price per traveler in cents",
+          "name": "include",
+          "type": "string",
+          "description": "Optional: 'detailed-fare-rules' to include fare rules in response.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "create_flight_order",
+      "description": "Creates a flight order (booking). Validates that: all flight offers have been priced (grand_total present), number_of_bookable_seats > 0 for each offer, current date is before last_ticketing_date, and all required traveler fields are provided. Precondition: flight_offers must have been processed through price_flight_offer. Effect: creates a new FlightOrder with state 'CREATED', generates 1–2 AssociatedRecord entries with 6-char alphanumeric PNRs, decrements number_of_bookable_seats on source offers (global invariant), sets created_at and updated_at. Return: FlightOrder object with state 'CREATED'. Errors: 400 if any validation fails (missing required fields, expired offer, sold-out offer, unpriced offer); 422 if traveler data validation fails.",
+      "parameters": [
+        {
+          "name": "flight_offers",
+          "type": "list",
+          "description": "One or more priced FlightOffer objects (as returned by price_flight_offer). Required.",
+          "default": null
+        },
+        {
+          "name": "travelers",
+          "type": "list",
+          "description": "Traveler information array. At least one required. Each traveler must have id, date_of_birth, name (first_name, last_name), gender, contact (email_address, phones). Required.",
+          "default": null
+        },
+        {
+          "name": "ticketing_agreement",
+          "type": "object",
+          "description": "Optional: {option: 'DELAY_TO_CANCEL', delay: '6D'} or {option: 'TICKET_IMMEDIATELY'}.",
+          "default": null
+        },
+        {
+          "name": "contacts",
+          "type": "list",
+          "description": "Optional agency contact info (list of Contact objects).",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "get_flight_order",
+      "description": "Retrieves a FlightOrder by its ID. Precondition: flight_order_id must correspond to a previously created order (via create_flight_order). Effect: no side effects. Return: FlightOrder object with current state. Errors: 404 if order not found.",
+      "parameters": [
+        {
+          "name": "flight_order_id",
+          "type": "string",
+          "description": "The ID of the flight order to retrieve. Required.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "cancel_flight_order",
+      "description": "Cancels an unticketed flight order. Precondition: order state must be 'CREATED' or 'CONFIRMED'. If order is already 'TICKETED', cancellation is not allowed. If already 'CANCELLED', returns 400. Effect: sets state to 'CANCELLED', sets cancelled_at to current timestamp, updates updated_at. Return: {status: 'CANCELLED', flight_order_id: string}. Errors: 400 if order is ticketed, already cancelled, or not found (404).",
+      "parameters": [
+        {
+          "name": "flight_order_id",
+          "type": "string",
+          "description": "The ID of the flight order to cancel. Required.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "search_airports",
+      "description": "Searches the airports reference data for matches by IATA code, city name, or airport name (case-insensitive prefix match). Precondition: keyword length >= 2. Effect: no side effects. Return: {data: [Location, ...]} where each Location has id, iata_code, name, subtype, detailed_name. Errors: 400 if keyword is too short (< 2 characters).",
+      "parameters": [
+        {
+          "name": "keyword",
+          "type": "string",
+          "description": "Search keyword, minimum 2 characters. Required.",
           "default": null
         },
         {
           "name": "max_results",
           "type": "integer",
-          "description": "Maximum number of offers to return (1-250)",
-          "default": 20
-        },
-        {
-          "name": "currency",
-          "type": "string",
-          "description": "ISO 4217 currency code",
-          "default": "USD"
+          "description": "Maximum number of results (1–20).",
+          "default": 10
         }
       ]
     },
     {
-      "name": "price_offer",
-      "description": "Verify a flight offer’s current availability and get a guaranteed price snapshot with fare rules. May simulate a ±5% price fluctuation with 15% probability. Returns updated pricing and fare_rules.",
+      "name": "lookup_airline",
+      "description": "Returns airline name and ICAO code for each provided IATA airline code. Precondition: airline_codes string must contain valid IATA airline codes (2 uppercase chars), comma-separated. Effect: no side effects. Return: {data: [Airline, ...]}. Errors: 400 if any code has invalid format (not exactly 2 uppercase alphanumeric).",
       "parameters": [
         {
-          "name": "offer_id",
+          "name": "airline_codes",
           "type": "string",
-          "description": "The offer ID from search_flights",
+          "description": "Comma-separated IATA airline codes (e.g., 'BA,AA,IB'). Required.",
           "default": null
-        }
-      ]
-    },
-    {
-      "name": "create_booking",
-      "description": "Reserve seats and create a booking with passenger details. Validates offer is not expired, seats available, passenger data completeness, fare class advance purchase rules, and infant constraints. Creates booking in BOOKED state with pending payment.",
-      "parameters": [
-        {
-          "name": "offer_id",
-          "type": "string",
-          "description": "Verified offer ID",
-          "default": null
-        },
-        {
-          "name": "passengers",
-          "type": "list",
-          "description": "List of passenger objects (see Passenger entity for fields)",
-          "default": null
-        },
-        {
-          "name": "contact_email",
-          "type": "string",
-          "description": "Booking contact email",
-          "default": null
-        },
-        {
-          "name": "contact_phone",
-          "type": "string",
-          "description": "Booking contact phone (optional)",
-          "default": null
-        }
-      ]
-    },
-    {
-      "name": "get_available_ancillaries",
-      "description": "List ancillary services available for a booking, including seat maps, baggage options, meal choices, priority boarding, and lounge access, organized by segment and passenger.",
-      "parameters": [
-        {
-          "name": "booking_id",
-          "type": "string",
-          "description": "The booking ID",
-          "default": null
-        }
-      ]
-    },
-    {
-      "name": "add_ancillaries",
-      "description": "Attach selected ancillary services (seats, bags, meals, etc.) to a booking. Validates availability and seat uniqueness. Updates total price and payment intent.",
-      "parameters": [
-        {
-          "name": "booking_id",
-          "type": "string",
-          "description": "The booking ID",
-          "default": null
-        },
-        {
-          "name": "ancillary_selections",
-          "type": "list",
-          "description": "List of dicts: [{service_type, segment_index, passenger_id, seat_number?}]",
-          "default": null
-        }
-      ]
-    },
-    {
-      "name": "process_payment",
-      "description": "Process payment for a booking. Simulates card processing with 95% success rate. Updates payment and booking status. Allows up to 3 retries before failing the booking.",
-      "parameters": [
-        {
-          "name": "booking_id",
-          "type": "string",
-          "description": "The booking ID",
-          "default": null
-        },
-        {
-          "name": "payment_method",
-          "type": "string",
-          "description": "CREDIT_CARD, DEBIT_CARD, or WALLET",
-          "default": null
-        },
-        {
-          "name": "stripe_confirmation",
-          "type": "dict",
-          "description": "Payment confirmation details (simulated, optional)",
-          "default": null
-        }
-      ]
-    },
-    {
-      "name": "issue_ticket",
-      "description": "Issue e-ticket numbers for all passengers on a confirmed booking. Requires payment succeeded and booking in BOOKED state. Generates 13-digit ticket numbers per passenger.",
-      "parameters": [
-        {
-          "name": "booking_id",
-          "type": "string",
-          "description": "The booking ID",
-          "default": null
-        }
-      ]
-    },
-    {
-      "name": "get_booking",
-      "description": "Retrieve full booking details and status, including all related entities (passengers, flight, payment, ancillaries, ticket numbers).",
-      "parameters": [
-        {
-          "name": "booking_id",
-          "type": "string",
-          "description": "Booking ID or booking reference",
-          "default": null
-        }
-      ]
-    },
-    {
-      "name": "get_cancellation_quote",
-      "description": "Get a cancellation quote showing refund value and penalties for a booking. Calculates based on fare class rules, time until departure, and ticket status. Quote expires after 15 minutes.",
-      "parameters": [
-        {
-          "name": "booking_id",
-          "type": "string",
-          "description": "The booking ID",
-          "default": null
-        }
-      ]
-    },
-    {
-      "name": "cancel_booking",
-      "description": "Cancel a booking and process refund. Requires a valid, non-expired cancellation quote and explicit confirmation. Releases seats back to inventory.",
-      "parameters": [
-        {
-          "name": "booking_id",
-          "type": "string",
-          "description": "The booking ID",
-          "default": null
-        },
-        {
-          "name": "quote_id",
-          "type": "string",
-          "description": "Cancellation quote ID (must be non-expired)",
-          "default": null
-        },
-        {
-          "name": "confirm",
-          "type": "boolean",
-          "description": "Must be true to proceed with cancellation",
-          "default": null
-        }
-      ]
-    },
-    {
-      "name": "change_booking",
-      "description": "Change the flight or fare class on an existing booking. Validates fare changeability, calculates change fees, checks new offer validity, and processes price difference.",
-      "parameters": [
-        {
-          "name": "booking_id",
-          "type": "string",
-          "description": "Existing booking ID",
-          "default": null
-        },
-        {
-          "name": "new_offer_id",
-          "type": "string",
-          "description": "New flight offer ID to change to",
-          "default": null
-        },
-        {
-          "name": "passengers",
-          "type": "list",
-          "description": "List of passenger IDs to change (all or subset)",
-          "default": null
-        }
-      ]
-    },
-    {
-      "name": "list_bookings",
-      "description": "List bookings with optional filters. Returns summary list sorted by created_at descending.",
-      "parameters": [
-        {
-          "name": "status",
-          "type": "string",
-          "description": "Filter by booking status (BOOKED, TICKETED, etc.)",
-          "default": null
-        },
-        {
-          "name": "airline_code",
-          "type": "string",
-          "description": "Filter by airline code",
-          "default": null
-        },
-        {
-          "name": "date_from",
-          "type": "string",
-          "description": "Filter bookings created after this date (YYYY-MM-DD)",
-          "default": null
-        },
-        {
-          "name": "date_to",
-          "type": "string",
-          "description": "Filter bookings created before this date (YYYY-MM-DD)",
-          "default": null
-        },
-        {
-          "name": "limit",
-          "type": "integer",
-          "description": "Maximum results to return (1-100)",
-          "default": 20
         }
       ]
     }

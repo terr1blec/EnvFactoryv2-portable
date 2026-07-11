@@ -1,6 +1,6 @@
 {
   "name": "CompostPile",
-  "description": "A living composting ecosystem where the assistant manages a single compost pile by adding feedstocks, turning, watering, measuring, and analyzing to produce mature, high-quality compost. Hidden internal state (C:N ratio, moisture, oxygen, microbial composition, phase) drives phase transitions and quality outcomes, requiring strategic allocation of limited resources (turn budget, sample analyses) and careful attention to qualitative cues.",
+  "description": "Manage a composting pile over simulated time. Build and maintain the pile by adding feedstocks, turning, watering, inspecting, and testing. Uncover hidden phase-gated rules and shared budgets to produce mature, high-quality compost.",
   "domain": "agriculture",
   "entities": [
     {
@@ -9,122 +9,92 @@
         {
           "name": "pile_id",
           "type": "string",
-          "description": "Immutable identifier, fixed per session."
+          "description": "Fixed identifier for this pile, always 'pile-001'."
         },
         {
           "name": "total_mass_kg",
           "type": "float",
-          "description": "Total wet mass of all material in the pile."
+          "description": "Total wet mass of all material in the pile. Updated on every feedstock addition and watering. Always ≥ 0."
         },
         {
           "name": "carbon_mass_kg",
           "type": "float",
-          "description": "Total mass of elemental carbon in the pile."
+          "description": "Total mass of elemental carbon in the pile. Updated on feedstock additions. Hidden – not directly returned."
         },
         {
           "name": "nitrogen_mass_kg",
           "type": "float",
-          "description": "Total mass of elemental nitrogen in the pile."
-        },
-        {
-          "name": "cn_ratio",
-          "type": "float",
-          "description": "Computed carbon-to-nitrogen ratio (hidden, never directly returned)."
+          "description": "Total mass of elemental nitrogen in the pile. Updated on feedstock additions. Hidden – not directly returned."
         },
         {
           "name": "moisture_pct",
           "type": "float",
-          "description": "Percentage water by wet mass (hidden, only band estimates via squeeze test)."
+          "description": "Percentage of water by wet mass, 0–100. Updated by watering and turning. Hidden – only band estimates via squeeze test."
         },
         {
           "name": "temperature_c",
           "type": "float",
-          "description": "Core temperature in °C (partially observable via measure_temperature)."
+          "description": "Core temperature in °C, 0–80. Updated by microbial activity, turning, and ambient. Partially observable via measure_temperature()."
         },
         {
           "name": "oxygen_level",
           "type": "float",
-          "description": "Oxygen % in pore spaces (hidden)."
+          "description": "Percentage of oxygen in pore spaces, 0–21. Affected by turning and decomposition. Hidden – anaerobic if <5%."
         },
         {
           "name": "phase",
           "type": "string",
-          "description": "Current lifecycle phase: inactive, mesophilic, thermophilic, cooling, curing, mature."
+          "description": "Current stage: inactive, mesophilic, thermophilic, cooling, curing, mature. Partially observable via inspect_pile()."
         },
         {
           "name": "days_elapsed",
           "type": "integer",
-          "description": "Simulated days since first feedstock addition."
+          "description": "Simulated days since first feedstock addition. Advanced by most actions except measurement tools."
         },
         {
           "name": "days_since_turn",
           "type": "integer",
-          "description": "Days since last turning."
+          "description": "Days since last turn_pile(). Reset to 0 on turn."
         },
         {
           "name": "total_turns",
           "type": "integer",
-          "description": "Lifetime count of turns."
-        },
-        {
-          "name": "mesophilic_bacteria_pct",
-          "type": "float",
-          "description": "Population share of mesophilic microbes (hidden)."
-        },
-        {
-          "name": "thermophilic_bacteria_pct",
-          "type": "float",
-          "description": "Population share of thermophilic microbes (hidden)."
-        },
-        {
-          "name": "fungi_pct",
-          "type": "float",
-          "description": "Population share of fungi (hidden)."
-        },
-        {
-          "name": "ammonia_level",
-          "type": "float",
-          "description": "Indicator of excess nitrogen volatilization (hidden)."
-        },
-        {
-          "name": "pathogen_level",
-          "type": "float",
-          "description": "Pathogen load, reduced during thermophilic phase (hidden)."
-        },
-        {
-          "name": "organic_acids_level",
-          "type": "float",
-          "description": "Phytotoxic organic acids, high early, consumed during curing (hidden)."
-        },
-        {
-          "name": "total_n_loss_pct",
-          "type": "float",
-          "description": "Cumulative nitrogen lost to ammonia volatilization (hidden, revealed in finalize_compost)."
-        },
-        {
-          "name": "volume_reduction_pct",
-          "type": "float",
-          "description": "How much the pile has shrunk relative to peak volume (observable indirectly)."
+          "description": "Lifetime count of turns. Incremented each turn."
         },
         {
           "name": "heat_accumulator",
           "type": "float",
-          "description": "Cumulative heat-hours above 20°C (hidden, gates phase transitions)."
+          "description": "Cumulative heat-hours above 20°C. Gated phase progression. Hidden."
         },
         {
-          "name": "days_in_curing",
-          "type": "integer",
-          "description": "Days spent in curing phase (hidden, gates maturity)."
+          "name": "organic_acids_level",
+          "type": "float",
+          "description": "Phytotoxic organic acids, 0–100. High during active decomposition, consumed during curing. Hidden – affects seed germination."
+        },
+        {
+          "name": "pathogen_level",
+          "type": "float",
+          "description": "Pathogen load (weed seeds, harmful microbes), 0–100. Reduced during thermophilic phase. Hidden."
+        },
+        {
+          "name": "ammonia_level",
+          "type": "float",
+          "description": "Indicator of nitrogen volatilization, 0–100. Affects smell cue. Hidden."
+        },
+        {
+          "name": "total_n_loss_pct",
+          "type": "float",
+          "description": "Permanent nitrogen loss as a percentage of original. Hidden – revealed only in finalize_compost()."
         },
         {
           "name": "turn_budget_remaining",
           "type": "integer",
-          "description": "Remaining turn actions from a hidden budget of 30 (partially observable via turn_pile return)."
+          "description": "Remaining allowed turns (max 30). Partially observable via turn_pile() return."
         },
         {
           "name": "samples_taken",
           "type": "integer",
-          "description": "Number of samples taken so far (limited to 3 total)."
+          "description": "Number of physical samples taken this session (max 3). Tracked internally."
         }
       ]
     },
@@ -134,32 +104,32 @@
         {
           "name": "name",
           "type": "string",
-          "description": "Display name, e.g., vegetable_scraps."
+          "description": "Unique identifier, e.g. 'vegetable_scraps'."
         },
         {
           "name": "category",
           "type": "string",
-          "description": "green (N-rich) or brown (C-rich)."
+          "description": "'green' (N-rich) or 'brown' (C-rich)."
         },
         {
           "name": "cn_ratio",
           "type": "float",
-          "description": "Fixed C:N value for this material."
+          "description": "Fixed C:N ratio for this feedstock."
         },
         {
           "name": "moisture_pct",
           "type": "float",
-          "description": "Moisture content of this material as-added."
+          "description": "Moisture content of the feedstock as-added."
         },
         {
           "name": "carbon_pct",
           "type": "float",
-          "description": "Carbon content (% of dry mass)."
+          "description": "Carbon percentage of dry mass."
         },
         {
           "name": "nitrogen_pct",
           "type": "float",
-          "description": "Nitrogen content (% of dry mass)."
+          "description": "Nitrogen percentage of dry mass."
         },
         {
           "name": "description",
@@ -174,22 +144,22 @@
         {
           "name": "entry_id",
           "type": "integer",
-          "description": "Auto-incrementing identifier."
+          "description": "Auto-incrementing entry ID."
         },
         {
           "name": "day",
           "type": "integer",
-          "description": "Days elapsed when recorded."
+          "description": "days_elapsed at time of observation."
         },
         {
           "name": "tool_used",
           "type": "string",
-          "description": "Which tool produced this entry."
+          "description": "Name of the tool that generated this entry."
         },
         {
           "name": "observations",
           "type": "dict",
-          "description": "Key-value pairs of what was observed (smell, colour, temperature reading, squeeze result, etc.)."
+          "description": "Key-value pairs of observed data (qualitative or numeric depending on tool)."
         }
       ]
     }
@@ -197,62 +167,62 @@
   "tools": [
     {
       "name": "add_feedstock",
-      "description": "Adds a specified amount of feedstock to the pile. On first call (pile empty) initializes state. Adds carbon, nitrogen, and moisture mass. Advances days_elapsed by 1. If pile is in curing or mature phase, resets phase to inactive. Returns qualitative confirmation. Fails with 'Unknown feedstock.' if name invalid; 'Amount must be between 0.5 and 50 kg.' if amount out of range.",
+      "description": "Add a feedstock to the pile. If pile is empty, initialises state. Adds carbon, nitrogen, moisture. Recomputes C:N ratio and moisture. Advances day by 1. If pile is in curing or mature phase, resets phase to inactive (fresh material restarts decomposition). Does not return exact C:N or moisture numbers. Failure: unknown feedstock name → 'Unknown feedstock.'; amount out of 0.5..50 kg → 'Amount must be between 0.5 and 50 kg.'",
       "parameters": [
         {
           "name": "feedstock_name",
           "type": "string",
-          "description": "One of the 12 known feedstock names.",
+          "description": "One of: vegetable_scraps, grass_clippings, coffee_grounds, fresh_manure, garden_weeds, seaweed, dry_leaves, straw, wood_chips, sawdust, shredded_paper, pine_needles.",
           "default": null
         },
         {
           "name": "amount_kg",
           "type": "float",
-          "description": "Mass in kg to add, between 0.5 and 50.",
+          "description": "Mass in kg to add (0.5 to 50).",
           "default": null
         }
       ]
     },
     {
       "name": "turn_pile",
-      "description": "Turns the pile: resets days_since_turn to 0, increments total_turns, consumes 1 from hidden turn budget (30 total). Adds oxygen toward 21%. Cools pile based on temperature regime. Advances days_elapsed by 1. Returns flavour text and remaining turn budget. Fails if turn budget exhausted.",
+      "description": "Turn the pile. Resets days_since_turn to 0. Increments total_turns. Consumes 1 unit of hidden turn budget (max 30). Adds oxygen. Cools if temperature >65°C; moderate cooling if 40–65°C; may cause slight re-warming if <40°C and phase not cooling/curing. After pile has exhausted easily-degradable carbon (cooling or curing), turning no longer produces temperature rise – key discovery signal. Moisture decreases 1–3%. Advances day by 1. Returns flavour text, days_since_turn, and remaining turn budget. Failure: turn budget exhausted → 'You have no more energy for turning. The pile must be managed passively from here.'",
       "parameters": []
     },
     {
       "name": "water_pile",
-      "description": "Adds water to the pile. Each liter adds 1 kg moisture mass. If moisture >65% warns of saturation; >75% causes leachate drainage. Advances days_elapsed by 1. Returns qualitative moisture assessment. Fails if amount_liters out of range (0.5–20).",
+      "description": "Add water to the pile. Each liter adds 1L moisture mass. If moisture >65%, warns of saturation; if >75%, some water drains (leachate). Advances day by 1. Returns qualitative assessment like 'damp but not soggy' or 'saturated'. Never returns exact moisture%. Failure: amount_liters out of 0.5..20 → 'Amount must be between 0.5 and 20 liters.'",
       "parameters": [
         {
           "name": "amount_liters",
           "type": "float",
-          "description": "Water to add in liters, between 0.5 and 20.",
+          "description": "Water in liters to add (0.5 to 20).",
           "default": null
         }
       ]
     },
     {
       "name": "measure_temperature",
-      "description": "Probes core temperature. Does not advance time. Returns exact temperature in °C, phase label, and qualitative feel. Never fails; empty pile returns ambient (20°C).",
+      "description": "Probe core temperature. Does not advance time. Returns exact temperature_c and phase_label (e.g. 'thermophilic (40-65°C)'), feels description. Never fails. If pile empty, returns ambient 20°C and phase 'inactive'.",
       "parameters": []
     },
     {
       "name": "inspect_pile",
-      "description": "Returns qualitative observations: appearance, smell, squeeze test result, volume, visible organisms, and current phase label. Does not advance time. Never fails.",
+      "description": "Return qualitative observations: appearance, smell, squeeze_test, volume, visible_organisms, and current phase label. Does not advance time. Never fails. If pile empty, returns default observations.",
       "parameters": []
     },
     {
       "name": "take_sample",
-      "description": "Takes a physical sample for later analysis. Limited to 3 total per session. Advances days_elapsed by 1. Returns a sample ID string. Fails if all 3 samples already taken.",
+      "description": "Take a physical sample for later analysis. Limited to 3 samples per session. Advances day by 1. Returns sample_id (e.g. 'sample-001'). Failure: all 3 used → 'No sample containers remaining.'",
       "parameters": []
     },
     {
       "name": "analyze_sample",
-      "description": "Analyzes a previously taken sample with the specified analysis type. Consumes the sample. Returns exact numeric data for the selected analysis (cn_ratio, moisture, ph, npk, or maturity_panel). Fails if sample_id invalid or already consumed, or analysis_type invalid.",
+      "description": "Analyze a previously taken sample. Consumes the sample (one use). analysis_type: 'cn_ratio' returns exact C:N; 'moisture' returns exact moisture%; 'ph' returns pH; 'npk' returns N%, P2O5%, K2O%; 'maturity_panel' returns C:N, moisture%, pH, germination_index. Returns dict of data. Records entry in ObservationLog. Failure: invalid sample_id or already consumed → 'Sample not found or already analyzed.'; unknown analysis_type → 'Unknown analysis type.'",
       "parameters": [
         {
           "name": "sample_id",
           "type": "string",
-          "description": "Sample ID from take_sample.",
+          "description": "Sample ID from take_sample().",
           "default": null
         },
         {
@@ -265,22 +235,22 @@
     },
     {
       "name": "seed_germination_test",
-      "description": "Performs a germination test: plants 20 seeds in compost, waits 10 simulated days (advances days_elapsed by 10). Returns germination count, root length comparison, germination index, and assessment. Can only be used once per session. Fails if pile is too hot (thermophilic phase) or already used.",
+      "description": "Plant 20 seeds in compost, wait 10 simulated days. Can only be used once per session unless pile reset. Advances days_elapsed by 10. Returns seeds_germinated, avg_root_length_pct_of_control, germination_index, and assessment. Failure: pile still in inactive/mesophilic/early thermophilic (temperature >50°C) → 'The pile is too hot for seeds — they would be cooked.' (state unchanged, time not advanced); already used → 'A germination test has already been conducted this session.'",
       "parameters": []
     },
     {
       "name": "finalize_compost",
-      "description": "Declares compost finished. The environment performs a final quality assessment based on accumulated state and returns a Compost Quality Report with grade, final composition, and assessment. Fails if pile is still actively decomposing (mesophilic/thermophilic) or empty.",
+      "description": "Declare compost finished. Performs final quality assessment based on C:N ratio, phase (must be curing or mature), pathogen kill (≥55°C for ≥3 days), nitrogen loss, germination index if tested, appearance/smell. Returns grade (Excellent/Good/Fair/Poor), final C:N, moisture, N%, P2O5%, K2O%, pathogen flag, GI, phytotoxin flag, nitrogen loss%, curing days, assessment text. Failure: pile still in mesophilic or thermophilic → 'The pile is still actively decomposing. Finalizing now would produce immature compost.'; pile empty → 'Nothing to finalize.'",
       "parameters": []
     },
     {
       "name": "view_pile_history",
-      "description": "Returns the ObservationLog (all measurements, inspections, analyses) with timestamps, plus total days_elapsed and total_turns. Never fails.",
+      "description": "Returns the full ObservationLog (list of entries) plus summary stats: total days_elapsed, total_turns. Never fails.",
       "parameters": []
     },
     {
       "name": "reset_session",
-      "description": "Resets all state to defaults, clears ObservationLog, restores turn budget to 30, sample count to 3. Returns confirmation.",
+      "description": "Reset all state to defaults. Clears ObservationLog. Restores turn budget to 30, sample count to 3. Returns confirmation message.",
       "parameters": []
     }
   ]

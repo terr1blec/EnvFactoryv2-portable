@@ -1,23 +1,17 @@
 """
 CompostPile — A Living Composting Ecosystem
-
-A resource-transformation and ecosystem-management environment in the agriculture domain.
-The assistant manages a single composting pile over simulated time, with hidden internal state
-including C:N ratio, moisture, oxygen, microbial composition, and phase-gated temperature evolution.
+Hidden-mechanic environment for agricultural domain with phase-gated operations,
+cumulative resource budgets, and partial observability.
 """
 
-from __future__ import annotations
-
-from typing import Dict, List, Optional, Union
-
+from typing import Dict, List
 from pydantic import BaseModel, Field
+
 from src.utils.decorator import tool
 
-
-# ──────────────────────────────────────────────────────────
-# Reference Data — Feedstock Catalog (immutable constants)
-# ──────────────────────────────────────────────────────────
-
+# ---------------------------------------------------------------------------
+#  Reference Data  (immutable class-level catalog)
+# ---------------------------------------------------------------------------
 FEEDSTOCK_CATALOG = {
     "vegetable_scraps": {
         "name": "vegetable_scraps",
@@ -129,895 +123,838 @@ FEEDSTOCK_CATALOG = {
     },
 }
 
-# ──────────────────────────────────────────────────────────
-# Pydantic v2 Models — Database Schema
-# ──────────────────────────────────────────────────────────
 
-
-class Feedstock(BaseModel):
-    """Immutable feedstock material that can be added to the pile."""
-    name: str = Field(..., description="Display name, e.g., vegetable_scraps.")
-    category: str = Field(..., pattern="^(green|brown)$", description="green (N-rich) or brown (C-rich).")
-    cn_ratio: float = Field(..., ge=0.0, description="Fixed C:N value for this material.")
-    moisture_pct: float = Field(..., ge=0.0, le=100.0, description="Moisture content of this material as-added.")
-    carbon_pct: float = Field(..., ge=0.0, le=100.0, description="Carbon content (% of dry mass).")
-    nitrogen_pct: float = Field(..., ge=0.0, le=100.0, description="Nitrogen content (% of dry mass).")
-    description: str = Field("", description="Short flavour text.")
-
+# ---------------------------------------------------------------------------
+#  Pydantic v2 Schema
+# ---------------------------------------------------------------------------
 
 class ObservationLogEntry(BaseModel):
-    """A single entry in the append-only observation log."""
-    entry_id: int = Field(..., ge=0, description="Auto-incrementing identifier.")
-    day: int = Field(..., ge=0, description="Days elapsed when recorded.")
-    tool_used: str = Field(..., description="Which tool produced this entry.")
-    observations: Dict[str, object] = Field(default={}, description="Key-value pairs of what was observed.")
+    """A single entry in the observation log."""
+    entry_id: int = Field(..., ge=1, description="Auto-incrementing entry ID")
+    day: int = Field(..., ge=0, description="Days elapsed when recorded")
+    tool_used: str = Field(..., description="Tool that produced this entry")
+    observations: Dict[str, object] = Field(
+        default={}, description="Key-value pairs of observed data"
+    )
 
 
 class Pile(BaseModel):
-    """The central composting pile entity. Most numeric state is hidden from the assistant."""
-    pile_id: str = Field(default="pile-001", description="Immutable identifier, fixed per session.")
-    total_mass_kg: float = Field(default=0.0, ge=0.0, description="Total wet mass of all material in the pile.")
-    carbon_mass_kg: float = Field(default=0.0, ge=0.0, description="Total mass of elemental carbon in the pile.")
-    nitrogen_mass_kg: float = Field(default=0.0, ge=0.0, description="Total mass of elemental nitrogen in the pile.")
-    moisture_pct: float = Field(default=0.0, ge=0.0, le=100.0, description="Percentage water by wet mass (hidden).")
-    temperature_c: float = Field(default=20.0, ge=0.0, le=80.0, description="Core temperature in °C.")
-    oxygen_level: float = Field(default=21.0, ge=0.0, le=21.0, description="Oxygen % in pore spaces (hidden).")
-    phase: str = Field(default="inactive", pattern="^(inactive|mesophilic|thermophilic|cooling|curing|mature)$",
-                       description="Current lifecycle phase.")
-    days_elapsed: int = Field(default=0, ge=0, description="Simulated days since first feedstock addition.")
-    days_since_turn: int = Field(default=0, ge=0, description="Days since last turning.")
-    total_turns: int = Field(default=0, ge=0, description="Lifetime count of turns.")
-    mesophilic_bacteria_pct: float = Field(default=0.0, ge=0.0, le=100.0,
-                                           description="Population share of mesophilic microbes (hidden).")
-    thermophilic_bacteria_pct: float = Field(default=0.0, ge=0.0, le=100.0,
-                                             description="Population share of thermophilic microbes (hidden).")
-    fungi_pct: float = Field(default=0.0, ge=0.0, le=100.0,
-                             description="Population share of fungi (hidden).")
-    ammonia_level: float = Field(default=0.0, ge=0.0, le=100.0,
-                                 description="Indicator of excess nitrogen volatilization (hidden).")
-    pathogen_level: float = Field(default=100.0, ge=0.0, le=100.0,
-                                  description="Pathogen load, reduced during thermophilic phase (hidden).")
-    organic_acids_level: float = Field(default=0.0, ge=0.0, le=100.0,
-                                       description="Phytotoxic organic acids (hidden).")
-    total_n_loss_pct: float = Field(default=0.0, ge=0.0, le=100.0,
-                                    description="Cumulative nitrogen lost to volatilization (hidden).")
-    volume_reduction_pct: float = Field(default=0.0, ge=0.0, le=75.0,
-                                        description="How much the pile has shrunk relative to peak volume.")
-    heat_accumulator: float = Field(default=0.0, ge=0.0,
-                                    description="Cumulative heat-hours above 20°C (hidden, gates phase transitions).")
-    days_in_curing: int = Field(default=0, ge=0, description="Days spent in curing phase (hidden).")
-    turn_budget_remaining: int = Field(default=30, ge=0, le=30,
-                                       description="Remaining turn actions from a hidden budget of 30.")
-    samples_taken: int = Field(default=0, ge=0, le=3,
-                               description="Number of samples taken so far (limited to 3 total).")
-    original_carbon_mass_kg: float = Field(default=0.0, ge=0.0,
-                                           description="Carbon mass at start of thermophilic phase, to detect depletion.")
-    days_since_phase_transition: int = Field(default=0, ge=0,
-                                             description="Days since last phase transition.")
-    cumulative_hot_days_above_55: int = Field(default=0, ge=0,
-                                              description="Cumulative simulated days at >=55°C for pathogen kill.")
-    seed_germination_used: bool = Field(default=False,
-                                        description="Whether seed_germination_test has been used this session.")
-    compost_finalized: bool = Field(default=False,
-                                    description="Whether finalize_compost has already been called.")
-    sample_counter: int = Field(default=0, ge=0, description="Counter for generating sample IDs.")
-    entry_counter: int = Field(default=0, ge=0, description="Counter for observation log entry IDs.")
-    original_nitrogen_mass_kg: float = Field(default=0.0, ge=0.0,
-                                             description="Original nitrogen mass, for computing loss percentage.")
+    """The central composting pile entity with hidden and visible state."""
+
+    # ---- Visible / partially observable fields ----
+    pile_id: str = Field(
+        default="pile-001",
+        description="Fixed identifier for this pile",
+    )
+    total_mass_kg: float = Field(
+        default=0.0, ge=0.0, description="Total wet mass in kg"
+    )
+    temperature_c: float = Field(
+        default=20.0, ge=0.0, le=80.0, description="Core temperature in °C"
+    )
+    phase: str = Field(
+        default="inactive",
+        pattern=r"^(inactive|mesophilic|thermophilic|cooling|curing|mature)$",
+        description="Current composting phase",
+    )
+    days_elapsed: int = Field(
+        default=0, ge=0, description="Simulated days since first feedstock added"
+    )
+    days_since_turn: int = Field(
+        default=0, ge=0, description="Days since last turning"
+    )
+    total_turns: int = Field(
+        default=0, ge=0, description="Lifetime count of turns"
+    )
+    turn_budget_remaining: int = Field(
+        default=30, ge=0, le=30, description="Remaining allowed turn actions"
+    )
+    samples_taken: int = Field(
+        default=0, ge=0, le=3, description="Physical samples taken this session"
+    )
+    volume_reduction_pct: float = Field(
+        default=0.0, ge=0.0, le=75.0,
+        description="How much the pile has shrunk relative to peak volume",
+    )
+
+    # ---- Hidden fields (never returned directly) ----
+    carbon_mass_kg: float = Field(
+        default=0.0, ge=0.0, description="Mass of elemental carbon in kg (hidden)"
+    )
+    nitrogen_mass_kg: float = Field(
+        default=0.0, ge=0.0, description="Mass of elemental nitrogen in kg (hidden)"
+    )
+    water_mass_kg: float = Field(
+        default=0.0, ge=0.0, description="Mass of water in kg (hidden)"
+    )
+    oxygen_level: float = Field(
+        default=21.0, ge=0.0, le=21.0,
+        description="Percent oxygen in pore spaces (hidden)",
+    )
+    heat_accumulator: float = Field(
+        default=0.0, ge=0.0,
+        description="Cumulative heat-hours above 20°C (hidden)",
+    )
+    organic_acids_level: float = Field(
+        default=0.0, ge=0.0, le=100.0,
+        description="Phytotoxic organic acids level (hidden)",
+    )
+    pathogen_level: float = Field(
+        default=100.0, ge=0.0, le=100.0,
+        description="Pathogen load 0–100 (hidden)",
+    )
+    ammonia_level: float = Field(
+        default=0.0, ge=0.0, le=100.0,
+        description="Ammonia volatilization indicator (hidden)",
+    )
+    total_n_loss_pct: float = Field(
+        default=0.0, ge=0.0, le=100.0,
+        description="Cumulative nitrogen lost to volatilization (hidden)",
+    )
+    ph: float = Field(
+        default=7.0, ge=0.0, le=14.0, description="Current pH of the pile (hidden)"
+    )
+    mesophilic_bacteria_pct: float = Field(
+        default=0.0, ge=0.0, le=100.0,
+        description="Population share of mesophilic microbes (hidden)",
+    )
+    thermophilic_bacteria_pct: float = Field(
+        default=0.0, ge=0.0, le=100.0,
+        description="Population share of thermophilic microbes (hidden)",
+    )
+    fungi_pct: float = Field(
+        default=0.0, ge=0.0, le=100.0,
+        description="Population share of fungi (hidden)",
+    )
+    days_above_55: int = Field(
+        default=0, ge=0,
+        description="Cumulative days at >=55°C (pathogen kill tracking)",
+    )
+    days_in_curing: int = Field(
+        default=0, ge=0, description="Days spent in curing phase",
+    )
+    days_stable_below_30: int = Field(
+        default=0, ge=0,
+        description="Consecutive days temperature < 30°C in cooling phase",
+    )
+    initial_carbon_mass_kg: float = Field(
+        default=0.0, ge=0.0,
+        description="Carbon mass baseline for phase-gating and fuel tracking",
+    )
+    next_sample_id: int = Field(
+        default=1, ge=1, description="Counter for generating sample IDs"
+    )
+    next_log_entry_id: int = Field(
+        default=1, ge=1, description="Counter for log entry IDs"
+    )
+    germination_test_used: bool = Field(
+        default=False, description="Whether seed_germination_test has been used"
+    )
 
 
-class CompostPileScenario(BaseModel):
-    """Top-level scenario model holding the complete composting environment state."""
-    pile: Pile = Field(default_factory=Pile, description="The compost pile entity.")
-    observation_log: List[ObservationLogEntry] = Field(default=[], description="Append-only log of measurements.")
-    samples: Dict[str, Optional[Dict[str, object]]] = Field(default={},
-                                                            description="Samples taken, keyed by sample ID. None means taken but not analyzed.")
-    current_time: str = Field(default="2024-06-01T08:00:00Z",
-                              description="Current simulated time as ISO-8601 string (moves with days_elapsed).")
+class SampleRecord(BaseModel):
+    """Tracks a taken sample and whether it has been consumed by analysis."""
+    sample_id: str = Field(..., description="Sample identifier")
+    day_taken: int = Field(..., ge=0, description="Day the sample was taken")
+    consumed: bool = Field(
+        default=False, description="Whether the sample has been analyzed"
+    )
 
 
-DATABASE_SCHEMA = [Feedstock, ObservationLogEntry, Pile, CompostPileScenario]
+class CompostScenario(BaseModel):
+    """Top-level scenario model holding the complete compost-pile state."""
+    pile: Pile = Field(default=Pile(), description="The composting pile")
+    observation_log: List[ObservationLogEntry] = Field(
+        default=[], description="Append-only log of measurements and inspections"
+    )
+    samples: Dict[str, SampleRecord] = Field(
+        default={}, description="Samples taken, keyed by sample_id"
+    )
 
 
-# ──────────────────────────────────────────────────────────
-# Environment Class
-# ──────────────────────────────────────────────────────────
+DATABASE_SCHEMA = [ObservationLogEntry, Pile, SampleRecord, CompostScenario]
+
+
+# ---------------------------------------------------------------------------
+#  Environment
+# ---------------------------------------------------------------------------
 
 class CompostPile:
-    """A living composting ecosystem where the assistant manages a single compost pile."""
+    """Manage a composting pile over simulated time.
 
-    def __init__(self, config: dict):
-        """Initialize the environment; ALL state lives in self.config."""
-        self.config = CompostPileScenario(**config)
+    Build and maintain the pile by adding feedstocks, turning, watering,
+    inspecting, and testing.  Uncover hidden phase-gated rules and shared
+    budgets to produce mature, high-quality compost.
+    """
 
-    # ── Private Helpers ─────────────────────────────────
+    HEAT_LOSS_COEFF = 0.3           # how quickly the pile loses heat to ambient
+    MESOPHILIC_HEAT_GEN = 7.0       # max heat generation in mesophilic phase
+    THERMOPHILIC_HEAT_GEN = 13.0    # max heat generation in thermophilic phase
 
-    @property
-    def _pile(self) -> Pile:
-        return self.config.pile
+    def __init__(self, config: dict) -> None:
+        self.config = CompostScenario(**config)
 
-    def _log_observation(self, tool_used: str, observations: dict) -> None:
-        """Append an entry to the observation log."""
-        self._pile.entry_counter += 1
-        entry = ObservationLogEntry(
-            entry_id=self._pile.entry_counter,
-            day=self._pile.days_elapsed,
-            tool_used=tool_used,
-            observations=observations,
-        )
-        self.config.observation_log.append(entry)
+    # ── Helpers (private, not tools) ────────────────────────────────────
 
-    def _compute_cn_ratio(self) -> float:
-        """Compute the hidden C:N ratio."""
-        pile = self._pile
-        if pile.nitrogen_mass_kg <= 0.0 or pile.total_mass_kg <= 0.0:
+    def _get_cn_ratio(self) -> float:
+        """Compute current C:N ratio (hidden value)."""
+        n = self.config.pile.nitrogen_mass_kg
+        if n <= 0:
+            return 9999.0
+        return self.config.pile.carbon_mass_kg / n
+
+    def _get_moisture_pct(self) -> float:
+        """Compute current moisture percentage."""
+        m = self.config.pile.total_mass_kg
+        if m <= 0:
             return 0.0
-        return pile.carbon_mass_kg / pile.nitrogen_mass_kg
+        return (self.config.pile.water_mass_kg / m) * 100.0
 
-    def _compute_moisture_pct(self) -> float:
-        """Compute moisture as percentage of wet mass (stored directly)."""
-        return self._pile.moisture_pct
-
-    # ── Daily Mechanics ─────────────────────────────────
-
-    def _add_daily_nitrogen_loss(self) -> None:
-        """
-        Nitrogen loss: each simulated day, if C:N < 20 and temp > 40°C,
-        a fraction of nitrogen is lost as ammonia.
-        """
-        pile = self._pile
-        cn = self._compute_cn_ratio()
-        if cn < 20.0 and pile.temperature_c > 40.0 and pile.nitrogen_mass_kg > 0.0:
-            loss_fraction = 0.02
-            n_lost = pile.nitrogen_mass_kg * loss_fraction
-            pile.nitrogen_mass_kg -= n_lost
-            if pile.nitrogen_mass_kg < 0:
-                pile.nitrogen_mass_kg = 0.0
-            pile.total_mass_kg -= n_lost
-            if pile.total_mass_kg < 0:
-                pile.total_mass_kg = 0.0
-            if pile.original_nitrogen_mass_kg > 0:
-                n_loss_pct_point = (n_lost / pile.original_nitrogen_mass_kg) * 100.0
-                pile.total_n_loss_pct = min(100.0, pile.total_n_loss_pct + n_loss_pct_point)
-            pile.ammonia_level = min(100.0, pile.ammonia_level + 2.0)
-
-    def _add_daily_oxygen_consumption(self) -> None:
-        """Each day, microbes consume oxygen. Faster when hot."""
-        pile = self._pile
-        if pile.total_mass_kg <= 0:
-            return
-        if pile.temperature_c < 20:
-            consumption = 0.1
-        elif pile.temperature_c < 40:
-            consumption = 0.4
-        elif pile.temperature_c < 65:
-            consumption = 1.0  # moderated so turning can sustain aerobic conditions
-        else:
-            consumption = 2.0
-        pile.oxygen_level = max(0.0, pile.oxygen_level - consumption)
-
-    def _add_daily_carbon_decomposition(self) -> None:
-        """
-        Microbes consume carbon (releasing CO2) each day during active phases.
-        This drives the depletion_ratio used to gate the thermophilic → cooling transition.
-        """
-        pile = self._pile
-        if pile.total_mass_kg <= 0 or pile.carbon_mass_kg <= 0:
-            return
-        if pile.phase in ("mesophilic", "thermophilic"):
-            if pile.temperature_c < 30:
-                rate = 0.01   # 1%/day — slow mesophilic
-            elif pile.temperature_c < 40:
-                rate = 0.03   # 3%/day — active mesophilic
-            elif pile.temperature_c < 65:
-                rate = 0.08   # 8%/day — thermophilic sweet spot
-            else:
-                rate = 0.04   # 4%/day — too hot, some inhibition
-            c_lost = pile.carbon_mass_kg * rate
-            pile.carbon_mass_kg = max(0.0, pile.carbon_mass_kg - c_lost)
-            pile.total_mass_kg = max(0.0, pile.total_mass_kg - c_lost)
-
-    def _add_daily_moisture_loss(self) -> None:
-        """Each day, some moisture evaporates, faster when hot."""
-        pile = self._pile
-        if pile.total_mass_kg <= 0:
-            return
-        evap_rate = 0.5
-        if pile.temperature_c > 40:
-            evap_rate += 0.8
-        if pile.temperature_c > 60:
-            evap_rate += 1.2
-        moisture_mass = pile.total_mass_kg * (pile.moisture_pct / 100.0)
-        loss_water = moisture_mass * (evap_rate / 100.0)
-        if loss_water > 0:
-            pile.total_mass_kg = max(0.0, pile.total_mass_kg - loss_water)
-            if pile.total_mass_kg > 0:
-                new_moisture_mass = moisture_mass - loss_water
-                pile.moisture_pct = (new_moisture_mass / pile.total_mass_kg) * 100.0
-                pile.moisture_pct = max(0.0, min(100.0, pile.moisture_pct))
-            else:
-                pile.moisture_pct = 0.0
-
-    def _add_daily_microbial_activity(self) -> None:
-        """Update microbial populations based on temperature and conditions."""
-        pile = self._pile
-        if pile.total_mass_kg <= 0:
-            return
-        temp = pile.temperature_c
-
-        if temp < 30:
-            pile.mesophilic_bacteria_pct = min(100.0, pile.mesophilic_bacteria_pct + 2.0)
-            pile.thermophilic_bacteria_pct = max(0.0, pile.thermophilic_bacteria_pct - 1.0)
-        elif 30 <= temp <= 40:
-            pile.mesophilic_bacteria_pct = min(100.0, pile.mesophilic_bacteria_pct + 1.0)
-            pile.thermophilic_bacteria_pct = min(100.0, pile.thermophilic_bacteria_pct + 0.5)
-        elif 40 < temp <= 65:
-            pile.mesophilic_bacteria_pct = max(0.0, pile.mesophilic_bacteria_pct - 1.5)
-            pile.thermophilic_bacteria_pct = min(100.0, pile.thermophilic_bacteria_pct + 3.0)
-            if temp >= 55:
-                pile.pathogen_level = max(0.0, pile.pathogen_level - 10.0)
-                pile.cumulative_hot_days_above_55 += 1
-        else:
-            pile.thermophilic_bacteria_pct = max(0.0, pile.thermophilic_bacteria_pct - 2.0)
-            pile.mesophilic_bacteria_pct = max(0.0, pile.mesophilic_bacteria_pct - 1.0)
-
-        if temp < 40 and pile.oxygen_level > 10:
-            pile.fungi_pct = min(100.0, pile.fungi_pct + 0.5)
-        elif pile.oxygen_level < 5:
-            pile.fungi_pct = max(0.0, pile.fungi_pct - 1.0)
-
-        total = pile.mesophilic_bacteria_pct + pile.thermophilic_bacteria_pct + pile.fungi_pct
-        if total > 100:
-            scale = 100.0 / total
-            pile.mesophilic_bacteria_pct *= scale
-            pile.thermophilic_bacteria_pct *= scale
-            pile.fungi_pct *= scale
-
-    def _add_daily_organic_acids(self) -> None:
-        """Organic acids accumulate during active decomposition, consumed during curing."""
-        pile = self._pile
-        if pile.phase in ("mesophilic", "thermophilic"):
-            pile.organic_acids_level = min(100.0, pile.organic_acids_level + 1.5)
-        elif pile.phase == "cooling":
-            pile.organic_acids_level = max(0.0, pile.organic_acids_level - 0.5)
-        elif pile.phase == "curing":
-            pile.organic_acids_level = max(0.0, pile.organic_acids_level - 2.0)
-        elif pile.phase == "mature":
-            pile.organic_acids_level = max(0.0, pile.organic_acids_level - 1.0)
-
-    def _add_daily_volume_reduction(self) -> None:
-        """Volume shrinks as material decomposes."""
-        pile = self._pile
-        if pile.phase in ("thermophilic", "cooling", "curing", "mature") and pile.total_mass_kg > 0:
-            pile.volume_reduction_pct = min(75.0, pile.volume_reduction_pct + 0.15)
-
-    def _advance_one_day(self) -> None:
-        """Simulate one day passing. Applied when time advances.
-
-        Order matters:
-        1. Environmental changes using current (pre-update) temperature
-        2. Counter bookkeeping
-        3. Phase transition check
-        4. Temperature evolution for the day
-        5. Heat accumulation using post-update temperature
-        """
-        pile = self._pile
-        if pile.total_mass_kg <= 0:
-            return
-
-        # 1) Daily environmental changes (use current temperature)
-        self._add_daily_nitrogen_loss()
-        self._add_daily_oxygen_consumption()
-        self._add_daily_carbon_decomposition()
-        self._add_daily_moisture_loss()
-        self._add_daily_microbial_activity()  # counts hot days from current temp
-        self._add_daily_organic_acids()
-        self._add_daily_volume_reduction()
-
-        # 2) Track elapsed counters
-        pile.days_since_turn += 1
-        pile.days_since_phase_transition += 1
-
-        # 3) Update phase based on cumulative heat and conditions
-        self._update_phase()
-
-        # 4) Temperature evolution for the day
-        self._update_temperature()
-
-        # 5) Heat accumulation (above 20°C baseline) using *after-update* temperature
-        if pile.temperature_c > 20:
-            pile.heat_accumulator += pile.temperature_c - 20.0
-
-        # 6) Track curing days
-        if pile.phase == "curing":
-            pile.days_in_curing += 1
-
-        # 7) Increment simulated days
-        pile.days_elapsed += 1
-
-    def _update_phase(self) -> None:
-        """
-        Phase transition logic based on cumulative heat-hours and conditions.
-
-        Transition thresholds (hidden):
-          inactive → mesophilic:  heat_accumulator >= 100
-          mesophilic → thermophilic:  temperature > 40°C
-          thermophilic → cooling:  carbon depletion >= 85% AND heat >= 1000
-                                  OR temperature < 40°C for 3+ days
-          cooling → curing:  temperature < 30°C for 3+ days
-          curing → mature:  organic_acids_level < 15 AND days_in_curing >= 20
-        """
-        pile = self._pile
-        if pile.total_mass_kg <= 0:
-            pile.phase = "inactive"
-            return
-
-        current_phase = pile.phase
-        heat = pile.heat_accumulator
-        temp = pile.temperature_c
-        cn_ratio = self._compute_cn_ratio()
-
-        if current_phase == "inactive":
-            if heat >= 100 and temp >= 10 and pile.nitrogen_mass_kg > 0 and cn_ratio > 0:
-                pile.original_carbon_mass_kg = pile.carbon_mass_kg
-                pile.phase = "mesophilic"
-                pile.days_since_phase_transition = 0
-
-        elif current_phase == "mesophilic":
-            if temp > 40:
-                pile.phase = "thermophilic"
-                pile.days_since_phase_transition = 0
-                pile.original_carbon_mass_kg = pile.carbon_mass_kg
-
-        elif current_phase == "thermophilic":
-            carbon_consumed = pile.original_carbon_mass_kg - pile.carbon_mass_kg
-            depletion_ratio = 0.0
-            if pile.original_carbon_mass_kg > 0:
-                depletion_ratio = carbon_consumed / pile.original_carbon_mass_kg
-            if (depletion_ratio >= 0.85 and heat >= 1000) or (temp < 40 and pile.days_since_phase_transition > 3):
-                pile.phase = "cooling"
-                pile.days_since_phase_transition = 0
-
-        elif current_phase == "cooling":
-            if temp < 30 and pile.days_since_phase_transition >= 3:
-                pile.phase = "curing"
-                pile.days_since_phase_transition = 0
-                pile.days_in_curing = 0
-
-        elif current_phase == "curing":
-            if pile.organic_acids_level < 15 and pile.days_in_curing >= 20:
-                pile.phase = "mature"
-                pile.days_since_phase_transition = 0
-
-    def _update_temperature(self) -> None:
-        """Update temperature based on microbial activity and ambient conditions.
-
-        Key design: even the 'inactive' phase allows self-heating when the pile has
-        a reasonable C:N ratio and moisture — this is essential to escape the
-        chicken-and-egg problem (heat needs temp>20°C, but temp stays at 20°C
-        without a non-ambient target).
-
-        The approach rate of 0.3 (30% of gap per day) means the pile reaches
-        near-target within ~7 days.
-        """
-        pile = self._pile
-        if pile.total_mass_kg <= 0:
-            pile.temperature_c = 20.0
-            return
-
-        cn_ratio = self._compute_cn_ratio()
-        moisture = self._compute_moisture_pct()
-        oxygen = pile.oxygen_level
-        ambient = 20.0
-        approach_rate = 0.3
-
-        if pile.phase == "inactive":
-            # Even in inactive phase, a balanced pile self-heats via microbial action.
-            # This lets the heat_accumulator grow so the pile can transition to mesophilic.
-            if 0 < cn_ratio < 60 and 40 <= moisture <= 70:
-                # Warmer target with more nitrogen (lower C:N = more microbial activity)
-                target = 25.0 + (40.0 - min(cn_ratio, 40.0)) * 0.5
-                target = min(40.0, max(20.0, target))
-            else:
-                target = ambient
-            pile.temperature_c += (target - pile.temperature_c) * approach_rate
-            pile.temperature_c = max(ambient, min(70.0, pile.temperature_c))
-
-        elif pile.phase == "mesophilic":
-            target = 30.0 + (cn_ratio / 100.0) * 10.0
-            target = min(40.0, max(30.0, target))
-            if cn_ratio < 40 and 40 <= moisture <= 65:
-                target += 5.0
-            pile.temperature_c += (target - pile.temperature_c) * approach_rate
-            pile.temperature_c = max(ambient, min(70.0, pile.temperature_c))
-
-        elif pile.phase == "thermophilic":
-            if cn_ratio < 40 and 40 <= moisture <= 65 and oxygen > 5:
-                target = 55.0 + (25.0 - min(cn_ratio, 25.0)) * 0.5
-                target = min(65.0, max(50.0, target))
-            elif cn_ratio > 60:
-                target = 40.0
-            else:
-                target = 45.0
-            pile.temperature_c += (target - pile.temperature_c) * approach_rate
-            pile.temperature_c = max(ambient, min(70.0, pile.temperature_c))
-
-        elif pile.phase in ("cooling", "curing"):
-            target = ambient
-            pile.temperature_c += (target - pile.temperature_c) * 0.15
-            pile.temperature_c = max(ambient, min(40.0, pile.temperature_c))
-
-        elif pile.phase == "mature":
-            pile.temperature_c += (ambient - pile.temperature_c) * 0.1
-            pile.temperature_c = max(ambient, min(30.0, pile.temperature_c))
-
-        # Anaerobic penalty
-        if oxygen < 5 and pile.phase not in ("inactive",):
-            pile.temperature_c = max(ambient, pile.temperature_c - 2.0)
-
-    # ── Qualitative Observation Helpers ─────────────────
-
-    def _get_squeeze_result(self) -> str:
-        """Map moisture % to squeeze test qualitative result."""
-        m = self._compute_moisture_pct()
-        if m < 40:
+    @staticmethod
+    def _get_squeeze_result(moisture: float) -> str:
+        """Map moisture % to squeeze-test qualitative result."""
+        if moisture < 40:
             return "dry and dusty — no drops"
-        elif m < 54:
+        if moisture < 54:
             return "damp but no drops"
-        elif m <= 65:
+        if moisture < 65:
             return "moist — one or two drops"
-        elif m <= 70:
+        if moisture < 70:
             return "wet — many drops"
-        else:
-            return "soggy — streams of water"
+        return "soggy — streams of water"
 
     def _get_appearance(self) -> str:
-        """Map phase and progression to appearance description."""
-        pile = self._pile
-        if pile.total_mass_kg <= 0:
-            return "empty"
-        if pile.phase == "inactive":
-            return "fresh ingredients visible, layered"
-        if pile.phase == "mesophilic":
+        """Qualitative appearance based on phase and progress."""
+        p = self.config.pile
+        if p.total_mass_kg <= 0:
+            return "empty — no material in the pile"
+        if p.phase in ("inactive",):
+            if p.heat_accumulator < 50:
+                return "fresh ingredients visible, layered"
             return "beginning to break down, some pieces recognizable"
-        if pile.phase == "thermophilic":
-            if pile.heat_accumulator < 2000:
+        if p.phase in ("mesophilic", "thermophilic"):
+            if p.heat_accumulator < 2000:
                 return "beginning to break down, some pieces recognizable"
-            else:
+            return "mostly dark and crumbly, few recognizable pieces"
+        if p.phase in ("cooling",):
+            return "mostly dark and crumbly, few recognizable pieces"
+        if p.phase in ("curing", "mature"):
+            if p.days_in_curing < 10:
                 return "mostly dark and crumbly, few recognizable pieces"
-        if pile.phase == "cooling":
-            return "mostly dark and crumbly, few recognizable pieces"
-        if pile.phase in ("curing", "mature"):
-            if pile.organic_acids_level < 15:
-                return "dark brown, uniform, crumbly — looks like rich soil"
-            return "mostly dark and crumbly, few recognizable pieces"
+            return "dark brown, uniform, crumbly — looks like rich soil"
         return "fresh ingredients visible, layered"
 
     def _get_smell(self) -> str:
-        """Determine smell based on hidden state."""
-        pile = self._pile
-        if pile.total_mass_kg <= 0:
+        """Qualitative smell based on ammonia and organic acids."""
+        p = self.config.pile
+        if p.total_mass_kg <= 0:
             return "no strong odor"
-        if pile.ammonia_level > 50:
+        if p.ammonia_level >= 60:
             return "strong ammonia"
-        elif pile.ammonia_level > 20:
+        if p.ammonia_level >= 25:
             return "slight ammonia"
-        elif pile.oxygen_level < 5:
+        if p.organic_acids_level >= 40:
             return "sour / rotten eggs"
-        elif pile.phase in ("curing", "mature") and pile.organic_acids_level < 15:
+        if p.phase in ("curing", "mature") and p.organic_acids_level < 20:
             return "earthy, pleasant"
-        elif pile.phase == "mature":
-            return "earthy, pleasant"
-        elif pile.phase == "inactive":
-            return "earthy, pleasant"
-        else:
-            return "earthy, pleasant"
+        return "earthy, pleasant"
 
     def _get_volume_description(self) -> str:
-        """Describe volume based on volume_reduction_pct."""
-        v = self._pile.volume_reduction_pct
-        if v < 10:
+        """Qualitative volume description."""
+        vr = self.config.pile.volume_reduction_pct
+        if vr < 5:
             return "full"
-        elif v < 30:
+        if vr < 25:
             return "slightly reduced"
-        elif v < 50:
+        if vr < 50:
             return "about half the original"
-        else:
-            return "significantly reduced"
+        return "significantly reduced"
 
     def _get_visible_organisms(self) -> str:
-        """Describe visible organisms based on conditions."""
-        pile = self._pile
-        if pile.total_mass_kg <= 0:
+        """Qualitative observation of visible life."""
+        p = self.config.pile
+        if p.total_mass_kg <= 0:
             return "none visible"
-        if pile.oxygen_level < 5 and pile.moisture_pct > 70:
+        if p.ammonia_level > 50 or p.organic_acids_level > 60:
             return "fly larvae present"
-        if pile.fungi_pct > 30:
+        if p.fungi_pct > 20:
             return "some white fungi patches"
-        if pile.phase in ("cooling", "curing") and pile.oxygen_level > 10:
-            return "tiny bugs and worms present"
-        if pile.phase == "mature":
+        if p.phase in ("curing", "mature"):
             return "tiny bugs and worms present"
         return "none visible"
 
-    def _get_phase_label(self, temp: float) -> str:
-        """Get a human-readable temperature phase label."""
-        if temp <= 10:
-            return "cold (0-10°C)"
-        elif temp < 30:
-            return "ambient (10-30°C)"
-        elif temp < 40:
+    def _get_phase_label(self) -> str:
+        """Human-readable phase label."""
+        p = self.config.pile
+        t = p.temperature_c
+        if p.phase == "inactive":
+            return "inactive"
+        if p.phase == "mesophilic":
             return "mesophilic (30-40°C)"
-        elif temp < 50:
-            return "thermophilic (low) (40-50°C)"
-        elif temp <= 65:
-            return "thermophilic (optimal) (50-65°C)"
-        else:
-            return "overheating (danger) (>65°C)"
+        if p.phase == "thermophilic":
+            if t > 65:
+                return "thermophilic — overheating (danger)"
+            if t >= 50:
+                return "thermophilic (optimal 50-65°C)"
+            if t >= 40:
+                return "thermophilic (low 40-50°C)"
+            return "thermophilic"
+        if p.phase == "cooling":
+            return "cooling"
+        if p.phase == "curing":
+            return "curing"
+        if p.phase == "mature":
+            return "mature"
+        return p.phase
 
-    def _get_feels(self, temp: float) -> str:
-        """Get qualitative temperature feel."""
-        if temp <= 10:
+    @staticmethod
+    def _get_temperature_feels(t: float) -> str:
+        """Feels-like description for a temperature."""
+        if t <= 10:
             return "Cold"
-        elif temp < 30:
+        if t <= 30:
             return "Ambient"
-        elif temp < 40:
+        if t <= 40:
             return "Warm"
-        elif temp < 50:
+        if t <= 50:
             return "Hot"
-        elif temp <= 65:
-            return "Very hot"
+        if t <= 65:
+            return "Very Hot"
+        return "Dangerously Hot"
+
+    def _log_observation(self, tool_used: str, observations: dict) -> None:
+        """Append an entry to the observation log."""
+        p = self.config.pile
+        entry = ObservationLogEntry(
+            entry_id=p.next_log_entry_id,
+            day=p.days_elapsed,
+            tool_used=tool_used,
+            observations=observations,
+        )
+        self.config.pile.next_log_entry_id += 1
+        self.config.observation_log.append(entry)
+
+    def _compute_activity(self) -> float:
+        """Compute microbial activity factor (0–1) from pile conditions.
+
+        This is the core hidden driver of all decomposition dynamics.
+        """
+        p = self.config.pile
+        cn = self._get_cn_ratio()
+        moisture = self._get_moisture_pct()
+
+        # C:N factor — optimal 25–35
+        if cn < 10:
+            cn_factor = max(0.05, cn / 10.0 * 0.4)
+        elif cn <= 25:
+            cn_factor = 0.4 + 0.6 * (cn - 10.0) / 15.0
+        elif cn <= 35:
+            cn_factor = 1.0
+        elif cn <= 60:
+            cn_factor = 1.0 - 0.6 * (cn - 35.0) / 25.0
         else:
-            return "Dangerously hot"
+            cn_factor = max(0.05, 0.4 - 0.35 * (cn - 60.0) / 340.0)
 
-    def _reset_phase_to_inactive(self) -> None:
-        """Reset phase to inactive when fresh feedstock is added during curing/mature."""
-        pile = self._pile
-        pile.phase = "inactive"
-        pile.heat_accumulator = max(0.0, pile.heat_accumulator * 0.3)
-        pile.original_carbon_mass_kg = 0.0
-        pile.days_since_phase_transition = 0
-        pile.days_in_curing = 0
-        pile.organic_acids_level = max(0.0, pile.organic_acids_level * 0.5)
+        # Moisture factor — optimal 40–65%
+        if moisture < 15:
+            moisture_factor = max(0.02, moisture / 15.0 * 0.2)
+        elif moisture < 40:
+            moisture_factor = 0.2 + 0.8 * (moisture - 15.0) / 25.0
+        elif moisture <= 65:
+            moisture_factor = 1.0
+        elif moisture <= 75:
+            moisture_factor = 1.0 - 0.5 * (moisture - 65.0) / 10.0
+        else:
+            moisture_factor = max(0.05, 0.5 - 0.45 * (moisture - 75.0) / 25.0)
 
-    # ── Tool Methods ────────────────────────────────────
+        # Oxygen factor
+        oxy = p.oxygen_level
+        if oxy < 3:
+            oxygen_factor = 0.05
+        elif oxy < 10:
+            oxygen_factor = 0.2 + 0.8 * (oxy - 3.0) / 7.0
+        else:
+            oxygen_factor = 1.0
+
+        # Fuel factor — how much easily-degradable carbon remains
+        if p.initial_carbon_mass_kg > 0:
+            remaining = p.carbon_mass_kg / p.initial_carbon_mass_kg
+            fuel_factor = min(1.0, max(0.05, remaining * 2.0))
+        else:
+            fuel_factor = 0.0
+
+        return cn_factor * moisture_factor * oxygen_factor * fuel_factor
+
+    def _simulate_one_day(self) -> None:
+        """Advance the pile by one simulated day (hidden mechanics)."""
+        p = self.config.pile
+        if p.total_mass_kg <= 0:
+            return  # nothing to simulate
+
+        p.days_since_turn += 1
+        p.days_elapsed += 1
+
+        # --- Temperature dynamics ---
+        activity = self._compute_activity()
+
+        if p.phase in ("thermophilic",):
+            heat_gen = activity * self.THERMOPHILIC_HEAT_GEN
+        elif p.phase in ("mesophilic", "inactive"):
+            heat_gen = activity * self.MESOPHILIC_HEAT_GEN
+        else:
+            heat_gen = 0.0
+
+        heat_loss = (p.temperature_c - 20.0) * self.HEAT_LOSS_COEFF
+        temp_change = heat_gen - heat_loss
+        p.temperature_c += temp_change
+        p.temperature_c = max(0.0, min(80.0, p.temperature_c))
+
+        # --- Carbon consumption (easily-degradable) ---
+        if p.phase in ("mesophilic", "thermophilic") and activity > 0.05:
+            consumption_rate = 0.008 * activity
+            consumed = p.carbon_mass_kg * consumption_rate
+            consumed = min(consumed, p.carbon_mass_kg * 0.5)
+            p.carbon_mass_kg = max(0.0, p.carbon_mass_kg - consumed)
+            mass_loss = consumed * 2.5
+            mass_loss = min(mass_loss, p.total_mass_kg * 0.05)
+            p.total_mass_kg = max(0.0, p.total_mass_kg - mass_loss)
+
+        # --- Oxygen consumption ---
+        if activity > 0.05:
+            p.oxygen_level = max(0.0, p.oxygen_level - activity * 1.5)
+
+        # --- Passive oxygen replenishment ---
+        if p.oxygen_level < 21.0:
+            p.oxygen_level = min(21.0, p.oxygen_level + 0.5)
+
+        # --- Moisture evaporation ---
+        if p.temperature_c > 30:
+            moisture = self._get_moisture_pct()
+            evap_frac = min(1.0, moisture * 0.02) / 100.0
+            water_loss = p.water_mass_kg * evap_frac
+            water_loss = min(water_loss, p.water_mass_kg * 0.05)
+            p.water_mass_kg = max(0.0, p.water_mass_kg - water_loss)
+            p.total_mass_kg = max(0.0, p.total_mass_kg - water_loss)
+
+        # --- Heat accumulator ---
+        if p.temperature_c > 20:
+            p.heat_accumulator += (p.temperature_c - 20.0) * 24.0
+
+        # --- Pathogen reduction at high temperature ---
+        if p.temperature_c >= 55:
+            p.days_above_55 += 1
+            p.pathogen_level = max(0.0, p.pathogen_level - 12.0)
+
+        # --- Organic acids dynamics ---
+        if p.phase in ("mesophilic", "thermophilic"):
+            p.organic_acids_level = min(100.0, p.organic_acids_level + 2.0 * activity)
+        elif p.phase == "cooling":
+            p.organic_acids_level = max(0.0, p.organic_acids_level - 2.0)
+        elif p.phase in ("curing", "mature"):
+            p.organic_acids_level = max(0.0, p.organic_acids_level - 4.0)
+            if p.phase == "curing":
+                p.days_in_curing += 1
+
+        # --- Ammonia / nitrogen loss ---
+        cn = self._get_cn_ratio()
+        if cn < 20.0 and p.temperature_c > 40.0 and p.phase not in (
+            "inactive", "curing", "mature"
+        ):
+            p.total_n_loss_pct = min(100.0, p.total_n_loss_pct + 0.4)
+            p.ammonia_level = min(100.0, p.ammonia_level + 4.0)
+            n_lost = p.nitrogen_mass_kg * 0.002
+            p.nitrogen_mass_kg = max(0.0, p.nitrogen_mass_kg - n_lost)
+
+        # Ammonia dissipation
+        if p.ammonia_level > 0 and p.temperature_c < 35:
+            p.ammonia_level = max(0.0, p.ammonia_level - 1.5)
+
+        # --- pH dynamics ---
+        if p.phase == "thermophilic" and p.ammonia_level > 20:
+            p.ph = min(9.0, p.ph + 0.05)
+        elif p.phase in ("curing", "mature"):
+            p.ph += (7.2 - p.ph) * 0.05
+        elif p.organic_acids_level > 40:
+            p.ph = max(4.5, p.ph - 0.05)
+
+        # --- Microbial populations ---
+        if p.phase == "mesophilic":
+            p.mesophilic_bacteria_pct = min(100.0, p.mesophilic_bacteria_pct + 3.0)
+            p.thermophilic_bacteria_pct = max(0.0, p.thermophilic_bacteria_pct - 1.0)
+            p.fungi_pct = min(30.0, p.fungi_pct + 0.5)
+        elif p.phase == "thermophilic":
+            p.mesophilic_bacteria_pct = max(0.0, p.mesophilic_bacteria_pct - 2.0)
+            p.thermophilic_bacteria_pct = min(100.0, p.thermophilic_bacteria_pct + 4.0)
+            p.fungi_pct = max(0.0, p.fungi_pct - 1.0)
+        elif p.phase in ("cooling", "curing"):
+            p.mesophilic_bacteria_pct = min(60.0, p.mesophilic_bacteria_pct + 1.0)
+            p.thermophilic_bacteria_pct = max(0.0, p.thermophilic_bacteria_pct - 2.0)
+            p.fungi_pct = min(60.0, p.fungi_pct + 2.0)
+
+        # --- Volume reduction (clamped to never go negative) ---
+        if p.initial_carbon_mass_kg > 0:
+            consumed_frac = max(
+                0.0, 1.0 - (p.carbon_mass_kg / p.initial_carbon_mass_kg)
+            )
+            p.volume_reduction_pct = min(75.0, consumed_frac * 50.0)
+
+        # --- Phase transitions ---
+        self._check_phase_transition()
+
+    def _check_phase_transition(self) -> None:
+        """Check and apply phase transitions based on hidden thresholds."""
+        p = self.config.pile
+        phase = p.phase
+
+        if phase == "inactive" and p.total_mass_kg > 0:
+            if p.heat_accumulator >= 100 and p.temperature_c > 20:
+                p.phase = "mesophilic"
+
+        elif phase == "mesophilic":
+            if p.temperature_c > 40:
+                p.phase = "thermophilic"
+
+        elif phase == "thermophilic":
+            fuel_depleted = False
+            if p.initial_carbon_mass_kg > 0:
+                frac_remaining = p.carbon_mass_kg / p.initial_carbon_mass_kg
+                if frac_remaining < 0.15 and p.heat_accumulator >= 3000:
+                    fuel_depleted = True
+            if p.heat_accumulator >= 5000:
+                fuel_depleted = True
+
+            if fuel_depleted and p.temperature_c < 45:
+                p.phase = "cooling"
+                p.days_stable_below_30 = 0
+
+        elif phase == "cooling":
+            if p.temperature_c < 30:
+                p.days_stable_below_30 += 1
+            else:
+                p.days_stable_below_30 = 0
+
+            if p.days_stable_below_30 >= 3:
+                p.phase = "curing"
+                p.days_in_curing = 0
+
+        elif phase == "curing":
+            if p.organic_acids_level < 15.0 and p.days_in_curing >= 20:
+                p.phase = "mature"
+
+    def _advance_days(self, days: int) -> None:
+        """Advance the simulation by a number of days."""
+        for _ in range(days):
+            self._simulate_one_day()
+
+    # ── Agent Tools ─────────────────────────────────────────────────────
 
     @tool
     def add_feedstock(self, feedstock_name: str, amount_kg: float) -> str:
-        """Add a specified amount of feedstock to the pile.
+        """Add a feedstock to the composting pile.
 
-        On first call (pile empty) initializes state. Adds carbon, nitrogen, and
-        moisture mass. Advances time by 1 day. If pile is in curing or mature phase,
-        resets phase to inactive (fresh feedstock restarts the process).
+        If the pile is empty this initialises state.  Adds carbon, nitrogen
+        and moisture from the feedstock.  Recomputes the C:N ratio and
+        moisture content (hidden).  Advances time by one day.
+
+        If the pile has already reached curing or mature phase, adding new
+        material resets the phase to inactive — fresh feedstock restarts
+        the decomposition process.
 
         Args:
-            feedstock_name: One of the 12 known feedstock names (e.g., vegetable_scraps,
-                           grass_clippings, coffee_grounds, dry_leaves, straw, etc.).
-            amount_kg: Mass in kg to add, between 0.5 and 50.
+            feedstock_name: One of the known feedstock names.
+            amount_kg: Mass in kg to add (must be between 0.5 and 50).
 
         Returns:
-            A qualitative confirmation message describing what was added, the current
-            pile mass, and a qualitative statement about the pile's composition.
+            A confirmation message with qualitative description.
         """
         if feedstock_name not in FEEDSTOCK_CATALOG:
             return "Unknown feedstock."
 
-        if amount_kg < 0.5 or amount_kg > 50.0:
+        if amount_kg < 0.5 or amount_kg > 50:
             return "Amount must be between 0.5 and 50 kg."
 
-        feedstock = FEEDSTOCK_CATALOG[feedstock_name]
-        pile = self._pile
+        fs = FEEDSTOCK_CATALOG[feedstock_name]
+        p = self.config.pile
 
-        if pile.phase in ("curing", "mature"):
-            self._reset_phase_to_inactive()
+        was_empty = p.total_mass_kg <= 0
+        reset_phase = p.phase in ("curing", "mature")
 
-        # Capture current water BEFORE updating total_mass_kg
-        was_empty = pile.total_mass_kg <= 0
-        old_total = pile.total_mass_kg
-        current_water = old_total * (pile.moisture_pct / 100.0) if not was_empty else 0.0
+        water_added = amount_kg * (fs["moisture_pct"] / 100.0)
+        dry_mass_added = amount_kg - water_added
+        carbon_added = dry_mass_added * (fs["carbon_pct"] / 100.0)
+        nitrogen_added = dry_mass_added * (fs["nitrogen_pct"] / 100.0)
 
-        # Calculate dry mass and component masses
-        moisture_pct = feedstock["moisture_pct"]
-        dry_matter_fraction = (100.0 - moisture_pct) / 100.0
-        dry_mass = amount_kg * dry_matter_fraction
-        water_mass = amount_kg - dry_mass
+        p.total_mass_kg += amount_kg
+        p.water_mass_kg += water_added
+        p.carbon_mass_kg += carbon_added
+        p.nitrogen_mass_kg += nitrogen_added
 
-        carbon_added = dry_mass * (feedstock["carbon_pct"] / 100.0)
-        nitrogen_added = dry_mass * (feedstock["nitrogen_pct"] / 100.0)
-
-        # Update pile masses (safe order: current_water already captured)
-        pile.total_mass_kg = old_total + amount_kg
-        pile.carbon_mass_kg += carbon_added
-        pile.nitrogen_mass_kg += nitrogen_added
-
-        # Track original nitrogen for loss percentage computation
-        if was_empty:
-            pile.original_nitrogen_mass_kg = pile.nitrogen_mass_kg
+        if was_empty or reset_phase:
+            # Fresh start: set baseline to the current (new) carbon load
+            p.initial_carbon_mass_kg = p.carbon_mass_kg
+            p.heat_accumulator = 0.0
         else:
-            pile.original_nitrogen_mass_kg += nitrogen_added
+            # Mid-cycle addition: update the baseline so the fuel factor
+            # and volume tracking use the new peak carbon load.
+            p.initial_carbon_mass_kg = max(
+                p.initial_carbon_mass_kg, p.carbon_mass_kg
+            )
 
-        # Update moisture
-        new_water = current_water + water_mass
-        pile.moisture_pct = (new_water / pile.total_mass_kg) * 100.0
-        pile.moisture_pct = min(100.0, max(0.0, pile.moisture_pct))
+        if reset_phase:
+            p.phase = "inactive"
+            p.days_above_55 = 0
+            p.days_in_curing = 0
+            p.days_stable_below_30 = 0
+            p.volume_reduction_pct = 0.0
 
-        if was_empty:
-            pile.oxygen_level = 21.0
-            pile.temperature_c = 20.0
+        self._advance_days(1)
 
-        # Advance time by 1 simulated day
-        self._advance_one_day()
-
-        # Build qualitative statement
-        cn_ratio = self._compute_cn_ratio()
-        category = feedstock["category"]
-        type_desc = "nitrogen-rich green" if category == "green" else "carbon-rich brown"
-
-        has_green = False
-        has_brown = False
-        if cn_ratio > 0:
-            if cn_ratio < 30:
-                has_green = True
-                has_brown = cn_ratio > 15
-            elif cn_ratio < 60:
-                has_green = True
-                has_brown = True
-            else:
-                has_brown = True
-                has_green = cn_ratio < 100
-
-        mix_desc = ""
-        if has_green and has_brown:
-            mix_desc = " The pile now has a mix of green and brown materials."
-        elif has_green:
-            mix_desc = " The pile is mostly green materials."
-        elif has_brown:
-            mix_desc = " The pile is mostly brown materials."
-
-        self._log_observation("add_feedstock", {
-            "feedstock": feedstock_name,
-            "amount_kg": amount_kg,
-            "mass_kg": round(pile.total_mass_kg, 1),
-        })
+        # Build qualitative response
+        cn = self._get_cn_ratio()
+        if cn < 20:
+            mix_desc = (
+                "The pile is heavily nitrogen-rich (greens). "
+                "Consider adding browns for balance."
+            )
+        elif cn > 40:
+            mix_desc = (
+                "The pile is heavily carbon-rich (browns). "
+                "Consider adding greens for balance."
+            )
+        else:
+            mix_desc = "The pile now has a good mix of green and brown materials."
 
         return (
-            f"Added {amount_kg} kg of {feedstock_name} ({type_desc}) to the pile. "
-            f"The pile now has a total wet mass of {pile.total_mass_kg:.1f} kg."
+            f"Added {amount_kg} kg of {fs['description']} "
+            f"({fs['category']}, C:N {fs['cn_ratio']:.0f}:1). "
+            f"Pile mass: {p.total_mass_kg:.1f} kg. "
             f"{mix_desc}"
         )
 
     @tool
     def turn_pile(self) -> str:
-        """Turn the pile to aerate it.
+        """Turn the composting pile to aerate it.
 
-        Resets days_since_turn to 0, increments total_turns, consumes 1 from the
-        hidden turn budget (30 total). Adds oxygen toward 21%. Cools the pile based
-        on temperature regime. Advances time by 1 simulated day.
+        Resets days_since_turn.  Consumes one unit from the hidden turn
+        budget (max 30).  Adds oxygen, reduces moisture, and affects
+        temperature depending on current phase.  Advances time by one day.
 
         Returns:
-            A flavour-text description of what happened, including days_since_turn
-            and remaining turn budget.
+            A flavour-text description of what happened, plus days since
+            last turn and remaining energy.
         """
-        pile = self._pile
+        p = self.config.pile
+        if p.turn_budget_remaining <= 0:
+            return (
+                "You have no more energy for turning. "
+                "The pile must be managed passively from here."
+            )
 
-        if pile.turn_budget_remaining <= 0:
-            return "You have no more energy for turning. The pile must be managed passively from here."
+        if p.total_mass_kg <= 0:
+            return "There is nothing to turn — the pile is empty."
 
-        if pile.total_mass_kg <= 0:
-            return "The pile is empty. Nothing to turn."
+        p.turn_budget_remaining -= 1
+        p.total_turns += 1
+        p.days_since_turn = 0
 
-        pile.turn_budget_remaining -= 1
-        pile.total_turns += 1
-        pile.days_since_turn = 0
+        # Oxygen boost
+        p.oxygen_level = min(21.0, p.oxygen_level + 8.0)
 
-        # Restore oxygen
-        pile.oxygen_level = min(21.0, pile.oxygen_level + 10.0)
-
-        # Temperature effects based on phase and temperature
-        temp = pile.temperature_c
-        phase = pile.phase
-        temp_change = 0.0
-        effects_desc = []
+        # Immediate temperature effects
+        temp = p.temperature_c
+        phase = p.phase
+        can_reheat = phase in ("inactive", "mesophilic", "thermophilic")
+        is_exhausted = phase in ("cooling", "curing", "mature")
 
         if temp > 65:
-            temp_change = -(5.0 + (temp - 65.0) * 0.5)
-            effects_desc.append("steam rises dramatically as you turn the pile")
-            effects_desc.append("the pile cools significantly")
-        elif temp >= 40 and phase == "thermophilic":
-            temp_change = -(3.0 + (temp - 40.0) * 0.1)
-            effects_desc.append("steam rises as you turn the pile, releasing a warm earthy smell")
-            effects_desc.append("the center feels hot")
-        elif temp >= 40 and phase in ("cooling", "curing"):
-            temp_change = -3.0
-            effects_desc.append("turning reveals the pile is no longer heating up")
-            effects_desc.append("dry pockets are visible")
-        elif temp < 40 and phase in ("inactive", "mesophilic"):
-            temp_change = 2.0 + (temp / 30.0)
-            effects_desc.append("turning aerates the pile, bringing fresh oxygen to the center")
-            if phase == "inactive":
-                effects_desc.append("the pile feels cool")
-            else:
-                effects_desc.append("a faint warmth rises from the pile")
-        elif temp < 40 and phase in ("cooling", "curing"):
-            temp_change = -1.0
-            effects_desc.append("turning reveals the pile has cooled and no longer reheats")
+            cooling = 6.0 + (temp - 65.0) * 0.3
+            p.temperature_c = max(20.0, temp - cooling)
+            temp_desc = (
+                "Steam billows as you turn the pile. The core temperature drops "
+                "sharply — the pile was overheating."
+            )
+        elif temp >= 40 and can_reheat and not is_exhausted:
+            cooling = 3.0 + (temp - 40.0) * 0.1
+            p.temperature_c = max(30.0, temp - cooling)
+            temp_desc = (
+                "Heat radiates from the turning fork. The center is hot and steamy, "
+                "but the pile has been aerated well."
+            )
+        elif temp < 40 and can_reheat and not is_exhausted:
+            warming = 2.0 + (p.temperature_c - 20.0) * 0.15
+            p.temperature_c = min(45.0, temp + warming)
+            temp_desc = (
+                "Turning stirs life into the pile. You notice warm air rising "
+                "from the fresh surface."
+            )
+        else:
+            p.temperature_c = max(15.0, temp - 2.0)
+            temp_desc = (
+                "Turning reveals dry pockets. The pile no longer heats up."
+            )
 
-        pile.temperature_c = max(10.0, min(80.0, pile.temperature_c + temp_change))
+        # Moisture reduction from turning
+        moisture = self._get_moisture_pct()
+        if moisture > 10:
+            evap_pct = 1.0 + (moisture / 100.0) * 2.0
+            water_loss = p.water_mass_kg * (evap_pct / 100.0)
+            water_loss = min(water_loss, p.water_mass_kg * 0.05)
+            p.water_mass_kg = max(0.0, p.water_mass_kg - water_loss)
+            p.total_mass_kg = max(0.0, p.total_mass_kg - water_loss)
 
-        # Moisture evaporation from turning
-        if pile.moisture_pct > 0:
-            evap_loss = 1.0 + (temp / 40.0)
-            water_mass = pile.total_mass_kg * (pile.moisture_pct / 100.0)
-            evap_water = water_mass * (evap_loss / 100.0)
-            if evap_water > 0:
-                pile.total_mass_kg = max(0.0, pile.total_mass_kg - evap_water)
-                if pile.total_mass_kg > 0:
-                    new_water = water_mass - evap_water
-                    pile.moisture_pct = (new_water / pile.total_mass_kg) * 100.0
-                    pile.moisture_pct = max(0.0, min(100.0, pile.moisture_pct))
-                else:
-                    pile.moisture_pct = 0.0
-            if evap_loss > 2:
-                effects_desc.append("some moisture evaporates in the process")
-
-        desc = ". ".join(effects_desc) + "."
-        if not effects_desc:
-            desc = "You turn the pile. Nothing much seems to change."
-
-        self._advance_one_day()
-
-        self._log_observation("turn_pile", {
-            "total_turns": pile.total_turns,
-            "temp_after": round(pile.temperature_c, 1),
-        })
+        self._advance_days(1)
 
         return (
-            f"{desc} Days since last turn: {pile.days_since_turn}. "
-            f"Energy remaining: {pile.turn_budget_remaining}."
+            f"{temp_desc} "
+            f"Days since last turn: {p.days_since_turn}. "
+            f"Energy remaining: {p.turn_budget_remaining}."
         )
 
     @tool
     def water_pile(self, amount_liters: float) -> str:
-        """Add water to the pile to adjust moisture.
+        """Add water to the composting pile.
 
-        Each liter adds moisture mass. If moisture >65% warns of saturation.
-        If moisture >75%, some water drains out as leachate. Advances time by 1 day.
+        Each liter adds 1 kg of moisture mass.  If moisture exceeds 65%
+        a saturation warning is given; above 75% some water drains as
+        leachate.  Advances time by one day.
 
         Args:
-            amount_liters: Water to add in liters, between 0.5 and 20.
+            amount_liters: Water in liters to add (0.5 to 20).
 
         Returns:
-            A qualitative assessment of the pile's moisture condition.
+            A qualitative assessment of pile moisture.
         """
-        if amount_liters < 0.5 or amount_liters > 20.0:
+        if amount_liters < 0.5 or amount_liters > 20:
             return "Amount must be between 0.5 and 20 liters."
 
-        pile = self._pile
-        if pile.total_mass_kg <= 0:
-            return "The pile is empty. Water would just run off."
+        p = self.config.pile
+        if p.total_mass_kg <= 0:
+            return "The pile is empty — water just runs off."
 
-        water_added = amount_liters
-        current_water = pile.total_mass_kg * (pile.moisture_pct / 100.0)
-        new_water = current_water + water_added
-        pile.total_mass_kg += water_added
-        pile.moisture_pct = (new_water / pile.total_mass_kg) * 100.0
-        pile.moisture_pct = min(100.0, max(0.0, pile.moisture_pct))
+        p.water_mass_kg += amount_liters
+        p.total_mass_kg += amount_liters
 
-        result = ""
-        if pile.moisture_pct > 75:
-            drain_pct = (pile.moisture_pct - 75.0) * 0.5
-            drain_water = pile.total_mass_kg * (drain_pct / 100.0)
-            pile.total_mass_kg = max(0.0, pile.total_mass_kg - drain_water)
-            if pile.total_mass_kg > 0:
-                pile.moisture_pct = 75.0 - drain_pct * 0.2
-            else:
-                pile.moisture_pct = 0.0
-            result = "Water pools on the surface — the pile is saturated. Some leachate drains out the bottom."
-        elif pile.moisture_pct > 65:
-            result = "The pile feels damp but is approaching saturation. Be careful not to overwater."
-        elif pile.moisture_pct > 54:
-            result = "The pile now feels damp but not soggy. Moisture seems good."
-        elif pile.moisture_pct > 40:
-            result = "The pile feels adequately moist now."
-        else:
-            result = "The pile still feels dry. It could use more water."
+        moisture = self._get_moisture_pct()
 
-        self._log_observation("water_pile", {
-            "amount_liters": amount_liters,
-            "moisture_feeling": result,
-        })
-        self._advance_one_day()
+        if moisture > 75:
+            excess = moisture - 75.0
+            drain_frac = excess / 100.0
+            drain_water = p.water_mass_kg * drain_frac * 0.3
+            drain_water = min(drain_water, p.water_mass_kg * 0.2)
+            p.water_mass_kg = max(0.0, p.water_mass_kg - drain_water)
+            p.total_mass_kg = max(0.0, p.total_mass_kg - drain_water)
+            moisture = self._get_moisture_pct()
 
-        return result
+        self._advance_days(1)
+
+        if moisture > 70:
+            return (
+                "Water pools on the surface — the pile is saturated. "
+                "Some liquid drains out as leachate."
+            )
+        if moisture > 65:
+            return "The pile feels very wet. Water seeps when squeezed."
+        if moisture >= 54:
+            return "The pile now feels damp but not soggy."
+        if moisture >= 40:
+            return "The pile is moderately moist."
+        return "The pile still feels dry. More water would help."
 
     @tool
     def measure_temperature(self) -> dict:
         """Probe the core temperature of the pile.
 
-        Does NOT advance time. Returns exact temperature in °C, a phase label,
-        and a qualitative feel description.
+        Does NOT advance time.  Returns exact temperature and a phase
+        category label.
 
         Returns:
-            A dict with temperature_c, phase_label, and feels keys.
+            Dict with temperature_c, phase_label, feels, and a note
+            that the measurement was logged.
         """
-        pile = self._pile
-        temp = pile.temperature_c
+        p = self.config.pile
+        temp = p.temperature_c
 
-        if pile.total_mass_kg <= 0:
-            result = {
-                "temperature_c": 20.0,
-                "phase_label": "ambient (10-30°C)",
-                "feels": "Ambient",
-            }
+        if p.total_mass_kg <= 0:
+            phase_label = "inactive"
+            feels = "Ambient"
         else:
-            result = {
-                "temperature_c": round(temp, 1),
-                "phase_label": self._get_phase_label(temp),
-                "feels": self._get_feels(temp),
-            }
+            phase_label = self._get_phase_label()
+            feels = self._get_temperature_feels(temp)
 
-        self._log_observation("measure_temperature", result)
-        result["observation_recorded"] = True
+        result = {
+            "temperature_c": round(temp, 1),
+            "phase_label": phase_label,
+            "feels": feels,
+        }
 
+        self._log_observation("measure_temperature", dict(result))
+        result["observation_logged"] = True
         return result
 
     @tool
     def inspect_pile(self) -> dict:
-        """Inspect the pile for qualitative observations.
+        """Return qualitative observations about the pile.
 
-        Returns appearance, smell, squeeze test result, volume description,
-        visible organisms, and the current lifecycle phase. Does NOT advance time.
+        Does NOT advance time.  Returns appearance, smell, squeeze test
+        result, volume description, visible organisms, and the current
+        phase label.  Never returns exact numeric state.
 
         Returns:
-            A dict with appearance, smell, squeeze_test, volume, visible_organisms,
-            and phase fields.
+            Dict with qualitative observation fields.
         """
-        pile = self._pile
-        if pile.total_mass_kg <= 0:
+        p = self.config.pile
+        if p.total_mass_kg <= 0:
             result = {
-                "appearance": "empty",
+                "appearance": "empty — no material in the pile",
                 "smell": "no strong odor",
                 "squeeze_test": "dry and dusty — no drops",
                 "volume": "empty",
                 "visible_organisms": "none visible",
                 "phase": "inactive",
             }
-        else:
-            result = {
-                "appearance": self._get_appearance(),
-                "smell": self._get_smell(),
-                "squeeze_test": self._get_squeeze_result(),
-                "volume": self._get_volume_description(),
-                "visible_organisms": self._get_visible_organisms(),
-                "phase": pile.phase,
-            }
+            self._log_observation("inspect_pile", dict(result))
+            return result
 
-        self._log_observation("inspect_pile", result)
+        moisture = self._get_moisture_pct()
+        result = {
+            "appearance": self._get_appearance(),
+            "smell": self._get_smell(),
+            "squeeze_test": self._get_squeeze_result(moisture),
+            "volume": self._get_volume_description(),
+            "visible_organisms": self._get_visible_organisms(),
+            "phase": self._get_phase_label(),
+        }
+        self._log_observation("inspect_pile", dict(result))
         return result
 
     @tool
     def take_sample(self) -> str:
-        """Take a physical sample from the pile for later analysis.
+        """Take a physical sample for later laboratory analysis.
 
-        Limited to 3 total samples per session. Advances time by 1 day.
+        Limited to 3 samples per session.  Advances time by one day.
 
         Returns:
-            A sample ID string, e.g., "sample-001".
+            A sample ID string (e.g. 'sample-001').
         """
-        pile = self._pile
-        if pile.samples_taken >= 3:
+        p = self.config.pile
+        if p.samples_taken >= 3:
             return "No sample containers remaining."
 
-        if pile.total_mass_kg <= 0:
-            return "The pile is empty. Nothing to sample."
+        if p.total_mass_kg <= 0:
+            return "Nothing to sample — the pile is empty."
 
-        pile.samples_taken += 1
-        pile.sample_counter += 1
-        sample_id = f"sample-{pile.sample_counter:03d}"
-        self.config.samples[sample_id] = None
+        sample_id = f"sample-{p.next_sample_id:03d}"
+        p.next_sample_id += 1
+        p.samples_taken += 1
 
-        self._log_observation("take_sample", {"sample_id": sample_id})
-        self._advance_one_day()
+        record = SampleRecord(
+            sample_id=sample_id,
+            day_taken=p.days_elapsed,
+            consumed=False,
+        )
+        self.config.samples[sample_id] = record
+
+        self._advance_days(1)
 
         return sample_id
 
@@ -1025,15 +962,17 @@ class CompostPile:
     def analyze_sample(self, sample_id: str, analysis_type: str) -> dict:
         """Analyze a previously taken sample.
 
-        Consumes the sample (one-time use). Returns exact numeric data for the
-        selected analysis type.
+        Consumes the sample (one use).  Returns exact numeric data for
+        the selected analysis type.  This is the ONLY way to get precise
+        numbers.
 
         Args:
-            sample_id: The sample ID returned by take_sample().
-            analysis_type: One of: cn_ratio, moisture, ph, npk, maturity_panel.
+            sample_id: Sample ID from take_sample().
+            analysis_type: One of 'cn_ratio', 'moisture', 'ph', 'npk',
+                'maturity_panel'.
 
         Returns:
-            A dict with the requested analysis data.
+            Dict with the requested analysis data.
         """
         valid_types = {"cn_ratio", "moisture", "ph", "npk", "maturity_panel"}
         if analysis_type not in valid_types:
@@ -1042,295 +981,321 @@ class CompostPile:
         if sample_id not in self.config.samples:
             return {"error": "Sample not found or already analyzed."}
 
-        if self.config.samples[sample_id] is not None:
+        sample = self.config.samples[sample_id]
+        if sample.consumed:
             return {"error": "Sample not found or already analyzed."}
 
-        pile = self._pile
-        pile_data = {}
+        sample.consumed = True
 
-        if analysis_type == "cn_ratio":
-            cn = self._compute_cn_ratio()
-            pile_data = {"cn_ratio": round(cn, 1)}
+        p = self.config.pile
+        cn = self._get_cn_ratio()
+        moisture = self._get_moisture_pct()
 
-        elif analysis_type == "moisture":
-            pile_data = {"moisture_pct": round(self._compute_moisture_pct(), 1)}
-
-        elif analysis_type == "ph":
-            base_ph = 7.0
-            if pile.organic_acids_level > 50:
-                ph = base_ph - 1.5
-            elif pile.organic_acids_level > 20:
-                ph = base_ph - 0.8
-            elif pile.phase in ("curing", "mature"):
-                ph = base_ph + 0.3
-            else:
-                ph = base_ph - 0.2
-            pile_data = {"ph": round(ph, 1)}
-
-        elif analysis_type == "npk":
-            if pile.total_mass_kg > 0:
-                dry_mass = pile.total_mass_kg * (1.0 - pile.moisture_pct / 100.0)
-                if dry_mass > 0:
-                    n_pct = (pile.nitrogen_mass_kg / dry_mass) * 100.0
-                else:
-                    n_pct = 0.0
-            else:
-                n_pct = 0.0
+        total_dry = p.total_mass_kg - p.water_mass_kg
+        if total_dry > 0:
+            n_pct = (p.nitrogen_mass_kg / total_dry) * 100.0
             p2o5_pct = max(0.1, n_pct * 0.5)
             k2o_pct = max(0.2, n_pct * 0.8)
-            pile_data = {
+        else:
+            n_pct = 0.0
+            p2o5_pct = 0.0
+            k2o_pct = 0.0
+
+        # Germination index
+        gi = max(0.0, min(100.0, 100.0 - p.organic_acids_level * 1.2))
+        if p.phase == "curing":
+            gi = min(100.0, gi + p.days_in_curing * 1.0)
+        elif p.phase == "mature":
+            gi = min(100.0, gi + 20.0)
+
+        result_data = {}
+        if analysis_type == "cn_ratio":
+            result_data = {"cn_ratio": round(cn, 1)}
+        elif analysis_type == "moisture":
+            result_data = {"moisture_pct": round(moisture, 1)}
+        elif analysis_type == "ph":
+            result_data = {"ph": round(p.ph, 1)}
+        elif analysis_type == "npk":
+            result_data = {
                 "n_pct": round(n_pct, 2),
                 "p2o5_pct": round(p2o5_pct, 2),
                 "k2o_pct": round(k2o_pct, 2),
             }
-
         elif analysis_type == "maturity_panel":
-            cn = self._compute_cn_ratio()
-            moisture = self._compute_moisture_pct()
-            base_ph = 7.0
-            if pile.organic_acids_level > 50:
-                ph = base_ph - 1.5
-            elif pile.organic_acids_level > 20:
-                ph = base_ph - 0.8
-            elif pile.phase in ("curing", "mature"):
-                ph = base_ph + 0.3
-            else:
-                ph = base_ph - 0.2
-            if pile.organic_acids_level < 15 and pile.phase in ("curing", "mature"):
-                gi = 80.0 + (pile.days_in_curing / 100.0) * 20.0
-                gi = min(100.0, gi)
-            elif pile.phase == "cooling":
-                gi = 40.0
-            elif pile.organic_acids_level < 30:
-                gi = 30.0
-            else:
-                gi = 20.0
-            pile_data = {
+            result_data = {
                 "cn_ratio": round(cn, 1),
                 "moisture_pct": round(moisture, 1),
-                "ph": round(ph, 1),
+                "ph": round(p.ph, 1),
                 "germination_index": round(gi, 1),
             }
 
-        self.config.samples[sample_id] = pile_data
-
-        self._log_observation("analyze_sample", {
-            "sample_id": sample_id,
-            "analysis_type": analysis_type,
-            "results": pile_data,
-        })
-
-        return pile_data
+        self._log_observation(
+            "analyze_sample",
+            {
+                "sample_id": sample_id,
+                "analysis_type": analysis_type,
+                "data": dict(result_data),
+            },
+        )
+        result_data["observation_logged"] = True
+        return result_data
 
     @tool
     def seed_germination_test(self) -> dict:
         """Perform a seed germination test on the compost.
 
-        Plants 20 seeds, waits 10 simulated days (advances days_elapsed by 10).
-        Can only be used once per session unless pile is reset.
+        Plants 20 seeds, waits 10 simulated days.  Can only be used once
+        per session unless the pile is reset.  Returns germination count,
+        root length comparison, and germination index.
 
         Returns:
-            A dict with germination results including seeds_germinated,
-            control_germination, avg_root_length_pct_of_control, germination_index,
-            and assessment.
+            Dict with germination test results.
         """
-        pile = self._pile
-        if pile.seed_germination_used:
-            return {"error": "A germination test has already been conducted this session."}
+        p = self.config.pile
+        if p.germination_test_used:
+            return {
+                "error": "A germination test has already been conducted this session."
+            }
 
-        if pile.total_mass_kg <= 0:
-            return {"error": "The pile is empty. Nothing to test."}
+        if p.total_mass_kg <= 0:
+            return {"error": "The pile is empty — nothing to test."}
 
-        if pile.phase in ("thermophilic",) or pile.temperature_c > 50:
-            return {"error": "The pile is too hot for seeds — they would be cooked."}
+        if p.phase in ("inactive", "mesophilic", "thermophilic") and p.temperature_c > 50:
+            return {
+                "error": "The pile is too hot for seeds — they would be cooked."
+            }
 
-        if pile.phase == "inactive" and pile.heat_accumulator < 100:
-            return {"error": "The pile is too inactive for seeds — they would not germinate in fresh material."}
+        p.germination_test_used = True
+        self._advance_days(10)
 
-        pile.seed_germination_used = True
+        moisture = self._get_moisture_pct()
+        cn = self._get_cn_ratio()
+        organic_acids = p.organic_acids_level
 
-        for _ in range(10):
-            self._advance_one_day()
+        gi = max(0.0, min(100.0, 100.0 - organic_acids * 1.2))
+        if p.phase == "curing":
+            gi = min(100.0, gi + p.days_in_curing * 1.0)
+        elif p.phase == "mature":
+            gi = min(100.0, gi + 25.0)
+        elif p.phase in ("cooling",):
+            gi = min(100.0, gi + 5.0)
 
-        oa = pile.organic_acids_level
-        phase = pile.phase
-        curing_days = pile.days_in_curing
+        if moisture < 30 or moisture > 75:
+            gi *= 0.7
+        elif moisture < 40 or moisture > 65:
+            gi *= 0.9
 
-        if phase == "mature" and oa < 15 and curing_days >= 20:
-            gi = 85.0 + min(15.0, curing_days * 0.5)
-            gi = min(100.0, gi)
-        elif phase in ("curing", "mature") and oa < 20:
-            gi = 60.0 + min(30.0, curing_days * 1.5)
-            gi = min(95.0, gi)
-        elif phase == "cooling" and oa < 30:
-            gi = 35.0 + max(0.0, 20.0 - oa)
-        else:
-            gi = 10.0 + max(0.0, 30.0 - oa)
+        if cn > 25 or cn < 8:
+            gi *= 0.8
 
         gi = max(0.0, min(100.0, gi))
-        germinated = int(round(20.0 * gi / 100.0))
-        germinated = max(0, min(20, germinated))
-        root_length_pct = gi * 0.9 + 10.0
-        root_length_pct = min(100.0, root_length_pct)
+
+        seeds = int(round(20.0 * gi / 100.0))
+        seeds = max(0, min(20, seeds))
+        control = 20
+        avg_root_pct = max(0.0, min(100.0, gi * 0.9 + 10.0))
 
         if gi >= 80:
-            assessment = "The compost is mature and ready for use. Excellent germination results."
+            assessment = (
+                "Excellent germination! The compost is mature and safe "
+                "for all plants. Rich dark colour and earthy smell."
+            )
         elif gi >= 65:
-            assessment = "The compost is approaching maturity but may still have mild phytotoxic effects. Allow more curing time."
+            assessment = (
+                "The compost is approaching maturity but may still have "
+                "mild phytotoxic effects. Allow more curing time."
+            )
         elif gi >= 50:
-            assessment = "The compost is still somewhat immature. It may inhibit seed germination. More curing is needed."
+            assessment = (
+                "Moderate germination. The compost still contains some "
+                "organic acids that inhibit root growth. More curing is "
+                "recommended."
+            )
         else:
-            assessment = "The compost is still phytotoxic and not safe for plants. Allow more time for curing."
+            assessment = (
+                "Poor germination — the compost is still phytotoxic. "
+                "Allow more curing time for organic acids to break down."
+            )
 
         result = {
-            "seeds_germinated": germinated,
-            "control_germination": 20,
-            "avg_root_length_pct_of_control": round(root_length_pct, 1),
+            "seeds_germinated": seeds,
+            "control_germination": control,
+            "avg_root_length_pct_of_control": round(avg_root_pct, 1),
             "germination_index": round(gi, 1),
             "assessment": assessment,
         }
 
-        self._log_observation("seed_germination_test", result)
+        self._log_observation("seed_germination_test", dict(result))
         return result
 
     @tool
     def finalize_compost(self) -> dict:
-        """Finalize the compost and receive a quality assessment.
+        """Declare the compost finished and receive a quality assessment.
 
-        Returns a detailed Compost Quality Report with grade, composition,
-        and assessment. Fails if pile still actively decomposing or empty.
+        Performs a final evaluation based on C:N ratio, phase, pathogen
+        kill history, nitrogen retention, and germination data.
 
         Returns:
-            A dict with grade, cn_ratio_final, moisture_final_pct, n_pct,
-            p2o5_pct, k2o_pct, pathogen_elimination, germination_index,
-            phytotoxin_free, total_nitrogen_loss_pct, curing_days, assessment.
+            Dict with grade, final metrics, and assessment text.
         """
-        pile = self._pile
-        if pile.total_mass_kg <= 0:
+        p = self.config.pile
+        if p.total_mass_kg <= 0:
             return {"error": "Nothing to finalize."}
 
-        if pile.phase in ("mesophilic", "thermophilic"):
-            return {"error": "The pile is still actively decomposing. Finalizing now would produce immature compost."}
+        if p.phase in ("mesophilic", "thermophilic"):
+            return {
+                "error": "The pile is still actively decomposing. "
+                "Finalizing now would produce immature compost."
+            }
 
-        cn_ratio = self._compute_cn_ratio()
-        moisture_pct = self._compute_moisture_pct()
+        cn = self._get_cn_ratio()
+        moisture = self._get_moisture_pct()
 
-        if pile.total_mass_kg > 0:
-            dry_mass = pile.total_mass_kg * (1.0 - moisture_pct / 100.0)
-            if dry_mass > 0:
-                n_pct = (pile.nitrogen_mass_kg / dry_mass) * 100.0
-            else:
-                n_pct = 0.0
+        total_dry = p.total_mass_kg - p.water_mass_kg
+        if total_dry > 0:
+            n_pct = (p.nitrogen_mass_kg / total_dry) * 100.0
+            p2o5_pct = max(0.1, n_pct * 0.5)
+            k2o_pct = max(0.2, n_pct * 0.8)
         else:
             n_pct = 0.0
-        p2o5_pct = max(0.1, n_pct * 0.5)
-        k2o_pct = max(0.2, n_pct * 0.8)
+            p2o5_pct = 0.0
+            k2o_pct = 0.0
 
-        pathogen_elimination = pile.cumulative_hot_days_above_55 >= 3
+        pathogen_kill = p.days_above_55 >= 3
+        curing_days = p.days_in_curing
+        if p.phase == "mature":
+            curing_days = max(20, curing_days)
 
-        oa = pile.organic_acids_level
-        curing_days = pile.days_in_curing
-        if pile.phase == "mature" and oa < 15 and curing_days >= 20:
-            gi = 85.0 + min(15.0, curing_days * 0.5)
-            gi = min(100.0, gi)
-        elif pile.phase in ("curing", "mature") and oa < 20:
-            gi = 60.0 + min(30.0, curing_days * 1.5)
-            gi = min(95.0, gi)
+        gi = max(0.0, min(100.0, 100.0 - p.organic_acids_level * 1.2))
+        if p.phase == "curing":
+            gi = min(100.0, gi + p.days_in_curing * 1.0)
+        elif p.phase == "mature":
+            gi = min(100.0, gi + 25.0)
+
+        # Grading
+        score = 0
+
+        if 10 <= cn <= 15:
+            score += 3
+        elif 10 <= cn <= 20:
+            score += 2
+        elif 15 <= cn <= 25:
+            score += 1
+
+        if p.phase == "mature":
+            score += 3
+        elif p.phase == "curing":
+            score += 2
+
+        if pathogen_kill:
+            score += 2
+        elif p.days_above_55 >= 1:
+            score += 1
+
+        if gi >= 80:
+            score += 2
+        elif gi >= 65:
+            score += 1
+
+        n_loss = p.total_n_loss_pct
+        if n_loss < 20:
+            score += 2
+        elif n_loss <= 30:
+            score += 1
+        elif n_loss <= 40:
+            score += 0
         else:
-            gi = 30.0 + max(0.0, 20.0 - oa)
-        gi = max(0.0, min(100.0, gi))
+            score -= 1
 
-        phytotoxin_free = oa < 15 and gi >= 80
-        n_loss = pile.total_n_loss_pct
+        if curing_days >= 28:
+            score += 2
+        elif curing_days >= 14:
+            score += 1
+        elif curing_days >= 7:
+            score += 0
 
-        grade = "Poor"
-        assessment_text = ""
-
-        if (10 <= cn_ratio <= 15 and pile.phase == "mature" and pathogen_elimination
-                and gi >= 80 and n_loss < 20 and curing_days >= 28):
+        if score >= 10:
             grade = "Excellent"
-            assessment_text = ("Mature, stable compost suitable for all garden uses. "
-                               "Rich dark colour, earthy smell, excellent structure.")
-        elif (10 <= cn_ratio <= 20 and pile.phase in ("curing", "mature") and pathogen_elimination
-              and gi >= 65 and n_loss <= 30 and curing_days >= 14):
+            assessment = (
+                "Mature, stable compost suitable for all garden uses. "
+                "Rich dark colour, earthy smell, excellent structure."
+            )
+        elif score >= 7:
             grade = "Good"
-            assessment_text = ("Good quality compost suitable for most garden uses. "
-                               "May benefit from additional curing time for sensitive plants.")
-        elif (15 <= cn_ratio <= 25 and pile.phase == "curing"
-              and pile.cumulative_hot_days_above_55 >= 1 and gi >= 50 and n_loss <= 40 and curing_days >= 7):
+            assessment = (
+                "Good quality compost suitable for most garden uses. "
+                "May still benefit from a little more curing time."
+            )
+        elif score >= 4:
             grade = "Fair"
-            assessment_text = ("Fair quality compost. Suitable as a soil amendment "
-                               "but may have some phytotoxic effects on sensitive plants. "
-                               "Consider longer curing.")
+            assessment = (
+                "The compost is usable but not fully mature. "
+                "Best used as a soil amendment rather than seed starting."
+            )
         else:
             grade = "Poor"
-            if cn_ratio > 25 or cn_ratio < 8:
-                assessment_text = ("The C:N ratio is out of ideal range. "
-                                   "The compost may tie up nitrogen in soil or be too rich.")
-            elif pile.phase not in ("curing", "mature"):
-                assessment_text = "The compost has not fully matured. More curing time is needed."
-            elif not pathogen_elimination:
-                assessment_text = "The pile never reached sufficient temperature to kill pathogens."
-            elif n_loss > 40:
-                assessment_text = "Excessive nitrogen loss has occurred, reducing compost quality."
-            else:
-                assessment_text = "The compost quality is poor. Consider starting over with better management."
+            assessment = (
+                "Immature compost. Not recommended for direct plant use "
+                "without further curing."
+            )
+
+        phytotoxin_free = p.organic_acids_level < 15.0
 
         result = {
             "grade": grade,
-            "cn_ratio_final": round(cn_ratio, 1),
-            "moisture_final_pct": round(moisture_pct, 1),
+            "cn_ratio_final": round(cn, 1),
+            "moisture_final_pct": round(moisture, 1),
             "n_pct": round(n_pct, 2),
             "p2o5_pct": round(p2o5_pct, 2),
             "k2o_pct": round(k2o_pct, 2),
-            "pathogen_elimination": pathogen_elimination,
+            "pathogen_elimination": pathogen_kill,
             "germination_index": round(gi, 1),
             "phytotoxin_free": phytotoxin_free,
             "total_nitrogen_loss_pct": round(n_loss, 1),
             "curing_days": curing_days,
-            "assessment": assessment_text,
+            "assessment": assessment,
         }
 
-        pile.compost_finalized = True
-        self._log_observation("finalize_compost", result)
+        self._log_observation("finalize_compost", dict(result))
         return result
 
     @tool
     def view_pile_history(self) -> dict:
-        """View the observation log and summary statistics.
+        """Return the full observation log and summary statistics.
 
         Returns:
-            A dict with log entries (list), total days_elapsed, total_turns,
-            and pile phase.
+            Dict with log entries, total days elapsed, and total turns.
         """
-        pile = self._pile
+        p = self.config.pile
+        entries = []
+        for entry in self.config.observation_log:
+            entries.append({
+                "entry_id": entry.entry_id,
+                "day": entry.day,
+                "tool_used": entry.tool_used,
+                "observations": dict(entry.observations),
+            })
         return {
-            "log": [
-                {
-                    "entry_id": e.entry_id,
-                    "day": e.day,
-                    "tool_used": e.tool_used,
-                    "observations": e.observations,
-                }
-                for e in self.config.observation_log
-            ],
-            "days_elapsed": pile.days_elapsed,
-            "total_turns": pile.total_turns,
-            "phase": pile.phase,
-            "total_mass_kg": round(pile.total_mass_kg, 1),
+            "log": entries,
+            "days_elapsed": p.days_elapsed,
+            "total_turns": p.total_turns,
         }
 
     @tool
     def reset_session(self) -> str:
         """Reset all state to defaults.
 
-        Clears the pile, observation log, and restores turn budget and sample count.
+        Clears the observation log and restores the turn budget and
+        sample count.
 
         Returns:
-            A confirmation message.
+            Confirmation message.
         """
-        self.config = CompostPileScenario()
-        return "Session reset. The pile is empty and all resources have been restored."
+        self.config = CompostScenario()
+        return (
+            "Session reset. The pile is empty. Build it with add_feedstock() "
+            "to begin composting."
+        )
 
 
 TOOL_CLASS = CompostPile

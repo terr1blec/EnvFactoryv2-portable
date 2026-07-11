@@ -3,7 +3,6 @@ import logging
 import os
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
-from datetime import datetime
 from pathlib import Path
 from typing import Dict, Optional
 
@@ -35,14 +34,10 @@ logging.basicConfig(
 
 
 class GenLogger:
-    def __init__(self, log_folder: str | Path, enable_dump_token_usage: bool = False):
+    def __init__(self, log_folder: str | Path):
         self.log_folder = Path(log_folder)
         self.log_folder.mkdir(parents=True, exist_ok=True)
         self.logs: Dict[str, Dict[str, list]] = {}
-        
-        # Token usage configuration - automatically under log_folder
-        self.usage_dump_path = self.log_folder / "token_usage.jsonl"
-        self.enable_dump_token_usage = enable_dump_token_usage
         
         # Logger for terminal output
         self.logger = logging.getLogger(__name__)
@@ -67,15 +62,22 @@ class GenLogger:
             await f.write(json.dumps(log, ensure_ascii=True, indent=2))
 
     async def log_token_usage(self, output: RunResult, agent: Agent):
-        """Log token usage - always logs summary to terminal, optionally dumps detailed usage to file."""
+        """Log a token-usage summary to the terminal and return it for the structured log."""
         usage = output.context_wrapper.usage
         model = output.last_agent.model.model
         reasoning_tokens = usage.output_tokens_details.reasoning_tokens if usage.output_tokens_details else 0
 
-        # Always log summary to terminal
+        cache_hit_tokens = getattr(usage.input_tokens_details, "cached_tokens", None)
+        cache_miss_tokens = usage.input_tokens - cache_hit_tokens if cache_hit_tokens is not None else None
+        cache_hit_rate = (
+            round(cache_hit_tokens / usage.input_tokens, 4)
+            if cache_hit_tokens is not None and usage.input_tokens else None
+        )
+        cache_hit_rate = "N/A" if cache_hit_rate is None else f"{cache_hit_rate * 100:.0f}%"
         self.logger.info(
-            "🤖 %s | Model: %s | Steps: %d | Prompt: %d | Completion: %d | Reasoning: %d",
-            agent.name, model, usage.requests, usage.input_tokens, usage.output_tokens, reasoning_tokens,
+            "🤖 %s | Model: %s | Steps: %d | Prompt: %d (Cache Hit Rate %s) | Completion: %d | Reasoning: %d",
+            agent.name, model, usage.requests, usage.input_tokens,
+            cache_hit_rate, usage.output_tokens, reasoning_tokens,
         )
 
         # Per-run usage summary (embedded into the structured log by `Gen.log`).
@@ -83,20 +85,13 @@ class GenLogger:
             "model": model,
             "requests": usage.requests,
             "prompt_tokens": usage.input_tokens,
+            "cache_hit_tokens": cache_hit_tokens,
+            "cache_miss_tokens": cache_miss_tokens,
+            "cache_hit_rate": cache_hit_rate,
             "completion_tokens": usage.output_tokens,
             "reasoning_tokens": reasoning_tokens,
             "total_tokens": usage.total_tokens,
         }
-
-        # Only dump detailed usage to file if enabled
-        if self.enable_dump_token_usage and self.usage_dump_path:
-            record = {
-                "timestamp": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-                "agent_name": agent.name,
-                **usage_summary,
-            }
-            async with aiofiles.open(self.usage_dump_path, 'a', encoding='utf-8') as f:
-                await f.write(json.dumps(record, ensure_ascii=False) + '\n')
 
         return usage_summary
 
@@ -114,7 +109,6 @@ class GenConfig:
 
     # Log configuration
     log_folder: str = "log"
-    enable_dump_token_usage: bool = False # If disable, token usage statistics will not be logged.
 
     # Tool configuration
     model_family: str = "Qwen3"
@@ -182,7 +176,6 @@ class Gen(ABC):
         self.context_manager = GenContextManager()
         self.logger = GenLogger(
             log_folder = self.config.log_folder,
-            enable_dump_token_usage = self.config.enable_dump_token_usage,
         )
         self.template = get_template(self.config.model_family)
 

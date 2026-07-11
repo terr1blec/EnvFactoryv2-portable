@@ -102,6 +102,10 @@ def _normalize_usage(usage):
         'model': usage.get('model', ''),
         'requests': usage.get('requests', 0) or 0,
         'prompt_tokens': usage.get('prompt_tokens', 0) or 0,
+        # Prompt-cache split. Unknown (null) collapses to 0 for display/summing; the derived
+        # hit rate uses hit/(hit+miss), so an all-unknown row reads "N/A" rather than "0%".
+        'cache_hit_tokens': usage.get('cache_hit_tokens', 0) or 0,
+        'cache_miss_tokens': usage.get('cache_miss_tokens', 0) or 0,
         'completion_tokens': usage.get('completion_tokens', 0) or 0,
         'reasoning_tokens': usage.get('reasoning_tokens', 0) or 0,
         'total_tokens': usage.get('total_tokens', 0) or 0,
@@ -206,12 +210,25 @@ def sub_ids_for_agent(run_data, selected_agent):
     ]
 
 
-_USAGE_FIELDS = ('requests', 'prompt_tokens', 'completion_tokens', 'reasoning_tokens', 'total_tokens')
+_USAGE_FIELDS = (
+    'requests', 'prompt_tokens', 'cache_hit_tokens', 'cache_miss_tokens',
+    'completion_tokens', 'reasoning_tokens', 'total_tokens',
+)
 
 
 def _sum_usage(items):
     """Sum the token usage fields across a list of entries."""
     return {field: sum(item['usage'].get(field, 0) for item in items) for field in _USAGE_FIELDS}
+
+
+def _cache_hit_rate(usage):
+    """Aggregate cache-hit rate as a display string, or 'N/A' when there is no cache data.
+
+    Derived from the summed hit/miss (not the per-entry rate string) so it aggregates
+    correctly; the denominator excludes tokens with unknown cache status.
+    """
+    denom = usage['cache_hit_tokens'] + usage['cache_miss_tokens']
+    return f"{round(usage['cache_hit_tokens'] / denom * 100)}%" if denom else "N/A"
 
 
 def build_run_outline(run_data, selected_sub_id, selected_agent):
@@ -250,6 +267,10 @@ def build_usage_summary(run_data, selected_sub_id, selected_agent):
             continue
         rows[sub_id] = _sum_usage(matched)
     total = {field: sum(row[field] for row in rows.values()) for field in _USAGE_FIELDS}
+    # Attach the derived cache-hit rate to each row and the overall total.
+    for usage in rows.values():
+        usage['cache_hit_rate'] = _cache_hit_rate(usage)
+    total['cache_hit_rate'] = _cache_hit_rate(total)
     return rows, total
 
 

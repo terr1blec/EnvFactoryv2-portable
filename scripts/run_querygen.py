@@ -56,7 +56,6 @@ def build_config(seed: int) -> QueryGenConfig:
 
         # Logging
         log_folder="log/QueryGen",
-        enable_dump_token_usage=False,
 
         # Tool Configuration
         model_family="DeepSeek-V4",

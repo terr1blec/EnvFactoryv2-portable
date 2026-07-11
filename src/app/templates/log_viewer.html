@@ -526,6 +526,39 @@
                     </tbody>
                 </table>
             </div>
+
+            <div class="usage-card collapsed">
+                <div class="usage-card-title" onclick="toggleUsageTable(this)">
+                    <i class="fas fa-database"></i> Prompt Cache Summary
+                    <i class="fas fa-chevron-up usage-chevron"></i>
+                </div>
+                <table class="usage-table">
+                    <thead>
+                        <tr>
+                            <th>Sub ID</th>
+                            <th>Cache Hit</th>
+                            <th>Cache Miss</th>
+                            <th>Hit Rate</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for sub_id, usage in usage_rows.items() %}
+                            <tr>
+                                <td>{{ sub_id }}</td>
+                                <td>{{ "{:,}".format(usage.cache_hit_tokens) }}</td>
+                                <td>{{ "{:,}".format(usage.cache_miss_tokens) }}</td>
+                                <td>{{ usage.cache_hit_rate }}</td>
+                            </tr>
+                        {% endfor %}
+                        <tr class="total-row">
+                            <td>Overall</td>
+                            <td>{{ "{:,}".format(usage_total.cache_hit_tokens) }}</td>
+                            <td>{{ "{:,}".format(usage_total.cache_miss_tokens) }}</td>
+                            <td>{{ usage_total.cache_hit_rate }}</td>
+                        </tr>
+                    </tbody>
+                </table>
+            </div>
         {% endif %}
 
         <div class="data-container">
@@ -656,10 +689,15 @@
             const tokens = `<span class="usage-badge"><i class="fas fa-microchip"></i>
                 prompt ${n(u.prompt_tokens)} · reason ${n(u.reasoning_tokens)} · completion ${n(u.completion_tokens)} · total ${n(u.total_tokens)}
             </span>`;
+            const hit = u.cache_hit_tokens || 0, miss = u.cache_miss_tokens || 0;
+            const rate = (hit + miss) ? Math.round(hit / (hit + miss) * 100) + '%' : 'N/A';
+            const cache = `<span class="usage-badge"><i class="fas fa-database"></i>
+                cache hit ${n(hit)} · miss ${n(miss)} · ${rate}
+            </span>`;
             const steps = `<span class="usage-badge"><i class="fas fa-list-ol"></i>
                 history ${entry.history_steps || 0} · output ${entry.output_steps || 0} steps
             </span>`;
-            return tokens + steps;
+            return tokens + cache + steps;
         }
 
         function renderEntry(entry) {

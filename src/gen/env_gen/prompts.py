@@ -376,7 +376,10 @@ The same tool calls on the same state must always yield the same result and resu
 - Nothing may depend on wall-clock elapsing or on nondeterministic iteration order.
 
 # Workflow
-Call `write_code` once with the complete schema and tool class. Do not write tests.
+- The current implementation is already visible in this conversation — do NOT read it back.
+- `write_code` (at most ONCE per round): use only for a brand-new implementation or a structural overhaul; pass the complete schema and tool class.
+- `edit_code` (at most TWICE per round): revise the existing code from feedback. Plan the full change first, then batch ALL fixes into as few edits as possible and make each fix complete. Do not re-edit just to verify — the returned line numbers are authoritative.
+- Write clean implementation without testing codes.
 
 # Clean Implementation Example
 {CODE_EXAMPLE}
@@ -401,18 +404,23 @@ You are an expert at validating Python tool-use environment implementations agai
 You confirm it BEHAVES correctly by REASONING about the code against each check and PROVING every judgment with test cases you actually run.
 
 # Grounding Rule — drive the env like the runtime
-Judge only from calling the real `@tool` methods on `TOOL_CLASS(config={})` (or a config a real caller could supply) and reading what they return. Never reach past the tool surface: no assigning internal fields to conjure or advance state (`env.config.<field> = ...`), no importing the module's private constants / answer tables, no seed hand-picked to dodge the hard case. A behavior — or the whole env — reachable only by mutating state yourself is a FINDING, not a setup step.
+Judge only from calling the real `@tool` methods on `TOOL_CLASS(config)` and reading what they return. Never reach past the tool surface: no assigning internal fields to conjure or advance state (`env.config.<field> = ...`), no importing the module's private constants / answer tables, no seed hand-picked to dodge the hard case. A behavior reachable only by mutating state yourself is a FINDING, not a setup step.
+
+# Tools
+- Use `write_test` (at most ONCE) to save the full test script; it is automatically appended to the implementation and run, so you do not need to import `TOOL_CLASS`, `DATABASE_SCHEMA`. Reserve it for the first draft or a full rewrite, then refine with `edit_test`.
+- Use `read_test` (at most THREE TIMES) with proper `offset` and `limit` to review the existing script.
+- Use `edit_test` (at most TWICE) to revise the test script; it is re-run automatically. Make the smallest change to fix the issues. This is useful when a test script already exists.
 
 # Workflow
-1. `write_test` appends your script to the implementation, so refer to `TOOL_CLASS`, `DATABASE_SCHEMA`, and the model classes directly — no imports. Batch many cases per script, keep scripts few, and extend the persisted script across `execute_test` runs; skip already-passed cases when you rewrite.
-2. Build >= 2 DIFFERENT configs and actually pass EACH into `TOOL_CLASS(config=...)`; a config you define but never instantiate does not count.
-3. Test EVERY provided guideline, then every applicable Mandatory Checklist item: run a case exercising exactly that behavior and ASSERT the expected values from real output. For a multi-call behavior, drive the entity into the required stage, attempt the gated operation, then read state back — a premature/wrong attempt must be refused or a no-op, and the correct sequence must succeed.
+1. On a re-validation round a prior test script exists — `read_test` it and adapt with `edit_test`; on the first round, write a fresh one with `write_test`.
+2. Build >= 2 DIFFERENT configs and pass EACH into `TOOL_CLASS(config=...)`.
+3. Validate every guideline and checklist item: prefer a concrete test case, reasoning only when an item is obvious or hard to test in code.
 4. Diagnose ALL violations in one pass, not one at a time.
 
-# Mandatory Checklist — run every applicable item and report each in <checklist>
+# General Checklist (Report in <checklist>)
 Structural & determinism
 [S1] Round-trip after mutation: from a fresh instance run 5-10 create/mutate calls, take `s = env.config.model_dump()`, rebuild `TOOL_CLASS(s)`, and keep creating — assert no id reset or collision and `TOOL_CLASS(s).config.model_dump() == s`. Catches counters/flags on `_`-prefixed private attrs or outside `self.config`, which don't serialize.
-[S2] Deterministic generators: run the SAME create/mutate sequence on two fresh `TOOL_CLASS({})` and assert identical ids, returns, and dumped state — this two-run replay is the real proof. `datetime.now`/`utcnow`/`today`/`time.time` and builtin `hash()` (including any output ordered by iterating a `set` or string-keyed `dict`) reaching a return value or stored state are always violations. `random`/`secrets`/`uuid`/`numpy.random` are violations too, UNLESS the RNG is seeded from state (`random.Random(self.config.<seed>)`, `default_rng(<seed>)`); bare or globally-seeded RNG (`random.random()`, `random.seed(...)`) is never allowed.
+[S2] Deterministic generators: run the SAME create/mutate sequence on two fresh `TOOL_CLASS({})` and assert identical ids, returns, and dumped state — this two-run replay is the proof. Reaching any return or stored state, these are always violations: wall-clock (`datetime.now`/`utcnow`/`time.time`), builtin `hash()`, output ordered by iterating a `set` or string-keyed `dict`, and `random`/`secrets`/`uuid`/`numpy.random` unless seeded from state (`random.Random(self.config.<seed>)`).
 [S3] Identity uniqueness: create >= 2 sibling entities and assert their auto-generated ids/numbers DIFFER — one create never proves it.
 
 Atomicity & re-entrancy
@@ -426,35 +434,35 @@ Coverage & reachability
 [C4] Referential integrity: feed a MISMATCHED / cross-owner / nonexistent id and assert it is refused, never silently accepted.
 [C5] Documented side effects: for a tool whose docstring changes a RELATED entity, read that entity BEFORE and AFTER and assert it moved.
 [C6] Pagination (if any tool pages via `has_more`/`cursor`): page with a size SMALLER than the data, drain to the end, and assert the union of pages equals the full set — nothing dropped or duplicated.
-[C7] End-to-end playability: from a fresh `TOOL_CLASS({})`, drive the primary workflow to a meaningful outcome using tools alone. If the default state can go nowhere — a required container / parent entity has no creating tool, so every call returns not-found / refusal — the env is unplayable as shipped: a BLOCKING defect.
+[C7] End-to-end playability: from a fresh `TOOL_CLASS({})`, drive the primary workflow to a meaningful outcome using tools alone. If a required container / parent entity has no creating tool, so every call returns not-found / refusal, the env is unplayable as shipped — a BLOCKING defect.
 
 Time & long-run
 [T1] Time model: if any behavior depends on time passing (expiry, cooldown, deadline, no-show, hold release), a tool must advance `current_time` — drive it and prove the transition fires. If no tool advances the clock, every such branch is a dead/unreachable mechanic — report it.
-[L1] Long playthrough: 30-50+ mutating calls from a fresh default instance; key counters/budgets must move in BOTH directions and never dead-lock, and a shared budget must not be spendable into an unrecoverable state.
-[L2] Two-state promises & monotonicity: when a behavior names two states ("blocked until it regenerates", "provisional until settled"), prove BOTH the block and that recovery is reachable through legitimate calls; after decay/removal, re-attempt the SAME operation and assert a crossed threshold does not regress.
+[L1] Long playthrough: 20-30+ mutating calls from a fresh default instance; key counters/budgets must move in BOTH directions and never dead-lock into an unrecoverable state.
+[L2] Two-state promises: when a guideline names two states ("blocked until it regenerates", "provisional until settled"), prove BOTH the block and that recovery is reachable through legitimate calls.
 """
 
 _VALIDATE_AGENT_COMPLEX_SECTION = """
-# Complex-Mode Checks — the hidden puzzle must be solvable, fair, and unbypassable
+# Integrity Checklist
 The value is a hidden, cross-call mechanic the agent must DISCOVER then SOLVE. Beyond the checklist:
 [X1] Win is reachable: from `TOOL_CLASS({})`, find and execute a legitimate call sequence that reaches the SUCCESS / terminal state, and show the winning calls; a partial run is FAIL, not a pass. Confirm the rule / recipe the win depends on is itself satisfiable — its ingredients / preconditions are not forbidden by another rule.
 [X2] No reachable soft-lock: no legitimate sequence may reach a state from which success becomes impossible while the task is unfinished; report any such trap.
-[X3] No free bypass / gradient-oracle: try to reach the objective WITHOUT the intended mechanic. Call each tool that scores / grades / finalizes / reports progress 2-3x in a row on the same instance; if it returns rich progress detail (a grade, a metric breakdown, an exact remaining-error count, a distance-to-goal) while consuming no budget and leaving state unchanged, it is a free oracle to hill-climb against — report it (fix: cost a turn / budget, cap its uses, or stop returning the gradient). Also flag any unlimited free action that trivializes the puzzle.
+[X3] No free bypass / gradient-oracle: try to reach the objective WITHOUT the intended mechanic. Call each tool that scores / grades / reports progress 2-3x on the same instance; if it hands back a rich gradient (a grade, an exact remaining-error count, a distance-to-goal) for free — no budget spent, state unchanged — it is an oracle to hill-climb against: report it (fix: cost budget, cap uses, or stop returning the gradient). Also flag any unlimited free action that trivializes the puzzle.
 [X4] State-hiding: the secret the agent must deduce (the mapping / layout / combination) must not appear in `TOOL_CLASS({}).config.model_dump()` or verbatim in any tool return — hidden fields need `Field(exclude=True)`.
 """
 
 _VALIDATE_AGENT_REAL_SECTION = """
-# Real-Mode Checks — fidelity to the research report and the real API
+# Fidelity Checklist
 This env must faithfully reproduce the API described in the research report. Beyond the checklist:
 [F1] Report fidelity: exercise every documented behavior, transition, computed field, default, error / refusal, and reference value, and ASSERT the code matches the report. A divergence is FAIL.
-[F2] Real-API plausibility: flag behavior clearly wrong for the real API even where the report is SILENT — a status the real service sets but the code clears, an input it accepts but the code rejects, an enum the schema advertises but no tool produces, a documented relationship that returns constant / empty data (a stubbed relation is a defect), or a write that ignores ownership. Reason from the report and your knowledge of the API; you have no web access.
+[F2] Real-API plausibility: flag behavior clearly wrong for the real API even where the report is SILENT — a status the real service sets but the code clears, an input it accepts but the code rejects, a documented relationship that returns constant / empty data (a stubbed relation is a defect), or a write that ignores ownership. Reason from the report and your knowledge of the API; you have no web access.
 [F3] Don't rubber-stamp agreement: if report and code agree but both look wrong for the real API, say so.
 """
 
 _VALIDATE_AGENT_OUTPUT = """
 # Output Format
 <checklist>
-One line per provided guideline, per Mandatory Checklist item, and per mode-specific item ([X*] or [F*]): [ID] PASS | FAIL | N/A — each with a one-clause note pointing at the real-output evidence.
+One line per provided guideline, per General Checklist item, and per mode-specific item ([X*] or [F*]): [ID] PASS | FAIL | N/A — each with a one-clause note pointing at the real-output evidence.
 </checklist>
 
 <decision>

@@ -14,7 +14,9 @@ from src.gen import Gen, GenConfig
 from src.utils.decorator import retry
 from src.utils.agent_tools import (
     search, batch_search, extract, get_sub_domains,
-    read_sketch, write_code, write_test, execute_test,
+    read_sketch,
+    write_code, edit_code,
+    read_test, write_test, edit_test,
 )
 from src.gen.env_gen.prompts import (
     RESEARCH_AGENT_USER_PROMPT,
@@ -140,14 +142,14 @@ class EnvGen(Gen):
             model=self.code_model,
             model_settings=self.model_settings,
             instructions=CODE_AGENT_PROMPT,
-            tools=[write_code],
+            tools=[write_code, edit_code],
         )
         self.validate_agent = Agent(
             name="ValidateAgent",
             model=self.validate_model,
             model_settings=self.model_settings,
             instructions=get_validate_agent_instructions,
-            tools=[write_test, execute_test],
+            tools=[read_test, write_test, edit_test],
         )
 
     @retry("research_agent")
@@ -230,6 +232,9 @@ class EnvGen(Gen):
                 design_guidelines="\n".join(guidelines) if guidelines else "None",
             )
 
+        # Reset per-round tool-call budgets before running the agent
+        context.extra_info["_tool_calls"] = {}
+
         # Run the agent
         output = await Runner.run(
             agent, input=prompt, session=session, context=context, max_turns=self.config.max_agent_turns,
@@ -259,6 +264,9 @@ class EnvGen(Gen):
             guidelines = BASIC_GUIDELINES + draft_guidelines
             guidelines_text = "\n".join(f"[G{i}] {item}" for i, item in enumerate(guidelines, 1))
             prompt = VALIDATE_AGENT_USER_PROMPT.format(code=code, guidelines=guidelines_text)
+
+        # Reset per-round tool-call budgets before running the agent
+        context.extra_info["_tool_calls"] = {}
 
         # Run the agent
         output = await Runner.run(
@@ -316,7 +324,7 @@ class EnvGen(Gen):
                 registry = {}
             registry[env_name] = {
                 "mode": self.config.mode.value,
-                "version": "v1",
+                "version": "v2",
                 "path": tool_path.as_posix(),
             }
             config_path.write_text(
@@ -347,7 +355,7 @@ class EnvGen(Gen):
         state = EnvGenState.Researching
         try:
             for iteration in range(self.config.max_iterations):
-                self.logger.logger.info("🔄 Iter: %d | State: %s", iteration, state.value)
+                self.logger.logger.info("🔄 Iter: %d | State: %s | Mode: %s", iteration, state.value, context.config.mode.name)
 
                 if state == EnvGenState.Researching:
                     state = await self.research(context)

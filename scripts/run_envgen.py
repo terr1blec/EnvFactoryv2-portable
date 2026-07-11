@@ -9,10 +9,13 @@ from src.gen.env_gen import EnvGen, EnvGenConfig
 
 logger = logging.getLogger(__name__)
 
+CONCURRENCY = 1
+NUM_ENVS = 1
 
-async def main():
-    # Configuration - edit values directly here
-    config = EnvGenConfig(
+
+def build_config() -> EnvGenConfig:
+    """Build the EnvGenConfig shared by every run in the batch."""
+    return EnvGenConfig(
         # Model Configuration
         research_model="deepseek",
         draft_model="deepseek",
@@ -20,10 +23,10 @@ async def main():
         validate_model="deepseek",
 
         # Pipeline Configuration
-        mode="complex",
+        mode="real",
         max_retries=3,
-        max_iterations=12,
-        max_agent_turns=25,
+        max_iterations=8,
+        max_agent_turns=20,
 
         # Model Settings
         temperature=1.0,
@@ -33,7 +36,6 @@ async def main():
 
         # Logging
         log_folder="log/EnvGen",
-        enable_dump_token_usage=False,
 
         # Tool Configuration
         model_family="DeepSeek-V4",
@@ -48,9 +50,23 @@ async def main():
         research_guidance = None
     )
 
-    # Run pipeline
-    gen = EnvGen(config)
-    await gen.gen()
+
+async def run_one(index: int, semaphore: asyncio.Semaphore) -> None:
+    """Run one full EnvGen pipeline (research -> ... -> terminate) under the concurrency limit."""
+    async with semaphore:
+        logger.info("🚀 Starting run %d", index)
+        try:
+            gen = EnvGen(build_config())
+            await gen.gen()
+            logger.info("✅ Finished run %d", index)
+        except Exception:
+            logger.exception("❌ Run %d failed", index)
+
+
+async def main():
+    # Fan out the runs, capping how many run at once.
+    semaphore = asyncio.Semaphore(CONCURRENCY)
+    await asyncio.gather(*(run_one(i, semaphore) for i in range(NUM_ENVS)))
 
 
 if __name__ == "__main__":
