@@ -1,6 +1,6 @@
 {
   "name": "HotelBooking",
-  "description": "A hotel booking platform connected to a Global Distribution System (GDS). Users search for hotels, review room and rate plan options, get priced quotes, book rooms for guests, manage bookings, modify dates or board plans, and cancel with penalty calculation. Models real-world complexities such as length-of-stay pricing, minimum stay restrictions, non-refundable rates, tiered cancellation policies, tolerance-based price rechecking, asynchronous supplier confirmations, and seasonal rate rules.",
+  "description": "A hotel booking platform connected to a Global Distribution System (GDS). Users can search hotels by destination, check rates, create bookings with one or more rooms, modify or cancel reservations, and retrieve booking details. The system models complex real-world constraints including length-of-stay pricing, minimum stay rules, non-refundable rates, tiered cancellation policies, and asynchronous supplier confirmations.",
   "domain": "travel",
   "entities": [
     {
@@ -9,12 +9,12 @@
         {
           "name": "destination_code",
           "type": "string",
-          "description": "3-letter destination code (PK)"
+          "description": "3-letter code identifying the destination (e.g., 'PMI', 'LON'). Serves as primary key. Set at creation and never updated."
         },
         {
           "name": "destination_name",
           "type": "string",
-          "description": "Human-readable name"
+          "description": "Human-readable name of the destination (e.g., 'Majorca')"
         },
         {
           "name": "country_code",
@@ -24,7 +24,7 @@
         {
           "name": "timezone",
           "type": "string",
-          "description": "IANA timezone identifier"
+          "description": "IANA timezone identifier for the destination"
         }
       ]
     },
@@ -34,7 +34,7 @@
         {
           "name": "hotel_code",
           "type": "integer",
-          "description": "Internal hotel identifier (PK)"
+          "description": "Internal hotel identifier (primary key). Set at creation."
         },
         {
           "name": "name",
@@ -44,61 +44,57 @@
         {
           "name": "destination_code",
           "type": "string",
-          "description": "FK to Destination"
+          "description": "Foreign key to Destination"
         },
         {
           "name": "zone_code",
           "type": "integer",
-          "description": "Area/zone code within destination"
+          "description": "Area/zone code within the destination"
         },
         {
           "name": "zone_name",
           "type": "string",
-          "description": "Zone name"
+          "description": "Name of the zone"
         },
         {
           "name": "category_code",
           "type": "string",
-          "description": "Star rating code (e.g., 3EST, 4EST, 5EST)"
+          "description": "Star rating category code, e.g., '3EST', '4EST', '5EST'"
         },
         {
           "name": "category_name",
           "type": "string",
-          "description": "Star rating name (e.g., 3 STARS)"
+          "description": "Human-readable category, e.g., '3 STARS'"
         },
         {
           "name": "latitude",
           "type": "float",
-          "description": "Decimal latitude"
+          "description": "Decimal latitude of the hotel"
         },
         {
           "name": "longitude",
           "type": "float",
-          "description": "Decimal longitude"
+          "description": "Decimal longitude of the hotel"
         },
         {
           "name": "currency",
           "type": "string",
-          "description": "ISO 4217 currency for pricing",
-          "default": "EUR"
+          "description": "ISO 4217 currency code used for pricing (default 'EUR')"
         },
         {
           "name": "is_active",
           "type": "boolean",
-          "description": "Whether the hotel is sellable",
-          "default": true
+          "description": "Whether the hotel is sellable. Default true. If false, no rate offers from this hotel appear in search."
         },
         {
           "name": "min_rate",
           "type": "float",
-          "description": "Minimum available rate across all rooms (computed)",
-          "default": null
+          "description": "Computed minimum available rate across all rooms. Null when no rates available. Updated after each relevant change."
         },
         {
           "name": "max_rate",
           "type": "float",
-          "description": "Maximum available rate across all rooms (computed)",
-          "default": null
+          "description": "Computed maximum available rate across all rooms. Null when no rates available."
         }
       ]
     },
@@ -108,38 +104,37 @@
         {
           "name": "room_code",
           "type": "string",
-          "description": "Internal room type code (PK)"
+          "description": "Room type code (e.g., 'DBT.ST', 'JSU.C2'). Primary key."
         },
         {
           "name": "hotel_code",
           "type": "integer",
-          "description": "FK to Hotel"
+          "description": "Foreign key to Hotel"
         },
         {
           "name": "name",
           "type": "string",
-          "description": "Description of the room"
+          "description": "Description of the room type"
         },
         {
           "name": "max_adults",
           "type": "integer",
-          "description": "Maximum adult occupancy"
+          "description": "Maximum number of adults allowed"
         },
         {
           "name": "max_children",
           "type": "integer",
-          "description": "Maximum child occupancy"
+          "description": "Maximum number of children allowed"
         },
         {
           "name": "max_total_occupancy",
           "type": "integer",
-          "description": "Total person limit (including adults and children)"
+          "description": "Total person limit (adults + children). Children 0–2 count as 0.5, children 3+ count as 1."
         },
         {
           "name": "is_active",
           "type": "boolean",
-          "description": "Whether the room type is sellable",
-          "default": true
+          "description": "Whether the room type is sellable. Default true."
         }
       ]
     },
@@ -149,17 +144,17 @@
         {
           "name": "board_code",
           "type": "string",
-          "description": "Board code (RO, BB, HB, FB, AI, SC) (PK)"
+          "description": "Meal plan code (RO, BB, HB, FB, AI, SC). Primary key."
         },
         {
           "name": "name",
           "type": "string",
-          "description": "Full name of board plan"
+          "description": "Full name, e.g., 'Room Only', 'Bed & Breakfast'"
         },
         {
           "name": "description",
           "type": "string",
-          "description": "What meals/services are included"
+          "description": "What is included in the board"
         }
       ]
     },
@@ -169,100 +164,92 @@
         {
           "name": "rate_plan_id",
           "type": "string",
-          "description": "UUID (PK)"
+          "description": "Universally unique identifier (UUID). Primary key, assigned at creation."
         },
         {
           "name": "hotel_code",
           "type": "integer",
-          "description": "FK to Hotel"
+          "description": "Foreign key to Hotel"
         },
         {
           "name": "room_code",
           "type": "string",
-          "description": "FK to RoomType"
+          "description": "Foreign key to RoomType"
         },
         {
           "name": "board_code",
           "type": "string",
-          "description": "FK to BoardType"
+          "description": "Foreign key to BoardType"
         },
         {
           "name": "rate_class",
           "type": "string",
-          "description": "Rate class: NOR (normal), NRF (non-refundable), PAQ (package)"
+          "description": "Rate class: 'NOR' (normal), 'NRF' (non-refundable), 'PAQ' (package). Characterizes cancellation and modification rules."
         },
         {
           "name": "rate_type",
           "type": "string",
-          "description": "Rate type: BOOKABLE or RECHECK"
+          "description": "Rate type: 'BOOKABLE' (can be booked immediately via search offer) or 'RECHECK' (requires check_rate before booking)."
         },
         {
           "name": "base_net_price",
           "type": "float",
-          "description": "Base nightly net price for standard occupancy"
+          "description": "Base nightly net price per room in hotel currency. Used as the starting point for price computation with LOS discounts."
         },
         {
           "name": "currency",
           "type": "string",
-          "description": "ISO 4217 currency"
+          "description": "ISO 4217 currency code"
         },
         {
           "name": "allotment",
           "type": "integer",
-          "description": "Total room inventory allocated to this plan"
+          "description": "Total inventory allocated to this rate plan. Decremented on each confirmed booking room and incremented on cancellation. Must never go below 0."
         },
         {
           "name": "payment_type",
           "type": "string",
-          "description": "AT_WEB (pay online) or AT_HOTEL (pay at hotel)"
+          "description": "Payment type: 'AT_WEB' (pay online at booking time) or 'AT_HOTEL' (pay at hotel)."
         },
         {
           "name": "is_packaging",
           "type": "boolean",
-          "description": "Whether this rate is for packaging",
-          "default": false
+          "description": "Whether this rate is for packaging (e.g., flight+hotel). Default false."
         },
         {
           "name": "advance_purchase_min_days",
           "type": "integer",
-          "description": "Minimum days before check-in to book",
-          "default": 0
+          "description": "Minimum days before check-in that a booking can be made. Default 0."
         },
         {
           "name": "advance_purchase_max_days",
           "type": "integer",
-          "description": "Maximum days before check-in to book",
-          "default": 365
+          "description": "Maximum days before check-in that a booking can be made. Default 365."
         },
         {
           "name": "min_stay_nights",
           "type": "integer",
-          "description": "Minimum length of stay required",
-          "default": 1
+          "description": "Minimum length of stay required. Default 1."
         },
         {
           "name": "max_stay_nights",
           "type": "integer",
-          "description": "Maximum length of stay allowed",
-          "default": 90
+          "description": "Maximum length of stay allowed. Default 90."
         },
         {
           "name": "closed_on_arrival",
           "type": "boolean",
-          "description": "Whether arrivals are blocked on this plan",
-          "default": false
+          "description": "If true, arrivals are blocked on this plan. Default false."
         },
         {
           "name": "closed_on_departure",
           "type": "boolean",
-          "description": "Whether departures are blocked on this plan",
-          "default": false
+          "description": "If true, departures are blocked on this plan. Default false."
         },
         {
           "name": "stop_sale",
           "type": "boolean",
-          "description": "Whether sales are suspended for this plan",
-          "default": false
+          "description": "If true, sales are suspended; this plan is excluded from search results. Default false."
         }
       ]
     },
@@ -272,22 +259,22 @@
         {
           "name": "cancellation_policy_id",
           "type": "string",
-          "description": "UUID (PK)"
+          "description": "UUID. Primary key."
         },
         {
           "name": "rate_plan_id",
           "type": "string",
-          "description": "FK to RatePlan"
+          "description": "Foreign key to RatePlan"
         },
         {
           "name": "penalty_percent",
           "type": "float",
-          "description": "Penalty as percentage of total booking value (0-100)"
+          "description": "Penalty as percentage of total booking value (0–100). Applied when cancellation falls within this tier."
         },
         {
           "name": "from_days_before_checkin",
           "type": "integer",
-          "description": "Days before check-in when this tier starts applying (0 = check-in day)"
+          "description": "Number of days before check-in from which this tier applies. 0 means at check-in day, -1 means after check-in. Tiers are sorted by descending from_days_before_checkin in practical use."
         }
       ]
     },
@@ -297,17 +284,17 @@
         {
           "name": "offer_id",
           "type": "string",
-          "description": "UUID (PK)"
+          "description": "UUID. Primary key, assigned at creation by search_hotels or check_rate."
         },
         {
           "name": "rate_plan_id",
           "type": "string",
-          "description": "FK to RatePlan"
+          "description": "Foreign key to RatePlan"
         },
         {
           "name": "hotel_code",
           "type": "integer",
-          "description": "Denormalized hotel code"
+          "description": "Denormalized hotel code for quick access"
         },
         {
           "name": "room_code",
@@ -317,58 +304,57 @@
         {
           "name": "board_code",
           "type": "string",
-          "description": "Denormalized board code"
+          "description": "Denormalized board type code"
         },
         {
           "name": "check_in",
           "type": "string",
-          "description": "Check-in date YYYY-MM-DD"
+          "description": "Check-in date in YYYY-MM-DD format"
         },
         {
           "name": "check_out",
           "type": "string",
-          "description": "Check-out date YYYY-MM-DD"
+          "description": "Check-out date in YYYY-MM-DD format"
         },
         {
           "name": "nights",
           "type": "integer",
-          "description": "Length of stay in nights"
+          "description": "Computed number of nights = difference between check_out and check_in"
         },
         {
           "name": "num_rooms",
           "type": "integer",
-          "description": "Number of rooms requested"
+          "description": "Number of rooms requested in the search or rate check"
         },
         {
           "name": "adults",
           "type": "integer",
-          "description": "Adults per room"
+          "description": "Number of adults per room"
         },
         {
           "name": "children",
           "type": "integer",
-          "description": "Children per room"
+          "description": "Number of children per room"
         },
         {
           "name": "child_ages",
           "type": "list",
-          "description": "Ages of children if present",
-          "default": null
+          "description": "Ages of children as integers, if children > 0. Null otherwise."
         },
         {
           "name": "total_net",
           "type": "float",
-          "description": "Total net price for all rooms x nights"
+          "description": "Total net price for all rooms × nights, including LOS discounts. In hotel currency."
         },
         {
           "name": "total_taxes",
           "type": "float",
-          "description": "Total taxes"
+          "description": "Total taxes for the stay"
         },
         {
           "name": "total_gross",
           "type": "float",
-          "description": "Total price including taxes"
+          "description": "Total price including taxes (total_net + total_taxes)"
         },
         {
           "name": "currency",
@@ -378,27 +364,27 @@
         {
           "name": "rate_key",
           "type": "string",
-          "description": "Compound key used for booking"
+          "description": "Compound key used for booking, generated by the system"
         },
         {
           "name": "allotment_available",
           "type": "integer",
-          "description": "Rooms still available at this rate"
+          "description": "Rooms still available at this rate (derived from current allotment of the rate plan at the time of offer creation)"
         },
         {
           "name": "cancellation_policies",
           "type": "list",
-          "description": "Applicable penalty tiers (denormalized)"
+          "description": "List of applicable cancellation policy tiers (denormalized from CancellationPolicy entities). Each item is a dict with 'from_days_before_checkin' and 'penalty_percent'."
         },
         {
           "name": "expires_at",
           "type": "string",
-          "description": "Offer validity deadline (ISO 8601)"
+          "description": "ISO 8601 timestamp when the offer expires. Offers from search expire in 30 minutes; from check_rate in 15 minutes."
         },
         {
           "name": "is_recheck",
           "type": "boolean",
-          "description": "Whether check_rate is needed before booking"
+          "description": "True if the underlying rate plan's rate_type is 'RECHECK'. Such offers require check_rate before booking."
         }
       ]
     },
@@ -408,40 +394,37 @@
         {
           "name": "guest_id",
           "type": "string",
-          "description": "UUID (PK)"
+          "description": "UUID. Primary key, assigned when guest is added to a booking."
         },
         {
           "name": "first_name",
           "type": "string",
-          "description": "Guest's first name"
+          "description": "First name of the guest"
         },
         {
           "name": "last_name",
           "type": "string",
-          "description": "Guest's last name"
+          "description": "Last name of the guest"
         },
         {
           "name": "guest_type",
           "type": "string",
-          "description": "AD (adult) or CH (child)"
+          "description": "Either 'AD' for adult or 'CH' for child"
         },
         {
           "name": "age",
           "type": "integer",
-          "description": "Required for children (0-17)",
-          "default": null
+          "description": "Age in years. Required if guest_type is 'CH' and must be 0–17. Nullable for adults."
         },
         {
           "name": "email",
           "type": "string",
-          "description": "Email address",
-          "default": null
+          "description": "Optional email address"
         },
         {
           "name": "phone",
           "type": "string",
-          "description": "Phone number",
-          "default": null
+          "description": "Optional phone number"
         }
       ]
     },
@@ -451,43 +434,42 @@
         {
           "name": "booking_id",
           "type": "string",
-          "description": "UUID (PK)"
+          "description": "UUID. Primary key, assigned at creation."
         },
         {
           "name": "booking_reference",
           "type": "string",
-          "description": "Unique locator (format XXX-YYYYYY)"
+          "description": "Unique locator in the format 'XXX-YYYYYY'. Assigned at creation."
         },
         {
           "name": "status",
           "type": "string",
-          "description": "CONFIRMED, CANCELLED, or PRE_CONFIRMED"
+          "description": "Booking status: 'CONFIRMED', 'CANCELLED', or 'PRE_CONFIRMED' (the latter used only if the booking is pending?). Transitions: CREATED → CONFIRMED → CANCELLED and only in that direction for full cancellation. Partial cancellation may keep CONFIRMED status for remaining rooms."
         },
         {
           "name": "holder_first_name",
           "type": "string",
-          "description": "Booking holder first name"
+          "description": "First name of the booking holder"
         },
         {
           "name": "holder_last_name",
           "type": "string",
-          "description": "Booking holder last name"
+          "description": "Last name of the booking holder"
         },
         {
           "name": "client_reference",
           "type": "string",
-          "description": "External reference (max 20 chars)"
+          "description": "External reference provided by the client, max 20 alphanumeric characters."
         },
         {
           "name": "remark",
           "type": "string",
-          "description": "Special requests (max 2000 chars)",
-          "default": null
+          "description": "Free-text remark, max 2000 characters. Nullable."
         },
         {
           "name": "hotel_code",
           "type": "integer",
-          "description": "FK to Hotel"
+          "description": "Foreign key to Hotel"
         },
         {
           "name": "check_in",
@@ -502,12 +484,12 @@
         {
           "name": "total_net",
           "type": "float",
-          "description": "Total net price of booking"
+          "description": "Total net price for the booking"
         },
         {
           "name": "total_gross",
           "type": "float",
-          "description": "Total gross price including taxes"
+          "description": "Total gross price for the booking"
         },
         {
           "name": "currency",
@@ -517,23 +499,22 @@
         {
           "name": "pending_amount",
           "type": "float",
-          "description": "Amount still pending payment (if any)"
+          "description": "Amount still owed, can be 0 if paid in full"
         },
         {
           "name": "created_at",
           "type": "string",
-          "description": "Creation timestamp (ISO 8601)"
+          "description": "ISO 8601 timestamp of booking creation"
         },
         {
           "name": "modification_policies",
           "type": "dict",
-          "description": "{cancellation: bool, modification: bool}"
+          "description": "Dict with two boolean keys: 'cancellation' and 'modification'. For NRF rates both are false; for others they default to true."
         },
         {
           "name": "cancellation_reference",
           "type": "string",
-          "description": "Cancellation reference if booking is cancelled",
-          "default": null
+          "description": "Reference number provided when cancellation is executed. Null if not cancelled."
         }
       ]
     },
@@ -543,17 +524,17 @@
         {
           "name": "booked_room_id",
           "type": "string",
-          "description": "UUID (PK)"
+          "description": "UUID. Primary key."
         },
         {
           "name": "booking_id",
           "type": "string",
-          "description": "FK to Booking"
+          "description": "Foreign key to Booking"
         },
         {
           "name": "room_id",
           "type": "integer",
-          "description": "Room number within the booking"
+          "description": "Room number within the booking, assigned sequentially (1, 2, ...)"
         },
         {
           "name": "room_code",
@@ -563,12 +544,12 @@
         {
           "name": "room_name",
           "type": "string",
-          "description": "Description of room"
+          "description": "Description of the room type"
         },
         {
           "name": "board_code",
           "type": "string",
-          "description": "Board code"
+          "description": "Board code for this room"
         },
         {
           "name": "board_name",
@@ -578,59 +559,57 @@
         {
           "name": "status",
           "type": "string",
-          "description": "CONFIRMED or CANCELLED"
+          "description": "Room status: 'CONFIRMED' or 'CANCELLED'. Can be cancelled individually via partial cancellation."
         },
         {
           "name": "adults",
           "type": "integer",
-          "description": "Number of adults in this room"
+          "description": "Number of adults assigned to this room"
         },
         {
           "name": "children",
           "type": "integer",
-          "description": "Number of children in this room"
+          "description": "Number of children assigned to this room"
         },
         {
           "name": "supplier_reference",
           "type": "string",
-          "description": "Hotel's confirmation number (asynchronous)",
-          "default": null
+          "description": "Confirmation code from the hotel. Initially null; populated asynchronously after a random delay (1–60 seconds)."
         },
         {
           "name": "rate_key",
           "type": "string",
-          "description": "Rate key used at booking"
+          "description": "The rate key used for booking this room"
         },
         {
           "name": "rate_class",
           "type": "string",
-          "description": "Rate class (NOR, NRF, PAQ)"
+          "description": "Rate class of the booked rate plan"
         },
         {
           "name": "net",
           "type": "float",
-          "description": "Net price for this room"
+          "description": "Net price for this room across the stay"
         },
         {
           "name": "selling_rate",
           "type": "float",
-          "description": "Selling rate if hotel mandatory model",
-          "default": null
+          "description": "Selling rate for this room if hotel mandates it; nullable otherwise."
         },
         {
           "name": "payment_type",
           "type": "string",
-          "description": "AT_WEB or AT_HOTEL"
+          "description": "Payment type (AT_WEB or AT_HOTEL)"
         },
         {
           "name": "cancellation_policies",
           "type": "list",
-          "description": "Confirmed penalty tiers for this room"
+          "description": "List of cancellation policy tiers that apply to this room (denormalized)"
         },
         {
           "name": "guests",
           "type": "list",
-          "description": "List of Guest objects assigned to this room"
+          "description": "List of Guest objects assigned to this room. Populated at booking time."
         }
       ]
     },
@@ -640,47 +619,47 @@
         {
           "name": "quote_id",
           "type": "string",
-          "description": "UUID (PK)"
+          "description": "UUID. Primary key."
         },
         {
           "name": "booking_id",
           "type": "string",
-          "description": "FK to Booking"
+          "description": "Foreign key to Booking"
         },
         {
           "name": "is_simulation",
           "type": "boolean",
-          "description": "True if this is a simulation quote"
+          "description": "True if this is a simulation quote, false if it resulted from an actual cancellation."
         },
         {
           "name": "cancellation_policy_applied",
           "type": "string",
-          "description": "Description of which tier was used"
+          "description": "Description of which cancellation policy tier was used."
         },
         {
           "name": "penalty_amount",
           "type": "float",
-          "description": "Total penalty amount"
+          "description": "Total penalty amount in the booking currency."
         },
         {
           "name": "refund_amount",
           "type": "float",
-          "description": "Amount refundable after penalty"
+          "description": "Amount refundable after penalty (total_booking_value - penalty_amount)."
         },
         {
           "name": "total_booking_value",
           "type": "float",
-          "description": "Original booking total"
+          "description": "Original total gross value of the booking."
         },
         {
           "name": "expires_at",
           "type": "string",
-          "description": "Quote validity deadline (ISO 8601)"
+          "description": "ISO 8601 timestamp; quote expires after 15 minutes."
         },
         {
           "name": "cancellation_fee_breakdown",
           "type": "list",
-          "description": "Per-room penalty details"
+          "description": "Per-room penalty details: each entry is a dict with room_id, penalty_amount, refund_amount."
         }
       ]
     }
@@ -688,270 +667,270 @@
   "tools": [
     {
       "name": "search_hotels",
-      "description": "Searches for hotels and available rate offers based on destination, dates, and occupancy. Validates destination existence, future dates, and occupancy limits. Retrieves matching hotels and rate plans, computes total price (base nightly rate × nights × rooms with LOS discounts if applicable), and returns a list of RateOffer objects sorted by total_gross ascending. Simulates ±5% price fluctuation with 20% probability to model real API behavior. Returns at most 50 offers.",
+      "description": "Searches for available hotels and rate offers matching the given destination, dates, and occupancy. Validates destination existence and date constraints. Computes pricing including length-of-stay discounts. Returns a list of RateOffer objects sorted by total_gross ascending, limited by max_results. May simulate price fluctuation (±5% with 20% probability). Errors: INVALID_DESTINATION, INVALID_DATES, INVALID_OCCUPANCY, NO_AVAILABILITY.",
       "parameters": [
         {
           "name": "destination_code",
           "type": "string",
-          "description": "3-letter destination code",
+          "description": "3-letter destination code (e.g., 'PMI')",
           "default": null
         },
         {
           "name": "check_in",
           "type": "string",
-          "description": "Check-in date YYYY-MM-DD (must be in future within 365 days)",
+          "description": "Check-in date in YYYY-MM-DD format. Must be in the future and within 365 days from today.",
           "default": null
         },
         {
           "name": "check_out",
           "type": "string",
-          "description": "Check-out date YYYY-MM-DD (must be after check_in; at most 30 days later)",
+          "description": "Check-out date in YYYY-MM-DD format. Must be after check_in and at most 30 days later.",
           "default": null
         },
         {
           "name": "occupancies",
           "type": "list",
-          "description": "List of dicts: [{rooms: int, adults: int, children: int, child_ages: [int]?}] — max 4 rooms, 4 adults, 3 children, 6 total persons per occupancy group",
+          "description": "List of occupancy groups. Each element is a dict with keys: rooms (int, 1–4), adults (int, 1–4 per room), children (int, 0–3 per room), child_ages (optional list of ints, each 0–17). Total persons per room (adults + children) ≤ 6.",
           "default": null
         },
         {
           "name": "hotel_codes",
           "type": "list",
-          "description": "Filter by specific hotel codes (max 100)",
+          "description": "Optional filter list of hotel codes (integers). Max 100 codes.",
           "default": null
         },
         {
           "name": "min_category",
           "type": "integer",
-          "description": "Minimum star category (1-5)",
+          "description": "Minimum star rating (1–5).",
           "default": null
         },
         {
           "name": "max_category",
           "type": "integer",
-          "description": "Maximum star category (1-5)",
+          "description": "Maximum star rating (1–5).",
           "default": null
         },
         {
           "name": "board_codes",
           "type": "list",
-          "description": "Filter by board codes",
+          "description": "Optional filter list of board codes (strings).",
           "default": null
         },
         {
           "name": "room_codes",
           "type": "list",
-          "description": "Filter by room type codes",
+          "description": "Optional filter list of room codes (strings).",
           "default": null
         },
         {
           "name": "min_rate",
           "type": "float",
-          "description": "Minimum total price filter",
+          "description": "Minimum total gross price filter.",
           "default": null
         },
         {
           "name": "max_rate",
           "type": "float",
-          "description": "Maximum total price filter",
+          "description": "Maximum total gross price filter.",
           "default": null
         },
         {
           "name": "currency",
           "type": "string",
-          "description": "Currency for pricing",
+          "description": "Currency code (default 'EUR').",
           "default": "EUR"
         },
         {
           "name": "max_results",
           "type": "integer",
-          "description": "Maximum number of offers to return (max 50)",
+          "description": "Maximum number of offers to return (default 20, max 50).",
           "default": 20
         }
       ]
     },
     {
       "name": "check_rate",
-      "description": "Refreshes a rate offer by re-validating allotment and re-calculating price (may fluctuate ±3% from original with 15% probability). Returns updated offer with confirmed cancellation policies and upselling options (alternative higher-category rooms at same hotel with price difference). Mandatory before booking if the rate_type is RECHECK.",
+      "description": "Refreshes a rate offer. Re-validates allotment, re-calculates price (may fluctuate ±3% from original with 15% probability), returns updated pricing and cancellation policies. If the underlying rate plan is RECHECK, this tool must be called before booking. Returns an updated RateOffer with optional upselling_options (list of superior room offers at same hotel). Errors: OFFER_EXPIRED, ALLOTMENT_EXHAUSTED, PRICE_CHANGED, RECHECK_REQUIRED.",
       "parameters": [
         {
           "name": "offer_id",
           "type": "string",
-          "description": "UUID of the RateOffer to re-check",
+          "description": "The offer_id of the RateOffer to refresh.",
           "default": null
         }
       ]
     },
     {
       "name": "create_booking",
-      "description": "Creates a confirmed booking using a valid, non-expired rate offer. Re-checks price; if price increased beyond tolerance percent (default 2.0%), fails with PRICE_CHANGED. Validates room occupancy limits per guest composition, minimum stay constraints, advance purchase deadlines, and stop-sale flags. Reduces rate plan allotment. Returns full Booking object with booking_reference and status CONFIRMED. For RECHECK rates, check_rate must be called first or booking fails.",
+      "description": "Creates a confirmed booking from a valid, non-expired offer. Validates the offer, re-checks price tolerance (default 2%), checks room/guest capacity, advance purchase deadlines, and multi-room rate-key consistency. On success, decrements allotment, generates booking reference, and returns a Booking with status CONFIRMED. Errors: OFFER_EXPIRED, ALLOTMENT_EXHAUSTED, PRICE_CHANGED (if price increase > tolerance), INVALID_HOLDER, INVALID_GUESTS (capacity exceeded), STOP_SALE, CHILD_AGE_MISMATCH, ADVANCE_PURCHASE_VIOLATION, RECHECK_REQUIRED (if rate_type is RECHECK and check_rate was not called), PRODUCT_UNAVAILABLE (if parent entities inactive), BOOKING_FAILED (if tolerance is exceeded).",
       "parameters": [
         {
           "name": "offer_id",
           "type": "string",
-          "description": "UUID of the RateOffer to book (must be valid, non-expired)",
+          "description": "The offer_id of a valid, non-expired RateOffer to book from.",
           "default": null
         },
         {
           "name": "holder",
           "type": "dict",
-          "description": "Booking holder: {first_name: string, last_name: string}",
+          "description": "Dict with keys 'first_name' (string) and 'last_name' (string) for the booking holder.",
           "default": null
         },
         {
           "name": "rooms",
           "type": "list",
-          "description": "List of room groups: [{room_id: int, guests: [{first_name, last_name, type, age?}]}]",
+          "description": "List of room bookings. Each element is a dict with keys: room_id (integer, sequential starting from 1), guests (list of dicts each with first_name, last_name, type [AD/CH], age [required if CH]). Each room's guest count must respect the room type's max occupancy limits. For multiple rooms of the same type, they must share the same rate key from the offer.",
           "default": null
         },
         {
           "name": "client_reference",
           "type": "string",
-          "description": "External reference (max 20 chars, alphanumeric)",
+          "description": "Optional client reference string, max 20 alphanumeric characters.",
           "default": null
         },
         {
           "name": "remark",
           "type": "string",
-          "description": "Special requests (max 2000 chars)",
+          "description": "Optional remark, max 2000 characters.",
           "default": null
         },
         {
           "name": "tolerance",
           "type": "float",
-          "description": "Acceptable price increase percentage (0.0-10.0)",
+          "description": "Acceptable price increase percentage from the offer price. Default 2.0, clamped between 0.0 and 10.0.",
           "default": 2.0
         }
       ]
     },
     {
       "name": "get_booking",
-      "description": "Retrieves full booking details including all BookedRooms, guests, rate information, cancellation policies, supplier references, and payment status.",
+      "description": "Retrieves full booking details including all BookedRooms, guests, rate info, cancellation policies, and supplier references (may still be null if not yet arrived). Errors: BOOKING_NOT_FOUND.",
       "parameters": [
         {
           "name": "booking_reference",
           "type": "string",
-          "description": "Booking reference string (format XXX-YYYYYY) or booking UUID",
+          "description": "The booking reference (format 'XXX-YYYYYY') or the booking_id (UUID) to look up.",
           "default": null
         }
       ]
     },
     {
       "name": "list_bookings",
-      "description": "Returns a paginated list of bookings matching the specified filters, sorted by creation date descending.",
+      "description": "Returns a paginated list of bookings matching optional filters. Results sorted by creation date descending. Returns a dict with keys: bookings (list of Booking objects), from (int), to (int), total (int). No errors.",
       "parameters": [
         {
           "name": "status",
           "type": "string",
-          "description": "Filter by status: CONFIRMED, CANCELLED, or ALL",
-          "default": null
+          "description": "Filter by booking status: 'CONFIRMED', 'CANCELLED', or 'ALL'. Default 'ALL'.",
+          "default": "ALL"
         },
         {
           "name": "destination_code",
           "type": "string",
-          "description": "Filter by destination code",
+          "description": "Optional filter by destination code.",
           "default": null
         },
         {
           "name": "hotel_code",
           "type": "integer",
-          "description": "Filter by hotel code",
+          "description": "Optional filter by hotel code.",
           "default": null
         },
         {
           "name": "check_in_from",
           "type": "string",
-          "description": "Filter by earliest check-in date (YYYY-MM-DD)",
+          "description": "Optional lower bound for check-in date (YYYY-MM-DD).",
           "default": null
         },
         {
           "name": "check_in_to",
           "type": "string",
-          "description": "Filter by latest check-in date (YYYY-MM-DD)",
+          "description": "Optional upper bound for check-in date (YYYY-MM-DD).",
           "default": null
         },
         {
           "name": "created_from",
           "type": "string",
-          "description": "Filter by earliest creation date (YYYY-MM-DD)",
+          "description": "Optional lower bound for creation date (YYYY-MM-DD).",
           "default": null
         },
         {
           "name": "created_to",
           "type": "string",
-          "description": "Filter by latest creation date (YYYY-MM-DD)",
+          "description": "Optional upper bound for creation date (YYYY-MM-DD).",
           "default": null
         },
         {
           "name": "from",
           "type": "integer",
-          "description": "Pagination start index",
+          "description": "Pagination start index (1-based). Default 1.",
           "default": 1
         },
         {
           "name": "to",
           "type": "integer",
-          "description": "Pagination end index",
+          "description": "Pagination end index (inclusive). Default 20.",
           "default": 20
         }
       ]
     },
     {
       "name": "modify_booking",
-      "description": "Modifies a confirmed booking. In SIMULATION mode, previews cost changes without applying. In UPDATE mode, applies changes (holder, remark, client_reference, check_in, check_out, board_code, add/remove rooms, updated guests). Check-in/out changes and board changes re-price the stay. Adding rooms requires rate plan availability; removing rooms triggers partial cancellation policy. NRF rate bookings cannot be modified. Modifications must be at least 24 hours before check-in.",
+      "description": "Modifies a confirmed booking. In 'SIMULATION' mode, previews cost changes without applying them. In 'UPDATE' mode, applies the requested changes: holder, remark, client_reference, check_in/check_out dates, board_code, adding/removing rooms, and updating guest names. Check-in/check-out and board changes re-price the stay. Adding rooms requires rate plan availability. Removing rooms (partial cancellation) triggers cancellation policy per room. The modification must be at least 24 hours before check_in. NRF bookings cannot be modified (modification_policies.modification: false). Returns the updated Booking with a modification_summary dict (additional_charge, refund_amount). Errors: BOOKING_NOT_FOUND, BOOKING_CANCELLED, MODIFICATION_NOT_ALLOWED, ALLOTMENT_EXHAUSTED, INVALID_CHANGE.",
       "parameters": [
         {
           "name": "booking_reference",
           "type": "string",
-          "description": "Booking reference or UUID",
+          "description": "The booking reference (format 'XXX-YYYYYY') or booking_id.",
           "default": null
         },
         {
           "name": "mode",
           "type": "string",
-          "description": "SIMULATION or UPDATE",
+          "description": "Modification mode: 'SIMULATION' to preview changes, 'UPDATE' to apply them.",
           "default": null
         },
         {
           "name": "changes",
           "type": "dict",
-          "description": "Changes to apply: {holder?, remark?, client_reference?, check_in?, check_out?, board_code?, rooms_to_add?, rooms_to_remove?, updated_guests?}",
+          "description": "Dict of changes. Valid keys: holder (dict with first_name, last_name), remark (string), client_reference (string), check_in (string YYYY-MM-DD), check_out (string YYYY-MM-DD), board_code (string), rooms_to_add (list of occupancy+guest dicts), rooms_to_remove (list of room_id integers), updated_guests (list of {room_id, guests} dicts).",
           "default": null
         }
       ]
     },
     {
       "name": "cancel_booking",
-      "description": "Cancels a booking or performs a partial cancellation of specific rooms. In SIMULATION mode, calculates penalties based on current date vs. cancellation policy tiers and returns a CancellationQuote. In CANCELLATION mode, applies the cancellation — updates status, records cancellation reference, releases allotment. Penalties follow the rate plan's cancellation policy; non-refundable rates incur 100% penalty. Same-day cancellations always incur maximum penalty.",
+      "description": "Cancels a booking (full or partial). In 'SIMULATION' mode, calculates penalties based on current date vs. cancellation policy tiers and returns a CancellationQuote. In 'CANCELLATION' mode, applies the cancellation: updates booking status to CANCELLED (or individual room status to CANCELLED for partial), records cancellation reference, releases allotment. For NRF rates, cancellation always results in 100% penalty regardless of policy tiers and no refund. Same-day cancellations (on check-in date or after) incur the maximum penalty tier. Errors: BOOKING_NOT_FOUND, BOOKING_ALREADY_CANCELLED, CANCELLATION_NOT_ALLOWED (e.g., after check-in or modification_policies.cancellation false).",
       "parameters": [
         {
           "name": "booking_reference",
           "type": "string",
-          "description": "Booking reference or UUID",
+          "description": "The booking reference (format 'XXX-YYYYYY') or booking_id.",
           "default": null
         },
         {
           "name": "flag",
           "type": "string",
-          "description": "SIMULATION or CANCELLATION",
+          "description": "Flag: 'SIMULATION' to get a cancellation quote, 'CANCELLATION' to actually cancel.",
           "default": null
         },
         {
           "name": "room_ids",
           "type": "list",
-          "description": "List of room_ids for partial cancellation (optional)",
+          "description": "Optional list of room_id integers for partial cancellation. If omitted, full cancellation.",
           "default": null
         }
       ]
     },
     {
       "name": "get_supplier_confirmation",
-      "description": "Retrieves supplier/hotel confirmation codes for booked rooms. These are populated asynchronously after booking (simulated delay of 1-60 seconds). Returns current status of each room's supplier_reference.",
+      "description": "Retrieves the hotel’s (supplier’s) internal confirmation codes for each booked room. These codes may still be null if not yet populated (supplier confirmation is asynchronous, arrives after a simulated delay of 1–60 seconds). Returns a dict with booking_reference and rooms list containing room_id and supplier_confirmation_code (string or null). Errors: BOOKING_NOT_FOUND.",
       "parameters": [
         {
           "name": "booking_reference",
           "type": "string",
-          "description": "Booking reference or UUID",
+          "description": "The booking reference (format 'XXX-YYYYYY') or booking_id.",
           "default": null
         }
       ]

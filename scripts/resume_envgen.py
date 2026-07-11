@@ -13,7 +13,7 @@ from src.gen.env_gen import EnvGen, EnvGenConfig, EnvGenContext, EnvGenState
 logger = logging.getLogger(__name__)
 
 # Batch configuration
-CONCURRENCY = 4
+CONCURRENCY = 2
 
 
 # Real-mode environments (default) — filtered from the v0 reports, deduplicated.

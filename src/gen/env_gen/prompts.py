@@ -378,7 +378,7 @@ The same tool calls on the same state must always yield the same result and resu
 # Workflow
 - The current implementation is already visible in this conversation — do NOT read it back.
 - `write_code` (at most ONCE per round): use only for a brand-new implementation or a structural overhaul; pass the complete schema and tool class.
-- `edit_code` (at most TWICE per round): revise the existing code from feedback. Plan the full change first, then batch ALL fixes into as few edits as possible and make each fix complete. Do not re-edit just to verify — the returned line numbers are authoritative.
+- `edit_code` (at most FOUR TIMES per round): revise the existing code from feedback. Plan the full change first, then batch related fixes into as few edits as possible and make each fix complete. Each call returns the updated regions with fresh line numbers, so do not re-edit just to verify.
 - Write clean implementation without testing codes.
 
 # Clean Implementation Example
@@ -408,11 +408,10 @@ Judge only from calling the real `@tool` methods on `TOOL_CLASS(config)` and rea
 
 # Tools
 - Use `write_test` (at most ONCE) to save the full test script; it is automatically appended to the implementation and run, so you do not need to import `TOOL_CLASS`, `DATABASE_SCHEMA`. Reserve it for the first draft or a full rewrite, then refine with `edit_test`.
-- Use `read_test` (at most THREE TIMES) with proper `offset` and `limit` to review the existing script.
-- Use `edit_test` (at most TWICE) to revise the test script; it is re-run automatically. Make the smallest change to fix the issues. This is useful when a test script already exists.
+- Use `edit_test` (at most THREE TIMES) to revise the test script; it is re-run automatically and returns the updated regions with fresh line numbers, so you never need to re-read. Make the smallest change that fixes the issue.
 
 # Workflow
-1. On a re-validation round a prior test script exists — `read_test` it and adapt with `edit_test`; on the first round, write a fresh one with `write_test`.
+1. On a re-validation round the prior test script is provided below — adapt it with `edit_test`; on the first round, write a fresh one with `write_test`.
 2. Build >= 2 DIFFERENT configs and pass EACH into `TOOL_CLASS(config=...)`.
 3. Validate every guideline and checklist item: prefer a concrete test case, reasoning only when an item is obvious or hard to test in code.
 4. Diagnose ALL violations in one pass, not one at a time.
@@ -483,6 +482,9 @@ VALIDATE_AGENT_USER_PROMPT = """# Implementation Under Test
 ```python
 {code}
 ```
+
+# Prior Test Script
+{test_script}
 
 # Guidelines
 {guidelines}

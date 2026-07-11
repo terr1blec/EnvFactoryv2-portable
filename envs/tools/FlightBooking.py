@@ -1,686 +1,718 @@
 """
-FlightBooking — Amadeus-Inspired Flight Booking Environment
+FlightBooking Environment — Amadeus-Inspired Flight Booking API
 
-Manages the full lifecycle of flight reservations: searching flights,
-confirming pricing, creating bookings, retrieving orders, and canceling
-unticketed orders.
+Manages the full lifecycle of flight reservations: searching for available flight offers,
+confirming live pricing, creating bookings (flight orders) with traveler details,
+retrieving existing orders, and canceling unticketed orders.
 """
 
-from __future__ import annotations
+import random
+import re
+import string
+import base64
+from datetime import datetime, timedelta, timezone
+from typing import Dict, List, Optional, Union
 
-from typing import Dict, List, Optional, Any
-
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 from src.utils.decorator import tool
 
 
 # =============================================================================
-# Database Schema — Pydantic v2 models
+#  Nested Sub-Objects
 # =============================================================================
 
-class Airport(BaseModel):
-    """Reference data for an airport used as origin/destination."""
-    iata_code: str = Field(..., description="IATA airport code (exactly 3 uppercase alphanumeric). Unique.")
-    name: str = Field(..., description="Full airport name, 1–100 characters.")
-    city_name: str = Field(..., description="City where airport is located.")
-    country_code: str = Field(..., description="ISO 3166-1 alpha-2 country code, e.g., 'GB'.")
-    latitude: float = Field(..., ge=-90.0, le=90.0, description="Latitude in decimal degrees.")
-    longitude: float = Field(..., ge=-180.0, le=180.0, description="Longitude in decimal degrees.")
-    timezone_offset: str = Field(..., pattern=r'^[+-]\d{2}:\d{2}$', description="UTC offset string, e.g., '+01:00'.")
-
-
-class Airline(BaseModel):
-    """Reference data for an airline operating flights."""
-    iata_code: str = Field(..., description="IATA airline designator (exactly 2 uppercase alphanumeric). Unique.")
-    name: str = Field(..., description="Full airline name, e.g., 'British Airways'.")
-    icao_code: Optional[str] = Field(default=None, description="ICAO three-letter code, nullable.")
-
-
 class Fee(BaseModel):
-    """A single fee component in a price breakdown."""
-    amount: str = Field(..., description="Fee amount as decimal string.")
-    type: str = Field(..., description="Fee type, e.g., 'TICKETING', 'SUPPLIER'.")
+    """A single fee component of the total price."""
+    amount: str = Field(..., description="Fee amount as a decimal string")
+    type: str = Field(..., description="Fee type (e.g., 'TICKETING', 'SUPPLIER')")
 
 
-class Price(BaseModel):
-    """Price object with currency, base, fees, and total amounts."""
-    currency: str = Field(default="EUR", description="ISO 4217 currency code, 3 chars.")
-    total: str = Field(..., description="Total price including all taxes and fees as decimal string.")
-    base: str = Field(..., description="Base fare before taxes/fees as decimal string.")
-    fees: List[Fee] = Field(default_factory=list, description="Breakdown of additional fees.")
-    grand_total: str = Field(..., description="Grand total amount as decimal string.")
+class Phone(BaseModel):
+    """Phone contact detail."""
+    device_type: str = Field(default="MOBILE", description="Type of device (e.g., 'MOBILE', 'LANDLINE')")
+    country_calling_code: str = Field(..., description="Country calling code (e.g., '34')")
+    number: str = Field(..., description="Phone number")
 
 
-class SegmentEndpoint(BaseModel):
-    """Departure or arrival endpoint with IATA code, terminal, and timestamp."""
-    iata_code: str = Field(..., description="IATA airport code.")
-    terminal: Optional[str] = Field(default=None, description="Terminal identifier, nullable.")
-    at: str = Field(..., description="ISO 8601 datetime for the departure/arrival time.")
+class Contact(BaseModel):
+    """Contact information for a traveler or agency."""
+    email_address: str = Field(..., description="Email address")
+    phones: List[Phone] = Field(default=[], description="List of phone numbers")
+
+
+class Document(BaseModel):
+    """Travel document (e.g., passport)."""
+    document_type: str = Field(default="PASSPORT", description="Document type")
+    number: str = Field(..., description="Document number")
+    issuance_date: str = Field(..., description="ISO 8601 date of issuance")
+    expiry_date: str = Field(..., description="ISO 8601 date of expiry")
+    issuance_country: str = Field(..., description="ISO 3166-1 alpha-2 country code")
+    nationality: str = Field(..., description="Nationality country code")
+    holder: bool = Field(default=True, description="Whether the traveler is the document holder")
+
+
+class TravelerName(BaseModel):
+    """Traveler name sub-object."""
+    first_name: str = Field(..., description="Given name")
+    last_name: str = Field(..., description="Family name")
+
+
+class DepartureArrival(BaseModel):
+    """Departure or arrival location/time info."""
+    iata_code: str = Field(..., pattern=r"^[A-Z]{3}$", description="IATA airport code")
+    terminal: Optional[str] = Field(default=None, description="Terminal identifier")
+    at: str = Field(..., description="ISO 8601 datetime")
 
 
 class Segment(BaseModel):
     """A single flight segment within an itinerary."""
-    id: str = Field(..., description="Segment identifier.")
-    departure: SegmentEndpoint = Field(..., description="Departure endpoint.")
-    arrival: SegmentEndpoint = Field(..., description="Arrival endpoint.")
-    carrier_code: str = Field(..., description="Marketing carrier IATA 2-letter code.")
-    number: str = Field(..., description="Flight number, e.g., '3150'.")
-    aircraft_code: str = Field(..., description="IATA aircraft type code, e.g., '320' for A320.")
-    operating_carrier_code: str = Field(..., description="Operating carrier IATA 2-letter code.")
-    duration: str = Field(..., description="ISO 8601 duration string, e.g., 'PT2H30M'.")
-    number_of_stops: int = Field(default=0, ge=0, description="Number of intermediate stops.")
-    blacklisted_in_eu: bool = Field(default=False, description="EU safety blacklist flag.")
+    id: str = Field(..., description="Segment identifier")
+    departure: DepartureArrival = Field(..., description="Departure information")
+    arrival: DepartureArrival = Field(..., description="Arrival information")
+    carrier_code: str = Field(..., pattern=r"^[A-Z0-9]{2}$", description="Marketing carrier IATA code")
+    number: str = Field(..., description="Flight number")
+    aircraft_code: str = Field(..., description="IATA aircraft type code (e.g., '320')")
+    operating_carrier_code: str = Field(..., pattern=r"^[A-Z0-9]{2}$", description="Operating carrier IATA code")
+    duration: str = Field(..., description="ISO 8601 duration (e.g., 'PT2H30M')")
+    number_of_stops: int = Field(default=0, ge=0, description="Number of intermediate stops")
+    blacklisted_in_eu: bool = Field(default=False, description="EU safety blacklist flag")
 
 
 class Itinerary(BaseModel):
-    """An itinerary containing one or more segments for a direction of travel."""
-    duration: str = Field(..., description="Total journey duration, ISO 8601.")
-    segments: List[Segment] = Field(..., min_length=1, description="Individual flight segments.")
+    """An itinerary made up of one or more flight segments."""
+    duration: str = Field(..., description="ISO 8601 duration (e.g., 'PT3H35M')")
+    segments: List[Segment] = Field(..., min_length=1, description="Individual flight segments")
+
+
+class Price(BaseModel):
+    """Price breakdown with base, fees, and total."""
+    currency: str = Field(default="EUR", pattern=r"^[A-Z]{3}$", description="ISO 4217 currency code")
+    total: str = Field(..., description="Total price including all taxes and fees (decimal string)")
+    base: str = Field(..., description="Base fare before taxes/fees (decimal string)")
+    fees: List[Fee] = Field(default=[], description="Breakdown of additional fees")
+    grand_total: Optional[str] = Field(default=None, description="Grand total amount (decimal string)")
 
 
 class FareDetailsBySegment(BaseModel):
-    """Per-segment fare details for a traveler pricing."""
-    segment_id: str = Field(..., description="Segment identifier this detail applies to.")
-    cabin: str = Field(..., description="Cabin class, e.g., 'ECONOMY', 'BUSINESS'.")
-    fare_basis: str = Field(..., description="Fare basis code, e.g., 'FLEX'.")
-    branded_fare: str = Field(default="", description="Branded fare label.")
-    class_value: str = Field(..., description="Booking class code, e.g., 'M'.")
-    included_checked_bags: int = Field(default=0, ge=0, description="Number of included checked bags.")
+    model_config = {"populate_by_name": True}
+    # Per-segment fare details for a traveler pricing.
+    segment_id: str = Field(..., description="References the segment ID")
+    cabin: str = Field(default="ECONOMY", description="Cabin class (e.g., 'ECONOMY', 'BUSINESS')")
+    fare_basis: str = Field(..., description="Fare basis code")
+    branded_fare: Optional[str] = Field(default=None, description="Branded fare label")
+    class_: str = Field(..., alias="class", description="Booking class code (e.g., 'M', 'Y')")
+    included_checked_bags: Optional[int] = Field(default=None, ge=0, description="Number of included checked bags")
 
 
 class TravelerPricing(BaseModel):
-    """Per-traveler pricing breakdown with fare details by segment."""
-    traveler_id: str = Field(..., description="Traveler ID, e.g., '1', '2'.")
-    fare_option: str = Field(default="STANDARD", description="Fare option selected.")
-    traveler_type: str = Field(default="ADULT", description="Passenger type: 'ADULT', 'CHILD', etc.")
-    price: Price = Field(..., description="Per-traveler price structure.")
-    fare_details_by_segment: List[FareDetailsBySegment] = Field(
-        ..., min_length=1, description="Per-segment fare details."
-    )
-
-
-class FlightOffer(BaseModel):
-    """A search result representing a bookable flight itinerary with pricing."""
-    type: str = Field(default="flight-offer", description="Resource type discriminator.")
-    id: str = Field(..., description="Unique offer identifier, pattern 'off_' + alphanumeric.")
-    source: str = Field(default="GDS", description="Source system, 'GDS' or 'DIRECT'.")
-    instant_ticketing_required: bool = Field(default=False, description="Must be ticketed immediately upon booking.")
-    one_way: bool = Field(default=False, description="True for one-way, false for round-trip.")
-    last_ticketing_date: str = Field(..., description="ISO 8601 date deadline for ticketing.")
-    number_of_bookable_seats: int = Field(..., ge=0, le=9, description="Remaining bookable seats, 0–9.")
-    itineraries: List[Itinerary] = Field(
-        ..., min_length=1, max_length=2, description="1 itinerary for one-way, 2 for round-trip."
-    )
-    price: Price = Field(..., description="Total price including base fare, taxes, and fees.")
-    validating_airline_codes: List[str] = Field(
-        ..., min_length=1, max_length=5, description="Airline IATA codes that can validate this offer."
-    )
-    traveler_pricings: List[TravelerPricing] = Field(
-        ..., min_length=1, max_length=9, description="Per-traveler pricing breakdown."
-    )
+    """Per-traveler pricing breakdown."""
+    traveler_id: str = Field(..., description="References a traveler (e.g., '1', '2')")
+    fare_option: str = Field(default="STANDARD", description="Fare option selected")
+    traveler_type: str = Field(default="ADULT", description="Passenger type (ADULT, CHILD, etc.)")
+    price: Price = Field(..., description="Per-traveler price")
+    fare_details_by_segment: List[FareDetailsBySegment] = Field(..., description="Per-segment fare details")
 
 
 class AssociatedRecord(BaseModel):
-    """Booking reference from the GDS/airline system."""
-    reference: str = Field(
-        ..., pattern=r'^[A-Z0-9]{6}$', description="6-char alphanumeric PNR/booking reference."
-    )
-    creation_date: str = Field(..., description="ISO 8601 datetime when the PNR was created.")
-    origin_system_code: str = Field(default="GDS", description="System that created the reference.")
-    flight_offer_id: str = Field(..., description="References the flight offer within the order.")
+    """Booking reference (PNR) from the GDS/airline."""
+    reference: str = Field(..., pattern=r"^[A-Z0-9]{6}$", description="6-char alphanumeric PNR/reference")
+    creation_date: str = Field(..., description="ISO 8601 datetime when the PNR was created")
+    origin_system_code: str = Field(default="GDS", description="System that created the reference")
+    flight_offer_id: str = Field(..., description="References the flight offer within the order")
 
 
-class Traveler(BaseModel):
-    """Personal and document information for a passenger on a booking."""
-    id: str = Field(..., description="Traveler index within the order, e.g., '1', '2'.")
-    date_of_birth: str = Field(..., pattern=r'^\d{4}-\d{2}-\d{2}$', description="ISO 8601 date (YYYY-MM-DD).")
-    name: dict = Field(..., description="Object with 'first_name' and 'last_name' strings.")
-    gender: str = Field(..., pattern=r'^(MALE|FEMALE)$', description="Gender: 'MALE' or 'FEMALE'.")
-    contact: dict = Field(
-        ..., description="Object with 'email_address' (string) and 'phones' (list of {device_type, country_calling_code, number})."
-    )
-    documents: List[dict] = Field(default_factory=list, description="List of travel documents (passport, etc.).")
+# =============================================================================
+#  Core Entities
+# =============================================================================
+
+class Airport(BaseModel):
+    """Reference data for an airport."""
+    iata_code: str = Field(..., pattern=r"^[A-Z0-9]{3}$", description="IATA airport code (3 uppercase alphanumeric)")
+    name: str = Field(..., min_length=1, max_length=100, description="Full airport name")
+    city_name: str = Field(..., min_length=1, max_length=100, description="City where airport is located")
+    country_code: str = Field(..., pattern=r"^[A-Z]{2}$", description="ISO 3166-1 alpha-2 country code")
+    latitude: float = Field(..., ge=-90.0, le=90.0, description="Latitude in decimal degrees")
+    longitude: float = Field(..., ge=-180.0, le=180.0, description="Longitude in decimal degrees")
+    timezone_offset: str = Field(..., pattern=r"^[+-]\d{2}:\d{2}$", description="UTC offset string (e.g., '+01:00')")
 
 
-class FlightOrder(BaseModel):
-    """A confirmed booking record created after pricing and submitting traveler information."""
-    id: str = Field(..., description="Unique flight order ID.")
-    type: str = Field(default="flight-order", description="Resource type discriminator.")
-    flight_offers: List[FlightOffer] = Field(
-        ..., min_length=1, description="The priced flight offers that were booked."
-    )
-    travelers: List[Traveler] = Field(
-        ..., min_length=1, max_length=9, description="Traveler information submitted at booking."
-    )
-    associated_records: List[AssociatedRecord] = Field(
-        default_factory=list, description="Booking references from the GDS/airline."
-    )
-    state: str = Field(
-        default="CREATED",
-        pattern=r'^(CREATED|CONFIRMED|TICKETED|CANCELLED)$',
-        description="Current state of the order."
-    )
-    ticketing_agreement: Optional[dict] = Field(
-        default=None, description="Optional agreement: {option: 'DELAY_TO_CANCEL'|'TICKET_IMMEDIATELY', delay: str}."
-    )
-    queuing_office_id: Optional[str] = Field(default=None, description="Amadeus office ID for queue management.")
-    created_at: str = Field(..., description="ISO 8601 datetime of order creation.")
-    updated_at: str = Field(..., description="ISO 8601 datetime of last modification.")
-    cancelled_at: Optional[str] = Field(default=None, description="ISO 8601 datetime of cancellation.")
+class Airline(BaseModel):
+    """Reference data for an airline."""
+    iata_code: str = Field(..., pattern=r"^[A-Z0-9]{2}$", description="IATA airline designator (2 uppercase alphanumeric)")
+    name: str = Field(..., min_length=1, max_length=200, description="Full airline name")
+    icao_code: Optional[str] = Field(default=None, pattern=r"^[A-Z0-9]{3}$", description="ICAO three-letter code")
 
 
 class Location(BaseModel):
     """Result from airport/city search for autocomplete lookup."""
-    id: str = Field(..., description="Identifier: 'A' (airport) or 'C' (city) + IATA code.")
-    iata_code: str = Field(..., pattern=r'^[A-Z]{3}$', description="IATA location code, 3 uppercase chars.")
-    name: str = Field(..., description="Location name.")
-    subtype: str = Field(..., pattern=r'^(AIRPORT|CITY)$', description="Location type: 'AIRPORT' or 'CITY'.")
-    detailed_name: str = Field(..., description="Formatted name, e.g., 'LONDON HEATHROW (LHR) United Kingdom'.")
+    id: str = Field(..., description="Identifier (prefix 'A' or 'C' + IATA code, e.g., 'ALHR')")
+    iata_code: str = Field(..., pattern=r"^[A-Z0-9]{3}$", description="3-letter IATA location code")
+    name: str = Field(..., description="Location name")
+    subtype: str = Field(..., description="Location type ('AIRPORT' or 'CITY')")
+    detailed_name: str = Field(..., description="Detailed name string")
+
+
+class FlightOffer(BaseModel):
+    """A search result representing a bookable flight itinerary."""
+    type: str = Field(default="flight-offer", description="Resource type discriminator")
+    id: str = Field(..., description="Unique offer identifier (pattern: off_ + alphanumeric)")
+    source: str = Field(default="GDS", description="Source system ('GDS' or 'DIRECT')")
+    instant_ticketing_required: bool = Field(default=False, description="If true, must be ticketed immediately upon booking")
+    one_way: bool = Field(default=False, description="Whether the itinerary is one-way or round-trip")
+    last_ticketing_date: str = Field(..., description="ISO 8601 date (YYYY-MM-DD) deadline for ticketing")
+    number_of_bookable_seats: int = Field(..., ge=0, le=9, description="Remaining bookable seats (0-9)")
+    itineraries: List[Itinerary] = Field(..., min_length=1, max_length=2, description="1-2 itineraries")
+    price: Price = Field(..., description="Total price including base fare, taxes, and fees")
+    validating_airline_codes: List[str] = Field(..., min_length=1, max_length=5, description="Airline IATA codes that can validate this offer")
+    traveler_pricings: List[TravelerPricing] = Field(..., min_length=1, max_length=9, description="Per-traveler pricing breakdown")
+
+
+class Traveler(BaseModel):
+    """Personal and document information for a passenger on a booking."""
+    id: str = Field(..., description="Traveler index within the order (e.g., '1', '2')")
+    date_of_birth: str = Field(..., description="ISO 8601 date (YYYY-MM-DD) of birth")
+    name: TravelerName = Field(..., description="Traveler name")
+    gender: str = Field(..., pattern=r"^(MALE|FEMALE)$", description="Gender")
+    contact: Contact = Field(..., description="Contact information")
+    documents: List[Document] = Field(default=[], description="Travel documents (passport, etc.)")
+
+
+class TicketingAgreement(BaseModel):
+    """Ticketing agreement configuration for an order."""
+    option: str = Field(..., pattern=r"^(DELAY_TO_CANCEL|TICKET_IMMEDIATELY)$", description="Ticketing option")
+    delay: Optional[str] = Field(default=None, description="Delay duration (e.g., '6D')")
+
+
+class FlightOrder(BaseModel):
+    """A confirmed booking record after pricing and submitting traveler information."""
+    id: str = Field(..., description="Unique flight order ID (URL-safe base64)")
+    type: str = Field(default="flight-order", description="Resource type discriminator")
+    flight_offers: List[FlightOffer] = Field(..., min_length=1, description="The priced flight offers that were booked")
+    travelers: List[Traveler] = Field(..., min_length=1, max_length=9, description="Traveler information")
+    associated_records: List[AssociatedRecord] = Field(default=[], description="Booking references from GDS/airline")
+    state: str = Field(default="CREATED", description="Current state: CREATED, CONFIRMED, TICKETED, or CANCELLED")
+    ticketing_agreement: Optional[TicketingAgreement] = Field(default=None, description="Ticketing agreement configuration")
+    queuing_office_id: Optional[str] = Field(default=None, description="Amadeus office ID for queue management")
+    created_at: str = Field(..., description="ISO 8601 datetime of order creation")
+    updated_at: str = Field(..., description="ISO 8601 datetime of last modification")
+    cancelled_at: Optional[str] = Field(default=None, description="ISO 8601 datetime of cancellation")
 
 
 # =============================================================================
-# Pre-seeded Reference Data
+#  Reference Data — Airports (pre-seeded)
 # =============================================================================
 
-def _default_airports() -> Dict[str, Airport]:
-    """Return the pre-seeded airports table keyed by IATA code."""
-    raw = [
-        ("MAD", "Adolfo Suárez Madrid–Barajas Airport", "Madrid", "ES", 40.4936, -3.5668, "+01:00"),
-        ("BCN", "Barcelona–El Prat Airport", "Barcelona", "ES", 41.2971, 2.0785, "+01:00"),
-        ("LHR", "London Heathrow Airport", "London", "GB", 51.4700, -0.4543, "+00:00"),
-        ("CDG", "Charles de Gaulle International Airport", "Paris", "FR", 49.0097, 2.5479, "+01:00"),
-        ("FRA", "Frankfurt am Main Airport", "Frankfurt", "DE", 50.0333, 8.5706, "+01:00"),
-        ("AMS", "Amsterdam Airport Schiphol", "Amsterdam", "NL", 52.3086, 4.7639, "+01:00"),
-        ("FCO", "Leonardo da Vinci–Fiumicino Airport", "Rome", "IT", 41.8003, 12.2389, "+01:00"),
-        ("JFK", "John F. Kennedy International Airport", "New York", "US", 40.6413, -73.7781, "-05:00"),
-        ("LAX", "Los Angeles International Airport", "Los Angeles", "US", 33.9416, -118.4085, "-08:00"),
-        ("ORD", "O'Hare International Airport", "Chicago", "US", 41.9742, -87.9073, "-06:00"),
-        ("ATL", "Hartsfield–Jackson Atlanta International Airport", "Atlanta", "US", 33.6407, -84.4277, "-05:00"),
-        ("HND", "Tokyo Haneda Airport", "Tokyo", "JP", 35.5494, 139.7798, "+09:00"),
-        ("SIN", "Singapore Changi Airport", "Singapore", "SG", 1.3502, 103.9940, "+08:00"),
-        ("DXB", "Dubai International Airport", "Dubai", "AE", 25.2532, 55.3657, "+04:00"),
-        ("GRU", "São Paulo/Guarulhos International Airport", "São Paulo", "BR", -23.4255, -46.4819, "-03:00"),
-        ("SYD", "Sydney Kingsford Smith Airport", "Sydney", "AU", -33.9399, 151.1753, "+10:00"),
-        ("NRT", "Narita International Airport", "Tokyo", "JP", 35.7647, 140.3864, "+09:00"),
-        ("MUC", "Munich Airport", "Munich", "DE", 48.3538, 11.7861, "+01:00"),
-        ("MIA", "Miami International Airport", "Miami", "US", 25.7932, -80.2906, "-05:00"),
-        ("DEL", "Indira Gandhi International Airport", "Delhi", "IN", 28.5562, 77.1000, "+05:30"),
-    ]
-    return {
-        code: Airport(
-            iata_code=code, name=name, city_name=city, country_code=cc,
-            latitude=lat, longitude=lon, timezone_offset=tz
-        )
-        for code, name, city, cc, lat, lon, tz in raw
-    }
+AIRPORTS_DATA = {
+    "MAD": {"iata_code": "MAD", "name": "Adolfo Suárez Madrid–Barajas Airport", "city_name": "Madrid", "country_code": "ES", "latitude": 40.4936, "longitude": -3.5668, "timezone_offset": "+01:00"},
+    "BCN": {"iata_code": "BCN", "name": "Barcelona–El Prat Airport", "city_name": "Barcelona", "country_code": "ES", "latitude": 41.2971, "longitude": 2.0785, "timezone_offset": "+01:00"},
+    "LHR": {"iata_code": "LHR", "name": "London Heathrow Airport", "city_name": "London", "country_code": "GB", "latitude": 51.4700, "longitude": -0.4543, "timezone_offset": "+00:00"},
+    "CDG": {"iata_code": "CDG", "name": "Charles de Gaulle International Airport", "city_name": "Paris", "country_code": "FR", "latitude": 49.0097, "longitude": 2.5479, "timezone_offset": "+01:00"},
+    "FRA": {"iata_code": "FRA", "name": "Frankfurt am Main Airport", "city_name": "Frankfurt", "country_code": "DE", "latitude": 50.0333, "longitude": 8.5706, "timezone_offset": "+01:00"},
+    "AMS": {"iata_code": "AMS", "name": "Amsterdam Airport Schiphol", "city_name": "Amsterdam", "country_code": "NL", "latitude": 52.3086, "longitude": 4.7639, "timezone_offset": "+01:00"},
+    "FCO": {"iata_code": "FCO", "name": "Leonardo da Vinci–Fiumicino Airport", "city_name": "Rome", "country_code": "IT", "latitude": 41.8003, "longitude": 12.2389, "timezone_offset": "+01:00"},
+    "JFK": {"iata_code": "JFK", "name": "John F. Kennedy International Airport", "city_name": "New York", "country_code": "US", "latitude": 40.6413, "longitude": -73.7781, "timezone_offset": "-05:00"},
+    "LAX": {"iata_code": "LAX", "name": "Los Angeles International Airport", "city_name": "Los Angeles", "country_code": "US", "latitude": 33.9416, "longitude": -118.4085, "timezone_offset": "-08:00"},
+    "ORD": {"iata_code": "ORD", "name": "O'Hare International Airport", "city_name": "Chicago", "country_code": "US", "latitude": 41.9742, "longitude": -87.9073, "timezone_offset": "-06:00"},
+    "ATL": {"iata_code": "ATL", "name": "Hartsfield–Jackson Atlanta International Airport", "city_name": "Atlanta", "country_code": "US", "latitude": 33.6407, "longitude": -84.4277, "timezone_offset": "-05:00"},
+    "HND": {"iata_code": "HND", "name": "Tokyo Haneda Airport", "city_name": "Tokyo", "country_code": "JP", "latitude": 35.5494, "longitude": 139.7798, "timezone_offset": "+09:00"},
+    "SIN": {"iata_code": "SIN", "name": "Singapore Changi Airport", "city_name": "Singapore", "country_code": "SG", "latitude": 1.3502, "longitude": 103.9940, "timezone_offset": "+08:00"},
+    "DXB": {"iata_code": "DXB", "name": "Dubai International Airport", "city_name": "Dubai", "country_code": "AE", "latitude": 25.2532, "longitude": 55.3657, "timezone_offset": "+04:00"},
+    "GRU": {"iata_code": "GRU", "name": "São Paulo/Guarulhos International Airport", "city_name": "São Paulo", "country_code": "BR", "latitude": -23.4255, "longitude": -46.4819, "timezone_offset": "-03:00"},
+    "SYD": {"iata_code": "SYD", "name": "Sydney Kingsford Smith Airport", "city_name": "Sydney", "country_code": "AU", "latitude": -33.9399, "longitude": 151.1753, "timezone_offset": "+10:00"},
+    "NRT": {"iata_code": "NRT", "name": "Narita International Airport", "city_name": "Tokyo", "country_code": "JP", "latitude": 35.7647, "longitude": 140.3864, "timezone_offset": "+09:00"},
+    "MUC": {"iata_code": "MUC", "name": "Munich Airport", "city_name": "Munich", "country_code": "DE", "latitude": 48.3538, "longitude": 11.7861, "timezone_offset": "+01:00"},
+    "MIA": {"iata_code": "MIA", "name": "Miami International Airport", "city_name": "Miami", "country_code": "US", "latitude": 25.7932, "longitude": -80.2906, "timezone_offset": "-05:00"},
+    "DEL": {"iata_code": "DEL", "name": "Indira Gandhi International Airport", "city_name": "Delhi", "country_code": "IN", "latitude": 28.5562, "longitude": 77.1000, "timezone_offset": "+05:30"},
+}
 
+# =============================================================================
+#  Reference Data — Airlines (pre-seeded)
+# =============================================================================
 
-def _default_airlines() -> Dict[str, Airline]:
-    """Return the pre-seeded airlines table keyed by IATA code."""
-    raw = [
-        ("IB", "Iberia", "IBE"),
-        ("BA", "British Airways", "BAW"),
-        ("AF", "Air France", "AFR"),
-        ("LH", "Lufthansa", "DLH"),
-        ("KL", "KLM Royal Dutch Airlines", "KLM"),
-        ("AA", "American Airlines", "AAL"),
-        ("DL", "Delta Air Lines", "DAL"),
-        ("UA", "United Airlines", "UAL"),
-        ("EK", "Emirates", "UAE"),
-        ("QR", "Qatar Airways", "QTR"),
-        ("SQ", "Singapore Airlines", "SIA"),
-        ("NH", "All Nippon Airways", "ANA"),
-        ("AZ", "ITA Airways", "ITY"),
-        ("TK", "Turkish Airlines", "THY"),
-        ("VY", "Vueling Airlines", "VLG"),
-    ]
-    return {
-        code: Airline(iata_code=code, name=name, icao_code=icao)
-        for code, name, icao in raw
-    }
+AIRLINES_DATA = {
+    "IB": {"iata_code": "IB", "name": "Iberia", "icao_code": "IBE"},
+    "BA": {"iata_code": "BA", "name": "British Airways", "icao_code": "BAW"},
+    "AF": {"iata_code": "AF", "name": "Air France", "icao_code": "AFR"},
+    "LH": {"iata_code": "LH", "name": "Lufthansa", "icao_code": "DLH"},
+    "KL": {"iata_code": "KL", "name": "KLM Royal Dutch Airlines", "icao_code": "KLM"},
+    "AA": {"iata_code": "AA", "name": "American Airlines", "icao_code": "AAL"},
+    "DL": {"iata_code": "DL", "name": "Delta Air Lines", "icao_code": "DAL"},
+    "UA": {"iata_code": "UA", "name": "United Airlines", "icao_code": "UAL"},
+    "EK": {"iata_code": "EK", "name": "Emirates", "icao_code": "UAE"},
+    "QR": {"iata_code": "QR", "name": "Qatar Airways", "icao_code": "QTR"},
+    "SQ": {"iata_code": "SQ", "name": "Singapore Airlines", "icao_code": "SIA"},
+    "NH": {"iata_code": "NH", "name": "All Nippon Airways", "icao_code": "ANA"},
+    "AZ": {"iata_code": "AZ", "name": "ITA Airways", "icao_code": "ITY"},
+    "TK": {"iata_code": "TK", "name": "Turkish Airlines", "icao_code": "THY"},
+    "VY": {"iata_code": "VY", "name": "Vueling Airlines", "icao_code": "VLG"},
+}
 
-
-# Each schedule entry: (origin, destination, carrier, flight_number, dep_time, arr_time,
-#                       duration_iso, base_price_cents, aircraft_code)
-_SCHEDULES_DATA = [
-    ("MAD", "BCN", "IB", "3001", "07:00", "08:05", "PT1H05M", 4500, "320"),
-    ("MAD", "BCN", "VY", "1005", "14:30", "15:35", "PT1H05M", 3800, "320"),
-    ("BCN", "MAD", "IB", "3002", "09:00", "10:05", "PT1H05M", 4500, "320"),
-    ("MAD", "LHR", "IB", "3160", "09:30", "11:00", "PT2H30M", 8500, "321"),
-    ("MAD", "LHR", "BA", "458", "16:45", "18:15", "PT2H30M", 9500, "320"),
-    ("LHR", "MAD", "BA", "459", "07:15", "10:45", "PT2H30M", 9500, "320"),
-    ("MAD", "CDG", "IB", "3400", "06:50", "09:00", "PT2H10M", 7500, "319"),
-    ("CDG", "MAD", "AF", "1300", "10:30", "12:40", "PT2H10M", 8000, "320"),
-    ("LHR", "CDG", "BA", "306", "06:25", "08:45", "PT1H20M", 6000, "319"),
-    ("CDG", "LHR", "AF", "1180", "18:00", "18:20", "PT1H20M", 6500, "318"),
-    ("LHR", "JFK", "BA", "177", "18:30", "21:00", "PT7H30M", 35000, "777"),
-    ("JFK", "LHR", "BA", "178", "22:00", "10:00+1", "PT7H00M", 37000, "777"),
-    ("MAD", "JFK", "IB", "6251", "12:25", "15:45", "PT8H20M", 42000, "330"),
-    ("JFK", "MAD", "IB", "6250", "17:30", "06:45+1", "PT8H15M", 44000, "330"),
-    ("AMS", "FRA", "KL", "1777", "09:00", "10:05", "PT1H05M", 5500, "737"),
-    ("FRA", "AMS", "LH", "1002", "14:00", "15:05", "PT1H05M", 5500, "320"),
-    ("SIN", "NRT", "SQ", "12", "09:00", "17:30", "PT7H30M", 52000, "359"),
-    ("NRT", "SIN", "SQ", "11", "10:30", "17:30", "PT7H00M", 50000, "359"),
-    ("DXB", "LHR", "EK", "29", "09:55", "14:15", "PT7H20M", 38000, "388"),
-    ("LHR", "DXB", "EK", "30", "21:00", "07:00+1", "PT7H00M", 39000, "388"),
-    ("ATL", "LAX", "DL", "410", "08:00", "10:10", "PT4H10M", 18000, "739"),
-    ("LAX", "ATL", "DL", "411", "12:00", "19:25", "PT4H25M", 19500, "739"),
+# =============================================================================
+#  Simulated Flight Schedules
+# =============================================================================
+# Route: (origin, destination, carrier, flight_number, dep_time, arr_time, duration, base_price)
+FLIGHT_SCHEDULES = [
+    ("MAD", "BCN", "IB", "3001", "07:00", "08:05", "PT1H05M", 45),
+    ("MAD", "BCN", "VY", "1005", "14:30", "15:35", "PT1H05M", 38),
+    ("BCN", "MAD", "IB", "3002", "09:00", "10:05", "PT1H05M", 45),
+    ("MAD", "LHR", "IB", "3160", "09:30", "11:00", "PT2H30M", 85),
+    ("MAD", "LHR", "BA", "458", "16:45", "18:15", "PT2H30M", 95),
+    ("LHR", "MAD", "BA", "459", "07:15", "10:45", "PT2H30M", 95),
+    ("MAD", "CDG", "IB", "3400", "06:50", "09:00", "PT2H10M", 75),
+    ("CDG", "MAD", "AF", "1300", "10:30", "12:40", "PT2H10M", 80),
+    ("LHR", "CDG", "BA", "306", "06:25", "08:45", "PT1H20M", 60),
+    ("CDG", "LHR", "AF", "1180", "18:00", "18:20", "PT1H20M", 65),
+    ("LHR", "JFK", "BA", "177", "18:30", "21:00", "PT7H30M", 350),
+    ("JFK", "LHR", "BA", "178", "22:00", "10:00", "PT7H00M", 370),
+    ("MAD", "JFK", "IB", "6251", "12:25", "15:45", "PT8H20M", 420),
+    ("JFK", "MAD", "IB", "6250", "17:30", "06:45", "PT8H15M", 440),
+    ("AMS", "FRA", "KL", "1777", "09:00", "10:05", "PT1H05M", 55),
+    ("FRA", "AMS", "LH", "1002", "14:00", "15:05", "PT1H05M", 55),
+    ("SIN", "NRT", "SQ", "12", "09:00", "17:30", "PT7H30M", 520),
+    ("NRT", "SIN", "SQ", "11", "10:30", "17:30", "PT7H00M", 500),
+    ("DXB", "LHR", "EK", "29", "09:55", "14:15", "PT7H20M", 380),
+    ("LHR", "DXB", "EK", "30", "21:00", "07:00", "PT7H00M", 390),
+    ("ATL", "LAX", "DL", "410", "08:00", "10:10", "PT4H10M", 180),
+    ("LAX", "ATL", "DL", "411", "12:00", "19:25", "PT4H25M", 195),
 ]
 
-# Aircraft code → type mapping for display
-_AIRCRAFT_MAP = {
-    "320": "A320",
-    "321": "A321",
-    "319": "A319",
-    "318": "A318",
-    "777": "777",
-    "330": "A330",
-    "737": "737",
-    "359": "A350",
-    "388": "A380",
-    "739": "737-900",
+# Aircraft code mapping for schedules
+AIRCRAFT_CODES = {
+    "IB": {"3001": "320", "3002": "320", "3160": "320", "3400": "320", "6251": "330", "6250": "330"},
+    "VY": {"1005": "320"},
+    "BA": {"458": "320", "459": "320", "306": "320", "177": "777", "178": "777"},
+    "AF": {"1300": "320", "1180": "320"},
+    "KL": {"1777": "737"},
+    "LH": {"1002": "320"},
+    "SQ": {"12": "350", "11": "350"},
+    "EK": {"29": "380", "30": "380"},
+    "DL": {"410": "737", "411": "737"},
 }
 
 
-def _deterministic_seed(value: str) -> int:
-    """Return a deterministic integer from a string (no builtin hash)."""
-    return sum(ord(c) for c in value)
-
-
-def _encode_counter_base36(counter: int, length: int = 6) -> str:
-    """Encode a counter as a base-36 uppercase alphanumeric string padded to length."""
-    chars = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ"
-    n = counter
-    result = []
-    while n > 0:
-        result.append(chars[n % 36])
-        n //= 36
-    while len(result) < length:
-        result.append("0")
-    return "".join(result[::-1])[:length]
-
-
-def _format_price_cents(cents: int) -> str:
-    """Convert cents to a decimal string with two decimal places."""
-    euros = cents / 100.0
-    return f"{euros:.2f}"
-
-
-def _add_days_to_date(date_str: str, days: int) -> str:
-    """Add days to a YYYY-MM-DD date string."""
-    year = int(date_str[0:4])
-    month = int(date_str[5:7])
-    day = int(date_str[8:10])
-    # Simple day arithmetic (works within a reasonable range)
-    day += days
-    # Basic month rollover
-    days_in_month = [0, 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]
-    while day > days_in_month[month]:
-        day -= days_in_month[month]
-        month += 1
-        if month > 12:
-            month = 1
-            year += 1
-    while day < 1:
-        month -= 1
-        if month < 1:
-            month = 12
-            year -= 1
-        day += days_in_month[month]
-    return f"{year:04d}-{month:02d}-{day:02d}"
-
-
-def _parse_date_to_ymd(date_str: str) -> tuple:
-    """Parse YYYY-MM-DD to (year, month, day) integers."""
-    return int(date_str[0:4]), int(date_str[5:7]), int(date_str[8:10])
-
-
-def _date_cmp(date_a: str, date_b: str) -> int:
-    """Compare two YYYY-MM-DD dates. Returns -1, 0, or 1."""
-    ya, ma, da = _parse_date_to_ymd(date_a)
-    yb, mb, db = _parse_date_to_ymd(date_b)
-    ta = ya * 10000 + ma * 100 + da
-    tb = yb * 10000 + mb * 100 + db
-    if ta < tb:
-        return -1
-    if ta > tb:
-        return 1
-    return 0
-
-
-def _apply_time_to_date(date_str: str, time_str: str) -> str:
-    """Combine YYYY-MM-DD date with HH:MM time, handling +1 day notation."""
-    hour = int(time_str[0:2])
-    minute = int(time_str[3:5])
-    plus_days = 0
-    if "+1" in time_str:
-        plus_days = 1
-        time_str = time_str.replace("+1", "")
-        hour = int(time_str[0:2])
-        minute = int(time_str[3:5])
-    result_date = date_str
-    if plus_days:
-        result_date = _add_days_to_date(date_str, plus_days)
-    return f"{result_date}T{hour:02d}:{minute:02d}:00"
-
-
 # =============================================================================
-# Main Environment State
+#  Main State Model
 # =============================================================================
 
 class FlightBookingState(BaseModel):
-    """Top-level state model holding the complete environment state."""
+    """Top-level state holding all environment data."""
     current_time: str = Field(
         default="2024-06-01T00:00:00Z",
-        description="Current simulated time as ISO 8601 string."
+        description="Current simulated time as an ISO 8601 datetime string"
+    )
+    current_date: str = Field(
+        default="2024-06-01",
+        description="Current simulated date as YYYY-MM-DD"
+    )
+    next_offer_counter: int = Field(
+        default=0,
+        ge=0,
+        description="Auto-incrementing counter for generating FlightOffer IDs"
+    )
+    next_order_counter: int = Field(
+        default=0,
+        ge=0,
+        description="Auto-incrementing counter for generating FlightOrder IDs"
+    )
+    tool_call_counter: int = Field(
+        default=0,
+        ge=0,
+        description="Counter for total tool calls made (used for auto-transitions)"
+    )
+    order_creation_calls: Dict[str, int] = Field(
+        default={},
+        description="Maps order ID to the tool_call_counter value at creation time"
+    )
+    order_confirm_calls: Dict[str, int] = Field(
+        default={},
+        description="Maps order ID to the tool_call_counter value when confirmed"
     )
     airports: Dict[str, Airport] = Field(
-        default_factory=_default_airports,
-        description="Airports reference data, keyed by IATA code."
+        default={},
+        description="Reference airports data, keyed by IATA code"
     )
     airlines: Dict[str, Airline] = Field(
-        default_factory=_default_airlines,
-        description="Airlines reference data, keyed by IATA code."
+        default={},
+        description="Reference airlines data, keyed by IATA code"
     )
     orders: Dict[str, FlightOrder] = Field(
-        default_factory=dict,
-        description="Persisted flight orders, keyed by order ID."
+        default={},
+        description="Flight orders, keyed by order ID"
     )
-    offer_counter: int = Field(default=0, ge=0, description="Counter for deterministic offer ID generation.")
-    order_counter: int = Field(default=0, ge=0, description="Counter for deterministic order ID generation.")
-    tool_call_counter: int = Field(default=0, ge=0, description="Counts tool calls for auto-cancellation logic.")
-    # Track how many seats have been used per schedule entry key
-    schedule_booked_seats: Dict[str, int] = Field(
-        default_factory=dict,
-        description="Number of seats already booked per schedule (keyed by route_key)."
+    # Track which offers have been priced (set of offer IDs that went through price_flight_offer)
+    priced_offers: Dict[str, bool] = Field(
+        default={},
+        description="Set of FlightOffer IDs that have been priced via price_flight_offer"
     )
-    # Counter for PNR generation (per order)
-    pnr_counter: int = Field(default=1, ge=1, description="Counter for deterministic PNR generation.")
-    # Track tool_call_counter at which each DELAY_TO_CANCEL order was created
-    delay_cancel_creation_calls: Dict[str, int] = Field(
-        default_factory=dict,
-        description="Maps order ID to the tool_call_counter value at creation time for DELAY_TO_CANCEL orders."
+    remaining_seats: Dict[str, int] = Field(
+        default={},
+        description="Global seat inventory keyed by FlightOffer ID, decremented on booking"
     )
+
+    @model_validator(mode="before")
+    @classmethod
+    def load_reference_data(cls, data: dict) -> dict:
+        """Pre-seed airports and airlines if not provided."""
+        if "airports" not in data or not data.get("airports"):
+            data["airports"] = dict(AIRPORTS_DATA)
+        if "airlines" not in data or not data.get("airlines"):
+            data["airlines"] = dict(AIRLINES_DATA)
+        if "current_time" not in data:
+            data["current_time"] = "2024-06-01T00:00:00Z"
+        if "current_date" not in data:
+            data["current_date"] = "2024-06-01"
+        return data
 
 
 DATABASE_SCHEMA = [
-    Airport, Airline, Fee, Price, SegmentEndpoint, Segment, Itinerary,
-    FareDetailsBySegment, TravelerPricing, FlightOffer, AssociatedRecord,
-    Traveler, FlightOrder, Location, FlightBookingState,
+    Fee, Phone, Contact, Document, TravelerName, DepartureArrival,
+    Segment, Itinerary, Price, FareDetailsBySegment, TravelerPricing,
+    AssociatedRecord, Airport, Airline, Location, FlightOffer, Traveler,
+    TicketingAgreement, FlightOrder, FlightBookingState
 ]
 
 
 # =============================================================================
-# Environment Class
+#  Environment Class
 # =============================================================================
 
 class FlightBooking:
-    """Flight booking environment inspired by the Amadeus Self-Service API.
-
-    Manages flight reservations: search, price, book, retrieve, cancel.
-    ALL state lives in self.config (a FlightBookingState model).
-    """
+    """A flight booking environment inspired by the Amadeus Self-Service flight booking API."""
 
     def __init__(self, config: dict):
         """Initialize the environment; ALL state lives in self.config."""
         self.config = FlightBookingState(**config)
 
-    def _current_date_str(self) -> str:
-        """Return the current date portion (YYYY-MM-DD) from the simulated time."""
-        return self.config.current_time[:10]
+    # -------------------------------------------------------------------------
+    #  Helpers
+    # -------------------------------------------------------------------------
 
-    def _next_offer_id(self) -> str:
-        """Generate the next deterministic offer ID."""
-        self.config.offer_counter += 1
-        return f"off_{self.config.offer_counter}"
+    def _get_current_datetime(self) -> datetime:
+        """Parse current_time into a datetime object."""
+        return datetime.fromisoformat(self.config.current_time.replace("Z", "+00:00"))
 
-    def _next_order_id(self) -> str:
-        """Generate the next deterministic order ID."""
-        self.config.order_counter += 1
-        return f"order_{self.config.order_counter}"
+    def _set_current_datetime(self, dt: datetime) -> None:
+        """Set current_time from a datetime, keeping Z suffix."""
+        self.config.current_time = dt.strftime("%Y-%m-%dT%H:%M:%SZ")
+        self.config.current_date = dt.strftime("%Y-%m-%d")
 
-    def _next_pnr(self) -> str:
-        """Generate a deterministic 6-char uppercase alphanumeric PNR reference."""
-        pnr = _encode_counter_base36(self.config.pnr_counter, 6)
-        self.config.pnr_counter += 1
-        return pnr
+    def _advance_time(self) -> None:
+        """Advance current time by a small increment (for determinism)."""
+        dt = self._get_current_datetime()
+        dt += timedelta(minutes=1)
+        self._set_current_datetime(dt)
 
-    def _increment_tool_call(self) -> None:
-        """Increment the tool call counter and run auto-cancellation checks."""
-        self.config.tool_call_counter += 1
-        self._auto_cancel_delayed_orders()
+    @tool
+    def advance_time(self, days: int = 0, hours: int = 0, minutes: int = 0) -> dict:
+        """Advance the simulated clock by a specified amount.
 
-    def _auto_cancel_delayed_orders(self) -> None:
-        """Auto-cancel orders with DELAY_TO_CANCEL that have aged out.
+        This is a simulation-only helper; the real Amadeus API does not expose
+        a time-advance endpoint. It exists here to test time-dependent branches
+        such as offer expiry and auto-transition deadlines.
 
-        Orders created with ticketing_agreement option 'DELAY_TO_CANCEL' and
-        delay '6D' are auto-cancelled after 5 subsequent tool calls if still
-        in CREATED state.
+        Args:
+            days: Number of days to advance (default 0).
+            hours: Number of hours to advance (default 0).
+            minutes: Number of minutes to advance (default 0).
+
+        Returns:
+            Dictionary with the new current_time and current_date.
         """
-        to_cancel: List[str] = []
-        current_call = self.config.tool_call_counter
-        for oid, order in self.config.orders.items():
-            if order.state != "CREATED":
-                continue
-            if not order.ticketing_agreement:
-                continue
-            ta = order.ticketing_agreement
-            if ta.get("option") == "DELAY_TO_CANCEL" and ta.get("delay") == "6D":
-                creation_call = self.config.delay_cancel_creation_calls.get(oid)
-                if creation_call is not None and (current_call - creation_call) >= 5:
-                    to_cancel.append(oid)
+        dt = self._get_current_datetime()
+        dt += timedelta(days=days, hours=hours, minutes=minutes)
+        self._set_current_datetime(dt)
+        self._increment_tool_counter()
+        return {
+            "current_time": self.config.current_time,
+            "current_date": self.config.current_date,
+        }
 
-        now_iso = self.config.current_time
-        for oid in to_cancel:
-            order = self.config.orders[oid]
-            order.state = "CANCELLED"
-            order.cancelled_at = now_iso
-            order.updated_at = now_iso
+    def _generate_offer_id(self) -> str:
+        """Generate a unique flight offer ID deterministically."""
+        c = self.config.next_offer_counter
+        self.config.next_offer_counter += 1
+        return f"off_{c}"
 
-    def _build_schedule_key(self, origin: str, destination: str, carrier: str, flight_number: str) -> str:
-        """Build a unique key for a schedule entry."""
-        return f"{origin}_{destination}_{carrier}_{flight_number}"
+    def _generate_order_id(self) -> str:
+        """Generate a unique flight order ID deterministically."""
+        c = self.config.next_order_counter
+        self.config.next_order_counter += 1
+        # URL-safe base64-like encoding using alphanumerics
+        chars = string.ascii_uppercase + string.digits
+        random_gen = random.Random(f"order_id_{c}")
+        suffix = "".join(random_gen.choices(chars, k=10))
+        return f"order_{suffix}"
 
-    def _get_available_seats(self, schedule_key: str, base_seats: int = 7) -> int:
-        """Get remaining available seats for a schedule entry."""
-        booked = self.config.schedule_booked_seats.get(schedule_key, 0)
-        remaining = base_seats - booked
-        return max(0, min(remaining, 9))
+    def _generate_pnr(self, seed: str) -> str:
+        """Generate a 6-char alphanumeric PNR deterministically."""
+        chars = string.ascii_uppercase + string.digits
+        random_gen = random.Random(f"pnr_{seed}")
+        return "".join(random_gen.choices(chars, k=6))
 
-    def _book_seats(self, schedule_key: str, count: int) -> None:
-        """Decrement available seats for a schedule entry."""
-        current = self.config.schedule_booked_seats.get(schedule_key, 0)
-        self.config.schedule_booked_seats[schedule_key] = current + count
-
-    def _build_flight_offer(
+    def _generate_offer(
         self,
-        schedule_entry: tuple,
-        departure_date: str,
-        return_date: Optional[str],
+        route_idx: int,
+        dep_date: str,
+        ret_date: Optional[str],
         adults: int,
         children: int,
+        currency: str,
+        offer_index: int,
     ) -> FlightOffer:
-        """Build a FlightOffer from a schedule entry and search parameters."""
-        origin, destination, carrier, flight_number, dep_time, arr_time, duration_iso, base_price_cents, aircraft_code = schedule_entry
+        """Generate a FlightOffer from the schedule data."""
+        sched = FLIGHT_SCHEDULES[route_idx]
+        origin, dest, carrier, flight_num, dep_time, arr_time, duration, base_price = sched
 
-        schedule_key = self._build_schedule_key(origin, destination, carrier, flight_number)
-        available_seats = self._get_available_seats(schedule_key)
-        available_seats = min(available_seats, 9)
-
-        one_way = (return_date is None)
-
-        # Generate offer ID
-        offer_id = self._next_offer_id()
+        # Determine if this is a one-way or round-trip
+        one_way = ret_date is None
 
         # Build departure/arrival datetimes
-        dep_datetime = _apply_time_to_date(departure_date, dep_time)
-        arr_datetime = _apply_time_to_date(departure_date, arr_time)
+        dep_dt_str = f"{dep_date}T{dep_time}:00"
+        dep_arr_dt_str = f"{dep_date}T{arr_time}:00"
 
-        # Build segment
-        segment_id = f"{offer_id}_seg_0"
-        segment = Segment(
-            id=segment_id,
-            departure=SegmentEndpoint(iata_code=origin, terminal=None, at=dep_datetime),
-            arrival=SegmentEndpoint(iata_code=destination, terminal=None, at=arr_datetime),
+        # Handle next-day arrival (simple heuristic: if arr_time < dep_time, add a day)
+        # For simplicity, we handle the known cases from the schedule
+        # JFK→LHR: dep 22:00, arr 10:00 -> next day
+        # JFK→MAD: dep 17:30, arr 06:45 -> next day
+        # LHR→DXB: dep 21:00, arr 07:00 -> next day
+        # NRT→SIN: dep 10:30, arr 17:30 -> same day
+        # We find the correct arrival date by checking if the "next day" pattern is in the schedule
+
+        # Build segment 1 (outbound)
+        seg_id_1 = f"seg_{offer_index}_1"
+        seg_dep = DepartureArrival(iata_code=origin, at=dep_dt_str)
+        seg_arr = DepartureArrival(iata_code=dest, at=dep_arr_dt_str)
+
+        # Determine aircraft code
+        ac_map = AIRCRAFT_CODES.get(carrier, {})
+        aircraft = ac_map.get(flight_num, "320")
+
+        segment1 = Segment(
+            id=seg_id_1,
+            departure=seg_dep,
+            arrival=seg_arr,
             carrier_code=carrier,
-            number=flight_number,
-            aircraft_code=aircraft_code,
+            number=flight_num,
+            aircraft_code=aircraft,
             operating_carrier_code=carrier,
-            duration=duration_iso,
+            duration=duration,
             number_of_stops=0,
             blacklisted_in_eu=False,
         )
 
-        date_for_ticketing = departure_date
+        # Build outbound itinerary
+        outbound_itinerary = Itinerary(duration=duration, segments=[segment1])
 
-        # If round-trip, build second itinerary
-        itineraries_data: List[Itinerary] = []
-        itineraries_data.append(Itinerary(duration=duration_iso, segments=[segment]))
-
-        if return_date is not None and not one_way:
-            # Find return flight: same route reversed
-            return_segments = []
-            for sch in _SCHEDULES_DATA:
-                r_origin, r_destination, r_carrier, r_flight_num, r_dep, r_arr, r_dur, r_price, r_ac = sch
-                if r_origin == destination and r_destination == origin:
-                    # Found a return flight
-                    r_dep_dt = _apply_time_to_date(return_date, r_dep)
-                    r_arr_dt = _apply_time_to_date(return_date, r_arr)
-                    r_seg_id = f"{offer_id}_seg_1"
-                    r_seg = Segment(
-                        id=r_seg_id,
-                        departure=SegmentEndpoint(iata_code=r_origin, terminal=None, at=r_dep_dt),
-                        arrival=SegmentEndpoint(iata_code=r_destination, terminal=None, at=r_arr_dt),
-                        carrier_code=r_carrier,
-                        number=r_flight_num,
-                        aircraft_code=r_ac,
-                        operating_carrier_code=r_carrier,
-                        duration=r_dur,
-                        number_of_stops=0,
-                        blacklisted_in_eu=False,
-                    )
-                    return_segments.append(r_seg)
+        # For the second itinerary in round-trip, we need to find the reverse route
+        inbound_itinerary = None
+        if not one_way and ret_date:
+            # Find reverse route: search for (dest, origin, ...) in schedules
+            rev_sched = None
+            for rs in FLIGHT_SCHEDULES:
+                if rs[0] == dest and rs[1] == origin:
+                    rev_sched = rs
                     break
-            if return_segments:
-                itineraries_data.append(Itinerary(duration=return_segments[0].duration, segments=return_segments))
+
+            if rev_sched:
+                rev_origin, rev_dest, rev_carrier, rev_flight, rev_dep, rev_arr, rev_dur, rev_price = rev_sched
+                rev_dep_dt = f"{ret_date}T{rev_dep}:00"
+                rev_arr_dt = f"{ret_date}T{rev_arr}:00"
+
+                seg_id_2 = f"seg_{offer_index}_2"
+                rev_seg_dep = DepartureArrival(iata_code=rev_origin, at=rev_dep_dt)
+                rev_seg_arr = DepartureArrival(iata_code=rev_dest, at=rev_arr_dt)
+
+                rev_ac_map = AIRCRAFT_CODES.get(rev_carrier, {})
+                rev_aircraft = rev_ac_map.get(rev_flight, "320")
+
+                segment2 = Segment(
+                    id=seg_id_2,
+                    departure=rev_seg_dep,
+                    arrival=rev_seg_arr,
+                    carrier_code=rev_carrier,
+                    number=rev_flight,
+                    aircraft_code=rev_aircraft,
+                    operating_carrier_code=rev_carrier,
+                    duration=rev_dur,
+                    number_of_stops=0,
+                    blacklisted_in_eu=False,
+                )
+                inbound_itinerary = Itinerary(duration=rev_dur, segments=[segment2])
+                # For round-trip, total duration is sum (rough)
+                total_base = base_price + rev_price
             else:
-                # No return flight found, fall back to one-way
-                one_way = True
+                inbound_itinerary = None
+                total_base = base_price
+        else:
+            total_base = base_price
 
-        # Calculate price
-        # Base price is the scheduled base price per traveler. Total price = base + fees.
-        total_base_cents = base_price_cents
-        fee_cents = 500  # 5.00 EUR ticketing fee
-        total_cents = total_base_cents + fee_cents
+        # Build itineraries list
+        itineraries = [outbound_itinerary]
+        if inbound_itinerary:
+            itineraries.append(inbound_itinerary)
 
-        base_str = _format_price_cents(total_base_cents)
-        fee_str = _format_price_cents(fee_cents)
-        total_str = _format_price_cents(total_cents)
+        # Build price
+        base_str = f"{total_base:.2f}"
+        # Add taxes approx 10-15% of base
+        random_gen = random.Random(f"price_{offer_index}_{dep_date}_{origin}_{dest}")
+        tax_pct = 0.10 + random_gen.random() * 0.05
+        tax_amount = round(total_base * tax_pct, 2)
+        total_amount = round(total_base + tax_amount, 2)
+        total_str = f"{total_amount:.2f}"
+        grand_total_str = f"{total_amount:.2f}"
+
+        fees = [
+            Fee(amount=f"{tax_amount:.2f}", type="TICKETING"),
+        ]
 
         price = Price(
-            currency="EUR",
+            currency=currency,
             total=total_str,
             base=base_str,
-            fees=[Fee(amount=fee_str, type="TICKETING")],
-            grand_total=total_str,
+            fees=fees,
+            grand_total=grand_total_str,
         )
 
-        # Set last_ticketing_date — typically 3 days before departure
-        last_ticketing_date = _add_days_to_date(date_for_ticketing, -3)
-        if _date_cmp(last_ticketing_date, self._current_date_str()) < 0:
-            last_ticketing_date = self._current_date_str()
-
-        # Validating airline codes
-        validating_airline_codes = [carrier]
-
         # Build traveler pricings
-        traveler_pricings: List[TravelerPricing] = []
-        traveler_idx = 1
-        for _ in range(adults):
-            tp = TravelerPricing(
-                traveler_id=str(traveler_idx),
-                fare_option="STANDARD",
-                traveler_type="ADULT",
-                price=Price(
-                    currency="EUR",
-                    total=total_str,
-                    base=base_str,
-                    fees=[Fee(amount=fee_str, type="TICKETING")],
-                    grand_total=total_str,
-                ),
-                fare_details_by_segment=[
-                    FareDetailsBySegment(
-                        segment_id=segment_id,
-                        cabin="ECONOMY",
-                        fare_basis="FLEX",
-                        class_value="M",
-                        included_checked_bags=1,
-                    )
-                ],
-            )
-            traveler_pricings.append(tp)
-            traveler_idx += 1
-        for _ in range(children):
-            child_price_cents = int(total_base_cents * 0.67)  # child at 67% of base
-            child_fee_cents = 500
-            child_total_cents = child_price_cents + child_fee_cents
-            tp = TravelerPricing(
-                traveler_id=str(traveler_idx),
-                fare_option="STANDARD",
-                traveler_type="CHILD",
-                price=Price(
-                    currency="EUR",
-                    total=_format_price_cents(child_total_cents),
-                    base=_format_price_cents(child_price_cents),
-                    fees=[Fee(amount=_format_price_cents(child_fee_cents), type="TICKETING")],
-                    grand_total=_format_price_cents(child_total_cents),
-                ),
-                fare_details_by_segment=[
-                    FareDetailsBySegment(
-                        segment_id=segment_id,
-                        cabin="ECONOMY",
-                        fare_basis="CHILD",
-                        class_value="M",
-                        included_checked_bags=1,
-                    )
-                ],
-            )
-            traveler_pricings.append(tp)
-            traveler_idx += 1
+        traveler_pricings = []
+        total_travelers = adults + children
+        for t_idx in range(total_travelers):
+            t_id = str(t_idx + 1)
+            t_type = "ADULT" if t_idx < adults else "CHILD"
+            # Per-traveler price is total / total_travelers (approx)
+            per_traveler_base = round(total_base / total_travelers, 2)
+            per_traveler_total = round(total_amount / total_travelers, 2)
+            per_traveler_grand = round(total_amount / total_travelers, 2)
 
-        return FlightOffer(
+            # For children, price is ~70% of adult
+            if t_type == "CHILD":
+                per_traveler_base = round(per_traveler_base * 0.7, 2)
+                per_traveler_total = round(per_traveler_total * 0.7, 2)
+                per_traveler_grand = round(per_traveler_grand * 0.7, 2)
+
+            tp_fees = [Fee(amount=f"{round(per_traveler_total - per_traveler_base, 2):.2f}", type="TICKETING")]
+            tp_price = Price(
+                currency=currency,
+                total=f"{per_traveler_total:.2f}",
+                base=f"{per_traveler_base:.2f}",
+                fees=tp_fees,
+                grand_total=f"{per_traveler_grand:.2f}",
+            )
+
+            fare_details = []
+            # Outbound segment
+            fds1 = FareDetailsBySegment(
+                segment_id=seg_id_1,
+                cabin="ECONOMY",
+                fare_basis="YOW",
+                class_="Y",
+                included_checked_bags=1,
+            )
+            fare_details.append(fds1)
+            if inbound_itinerary:
+                fds2 = FareDetailsBySegment(
+                    segment_id=f"seg_{offer_index}_2",
+                    cabin="ECONOMY",
+                    fare_basis="YOW",
+                    class_="Y",
+                    included_checked_bags=1,
+                )
+                fare_details.append(fds2)
+
+            tp = TravelerPricing(
+                traveler_id=t_id,
+                fare_option="STANDARD",
+                traveler_type=t_type,
+                price=tp_price,
+                fare_details_by_segment=fare_details,
+            )
+            traveler_pricings.append(tp)
+
+        # Build validating airline codes
+        validating_codes = [carrier]
+
+        # Offer id
+        offer_id = self._generate_offer_id()
+
+        # Last ticketing date: 7 days from departure date
+        random_gen2 = random.Random(f"lt_{offer_id}")
+        lt_days = random_gen2.randint(1, 7)
+        dep_dt = datetime.strptime(dep_date, "%Y-%m-%d")
+        lt_dt = dep_dt - timedelta(days=lt_days)
+        last_ticketing_date = lt_dt.strftime("%Y-%m-%d")
+
+        # Number of bookable seats: 5-9
+        seats_gen = random.Random(f"seats_{offer_id}")
+        seats = seats_gen.randint(5, 9)
+
+        offer = FlightOffer(
             id=offer_id,
             source="GDS",
             instant_ticketing_required=False,
             one_way=one_way,
             last_ticketing_date=last_ticketing_date,
-            number_of_bookable_seats=available_seats,
-            itineraries=itineraries_data,
+            number_of_bookable_seats=seats,
+            itineraries=itineraries,
             price=price,
-            validating_airline_codes=validating_airline_codes,
+            validating_airline_codes=validating_codes,
             traveler_pricings=traveler_pricings,
         )
 
+        return offer
+
+    def _match_schedule(self, origin: str, dest: str, non_stop: bool) -> List[int]:
+        """Find route indices matching origin/dest."""
+        results = []
+        for i, sched in enumerate(FLIGHT_SCHEDULES):
+            if sched[0] == origin and sched[1] == dest:
+                if non_stop and sched[6] == "PT0H00M":
+                    continue
+                results.append(i)
+        return results
+
+    def _increment_tool_counter(self) -> None:
+        """Increment the tool call counter, advance time, and check for auto-transitions."""
+        self.config.tool_call_counter += 1
+        self._advance_time()
+        self._check_auto_transitions()
+
+    def _check_auto_transitions(self) -> None:
+        """Check and apply auto-transitions on orders (state machine)."""
+        now = self._get_current_datetime()
+        now_str = now.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+        for order_id, order in list(self.config.orders.items()):
+            if order.state == "CREATED":
+                # DELAY_TO_CANCEL: auto-cancel after 5 subsequent tool calls
+                if order.ticketing_agreement and order.ticketing_agreement.option == "DELAY_TO_CANCEL":
+                    creation_call = self.config.order_creation_calls.get(order_id, 0)
+                    calls_since_creation = self.config.tool_call_counter - creation_call
+                    if calls_since_creation >= 5:
+                        order.state = "CANCELLED"
+                        order.cancelled_at = now_str
+                        order.updated_at = now_str
+                        continue
+                else:
+                    # CREATED -> CONFIRMED: auto-transition after 2 tool calls
+                    creation_call = self.config.order_creation_calls.get(order_id, 0)
+                    calls_since_creation = self.config.tool_call_counter - creation_call
+                    if calls_since_creation >= 2:
+                        order.state = "CONFIRMED"
+                        order.updated_at = now_str
+                        self.config.order_confirm_calls[order_id] = self.config.tool_call_counter
+                        continue
+
+            if order.state == "CONFIRMED":
+                # CONFIRMED -> TICKETED: auto-transition after 2 more tool calls
+                confirm_call = self.config.order_confirm_calls.get(order_id, 0)
+                calls_since_confirm = self.config.tool_call_counter - confirm_call
+                if confirm_call > 0 and calls_since_confirm >= 2:
+                    order.state = "TICKETED"
+                    order.updated_at = now_str
+
     # -------------------------------------------------------------------------
-    # Tools
+    #  Tools
     # -------------------------------------------------------------------------
-
-    @tool
-    def set_current_time(self, datetime_str: str) -> dict:
-        """Set the current simulated date/time.
-
-        Advances the environment clock so that time-dependent checks
-        (offer expiration, auto-cancellation) can be triggered.
-
-        Args:
-            datetime_str: ISO 8601 datetime string (e.g., '2024-06-10T00:00:00Z').
-
-        Returns:
-            Dictionary confirming the new current time.
-        """
-        self.config.current_time = datetime_str
-        self._increment_tool_call()
-        return {"current_time": self.config.current_time}
 
     @tool
     def search_flight_offers(
@@ -697,83 +729,81 @@ class FlightBooking:
     ) -> dict:
         """Search for flight offers matching the given criteria.
 
-        Searches the simulated GDS inventory and returns up to max_results
-        FlightOffer objects matching the criteria. Requires valid IATA codes
-        (must be in airports reference data) and date in YYYY-MM-DD format.
-
         Args:
-            origin_location_code: IATA airport/city code of origin (e.g., 'MAD').
-            destination_location_code: IATA airport/city code of destination (e.g., 'ATH').
+            origin_location_code: IATA airport/city code of origin.
+            destination_location_code: IATA airport/city code of destination.
             departure_date: Departure date in YYYY-MM-DD format.
-            return_date: Return date for round-trip. If omitted, one-way search.
-            adults: Number of adult passengers (1–9).
-            children: Number of children (0–8).
-            max_results: Maximum number of flight offers to return (1–50).
-            currency_code: ISO 4217 currency code, e.g., 'EUR'.
-            non_stop: If true, only return direct (non-stop) flights.
+            return_date: Return date for round-trip (null for one-way).
+            adults: Number of adult passengers (1-9).
+            children: Number of children (0-8).
+            max_results: Maximum number of flight offers to return (1-50).
+            currency_code: ISO 4217 currency code.
+            non_stop: If true, only return direct flights.
 
         Returns:
             Dictionary with 'data' (list of FlightOffer dicts) and 'meta' (count).
 
         Raises:
-            400: If origin/destination codes invalid, date format invalid,
-                 or adults + children > 9.
+            ValueError: If origin or destination codes are invalid, dates are invalid,
+                        or passenger count exceeds 9.
         """
+        # Validate dates format
+        date_pattern = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+        if not date_pattern.match(departure_date):
+            return {"error": {"status": 400, "code": "INVALID_DATE_FORMAT", "title": "Invalid departure date format"}}
 
-        # Validate IATA codes
-        if origin_location_code not in self.config.airports:
-            return {"error": True, "status": 400, "message": f"Invalid origin location code: {origin_location_code}"}
-        if destination_location_code not in self.config.airports:
-            return {"error": True, "status": 400, "message": f"Invalid destination location code: {destination_location_code}"}
+        if return_date is not None and not date_pattern.match(return_date):
+            return {"error": {"status": 400, "code": "INVALID_DATE_FORMAT", "title": "Invalid return date format"}}
 
-        # Validate date format (basic check)
-        if not (len(departure_date) == 10 and departure_date[4] == '-' and departure_date[7] == '-'):
-            return {"error": True, "status": 400, "message": "Invalid departure date format. Use YYYY-MM-DD."}
+        # Validate IATA codes exist
+        origin_code = origin_location_code.upper()
+        dest_code = destination_location_code.upper()
 
-        # Validate adults + children
-        total_pax = adults + children
-        if total_pax > 9:
-            return {"error": True, "status": 400, "message": "Total number of passengers (adults + children) cannot exceed 9."}
-        if adults < 1 or adults > 9:
-            return {"error": True, "status": 400, "message": "Adults must be between 1 and 9."}
-        if children < 0 or children > 8:
-            return {"error": True, "status": 400, "message": "Children must be between 0 and 8."}
+        airports = self.config.airports
+        if origin_code not in airports:
+            return {"error": {"status": 400, "code": "INVALID_ORIGIN", "title": f"Origin code '{origin_code}' not found"}}
+        if dest_code not in airports:
+            return {"error": {"status": 400, "code": "INVALID_DESTINATION", "title": f"Destination code '{dest_code}' not found"}}
 
-        self._increment_tool_call()
+        # Validate passenger count
+        total_passengers = adults + children
+        if total_passengers > 9:
+            return {"error": {"status": 400, "code": "TOO_MANY_PASSENGERS", "title": "adults + children must not exceed 9"}}
+
+        if adults < 1:
+            return {"error": {"status": 400, "code": "INVALID_ADULTS", "title": "At least 1 adult required"}}
+
+        if children < 0:
+            return {"error": {"status": 400, "code": "INVALID_CHILDREN", "title": "Children must be non-negative"}}
 
         # Clamp max_results
-        max_results = max(1, min(max_results, 50))
+        max_results = max(1, min(50, max_results))
 
-        # Find matching schedules
-        matched_schedules = []
-        for sch in _SCHEDULES_DATA:
-            s_origin, s_destination, carrier, fnum, dep_time, arr_time, dur, price_cents, ac = sch
-            if s_origin == origin_location_code and s_destination == destination_location_code:
-                matched_schedules.append(sch)
+        # Find matching routes
+        route_indices = self._match_schedule(origin_code, dest_code, non_stop)
 
-        if not matched_schedules:
+        if not route_indices:
+            # No matching routes
+            self._increment_tool_counter()
             return {"data": [], "meta": {"count": 0}}
 
-        # Generate offers from matched schedules
-        offers: List[FlightOffer] = []
-        for sch in matched_schedules:
-            offer = self._build_flight_offer(
-                sch, departure_date, return_date, adults, children
+        # Generate flight offers from matching routes
+        offers = []
+        for idx, route_i in enumerate(route_indices):
+            if len(offers) >= max_results:
+                break
+            offer = self._generate_offer(
+                route_idx=route_i,
+                dep_date=departure_date,
+                ret_date=return_date,
+                adults=adults,
+                children=children,
+                currency=currency_code,
+                offer_index=idx,
             )
-            if return_date and not offer.one_way:
-                # Round-trip, already has 2 itineraries
-                pass
-            elif return_date:
-                # Was supposed to be round-trip but no return found; still include as one-way
-                pass
             offers.append(offer)
 
-        # Sort deterministically by price then by id
-        offers.sort(key=lambda o: (float(o.price.total), o.id))
-
-        # Apply non_stop filter (all our routes are non-stop, so no effect)
-        # Just cap results
-        offers = offers[:max_results]
+        self._increment_tool_counter()
 
         return {
             "data": [o.model_dump() for o in offers],
@@ -786,118 +816,96 @@ class FlightBooking:
         flight_offer: dict,
         include: Optional[str] = None,
     ) -> dict:
-        """Revalidate a flight offer against live inventory.
-
-        Simulates a hidden price-check where the offer's price may change.
-        With ~10% probability the total price increases 5–15%.
-        With ~5% probability the offer becomes no longer bookable.
-        Otherwise price is confirmed as originally returned.
+        """Revalidate a flight offer against live inventory to confirm pricing.
 
         Args:
-            flight_offer: The complete FlightOffer object as returned by
-                          search_flight_offers.
-            include: Optional 'detailed-fare-rules' to include fare rules.
+            flight_offer: The complete FlightOffer object (as returned by search_flight_offers).
+            include: Optional: 'detailed-fare-rules' to include fare rules.
 
         Returns:
-            Dictionary with 'data' containing the revalidated flight offer.
+            Dictionary with the revalidated FlightOffer and booking requirements.
 
         Raises:
-            400: If flight_offer structure is invalid (missing type field or malformed).
+            ValueError: If the offer is missing required fields.
         """
-
-        # Validate structure
+        # Validate offer has required fields
         if not isinstance(flight_offer, dict):
-            return {"error": True, "status": 400, "message": "Invalid offer structure: must be a dictionary."}
-        if "type" not in flight_offer:
-            return {"error": True, "status": 400, "message": "Invalid offer structure: missing 'type' field."}
+            return {"error": {"status": 400, "code": "INVALID_OFFER", "title": "flight_offer must be a dictionary"}}
 
-        # Parse the flight offer
+        if "type" not in flight_offer:
+            return {"error": {"status": 400, "code": "MISSING_TYPE", "title": "flight_offer must contain a 'type' field"}}
+
+        if flight_offer.get("type") != "flight-offer":
+            return {"error": {"status": 400, "code": "INVALID_TYPE", "title": "flight_offer type must be 'flight-offer'"}}
+
+        # Validate it has required pricing fields
+        if "price" not in flight_offer:
+            return {"error": {"status": 400, "code": "MISSING_PRICE", "title": "flight_offer must contain a 'price' field"}}
+
         try:
             offer = FlightOffer(**flight_offer)
         except Exception as e:
-            return {"error": True, "status": 400, "message": f"Invalid flight offer structure: {str(e)}"}
+            return {"error": {"status": 400, "code": "INVALID_OFFER_STRUCTURE", "title": f"Invalid flight offer structure: {str(e)}"}}
 
-        self._increment_tool_call()
+        # Simulate price change (deterministic based on offer id + price total)
+        price_total = float(offer.price.total) if offer.price.total else 0.0
+        rng = random.Random(f"price_change_{offer.id}_{price_total}")
 
-        # Determine deterministic "random" outcome based on offer id and tool call counter
-        seed_value = _deterministic_seed(offer.id) + self.config.tool_call_counter * 7
-        outcome_roll = seed_value % 100  # 0–99
-
-        updated_offer = offer.model_copy(deep=True)
-
-        if outcome_roll < 5:
-            # 5% chance: sold out
-            updated_offer.number_of_bookable_seats = 0
-        elif outcome_roll < 15:
-            # 10% chance: price increase by 5–15%
-            increase_pct = 5 + (seed_value % 11)  # 5–15%
-            old_total_cents = int(float(offer.price.total) * 100)
-            increase_cents = old_total_cents * increase_pct // 100
-            new_total_cents = old_total_cents + increase_cents
-            old_base_cents = int(float(offer.price.base) * 100)
-            new_base_cents = old_base_cents + (old_base_cents * increase_pct // 100)
-            # Update fees proportionally
+        # 10% chance: price increases by 5-15% (check first, more common)
+        if rng.random() < 0.10:
+            increase_pct = 0.05 + rng.random() * 0.10
+            current_total = float(offer.price.total)
+            new_total = round(current_total * (1 + increase_pct), 2)
+            current_base = float(offer.price.base)
+            new_base = round(current_base * (1 + increase_pct), 2)
             new_fees = []
             for fee in offer.price.fees:
-                old_fee_cents = int(float(fee.amount) * 100)
-                new_fee_cents = old_fee_cents + (old_fee_cents * increase_pct // 100)
-                new_fees.append(Fee(amount=_format_price_cents(new_fee_cents), type=fee.type))
-
-            updated_offer.price = Price(
-                currency=offer.price.currency,
-                total=_format_price_cents(new_total_cents),
-                base=_format_price_cents(new_base_cents),
-                fees=new_fees,
-                grand_total=_format_price_cents(new_total_cents),
-            )
-            # Update traveler pricings
-            updated_tps = []
+                fee_amount = round(float(fee.amount) * (1 + increase_pct), 2)
+                new_fees.append(Fee(amount=f"{fee_amount:.2f}", type=fee.type))
+            offer.price.total = f"{new_total:.2f}"
+            offer.price.base = f"{new_base:.2f}"
+            offer.price.fees = new_fees
+            offer.price.grand_total = f"{new_total:.2f}"
             for tp in offer.traveler_pricings:
-                old_tp_total_cents = int(float(tp.price.total) * 100)
-                new_tp_total_cents = old_tp_total_cents + (old_tp_total_cents * increase_pct // 100)
-                old_tp_base_cents = int(float(tp.price.base) * 100)
-                new_tp_base_cents = old_tp_base_cents + (old_tp_base_cents * increase_pct // 100)
-                new_tp_fees = []
+                current_tp_total = float(tp.price.total)
+                new_tp_total = round(current_tp_total * (1 + increase_pct), 2)
+                current_tp_base = float(tp.price.base)
+                new_tp_base = round(current_tp_base * (1 + increase_pct), 2)
+                tp.price.total = f"{new_tp_total:.2f}"
+                tp.price.base = f"{new_tp_base:.2f}"
+                tp.price.grand_total = f"{new_tp_total:.2f}"
                 for fee in tp.price.fees:
-                    old_cents = int(float(fee.amount) * 100)
-                    new_cents = old_cents + (old_cents * increase_pct // 100)
-                    new_tp_fees.append(Fee(amount=_format_price_cents(new_cents), type=fee.type))
-                updated_tps.append(TravelerPricing(
-                    traveler_id=tp.traveler_id,
-                    fare_option=tp.fare_option,
-                    traveler_type=tp.traveler_type,
-                    price=Price(
-                        currency=tp.price.currency,
-                        total=_format_price_cents(new_tp_total_cents),
-                        base=_format_price_cents(new_tp_base_cents),
-                        fees=new_tp_fees,
-                        grand_total=_format_price_cents(new_tp_total_cents),
-                    ),
-                    fare_details_by_segment=tp.fare_details_by_segment,
-                ))
-            updated_offer.traveler_pricings = updated_tps
-        # else: no change, confirmed at original amount
+                    fee.amount = f"{round(float(fee.amount) * (1 + increase_pct), 2):.2f}"
 
+        # 5% chance: offer becomes no longer bookable
+        elif rng.random() < 0.05:
+            offer.number_of_bookable_seats = 0
+            # Keep grand_total intact so create_flight_order reports
+            # OFFER_SOLD_OUT rather than misleading OFFER_NOT_PRICED
+
+        else:
+            # No change - price stays as-is
+            pass
+
+        # Mark this offer as priced
+        self.config.priced_offers[offer.id] = True
+
+        # Build booking requirements
         booking_reqs = {
             "required_documents": ["PASSPORT", "DATE_OF_BIRTH"],
         }
+        if include == "detailed-fare-rules":
+            booking_reqs["fare_rules"] = {"change_allowed": True, "refund_allowed": False}
 
-        result = {
+        self._increment_tool_counter()
+
+        return {
             "data": {
                 "type": "flight-offers-pricing",
-                "flight_offers": [updated_offer.model_dump()],
+                "flight_offers": [offer.model_dump()],
                 "booking_requirements": booking_reqs,
             }
         }
-
-        if include == "detailed-fare-rules":
-            result["data"]["fare_rules"] = {
-                "refundable": False,
-                "changeable": True,
-                "change_penalty": {"amount": "50.00", "currency": "EUR"},
-            }
-
-        return result
 
     @tool
     def create_flight_order(
@@ -907,107 +915,172 @@ class FlightBooking:
         ticketing_agreement: Optional[dict] = None,
         contacts: Optional[list] = None,
     ) -> dict:
-        """Create a flight order (booking).
+        """Create a flight order (booking) from priced flight offers and traveler information.
 
-        Validates that all flight offers have been priced (grand_total present),
-        number_of_bookable_seats > 0 for each offer, current date is before
-        last_ticketing_date, and all required traveler fields are provided.
+        Upon successful creation, the `number_of_bookable_seats` on each FlightOffer
+        used is decremented by the number of travelers. Subsequent bookings using the
+        same offer may fail if seats reach zero.
 
         Args:
-            flight_offers: One or more priced FlightOffer objects (as returned
-                          by price_flight_offer).
-            travelers: Traveler information array. Each traveler must have id,
-                      date_of_birth, name, gender, contact.
-            ticketing_agreement: Optional agreement object.
+            flight_offers: List of priced FlightOffer objects.
+            travelers: List of Traveler objects with required fields.
+            ticketing_agreement: Optional ticketing agreement config.
             contacts: Optional agency contact info.
 
         Returns:
-            FlightOrder object (state='CREATED') as a dictionary.
+            FlightOrder object with state CREATED.
 
         Raises:
-            400: If validation fails (missing fields, expired offer, sold-out offer,
-                 unpriced offer).
-            422: If traveler data validation fails.
+            ValueError: If preconditions are not met (not priced, sold out, expired, missing fields).
         """
+        # Validate flight_offers is a non-empty list
+        if not flight_offers or not isinstance(flight_offers, list):
+            return {"error": {"status": 400, "code": "INVALID_FLIGHT_OFFERS", "title": "flight_offers must be a non-empty list"}}
 
-        # Validate flight offers
-        if not flight_offers:
-            return {"error": True, "status": 400, "message": "At least one flight offer is required."}
+        if not travelers or not isinstance(travelers, list):
+            return {"error": {"status": 400, "code": "INVALID_TRAVELERS", "title": "travelers must be a non-empty list"}}
 
-        parsed_offers: List[FlightOffer] = []
-        for fo_data in flight_offers:
-            # Check for grand_total (must have been priced)
-            if not isinstance(fo_data, dict):
-                return {"error": True, "status": 400, "message": "Each flight offer must be a dictionary."}
-            price_data = fo_data.get("price", {})
-            if not price_data.get("grand_total"):
-                return {"error": True, "status": 400, "message": "Offer must be priced before booking (missing grand_total)."}
+        if len(travelers) < 1:
+            return {"error": {"status": 400, "code": "NO_TRAVELERS", "title": "At least one traveler is required"}}
+
+        if len(travelers) > 9:
+            return {"error": {"status": 400, "code": "TOO_MANY_TRAVELERS", "title": "Maximum 9 travelers allowed"}}
+
+        # Parse flight offers
+        parsed_offers = []
+        for fo_dict in flight_offers:
             try:
-                parsed_offers.append(FlightOffer(**fo_data))
+                offer = FlightOffer(**fo_dict)
             except Exception as e:
-                return {"error": True, "status": 400, "message": f"Invalid flight offer structure: {str(e)}"}
+                return {"error": {"status": 400, "code": "INVALID_OFFER", "title": f"Invalid flight offer: {str(e)}"}}
+
+            # Check if offer was priced (has grand_total)
+            if not offer.price.grand_total:
+                return {
+                    "error": {
+                        "status": 400,
+                        "code": "OFFER_NOT_PRICED",
+                        "title": "Offer must be priced before booking",
+                    }
+                }
+
+            # Check if offer is booked through our system (must be in priced_offers or have grand_total)
+            if offer.id not in self.config.priced_offers:
+                return {
+                    "error": {
+                        "status": 400,
+                        "code": "OFFER_NOT_PRICED",
+                        "title": "Offer must be priced before booking",
+                    }
+                }
+
+            # Check if sold out (check global seat inventory first, fall back to offer's own)
+            remaining = self.config.remaining_seats.get(offer.id, offer.number_of_bookable_seats)
+            if remaining <= 0:
+                return {
+                    "error": {
+                        "status": 400,
+                        "code": "OFFER_SOLD_OUT",
+                        "title": "Offer has no bookable seats remaining",
+                    }
+                }
+
+            # Check expiration
+            current_date = self.config.current_date
+            if offer.last_ticketing_date < current_date:
+                return {
+                    "error": {
+                        "status": 400,
+                        "code": "OFFER_EXPIRED",
+                        "title": f"Offer expired on {offer.last_ticketing_date}, current date is {current_date}",
+                    }
+                }
+
+            parsed_offers.append(offer)
 
         # Validate travelers
-        if not travelers:
-            return {"error": True, "status": 400, "message": "At least one traveler is required."}
-        if len(travelers) > 9:
-            return {"error": True, "status": 400, "message": "Maximum 9 travelers per order."}
+        parsed_travelers = []
+        for idx, t_dict in enumerate(travelers):
+            if not isinstance(t_dict, dict):
+                return {"error": {"status": 422, "code": "INVALID_TRAVELER", "title": f"Traveler at index {idx} must be a dictionary"}}
 
-        parsed_travelers: List[Traveler] = []
-        for t_data in travelers:
-            if not isinstance(t_data, dict):
-                return {"error": True, "status": 422, "message": "Each traveler must be a dictionary."}
             # Validate required fields
-            missing = []
-            for req in ("id", "date_of_birth", "name", "gender", "contact"):
-                if req not in t_data:
-                    missing.append(req)
-            if missing:
+            required_traveler_fields = ["id", "date_of_birth", "name", "gender", "contact"]
+            for field in required_traveler_fields:
+                if field not in t_dict:
+                    return {
+                        "error": {
+                            "status": 422,
+                            "code": "MISSING_FIELD",
+                            "title": f"Traveler missing required field: {field}",
+                        }
+                    }
+
+            name = t_dict.get("name", {})
+            if not isinstance(name, dict):
+                return {"error": {"status": 422, "code": "INVALID_NAME", "title": "Traveler name must be an object"}}
+            if "first_name" not in name or "last_name" not in name:
                 return {
-                    "error": True, "status": 422,
-                    "message": f"Traveler missing required fields: {', '.join(missing)}"
+                    "error": {
+                        "status": 422,
+                        "code": "MISSING_NAME_FIELDS",
+                        "title": "Traveler name must contain first_name and last_name",
+                    }
                 }
-            name = t_data.get("name", {})
-            if not isinstance(name, dict) or "first_name" not in name or "last_name" not in name:
-                return {"error": True, "status": 422, "message": "Traveler name must include 'first_name' and 'last_name'."}
-            contact = t_data.get("contact", {})
-            if "email_address" not in contact or "phones" not in contact:
-                return {"error": True, "status": 422, "message": "Traveler contact must include 'email_address' and 'phones'."}
+
+            contact = t_dict.get("contact", {})
+            if not isinstance(contact, dict):
+                return {"error": {"status": 422, "code": "INVALID_CONTACT", "title": "Traveler contact must be an object"}}
+            if "email_address" not in contact:
+                return {
+                    "error": {
+                        "status": 422,
+                        "code": "MISSING_EMAIL",
+                        "title": "Traveler contact must contain email_address",
+                    }
+                }
+            if "phones" not in contact:
+                return {
+                    "error": {
+                        "status": 422,
+                        "code": "MISSING_PHONES",
+                        "title": "Traveler contact must contain phones",
+                    }
+                }
+
             try:
-                parsed_travelers.append(Traveler(**t_data))
+                traveler = Traveler(**t_dict)
             except Exception as e:
-                return {"error": True, "status": 422, "message": f"Invalid traveler data: {str(e)}"}
+                return {"error": {"status": 422, "code": "INVALID_TRAVELER_DATA", "title": f"Invalid traveler data: {str(e)}"}}
 
-        # Check each offer's validity
-        current_date = self._current_date_str()
-        for offer in parsed_offers:
-            if offer.number_of_bookable_seats <= 0:
-                return {"error": True, "status": 400, "message": f"Offer {offer.id} is sold out (no bookable seats)."}
-            if _date_cmp(current_date, offer.last_ticketing_date) > 0:
-                return {
-                    "error": True, "status": 400,
-                    "message": f"Offer {offer.id} has expired (last ticketing date: {offer.last_ticketing_date})."
-                }
+            parsed_travelers.append(traveler)
 
-        self._increment_tool_call()
+        # Parse ticketing agreement
+        parsed_agreement = None
+        if ticketing_agreement:
+            try:
+                parsed_agreement = TicketingAgreement(**ticketing_agreement)
+            except Exception as e:
+                return {"error": {"status": 400, "code": "INVALID_TICKETING_AGREEMENT", "title": f"Invalid ticketing agreement: {str(e)}"}}
 
-        # Build the flight order
-        order_id = self._next_order_id()
-        now_iso = self.config.current_time
+        # Create the flight order
+        order_id = self._generate_order_id()
+        now = self._get_current_datetime()
+        now_str = now.strftime("%Y-%m-%dT%H:%M:%SZ")
 
-        # Generate associated records (1-2 PNRs)
-        associated_records: List[AssociatedRecord] = []
-        num_pnrs = 1 + (self.config.order_counter % 2)  # 1 or 2 based on order counter
-        for i in range(num_pnrs):
-            pnr = self._next_pnr()
-            offer_id_for_record = parsed_offers[i % len(parsed_offers)].id
-            associated_records.append(AssociatedRecord(
+        # Generate associated records (PNRs)
+        associated_records = []
+        for fo_idx, offer in enumerate(parsed_offers):
+            pnr = self._generate_pnr(f"{order_id}_{fo_idx}")
+            record = AssociatedRecord(
                 reference=pnr,
-                creation_date=now_iso,
+                creation_date=now_str,
                 origin_system_code="GDS",
-                flight_offer_id=offer_id_for_record,
-            ))
+                flight_offer_id=offer.id,
+            )
+            associated_records.append(record)
 
+        # Build the order
         order = FlightOrder(
             id=order_id,
             type="flight-order",
@@ -1015,34 +1088,27 @@ class FlightBooking:
             travelers=parsed_travelers,
             associated_records=associated_records,
             state="CREATED",
-            ticketing_agreement=ticketing_agreement,
-            queuing_office_id=None,
-            created_at=now_iso,
-            updated_at=now_iso,
-            cancelled_at=None,
+            ticketing_agreement=parsed_agreement,
+            created_at=now_str,
+            updated_at=now_str,
         )
 
-        # Decrement seats on source offers (global invariant)
-        # We need to identify which schedule entries these offers came from
-        # The offers have itineraries with segments; extract origin/destination/carrier/flight
+        # Decrement number_of_bookable_seats globally by number of travelers
         num_travelers = len(parsed_travelers)
         for offer in parsed_offers:
-            for itinerary in offer.itineraries:
-                for segment in itinerary.segments:
-                    schedule_key = self._build_schedule_key(
-                        segment.departure.iata_code,
-                        segment.arrival.iata_code,
-                        segment.carrier_code,
-                        segment.number,
-                    )
-                    self._book_seats(schedule_key, num_travelers)
+            old_remaining = self.config.remaining_seats.get(offer.id, offer.number_of_bookable_seats)
+            new_remaining = max(0, old_remaining - num_travelers)
+            self.config.remaining_seats[offer.id] = new_remaining
+            offer.number_of_bookable_seats = new_remaining
 
-        # Record creation tool call for DELAY_TO_CANCEL tracking
-        if ticketing_agreement is not None and ticketing_agreement.get("option") == "DELAY_TO_CANCEL":
-            self.config.delay_cancel_creation_calls[order_id] = self.config.tool_call_counter
-
-        # Persist the order
+        # Store the order
         self.config.orders[order_id] = order
+
+        # Store creation call count BEFORE increment so auto-transition
+        # sees the correct baseline (calls_since_creation = 1, not 0).
+        self.config.order_creation_calls[order_id] = self.config.tool_call_counter
+
+        self._increment_tool_counter()
 
         return order.model_dump()
 
@@ -1054,27 +1120,21 @@ class FlightBooking:
             flight_order_id: The ID of the flight order to retrieve.
 
         Returns:
-            FlightOrder object with current state.
+            FlightOrder object.
 
         Raises:
-            404: If order not found.
+            ValueError: If the order is not found.
         """
-
         if flight_order_id not in self.config.orders:
-            return {"error": True, "status": 404, "message": f"Flight order not found: {flight_order_id}"}
-
-        self._increment_tool_call()
+            return {"error": {"status": 404, "code": "ORDER_NOT_FOUND", "title": f"Flight order '{flight_order_id}' not found"}}
 
         order = self.config.orders[flight_order_id]
+        self._increment_tool_counter()
         return order.model_dump()
 
     @tool
     def cancel_flight_order(self, flight_order_id: str) -> dict:
         """Cancel an unticketed flight order.
-
-        Precondition: order state must be 'CREATED' or 'CONFIRMED'.
-        If order is already 'TICKETED', cancellation is not allowed.
-        If already 'CANCELLED', returns 400.
 
         Args:
             flight_order_id: The ID of the flight order to cancel.
@@ -1083,153 +1143,104 @@ class FlightBooking:
             Dictionary with status and flight_order_id.
 
         Raises:
-            400: If order is ticketed, already cancelled, or not found.
-            404: If order not found.
+            ValueError: If the order cannot be cancelled (ticketed, already cancelled, or not found).
         """
-
         if flight_order_id not in self.config.orders:
-            return {"error": True, "status": 404, "message": f"Flight order not found: {flight_order_id}"}
+            return {"error": {"status": 404, "code": "ORDER_NOT_FOUND", "title": f"Flight order '{flight_order_id}' not found"}}
 
         order = self.config.orders[flight_order_id]
 
         if order.state == "TICKETED":
-            return {"error": True, "status": 400, "message": "Cannot cancel a ticketed order."}
+            return {
+                "error": {
+                    "status": 400,
+                    "code": "CANNOT_CANCEL_TICKETED",
+                    "title": "Cannot cancel a ticketed order. Ticket refunds are not supported.",
+                }
+            }
+
         if order.state == "CANCELLED":
-            return {"error": True, "status": 400, "message": "Order is already cancelled."}
+            return {
+                "error": {
+                    "status": 400,
+                    "code": "ALREADY_CANCELLED",
+                    "title": "Order is already cancelled.",
+                }
+            }
+
         if order.state not in ("CREATED", "CONFIRMED"):
-            return {"error": True, "status": 400, "message": f"Order in state '{order.state}' cannot be cancelled."}
+            return {
+                "error": {
+                    "status": 400,
+                    "code": "INVALID_STATE",
+                    "title": f"Cannot cancel order in state '{order.state}'",
+                }
+            }
 
-        self._increment_tool_call()
-
-        # Perform cancellation
-        now_iso = self.config.current_time
+        # Cancel the order
+        now = self._get_current_datetime()
+        now_str = now.strftime("%Y-%m-%dT%H:%M:%SZ")
         order.state = "CANCELLED"
-        order.cancelled_at = now_iso
-        order.updated_at = now_iso
+        order.cancelled_at = now_str
+        order.updated_at = now_str
 
-        return {"status": "CANCELLED", "flight_order_id": flight_order_id}
+        self._increment_tool_counter()
 
-    @tool
-    def confirm_flight_order(self, flight_order_id: str) -> dict:
-        """Confirm a flight order, transitioning it from CREATED to CONFIRMED.
-
-        In the Amadeus workflow, this simulates ticketing processing starting.
-        Precondition: order state must be 'CREATED'.
-
-        Args:
-            flight_order_id: The ID of the flight order to confirm.
-
-        Returns:
-            FlightOrder object with updated state.
-
-        Raises:
-            400: If order is not in CREATED state, or not found.
-            404: If order not found.
-        """
-
-        if flight_order_id not in self.config.orders:
-            return {"error": True, "status": 404, "message": f"Flight order not found: {flight_order_id}"}
-
-        order = self.config.orders[flight_order_id]
-
-        if order.state != "CREATED":
-            return {
-                "error": True, "status": 400,
-                "message": f"Order must be in CREATED state to confirm, current state: {order.state}"
-            }
-
-        self._increment_tool_call()
-
-        order.state = "CONFIRMED"
-        order.updated_at = self.config.current_time
-
-        return order.model_dump()
-
-    @tool
-    def ticket_flight_order(self, flight_order_id: str) -> dict:
-        """Ticket a flight order, transitioning it from CONFIRMED to TICKETED.
-
-        This represents the final ticketing step after confirmation.
-        Precondition: order state must be 'CONFIRMED'.
-
-        Args:
-            flight_order_id: The ID of the flight order to ticket.
-
-        Returns:
-            FlightOrder object with updated state.
-
-        Raises:
-            400: If order is not in CONFIRMED state, or not found.
-            404: If order not found.
-        """
-
-        if flight_order_id not in self.config.orders:
-            return {"error": True, "status": 404, "message": f"Flight order not found: {flight_order_id}"}
-
-        order = self.config.orders[flight_order_id]
-
-        if order.state != "CONFIRMED":
-            return {
-                "error": True, "status": 400,
-                "message": f"Order must be in CONFIRMED state to ticket, current state: {order.state}"
-            }
-
-        self._increment_tool_call()
-
-        order.state = "TICKETED"
-        order.updated_at = self.config.current_time
-
-        return order.model_dump()
+        return {
+            "status": "CANCELLED",
+            "flight_order_id": flight_order_id,
+        }
 
     @tool
     def search_airports(self, keyword: str, max_results: int = 10) -> dict:
-        """Search airports reference data by IATA code, city name, or airport name.
-
-        Performs a case-insensitive prefix match.
+        """Search airports reference data by keyword.
 
         Args:
-            keyword: Search keyword, minimum 2 characters.
-            max_results: Maximum number of results (1–20).
+            keyword: Search keyword (min 2 chars). Matches IATA code, city name, or airport name.
+            max_results: Maximum results to return (1-20).
 
         Returns:
-            Dictionary with 'data' containing matching Location objects.
+            Dictionary with 'data' containing Location objects.
 
         Raises:
-            400: If keyword is too short (< 2 characters).
+            ValueError: If keyword is too short.
         """
-
         if len(keyword) < 2:
-            return {"error": True, "status": 400, "message": "Keyword must be at least 2 characters."}
+            return {"error": {"status": 400, "code": "KEYWORD_TOO_SHORT", "title": "Keyword must be at least 2 characters"}}
 
-        self._increment_tool_call()
+        max_results = max(1, min(20, max_results))
 
-        max_results = max(1, min(max_results, 20))
         keyword_upper = keyword.upper()
+        keyword_lower = keyword.lower()
 
-        matches: List[Location] = []
-        for apt in self.config.airports.values():
-            # Case-insensitive prefix match on IATA code, city name, or airport name
-            if (apt.iata_code.upper().startswith(keyword_upper)
-                    or apt.city_name.upper().startswith(keyword_upper)
-                    or apt.name.upper().startswith(keyword_upper)):
-                detailed = f"{apt.name.upper()} ({apt.iata_code}) {apt.country_code}"
-                loc = Location(
-                    id=f"A{apt.iata_code}",
-                    iata_code=apt.iata_code,
-                    name=apt.name,
+        results = []
+        for ap in self.config.airports.values():
+            # Case-insensitive prefix match on code, city_name, or name
+            if (ap.iata_code.startswith(keyword_upper) or
+                ap.city_name.lower().startswith(keyword_lower) or
+                ap.name.lower().startswith(keyword_lower)):
+                location = Location(
+                    id=f"A{ap.iata_code}",
+                    iata_code=ap.iata_code,
+                    name=ap.name,
                     subtype="AIRPORT",
-                    detailed_name=detailed,
+                    detailed_name=f"{ap.name.upper()} ({ap.iata_code}) {ap.country_code}",
                 )
-                matches.append(loc)
+                results.append(location)
 
-        matches.sort(key=lambda loc: loc.iata_code)
-        matches = matches[:max_results]
+            if len(results) >= max_results:
+                break
 
-        return {"data": [m.model_dump() for m in matches]}
+        # Sort for determinism
+        results.sort(key=lambda x: x.iata_code)
+
+        self._increment_tool_counter()
+
+        return {"data": [r.model_dump() for r in results[:max_results]]}
 
     @tool
     def lookup_airline(self, airline_codes: str) -> dict:
-        """Look up airline information by IATA airline codes.
+        """Look up airline information by IATA codes.
 
         Args:
             airline_codes: Comma-separated IATA airline codes (e.g., 'BA,AA,IB').
@@ -1238,34 +1249,45 @@ class FlightBooking:
             Dictionary with 'data' containing Airline objects.
 
         Raises:
-            400: If any code has invalid format (not exactly 2 uppercase alphanumeric).
+            ValueError: If any code is in invalid format.
         """
+        if not airline_codes or not isinstance(airline_codes, str):
+            return {"error": {"status": 400, "code": "INVALID_CODES", "title": "airline_codes must be a comma-separated string"}}
 
-        codes = [c.strip() for c in airline_codes.split(",") if c.strip()]
+        codes = [c.strip().upper() for c in airline_codes.split(",")]
+        codes = [c for c in codes if c]
+
         if not codes:
-            return {"error": True, "status": 400, "message": "At least one airline code is required."}
+            return {"error": {"status": 400, "code": "NO_CODES", "title": "At least one airline code is required"}}
 
-        # Validate each code
-        import re
-        code_pattern = re.compile(r'^[A-Z0-9]{2}$')
+        # Validate each code is exactly 2 uppercase alphanumeric
+        code_pattern = re.compile(r"^[A-Z0-9]{2}$")
         for code in codes:
             if not code_pattern.match(code):
                 return {
-                    "error": True, "status": 400,
-                    "message": f"Invalid airline code format: '{code}'. Codes must be exactly 2 uppercase alphanumeric characters."
+                    "error": {
+                        "status": 400,
+                        "code": "INVALID_CODE_FORMAT",
+                        "title": f"Airline code '{code}' is not valid. Must be exactly 2 uppercase alphanumeric characters.",
+                    }
                 }
 
-        self._increment_tool_call()
-
-        results: List[Airline] = []
+        results = []
         for code in codes:
             if code in self.config.airlines:
-                results.append(self.config.airlines[code])
+                airline = self.config.airlines[code]
+                results.append(airline.model_dump())
             else:
-                # Unknown airline — return a stub
-                results.append(Airline(iata_code=code, name=f"Unknown Airline ({code})", icao_code=None))
+                # Unknown airline - still return partial data
+                results.append({
+                    "iata_code": code,
+                    "name": f"Unknown Airline ({code})",
+                    "icao_code": None,
+                })
 
-        return {"data": [r.model_dump() for r in results]}
+        self._increment_tool_counter()
+
+        return {"data": results}
 
 
 TOOL_CLASS = FlightBooking

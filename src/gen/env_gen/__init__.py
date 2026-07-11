@@ -16,7 +16,7 @@ from src.utils.agent_tools import (
     search, batch_search, extract, get_sub_domains,
     read_sketch,
     write_code, edit_code,
-    read_test, write_test, edit_test,
+    write_test, edit_test,
 )
 from src.gen.env_gen.prompts import (
     RESEARCH_AGENT_USER_PROMPT,
@@ -79,8 +79,7 @@ class EnvGenConfig(GenConfig):
     environment_config_path: str = "config/environment_config.json"
 
     # Extra Info
-    research_guidance: str = None
-    draft_guidance: str = None
+    user_guidance: str = None
 
     def __post_init__(self):
         super().__post_init__()
@@ -149,7 +148,7 @@ class EnvGen(Gen):
             model=self.validate_model,
             model_settings=self.model_settings,
             instructions=get_validate_agent_instructions,
-            tools=[read_test, write_test, edit_test],
+            tools=[write_test, edit_test],
         )
 
     @retry("research_agent")
@@ -166,7 +165,7 @@ class EnvGen(Gen):
             prompt = RESEARCH_AGENT_USER_PROMPT.format(
                 current_sketches=current_sketches,
                 available_domains=available_domains,
-                user_guidence=context.config.research_guidance or "None",
+                user_guidence=context.config.user_guidance or "None",
             )
 
         # Run the agent
@@ -253,6 +252,10 @@ class EnvGen(Gen):
         code = context.extra_info.get("code")
         if not code:
             return EnvGenState.Coding
+        
+        # Check prior test script
+        test_path = self.config.temp_folder / f"{context.extra_info['env_name']}_test.py"
+        test_script = test_path.read_text(encoding="utf-8") if test_path.exists() else None
 
         # Prepare session and prompt
         agent = self.validate_agent
@@ -263,7 +266,16 @@ class EnvGen(Gen):
             draft_guidelines = [g for g in context.extra_info.get("guidelines", []) if isinstance(g, str) and g.strip()]
             guidelines = BASIC_GUIDELINES + draft_guidelines
             guidelines_text = "\n".join(f"[G{i}] {item}" for i, item in enumerate(guidelines, 1))
-            prompt = VALIDATE_AGENT_USER_PROMPT.format(code=code, guidelines=guidelines_text)
+            if test_script:
+                test_script_text = (
+                    "Here is the prior test script. You may rewrite it with `write_test` or adapt it with `edit_test`.\n"
+                    f"```python\n{test_script}\n```"
+                )
+            else:
+                test_script_text = "This is the first validation round. Write a fresh test script with `write_test`."
+            prompt = VALIDATE_AGENT_USER_PROMPT.format(
+                code=code, test_script=test_script_text, guidelines=guidelines_text,
+            )
 
         # Reset per-round tool-call budgets before running the agent
         context.extra_info["_tool_calls"] = {}
@@ -324,7 +336,7 @@ class EnvGen(Gen):
                 registry = {}
             registry[env_name] = {
                 "mode": self.config.mode.value,
-                "version": "v2",
+                "version": "v1",
                 "path": tool_path.as_posix(),
             }
             config_path.write_text(

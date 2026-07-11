@@ -421,10 +421,10 @@ async def execute_python_file(
 
 _TOOL_BUDGET = {
     "write_code": 1,
-    "edit_code": 2,
+    "edit_code": 4,
     "read_test": 3,
     "write_test": 1,
-    "edit_test": 2,
+    "edit_test": 4,
 }
 
 def _env_paths(ctx: RunContextWrapper) -> tuple[Path, Path]:
@@ -486,6 +486,38 @@ def _read_numbered(path: Path, offset: int, limit: int, missing_hint: str, label
         header += f" ({total - end} more line(s) below; raise offset to continue)"
     return f"{header}\n{body}"
 
+
+def _render_after_edit(new_text: str, placements: list[tuple[int, int]], context: int = 3) -> str:
+    """Line-numbered view of each edited region (±context lines), merged when adjacent.
+
+    Numbers are display-only, formatted `NNNN: ` to match the edit prefix guard, so the
+    agent sees the applied result and correct line numbers without a separate read.
+    """
+    lines = new_text.splitlines()
+    total = len(lines)
+    if total == 0:
+        return "(file is now empty)"
+
+    windows: list[list[int]] = []
+    for start, end in placements:
+        first = new_text.count("\n", 0, start)
+        last = new_text.count("\n", 0, max(start, end - 1))
+        windows.append([max(0, first - context), min(total - 1, last + context)])
+
+    windows.sort()
+    merged: list[list[int]] = []
+    for w in windows:
+        if merged and w[0] <= merged[-1][1] + 1:
+            merged[-1][1] = max(merged[-1][1], w[1])
+        else:
+            merged.append(w)
+
+    chunks = [
+        "\n".join(f"{i + 1:04d}: {lines[i]}" for i in range(a, b + 1))
+        for a, b in merged
+    ]
+    return "\n  ...\n".join(chunks)
+
 def _has_line_number_prefix(text: str) -> bool:
     """True if any line carries a `NNNN: ` read prefix (a pasted line-number artifact)."""
     return any(
@@ -502,6 +534,15 @@ def _find_all(haystack: str, needle: str) -> list[tuple[int, int]]:
         spans.append((i, i + n))
         i = haystack.find(needle, i + n)
     return spans
+
+def _not_found_hint(code: str, old_code: str) -> str:
+    """Best-effort hint for why an edit's old_code failed to match."""
+    first = next((ln for ln in old_code.splitlines() if ln.strip()), "").strip()
+    if first and first in code:
+        return (" Its first line is present but the full block doesn't match verbatim — "
+                "whitespace or an earlier edit likely shifted it; copy the exact current text.")
+    return " Check exact whitespace/indentation, or whether a prior edit already changed this text."
+
 
 def _apply_edits(path: Path, edits: Any, missing_hint: str, *, syntax_check: bool = False) -> tuple[bool, str]:
     """Validate then atomically apply exact replacements to the file.
@@ -524,7 +565,6 @@ def _apply_edits(path: Path, edits: Any, missing_hint: str, *, syntax_check: boo
         return False, f"Error reading the file: {e}"
 
     spans: list[dict] = []
-    summaries: list[tuple[str, list[tuple[int, int]]]] = []
     for idx, edit in enumerate(edits, 1):
         if not isinstance(edit, dict):
             return False, f"Error: edit {idx} must be an object with old_code and new_code."
@@ -549,7 +589,10 @@ def _apply_edits(path: Path, edits: Any, missing_hint: str, *, syntax_check: boo
 
         occ = _find_all(code, old_code)
         if not occ:
-            return False, f"Error: edit {idx} old_code was not found. No changes were written."
+            return False, (
+                f"Error: edit {idx} old_code was not found. No changes were written."
+                + _not_found_hint(code, old_code)
+            )
         if len(occ) > 1 and not replace_all:
             return False, (
                 f"Error: edit {idx} old_code matched {len(occ)} locations. Add surrounding "
@@ -558,8 +601,6 @@ def _apply_edits(path: Path, edits: Any, missing_hint: str, *, syntax_check: boo
 
         for start, end in occ:
             spans.append({"start": start, "end": end, "new_code": new_code, "index": idx})
-        tag = " (replace_all)" if replace_all else ""
-        summaries.append((f"edit {idx}{tag}", occ))
 
     spans.sort(key=lambda s: s["start"])
     for prev, cur in zip(spans, spans[1:]):
@@ -570,9 +611,16 @@ def _apply_edits(path: Path, edits: Any, missing_hint: str, *, syntax_check: boo
 
     out: list[str] = []
     cursor = 0
+    length = 0
+    placements: list[tuple[int, int]] = []  # (start, end) spans of each new_code in new_text
     for s in spans:
-        out.append(code[cursor:s["start"]])
+        seg = code[cursor:s["start"]]
+        out.append(seg)
+        length += len(seg)
+        start = length
         out.append(s["new_code"])
+        length += len(s["new_code"])
+        placements.append((start, length))
         cursor = s["end"]
     out.append(code[cursor:])
     new_text = "".join(out)
@@ -591,21 +639,15 @@ def _apply_edits(path: Path, edits: Any, missing_hint: str, *, syntax_check: boo
     except Exception as e:
         return False, f"Error writing the file: {e}"
 
-    report = [f"Applied {len(edits)} edit(s)."]
-    for label, occ in summaries:
-        ranges = ", ".join(
-            f"{code.count(chr(10), 0, s) + 1}-{code.count(chr(10), 0, e) + 1}"
-            for s, e in occ
-        )
-        report.append(f"{label}: replaced {len(occ)} location(s) at line(s) {ranges}")
-    return True, "\n".join(report)
+    header = f"Applied {len(edits)} edit(s) at {len(spans)} location(s). Updated region(s), current line numbers:"
+    return True, f"{header}\n{_render_after_edit(new_text, placements)}"
 
 async def _run_combined_test(code_path: Path, test_path: Path) -> str:
     """Concatenate implementation + test, run in a subprocess, and format the output."""
     if not code_path.exists():
-        return '<execution>\nError: No implementation found. Call `write_code` first.\n</execution>'
+        return '<execution>\nError: No implementation is available to test.\n</execution>'
     if not test_path.exists():
-        return '<execution>\nError: No test script found. Call `write_test` first.\n</execution>'
+        return '<execution>\nError: No test script has been saved yet.\n</execution>'
 
     code = code_path.read_text(encoding="utf-8")
     test_code = test_path.read_text(encoding="utf-8")
@@ -631,15 +673,21 @@ async def _run_combined_test(code_path: Path, test_path: Path) -> str:
 @function_tool(timeout=10.0)
 async def write_code(
     ctx: RunContextWrapper,
-    code: Annotated[str, Field(description="The complete clean Python implementation of database schema and tool class.")],
+    code: Annotated[str, Field(description="The complete Python implementation — the database schema and the tool class — as one self-contained module.")],
 ) -> str:
-    """Write the full environment implementation, overwriting any existing one. Does NOT execute it.
-    The syntax is checked first; if it is invalid, nothing is saved. Provide only the implementation code.
+    """Save the complete environment implementation, replacing any previous version.
+
+    The code is checked for valid Python syntax before saving: on a syntax error nothing is
+    written and the error is returned. The code is stored only — it is not executed. Pass the
+    entire module in one call: the schema models and the tool class together.
 
     Args:
-        code: The complete implementation code.
+        code: The full implementation source.
+
+    Returns:
+        Confirmation that the implementation was saved, or the syntax error that blocked it.
     """
-    guard = _over_budget(ctx, "write_code", "Use `edit_code` for further changes, or finalize your output.")
+    guard = _over_budget(ctx, "write_code", "The implementation is already saved this round; make further changes with a targeted edit, or finalize your output.")
     if guard:
         return guard
     code = _normalize_newlines(code)
@@ -659,40 +707,38 @@ async def write_code(
 async def edit_code(
     ctx: RunContextWrapper,
     edits: Annotated[List[Dict[str, Any]], Field(
-        description="List of exact replacements applied atomically (all-or-nothing). Each item has "
-                    "`old_code` (exact text to find, must be unique unless replace_all), `new_code` "
-                    "(replacement), and optional `replace_all` (bool, default false). Never include "
-                    "read line-number prefixes in old_code."
+        description="A non-empty list of exact-text replacements, applied atomically (all-or-nothing). "
+                    "Each item: `old_code` (exact text to find, copied verbatim from the file, unique "
+                    "unless replace_all), `new_code` (replacement), optional `replace_all` (bool, "
+                    "default false). Do not prepend `NNNN: ` line-number markers to old_code."
     )],
 ) -> str:
-    """Apply exact string replacements to the implementation code. Does NOT run it, but the
-    spliced result is syntax-checked: if it would not be valid Python, nothing is written.
+    """Change the saved implementation by exact-text replacement, all-or-nothing.
 
-    Prefer this over `write_code` for small, targeted changes. Each edit finds `old_code`
-    and substitutes `new_code`. All edits are validated before anything is written, so if any
-    one fails, nothing changes (atomic, all-or-nothing).
+    Each edit finds `old_code` verbatim in the current file and replaces it with `new_code`.
+    Every edit is validated first; if any one does not apply, nothing is written and the file
+    is left unchanged. The spliced result is syntax-checked — if it would not be valid Python,
+    nothing is written. The code is not executed.
 
     Each edit object:
-    - `old_code`: exact text to find. It must match EXACTLY ONE place, so include enough
-      surrounding context to be unique, or set `replace_all` true to replace every occurrence.
-    - `new_code`: the replacement text (use an empty string to delete the match).
+    - `old_code`: the exact text to find. Copy it verbatim from the current file, including
+      indentation. It must match exactly one place — add surrounding context to make it unique,
+      or set `replace_all` to change every occurrence. Do not prepend `NNNN: ` line markers.
+    - `new_code`: the replacement text (use an empty string to delete the matched text).
     - `replace_all` (optional, default false): replace every occurrence of `old_code`.
-    Do NOT include any `NNNN: ` line-number prefix in `old_code`; match the raw file
-    text only, or it will not be found.
 
     Args:
-        edits: List of replacement objects, each with `old_code` (exact text to find, unique
-            unless `replace_all` is true), `new_code` (replacement), and optional `replace_all`
-            (bool, default false). Applied atomically; never include read line-number prefixes.
+        edits: The list of replacement objects described above.
 
     Returns:
-        A compact replacement report, or an error message if no file was changed.
+        The changed regions with their current line numbers, so you can see the applied result
+        without re-reading — or an error explaining why nothing changed.
     """
     guard = _over_budget(ctx, "edit_code", "Batch all remaining fixes into fewer edits, or finalize your output.")
     if guard:
         return guard
     code_path, _ = _env_paths(ctx)
-    changed, report = _apply_edits(code_path, edits, "Call `write_code` first.", syntax_check=True)
+    changed, report = _apply_edits(code_path, edits, "No implementation has been saved yet — call `write_code` first to create it.", syntax_check=True)
     if changed:
         _record_call(ctx, "edit_code")
     return report
@@ -707,37 +753,41 @@ async def read_test(
     offset: Annotated[int, Field(description="1-based line number to start reading from.", ge=1)] = 1,
     limit: Annotated[int, Field(description="Maximum number of lines to read.", ge=1, le=2000)] = 2000,
 ) -> str:
-    """Read the current test script, prefixed with line numbers.
+    """Return the current test script, each line prefixed with its line number.
 
-    Line numbers are for reference ONLY — never copy the `NNNN: ` prefix into
-    `edit_test`'s old_code. Use offset/limit to page through a long file.
+    The `NNNN: ` prefixes are display only — they are not part of the file's text. Use
+    `offset` and `limit` to page through a long script.
 
     Args:
         offset: 1-based line to start from.
         limit: Maximum number of lines to return.
     """
-    guard = _over_budget(ctx, "read_test", "Work from what you've seen and use `edit_test`, or finalize your output.")
+    guard = _over_budget(ctx, "read_test", "Work from what you have already seen, or finalize your output.")
     if guard:
         return guard
     _record_call(ctx, "read_test")
     _, test_path = _env_paths(ctx)
-    return _read_numbered(test_path, offset, limit, "Call `write_test` first.", "test script")
+    return _read_numbered(test_path, offset, limit, "No test script has been saved yet.", "test script")
 
 @function_tool(timeout=60.0)
 async def write_test(
     ctx: RunContextWrapper,
-    code: Annotated[str, Field(description="The test Python script for testing the implemented code.")],
+    code: Annotated[str, Field(description="The complete test script, as one self-contained block.")],
 ) -> str:
-    """Write the full test script (overwriting any existing one) AND immediately run it.
+    """Save the complete test script, replacing any previous version, then run it.
 
-    The script is appended to the implementation and executed, so refer to
-    `TOOL_CLASS`, `DATABASE_SCHEMA`, and the model classes directly — no imports.
-    The combined run's stdout, stderr, and exit code are returned.
+    The saved script is combined with the implementation under test and executed together, so
+    reference `TOOL_CLASS`, `DATABASE_SCHEMA`, and the model classes directly — no imports are
+    needed. The combined run's stdout, stderr, and exit code are returned. Pass the whole test
+    script in one call.
 
     Args:
-        code: The complete test code.
+        code: The full test script.
+
+    Returns:
+        Confirmation that the script was saved, followed by the execution output.
     """
-    guard = _over_budget(ctx, "write_test", "Use `edit_test` to refine the existing test script.")
+    guard = _over_budget(ctx, "write_test", "The test script is already saved this round; refine it with a targeted edit, or finalize your output.")
     if guard:
         return guard
     code_path, test_path = _env_paths(ctx)
@@ -754,40 +804,38 @@ async def write_test(
 async def edit_test(
     ctx: RunContextWrapper,
     edits: Annotated[List[Dict[str, Any]], Field(
-        description="List of exact replacements applied atomically (all-or-nothing). Each item has "
-                    "`old_code` (exact text to find, must be unique unless replace_all), `new_code` "
-                    "(replacement), and optional `replace_all` (bool, default false). Never include "
-                    "read line-number prefixes in old_code."
+        description="A non-empty list of exact-text replacements, applied atomically (all-or-nothing). "
+                    "Each item: `old_code` (exact text to find, copied verbatim from the script, unique "
+                    "unless replace_all), `new_code` (replacement), optional `replace_all` (bool, "
+                    "default false). Do not prepend `NNNN: ` line-number markers to old_code."
     )],
 ) -> str:
-    """Apply exact string replacements to the test script, then immediately re-run it.
+    """Change the test script by exact-text replacement, all-or-nothing, then re-run it.
 
-    Each edit finds `old_code` and substitutes `new_code`. All edits are validated before
-    anything is written, so if any one fails, nothing changes and the test is NOT re-run
-    (atomic, all-or-nothing). On success the test is appended to the implementation, executed,
-    and the combined run's output is returned.
+    Each edit finds `old_code` verbatim in the current script and replaces it with `new_code`.
+    Every edit is validated first; if any one does not apply, nothing is written and the script
+    is not re-run. On success the script is combined with the implementation under test,
+    executed, and the run output is returned.
 
     Each edit object:
-    - `old_code`: exact text to find. It must match EXACTLY ONE place, so include enough
-      surrounding context to be unique, or set `replace_all` true to replace every occurrence.
-    - `new_code`: the replacement text (use an empty string to delete the match).
+    - `old_code`: the exact text to find. Copy it verbatim from the current script, including
+      indentation. It must match exactly one place — add surrounding context to make it unique,
+      or set `replace_all` to change every occurrence. Do not prepend `NNNN: ` line markers.
+    - `new_code`: the replacement text (use an empty string to delete the matched text).
     - `replace_all` (optional, default false): replace every occurrence of `old_code`.
-    Do NOT put the `NNNN: ` line-number prefix shown by `read_test` into `old_code`; match
-    the raw file text only, or it will not be found.
 
     Args:
-        edits: List of replacement objects, each with `old_code` (exact text to find, unique
-            unless `replace_all` is true), `new_code` (replacement), and optional `replace_all`
-            (bool, default false). Applied atomically; never include read line-number prefixes.
+        edits: The list of replacement objects described above.
 
     Returns:
-        The edit report followed by the execution output, or an error if nothing changed.
+        The changed regions with their current line numbers, followed by the execution output —
+        or an error if nothing changed.
     """
     guard = _over_budget(ctx, "edit_test", "Finalize your validation output.")
     if guard:
         return guard
     code_path, test_path = _env_paths(ctx)
-    changed, report = _apply_edits(test_path, edits, "Call `write_test` first.")
+    changed, report = _apply_edits(test_path, edits, "No test script has been saved yet — call `write_test` first to create it.")
     if not changed:
         return report
 

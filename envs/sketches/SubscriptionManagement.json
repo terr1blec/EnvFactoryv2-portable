@@ -1,6 +1,6 @@
 {
   "name": "SubscriptionManagement",
-  "description": "A Stripe Billing-inspired subscription management platform for creating products, plans, subscriptions, invoices, coupons, and handling proration, dunning, and usage-based billing.",
+  "description": "A simulated Stripe Billing / Recurly / Chargebee-style subscription billing platform. Businesses define Products and Plans (with various pricing models), Customers subscribe to plans via Subscriptions that follow a state machine (trialing → active → past_due → canceled). Coupons provide discounts, Invoices are generated at billing cycle boundaries, and Usage Records track consumption for metered plans. Proration handles mid-cycle changes, and a Dunning process retries failed payments.",
   "domain": "finance",
   "entities": [
     {
@@ -9,32 +9,32 @@
         {
           "name": "product_id",
           "type": "string",
-          "description": "Unique identifier, prefix prod_"
+          "description": "Unique identifier, auto-generated with prefix 'prod_' (e.g., prod_pro). Never changes."
         },
         {
           "name": "name",
           "type": "string",
-          "description": "Display name, max 200 characters"
+          "description": "Display name, max 200 characters. Set on creation."
         },
         {
           "name": "description",
           "type": "string",
-          "description": "Description, max 500 chars"
+          "description": "Free-text description up to 500 characters, nullable."
         },
         {
           "name": "is_active",
           "type": "boolean",
-          "description": "Whether product can be used for new plans"
+          "description": "Whether product can be used for new plans. Default true, can be set false to deprecate."
         },
         {
           "name": "metadata",
           "type": "dict",
-          "description": "Key-value pairs, max 20 keys"
+          "description": "Key-value store, max 20 keys."
         },
         {
           "name": "created_at",
           "type": "string",
-          "description": "ISO 8601 creation timestamp"
+          "description": "ISO 8601 timestamp of creation, never updated."
         }
       ]
     },
@@ -44,77 +44,77 @@
         {
           "name": "plan_id",
           "type": "string",
-          "description": "Unique identifier, prefix plan_"
+          "description": "Unique identifier, auto-generated with prefix 'plan_' (e.g., plan_basic_monthly). Never changes."
         },
         {
           "name": "product_id",
           "type": "string",
-          "description": "FK to Product"
+          "description": "FK to Product. Set on creation, never changes."
         },
         {
           "name": "nickname",
           "type": "string",
-          "description": "Internal description, max 100 chars"
+          "description": "Internal description, max 100 chars, nullable. Can be updated via update_plan."
         },
         {
           "name": "currency",
           "type": "string",
-          "description": "ISO 4217 currency code, lowercase"
+          "description": "ISO 4217 currency code, lowercase (e.g., 'usd'). Set on creation, immutable after any subscription references this plan."
         },
         {
           "name": "interval",
           "type": "string",
-          "description": "Billing frequency: day, week, month, year"
+          "description": "Billing frequency: one of 'day', 'week', 'month', 'year'. Immutable after subscription reference."
         },
         {
           "name": "interval_count",
           "type": "integer",
-          "description": "Number of intervals between billings, 1-365"
+          "description": "Number of intervals between billings, 1-365. Default 1. Immutable after subscription reference."
         },
         {
           "name": "billing_scheme",
           "type": "string",
-          "description": "per_unit or tiered"
+          "description": "'per_unit' or 'tiered'. Immutable after subscription reference."
         },
         {
           "name": "unit_amount",
           "type": "integer",
-          "description": "Per-unit price in cents, nullable"
+          "description": "Per-unit price in cents for per_unit scheme. Null if tiered. Immutable after subscription reference."
         },
         {
           "name": "tiers",
           "type": "list",
-          "description": "Tier boundaries for tiered pricing, nullable"
+          "description": "Tier boundaries as list of dicts. Last tier must have up_to='inf'. Immutable after subscription reference."
         },
         {
           "name": "tiers_mode",
           "type": "string",
-          "description": "volume or graduated, nullable"
+          "description": "'volume' or 'graduated'. Required if tiered. Immutable after subscription reference."
         },
         {
           "name": "usage_type",
           "type": "string",
-          "description": "licensed or metered"
+          "description": "'licensed' (pre-paid) or 'metered' (post-paid). Default 'licensed'. Immutable after subscription reference."
         },
         {
           "name": "trial_period_days",
           "type": "integer",
-          "description": "Free trial days, 0-730"
+          "description": "Free trial days before first charge, 0-730. Default 0. Immutable after subscription reference."
         },
         {
           "name": "is_active",
           "type": "boolean",
-          "description": "Whether plan can be used for new subscriptions"
+          "description": "Whether plan can be used for new subscriptions. Default true. Can be updated via update_plan."
         },
         {
           "name": "metadata",
           "type": "dict",
-          "description": "Key-value pairs, max 20 keys"
+          "description": "Key-value store, max 20 keys. Can be updated via update_plan."
         },
         {
           "name": "created_at",
           "type": "string",
-          "description": "ISO 8601 creation timestamp"
+          "description": "ISO 8601 timestamp of creation, never updated."
         }
       ]
     },
@@ -124,62 +124,62 @@
         {
           "name": "addon_id",
           "type": "string",
-          "description": "Unique identifier, prefix addon_"
+          "description": "Unique identifier, auto-generated with prefix 'addon_'. Never changes."
         },
         {
           "name": "plan_id",
           "type": "string",
-          "description": "FK to Plan"
+          "description": "FK to Plan. Set on creation, never changes."
         },
         {
           "name": "name",
           "type": "string",
-          "description": "Display name, max 200 chars"
+          "description": "Display name, max 200 characters. Set on creation, never updated."
         },
         {
           "name": "unit_amount",
           "type": "integer",
-          "description": "Price per unit in cents"
+          "description": "Price per unit in cents, >=0. Set on creation, never updated."
         },
         {
           "name": "currency",
           "type": "string",
-          "description": "ISO 4217 currency code"
+          "description": "ISO 4217 currency code. Set on creation, never updated."
         },
         {
           "name": "billing_scheme",
           "type": "string",
-          "description": "per_unit or tiered"
+          "description": "'per_unit' or 'tiered'. Default 'per_unit'. Set on creation, never updated."
         },
         {
           "name": "tiers",
           "type": "list",
-          "description": "Tiered pricing structure, nullable"
+          "description": "Tiered pricing structure (if billing_scheme=tiered). Null otherwise. Set on creation, never updated."
         },
         {
           "name": "quantity_default",
           "type": "integer",
-          "description": "Default quantity when added"
+          "description": "Default quantity when added to subscription. Default 1. Set on creation, never updated."
         },
         {
           "name": "quantity_min",
           "type": "integer",
-          "description": "Minimum quantity"
+          "description": "Minimum quantity, >=0. Default 0. Set on creation, never updated."
         },
         {
           "name": "quantity_max",
           "type": "integer",
-          "description": "Maximum quantity, nullable"
+          "description": "Maximum quantity, nullable. Set on creation, never updated."
         },
         {
           "name": "is_active",
           "type": "boolean",
-          "description": "Whether add-on is available"
+          "description": "Whether add-on is available. Default true. Set on creation, never updated."
         },
         {
           "name": "created_at",
           "type": "string",
-          "description": "ISO 8601 creation timestamp"
+          "description": "ISO 8601 timestamp of creation, never updated."
         }
       ]
     },
@@ -189,47 +189,47 @@
         {
           "name": "customer_id",
           "type": "string",
-          "description": "Unique identifier, prefix cus_"
+          "description": "Unique identifier, auto-generated with prefix 'cus_'. Never changes."
         },
         {
           "name": "name",
           "type": "string",
-          "description": "Full name or business name, max 256 chars"
+          "description": "Full name or business name, max 256. Set on creation, can be updated."
         },
         {
           "name": "email",
           "type": "string",
-          "description": "Email address, max 512 chars"
+          "description": "Email address, max 512. Required on creation, can be updated."
         },
         {
           "name": "phone",
           "type": "string",
-          "description": "Phone number, max 20 chars"
+          "description": "Phone number, max 20, nullable. Can be updated."
         },
         {
           "name": "balance",
           "type": "integer",
-          "description": "Credit balance in cents, positive is credit owed to customer"
+          "description": "Credit balance in cents. Positive = credit owed to customer. 0 by default. Managed by system."
         },
         {
           "name": "currency",
           "type": "string",
-          "description": "Default currency, ISO 4217"
+          "description": "Default currency, ISO 4217. Default 'usd'. Set on creation."
         },
         {
           "name": "delinquent",
           "type": "boolean",
-          "description": "Whether customer has an unpaid invoice"
+          "description": "Whether customer has an unpaid invoice. Default false. Auto-managed."
         },
         {
           "name": "created_at",
           "type": "string",
-          "description": "ISO 8601 creation timestamp"
+          "description": "ISO 8601 timestamp of creation, never updated."
         },
         {
           "name": "metadata",
           "type": "dict",
-          "description": "Key-value pairs, max 50 keys"
+          "description": "Key-value store, max 50 keys. Can be updated."
         }
       ]
     },
@@ -239,87 +239,87 @@
         {
           "name": "subscription_id",
           "type": "string",
-          "description": "Unique identifier, prefix sub_"
+          "description": "Unique identifier, auto-generated with prefix 'sub_'. Never changes."
         },
         {
           "name": "customer_id",
           "type": "string",
-          "description": "FK to Customer"
+          "description": "FK to Customer. Set on creation, never changes."
         },
         {
           "name": "status",
           "type": "string",
-          "description": "Lifecycle status: incomplete, incomplete_expired, trialing, active, past_due, canceled, unpaid, paused"
+          "description": "Lifecycle status: 'incomplete', 'incomplete_expired', 'trialing', 'active', 'past_due', 'canceled', 'unpaid', 'paused'. Transitions as per state machine."
         },
         {
           "name": "currency",
           "type": "string",
-          "description": "Billing currency, ISO 4217"
+          "description": "Billing currency, ISO 4217. Derived from plan at creation."
         },
         {
           "name": "collection_method",
           "type": "string",
-          "description": "charge_automatically or send_invoice"
+          "description": "'charge_automatically' or 'send_invoice'. Default 'charge_automatically'. Can be updated."
         },
         {
           "name": "billing_cycle_anchor",
           "type": "integer",
-          "description": "Unix timestamp of first billing period start"
+          "description": "Unix timestamp of the first billing period start. Set on creation, never changes."
         },
         {
           "name": "current_period_start",
           "type": "integer",
-          "description": "Unix timestamp of current billing period start"
+          "description": "Unix timestamp of current billing period start. Updated at each billing cycle."
         },
         {
           "name": "current_period_end",
           "type": "integer",
-          "description": "Unix timestamp of current billing period end"
+          "description": "Unix timestamp of current billing period end. Updated at each billing cycle."
         },
         {
           "name": "trial_start",
           "type": "integer",
-          "description": "Unix timestamp when trial started, nullable"
+          "description": "Unix timestamp when trial started. Null if no trial."
         },
         {
           "name": "trial_end",
           "type": "integer",
-          "description": "Unix timestamp when trial ends, nullable"
+          "description": "Unix timestamp when trial ends. Null if no trial. Can be updated."
         },
         {
           "name": "cancel_at_period_end",
           "type": "boolean",
-          "description": "Whether to cancel at period end"
+          "description": "Whether to cancel at period end. Default false. Can be toggled."
         },
         {
           "name": "canceled_at",
           "type": "integer",
-          "description": "Unix timestamp of cancellation, nullable"
+          "description": "Unix timestamp when cancellation occurred. Null otherwise."
         },
         {
           "name": "ended_at",
           "type": "integer",
-          "description": "Unix timestamp when subscription ended/terminated, nullable"
+          "description": "Unix timestamp when subscription terminated. Null otherwise."
         },
         {
           "name": "default_payment_method",
           "type": "string",
-          "description": "Default payment method for charges, nullable"
+          "description": "Default payment method ID. Null if none."
         },
         {
           "name": "latest_invoice_id",
           "type": "string",
-          "description": "FK to most recent Invoice, nullable"
+          "description": "FK to most recent Invoice. Null if none."
         },
         {
           "name": "metadata",
           "type": "dict",
-          "description": "Key-value pairs, max 20 keys"
+          "description": "Key-value store, max 20 keys. Can be updated."
         },
         {
           "name": "created_at",
           "type": "string",
-          "description": "ISO 8601 creation timestamp"
+          "description": "ISO 8601 timestamp of creation, never updated."
         }
       ]
     },
@@ -329,47 +329,47 @@
         {
           "name": "item_id",
           "type": "string",
-          "description": "Unique identifier, prefix si_"
+          "description": "Unique identifier, auto-generated with prefix 'si_'. Never changes."
         },
         {
           "name": "subscription_id",
           "type": "string",
-          "description": "FK to Subscription"
+          "description": "FK to Subscription. Set on creation."
         },
         {
           "name": "plan_id",
           "type": "string",
-          "description": "FK to Plan"
+          "description": "FK to Plan. Set on creation."
         },
         {
           "name": "addon_id",
           "type": "string",
-          "description": "FK to AddOn, nullable"
+          "description": "FK to AddOn, nullable."
         },
         {
           "name": "quantity",
           "type": "integer",
-          "description": "Number of units, >=0"
+          "description": "Number of units, >=0. Default 1. For metered items, quantity is 0 (derived from usage). Can be updated."
         },
         {
           "name": "current_period_start",
           "type": "integer",
-          "description": "Unix timestamp of billing period start"
+          "description": "Unix timestamp of billing period start for this item. Updated on cycles and changes."
         },
         {
           "name": "current_period_end",
           "type": "integer",
-          "description": "Unix timestamp of billing period end"
+          "description": "Unix timestamp of billing period end for this item. Updated on cycles and changes."
         },
         {
           "name": "metadata",
           "type": "dict",
-          "description": "Key-value pairs, max 20 keys"
+          "description": "Key-value store, max 20 keys."
         },
         {
           "name": "created_at",
           "type": "string",
-          "description": "ISO 8601 creation timestamp"
+          "description": "ISO 8601 timestamp of creation, never updated."
         }
       ]
     },
@@ -379,67 +379,67 @@
         {
           "name": "coupon_id",
           "type": "string",
-          "description": "Unique readable code, e.g. SUMMER25"
+          "description": "Unique readable code (e.g., SUMMER25). Set on creation."
         },
         {
           "name": "name",
           "type": "string",
-          "description": "Display name for customers, max 40 chars"
+          "description": "Display name, max 40 chars, nullable. Can be updated."
         },
         {
           "name": "percent_off",
           "type": "float",
-          "description": "Percentage discount, 0-100, nullable"
+          "description": "Percentage discount, 0-100 exclusive. Null if amount_off set."
         },
         {
           "name": "amount_off",
           "type": "integer",
-          "description": "Fixed discount in cents, nullable"
+          "description": "Fixed amount discount in cents, >=0. Null if percent_off."
         },
         {
           "name": "currency",
           "type": "string",
-          "description": "Required if amount_off, ISO 4217"
+          "description": "ISO 4217 currency for amount_off. Required if amount_off."
         },
         {
           "name": "duration",
           "type": "string",
-          "description": "once, forever, or repeating"
+          "description": "'once', 'forever', or 'repeating'. Default 'once'."
         },
         {
           "name": "duration_in_months",
           "type": "integer",
-          "description": "Required if repeating, 1-12"
+          "description": "Months for 'repeating' (1-12). Required if repeating."
         },
         {
           "name": "max_redemptions",
           "type": "integer",
-          "description": "Maximum times redeemable, nullable"
+          "description": "Maximum redemptions, nullable. Can be updated."
         },
         {
           "name": "redeem_by",
           "type": "integer",
-          "description": "Unix timestamp of expiry, nullable"
+          "description": "Unix timestamp expiry, nullable. Can be updated."
         },
         {
           "name": "times_redeemed",
           "type": "integer",
-          "description": "Number of times used, auto-tracked"
+          "description": "Auto-tracked count of uses, starts at 0."
         },
         {
           "name": "applies_to_products",
           "type": "list",
-          "description": "List of product_ids the coupon applies to, nullable (null means all)"
+          "description": "List of product IDs this coupon applies to. Null means all."
         },
         {
           "name": "is_valid",
           "type": "boolean",
-          "description": "Whether coupon is still valid"
+          "description": "Whether coupon is still valid. Default true. Auto-set false if expired/exhausted."
         },
         {
           "name": "created_at",
           "type": "string",
-          "description": "ISO 8601 creation timestamp"
+          "description": "ISO 8601 timestamp of creation, never updated."
         }
       ]
     },
@@ -449,37 +449,37 @@
         {
           "name": "discount_id",
           "type": "string",
-          "description": "Unique identifier, prefix di_"
+          "description": "Unique identifier, auto-generated with prefix 'di_'."
         },
         {
           "name": "coupon_id",
           "type": "string",
-          "description": "FK to Coupon"
+          "description": "FK to Coupon."
         },
         {
           "name": "customer_id",
           "type": "string",
-          "description": "FK to Customer, nullable"
+          "description": "FK to Customer, nullable."
         },
         {
           "name": "subscription_id",
           "type": "string",
-          "description": "FK to Subscription, nullable"
+          "description": "FK to Subscription, nullable."
         },
         {
           "name": "start_date",
           "type": "integer",
-          "description": "Unix timestamp when discount started"
+          "description": "Unix timestamp when discount started."
         },
         {
           "name": "end_date",
           "type": "integer",
-          "description": "Unix timestamp when discount ends, nullable"
+          "description": "Unix timestamp when discount ends, nullable."
         },
         {
           "name": "coupon_snapshot",
           "type": "dict",
-          "description": "Copy of coupon attributes at time of application"
+          "description": "Copy of coupon attributes at application: percent_off, amount_off, currency, duration, duration_in_months."
         }
       ]
     },
@@ -489,122 +489,122 @@
         {
           "name": "invoice_id",
           "type": "string",
-          "description": "Unique identifier, prefix in_"
+          "description": "Unique identifier, auto-generated with prefix 'in_'."
         },
         {
           "name": "customer_id",
           "type": "string",
-          "description": "FK to Customer"
+          "description": "FK to Customer."
         },
         {
           "name": "subscription_id",
           "type": "string",
-          "description": "FK to Subscription, nullable"
+          "description": "FK to Subscription, nullable."
         },
         {
           "name": "status",
           "type": "string",
-          "description": "draft, open, paid, uncollectible, void"
+          "description": "'draft', 'open', 'paid', 'uncollectible', 'void'."
         },
         {
           "name": "number",
           "type": "string",
-          "description": "Auto-incrementing human-readable number"
+          "description": "Auto-incrementing human-readable number (e.g., INV-00001)."
         },
         {
           "name": "currency",
           "type": "string",
-          "description": "ISO 4217"
+          "description": "ISO 4217 currency."
         },
         {
           "name": "subtotal",
           "type": "integer",
-          "description": "Total before discounts and taxes"
+          "description": "Total before discounts and taxes, in cents."
         },
         {
           "name": "total_discounts",
           "type": "integer",
-          "description": "Total discount amount"
+          "description": "Total discount amount in cents."
         },
         {
           "name": "total_taxes",
           "type": "integer",
-          "description": "Total tax amount"
+          "description": "Total tax amount in cents (always 0)."
         },
         {
           "name": "total",
           "type": "integer",
-          "description": "Grand total (subtotal - discounts + taxes)"
+          "description": "Grand total = subtotal - total_discounts + total_taxes, in cents."
         },
         {
           "name": "amount_due",
           "type": "integer",
-          "description": "Amount remaining to be paid"
+          "description": "Amount remaining to be paid, initially equals total."
         },
         {
           "name": "amount_paid",
           "type": "integer",
-          "description": "Amount already paid"
+          "description": "Amount already paid, updated on payment."
         },
         {
           "name": "amount_remaining",
           "type": "integer",
-          "description": "Amount still owed"
+          "description": "Amount still owed = amount_due - amount_paid."
         },
         {
           "name": "collection_method",
           "type": "string",
-          "description": "charge_automatically or send_invoice"
+          "description": "'charge_automatically' or 'send_invoice'."
         },
         {
           "name": "billing_reason",
           "type": "string",
-          "description": "Why invoice was generated: subscription_cycle, subscription_create, subscription_update, manual"
+          "description": "Why generated: 'subscription_cycle', 'subscription_create', 'subscription_update', 'manual'."
         },
         {
           "name": "period_start",
           "type": "integer",
-          "description": "Unix timestamp of billing period start"
+          "description": "Unix timestamp of billing period start."
         },
         {
           "name": "period_end",
           "type": "integer",
-          "description": "Unix timestamp of billing period end"
+          "description": "Unix timestamp of billing period end."
         },
         {
           "name": "auto_advance",
           "type": "boolean",
-          "description": "Whether to auto-finalize and attempt payment"
+          "description": "Whether to auto-finalize and attempt payment. Default true."
         },
         {
           "name": "hosted_invoice_url",
           "type": "string",
-          "description": "URL for customer payment page, nullable"
+          "description": "URL for customer payment page. Null until finalized."
         },
         {
           "name": "invoice_pdf",
           "type": "string",
-          "description": "PDF download URL, nullable"
+          "description": "PDF download URL. Null until finalized."
         },
         {
           "name": "paid_at",
           "type": "integer",
-          "description": "Unix timestamp of payment, nullable"
+          "description": "Unix timestamp when paid. Null until paid."
         },
         {
           "name": "voided_at",
           "type": "integer",
-          "description": "Unix timestamp of void, nullable"
+          "description": "Unix timestamp when voided. Null until voided."
         },
         {
           "name": "created_at",
           "type": "string",
-          "description": "ISO 8601 creation timestamp"
+          "description": "ISO 8601 timestamp of creation."
         },
         {
           "name": "metadata",
           "type": "dict",
-          "description": "Key-value pairs, max 50 keys"
+          "description": "Key-value store, max 50 keys."
         }
       ]
     },
@@ -614,77 +614,77 @@
         {
           "name": "line_item_id",
           "type": "string",
-          "description": "Unique identifier, prefix il_"
+          "description": "Unique identifier, auto-generated with prefix 'il_'."
         },
         {
           "name": "invoice_id",
           "type": "string",
-          "description": "FK to Invoice"
+          "description": "FK to Invoice."
         },
         {
           "name": "description",
           "type": "string",
-          "description": "What this line is for, max 500 chars"
+          "description": "What this line is for (e.g., 'Pro Monthly - Jun 1 - Jun 30')."
         },
         {
           "name": "amount",
           "type": "integer",
-          "description": "Line amount in cents (can be negative)"
+          "description": "Line amount in cents (can be negative for credits)."
         },
         {
           "name": "currency",
           "type": "string",
-          "description": "ISO 4217"
+          "description": "ISO 4217 currency."
         },
         {
           "name": "quantity",
           "type": "integer",
-          "description": "Unit count, >=0"
+          "description": "Unit count, >=0."
         },
         {
           "name": "unit_amount",
           "type": "integer",
-          "description": "Per-unit price"
+          "description": "Per-unit price in cents."
         },
         {
           "name": "period_start",
           "type": "integer",
-          "description": "Unix timestamp of service period start"
+          "description": "Unix timestamp of service period start."
         },
         {
           "name": "period_end",
           "type": "integer",
-          "description": "Unix timestamp of service period end"
+          "description": "Unix timestamp of service period end."
         },
         {
           "name": "is_proration",
           "type": "boolean",
-          "description": "Whether this line is a proration adjustment"
+          "description": "Whether this line is a proration adjustment."
         },
         {
           "name": "is_discountable",
           "type": "boolean",
-          "description": "Whether discounts can apply to this line"
+          "description": "Whether discounts can apply. Proration lines are not discountable."
         },
         {
           "name": "discount_amounts",
           "type": "list",
-          "description": "Discount allocations [{discount_id, amount}]"
+          "description": "Discount allocations: list of {discount_id, amount}."
         },
         {
           "name": "plan_id",
           "type": "string",
-          "description": "FK to Plan, nullable"
+          "description": "FK to Plan, nullable."
         },
         {
           "name": "subscription_item_id",
           "type": "string",
-          "description": "FK to SubscriptionItem, nullable"
+          "description": "FK to SubscriptionItem, nullable."
         },
         {
           "name": "type",
           "type": "string",
-          "description": "subscription, invoice_item, proration, adjustment"
+          "description": "Category: 'subscription', 'invoice_item', 'proration', 'adjustment'."
         }
       ]
     },
@@ -694,32 +694,32 @@
         {
           "name": "record_id",
           "type": "string",
-          "description": "Unique identifier, prefix mbur_"
+          "description": "Unique identifier, auto-generated with prefix 'mbur_'."
         },
         {
           "name": "subscription_item_id",
           "type": "string",
-          "description": "FK to SubscriptionItem"
+          "description": "FK to SubscriptionItem (must be metered)."
         },
         {
           "name": "quantity",
           "type": "integer",
-          "description": "Usage quantity, >=0"
+          "description": "Usage quantity, >=0."
         },
         {
           "name": "timestamp",
           "type": "integer",
-          "description": "Unix timestamp when usage occurred"
+          "description": "Unix timestamp when usage occurred, must be within current period."
         },
         {
           "name": "action",
           "type": "string",
-          "description": "increment or set"
+          "description": "'increment' (add quantity) or 'set' (replace total). Default 'increment'."
         },
         {
           "name": "created_at",
           "type": "string",
-          "description": "ISO 8601 creation timestamp"
+          "description": "ISO 8601 timestamp of creation."
         }
       ]
     },
@@ -729,47 +729,47 @@
         {
           "name": "attempt_id",
           "type": "string",
-          "description": "Unique identifier, prefix dun_"
+          "description": "Unique identifier, auto-generated with prefix 'dun_'."
         },
         {
           "name": "invoice_id",
           "type": "string",
-          "description": "FK to Invoice"
+          "description": "FK to Invoice."
         },
         {
           "name": "subscription_id",
           "type": "string",
-          "description": "FK to Subscription"
+          "description": "FK to Subscription."
         },
         {
           "name": "attempt_number",
           "type": "integer",
-          "description": "1-based retry attempt number"
+          "description": "1-based retry number (1-4)."
         },
         {
           "name": "status",
           "type": "string",
-          "description": "pending, succeeded, failed"
+          "description": "'pending', 'succeeded', or 'failed'. Initially 'pending'."
         },
         {
           "name": "scheduled_at",
           "type": "integer",
-          "description": "Unix timestamp of scheduled retry"
+          "description": "Unix timestamp when attempt is scheduled."
         },
         {
           "name": "attempted_at",
           "type": "integer",
-          "description": "Unix timestamp of actual attempt, nullable"
+          "description": "Unix timestamp when attempt was made. Null until performed."
         },
         {
           "name": "error_code",
           "type": "string",
-          "description": "Reason for failure, nullable"
+          "description": "Reason for failure, nullable."
         },
         {
           "name": "created_at",
           "type": "string",
-          "description": "ISO 8601 creation timestamp"
+          "description": "ISO 8601 timestamp of creation."
         }
       ]
     }
@@ -777,1002 +777,996 @@
   "tools": [
     {
       "name": "create_product",
-      "description": "Creates a new product. Returns the Product object.",
+      "description": "Creates a new Product entity. Precondition: product name must be unique. Effect: creates a new Product with provided fields. Returns the created Product object. Errors: PRODUCT_NAME_EXISTS if name already exists.",
       "parameters": [
         {
           "name": "name",
           "type": "string",
-          "description": "Display name for the product, max 200 characters",
+          "description": "Display name (max 200 chars).",
           "default": null
         },
         {
           "name": "description",
           "type": "string",
-          "description": "Description of the product, max 500 characters",
+          "description": "Product description (max 500 chars).",
           "default": null
         },
         {
           "name": "metadata",
           "type": "dict",
-          "description": "Key-value pairs, max 20 keys",
+          "description": "Key-value pairs (max 20 keys).",
           "default": {}
         }
       ]
     },
     {
       "name": "list_products",
-      "description": "Lists all active products, optionally filtered by is_active.",
+      "description": "Lists products with optional filtering by active status. Read-only. Returns list of Product objects (max `limit`). Supports cursor pagination via `starting_after`. Errors: none.",
       "parameters": [
         {
           "name": "is_active",
           "type": "boolean",
-          "description": "Filter by active status",
+          "description": "Filter by active status.",
           "default": null
         },
         {
           "name": "limit",
           "type": "integer",
-          "description": "Maximum number to return, 1-100",
+          "description": "Max items to return (1-100).",
           "default": 20
         },
         {
           "name": "starting_after",
           "type": "string",
-          "description": "Cursor for pagination",
+          "description": "Cursor for pagination (product_id).",
           "default": null
         }
       ]
     },
     {
       "name": "create_plan",
-      "description": "Creates a pricing plan for a product. Validates pricing model consistency. Returns the Plan object.",
+      "description": "Creates a pricing plan for a product. Validates pricing model consistency (per_unit requires unit_amount; tiered requires tiers and tiers_mode). Precondition: product_id must exist. Effect: creates a new Plan with is_active=true. Pricing fields become immutable once any subscription references this plan. Returns created Plan object. Errors: PRODUCT_NOT_FOUND, INVALID_TIER_STRUCTURE, INVALID_CURRENCY, INVALID_INTERVAL, METERED_REQUIRES_USAGE_TYPE.",
       "parameters": [
         {
           "name": "product_id",
           "type": "string",
-          "description": "FK to the product",
+          "description": "Product ID.",
           "default": null
         },
         {
           "name": "nickname",
           "type": "string",
-          "description": "Internal description, max 100 chars",
+          "description": "Internal description (max 100).",
           "default": null
         },
         {
           "name": "currency",
           "type": "string",
-          "description": "ISO 4217 currency code, lowercase",
+          "description": "ISO 4217 code lowercase.",
           "default": "usd"
         },
         {
           "name": "interval",
           "type": "string",
-          "description": "Billing frequency: day, week, month, year",
+          "description": "Billing frequency: day/week/month/year.",
           "default": null
         },
         {
           "name": "interval_count",
           "type": "integer",
-          "description": "Number of intervals between billings, 1-365",
+          "description": "Number of intervals between billings (1-365).",
           "default": 1
         },
         {
           "name": "billing_scheme",
           "type": "string",
-          "description": "per_unit or tiered",
+          "description": "per_unit or tiered.",
           "default": "per_unit"
         },
         {
           "name": "unit_amount",
           "type": "integer",
-          "description": "Per-unit price in cents (required if per_unit)",
+          "description": "Per-unit price in cents (required if per_unit).",
           "default": null
         },
         {
           "name": "tiers",
           "type": "list",
-          "description": "Tier boundaries [{up_to, unit_amount, flat_amount}], required if tiered",
+          "description": "List of tier dicts [{up_to, unit_amount, flat_amount}]. Required if tiered.",
           "default": null
         },
         {
           "name": "tiers_mode",
           "type": "string",
-          "description": "volume or graduated, required if tiered",
+          "description": "volume or graduated. Required if tiered.",
           "default": null
         },
         {
           "name": "usage_type",
           "type": "string",
-          "description": "licensed or metered",
+          "description": "licensed or metered.",
           "default": "licensed"
         },
         {
           "name": "trial_period_days",
           "type": "integer",
-          "description": "Free trial days, 0-730",
+          "description": "Free trial days (0-730).",
           "default": 0
         },
         {
           "name": "metadata",
           "type": "dict",
-          "description": "Key-value pairs, max 20 keys",
+          "description": "Key-value pairs (max 20 keys).",
           "default": {}
         }
       ]
     },
     {
       "name": "update_plan",
-      "description": "Updates mutable plan fields. Cannot change pricing fields after any subscription uses this plan. Returns Plan object.",
+      "description": "Updates mutable plan fields (is_active, nickname, metadata). Precondition: plan exists. If any subscription references this plan, attempting to change pricing fields is refused. Effect: updates allowed fields only. Returns updated Plan. Errors: PLAN_NOT_FOUND, PLAN_LOCKED.",
       "parameters": [
         {
           "name": "plan_id",
           "type": "string",
-          "description": "Unique identifier of the plan",
+          "description": "Plan ID.",
           "default": null
         },
         {
           "name": "is_active",
           "type": "boolean",
-          "description": "Whether the plan can be used for new subscriptions",
+          "description": "Whether plan can be used for new subscriptions.",
           "default": null
         },
         {
           "name": "nickname",
           "type": "string",
-          "description": "Internal description",
+          "description": "Internal description.",
           "default": null
         },
         {
           "name": "metadata",
           "type": "dict",
-          "description": "Key-value pairs",
+          "description": "Key-value pairs (replaces existing).",
           "default": null
         }
       ]
     },
     {
       "name": "list_plans",
-      "description": "Lists plans, optionally filtered by product.",
+      "description": "Lists plans with optional filtering by product and active status. Read-only. Returns list of Plan objects. Errors: none.",
       "parameters": [
         {
           "name": "product_id",
           "type": "string",
-          "description": "Filter by product",
+          "description": "Filter by product.",
           "default": null
         },
         {
           "name": "is_active",
           "type": "boolean",
-          "description": "Filter by active status",
+          "description": "Filter by active status.",
           "default": null
         },
         {
           "name": "limit",
           "type": "integer",
-          "description": "Maximum number to return, 1-100",
+          "description": "Max items to return (1-100).",
           "default": 20
         }
       ]
     },
     {
       "name": "create_addon",
-      "description": "Creates an add-on for a plan. Returns AddOn object.",
+      "description": "Creates an AddOn for a plan. Precondition: plan exists. Effect: creates AddOn with is_active=true. Returns AddOn object. Errors: PLAN_NOT_FOUND, INVALID_TIER_STRUCTURE.",
       "parameters": [
         {
           "name": "plan_id",
           "type": "string",
-          "description": "FK to the plan",
+          "description": "Plan ID.",
           "default": null
         },
         {
           "name": "name",
           "type": "string",
-          "description": "Display name, max 200 chars",
+          "description": "Display name (max 200).",
           "default": null
         },
         {
           "name": "unit_amount",
           "type": "integer",
-          "description": "Price per unit in cents",
+          "description": "Price per unit in cents.",
           "default": null
         },
         {
           "name": "currency",
           "type": "string",
-          "description": "ISO 4217 currency code",
+          "description": "ISO 4217 currency.",
           "default": null
         },
         {
           "name": "billing_scheme",
           "type": "string",
-          "description": "per_unit or tiered",
+          "description": "per_unit or tiered.",
           "default": "per_unit"
         },
         {
           "name": "tiers",
           "type": "list",
-          "description": "Tiered pricing structure, for tiered billing schemes",
+          "description": "Tier boundaries if tiered.",
           "default": null
         },
         {
           "name": "quantity_default",
           "type": "integer",
-          "description": "Default quantity when added",
+          "description": "Default quantity.",
           "default": 1
         },
         {
           "name": "quantity_min",
           "type": "integer",
-          "description": "Minimum quantity",
+          "description": "Minimum quantity.",
           "default": 0
         },
         {
           "name": "quantity_max",
           "type": "integer",
-          "description": "Maximum quantity, nullable",
+          "description": "Maximum quantity (nullable).",
           "default": null
         },
         {
           "name": "metadata",
           "type": "dict",
-          "description": "Key-value pairs",
+          "description": "Key-value pairs (max 20 keys).",
           "default": {}
         }
       ]
     },
     {
       "name": "create_customer",
-      "description": "Creates a new customer. Returns Customer object.",
+      "description": "Creates a new Customer. Precondition: email must pass basic format validation. Effect: creates Customer with balance=0, delinquent=false. Returns Customer object. Errors: INVALID_EMAIL.",
       "parameters": [
         {
           "name": "name",
           "type": "string",
-          "description": "Full name or business name, max 256 chars",
+          "description": "Full name or business name (max 256).",
           "default": null
         },
         {
           "name": "email",
           "type": "string",
-          "description": "Email address, max 512 chars",
+          "description": "Email address (max 512).",
           "default": null
         },
         {
           "name": "phone",
           "type": "string",
-          "description": "Phone number, max 20 chars",
+          "description": "Phone number (max 20).",
           "default": null
         },
         {
           "name": "currency",
           "type": "string",
-          "description": "Default currency, ISO 4217",
+          "description": "Default currency.",
           "default": "usd"
         },
         {
           "name": "metadata",
           "type": "dict",
-          "description": "Key-value pairs",
+          "description": "Key-value pairs (max 50 keys).",
           "default": {}
         }
       ]
     },
     {
       "name": "update_customer",
-      "description": "Updates mutable customer fields. Returns Customer object.",
+      "description": "Updates mutable fields of a Customer. Precondition: customer exists. Effect: updates specified fields. Returns updated Customer. Errors: CUSTOMER_NOT_FOUND.",
       "parameters": [
         {
           "name": "customer_id",
           "type": "string",
-          "description": "Unique identifier",
+          "description": "Customer ID.",
           "default": null
         },
         {
           "name": "name",
           "type": "string",
-          "description": "New name",
+          "description": "New name.",
           "default": null
         },
         {
           "name": "email",
           "type": "string",
-          "description": "New email",
+          "description": "New email.",
           "default": null
         },
         {
           "name": "phone",
           "type": "string",
-          "description": "New phone",
+          "description": "New phone.",
           "default": null
         },
         {
           "name": "metadata",
           "type": "dict",
-          "description": "New metadata",
+          "description": "Replaces existing metadata.",
           "default": null
         }
       ]
     },
     {
       "name": "retrieve_customer",
-      "description": "Returns a Customer object by ID.",
+      "description": "Retrieves a single Customer by ID. Read-only. Returns Customer object. Errors: CUSTOMER_NOT_FOUND.",
       "parameters": [
         {
           "name": "customer_id",
           "type": "string",
-          "description": "Unique identifier",
+          "description": "Customer ID.",
           "default": null
         }
       ]
     },
     {
       "name": "list_customers",
-      "description": "Lists customers with pagination and optional email filter.",
+      "description": "Lists customers with optional email filter and pagination. Read-only. Returns list of Customer objects. Errors: none.",
       "parameters": [
         {
           "name": "limit",
           "type": "integer",
-          "description": "Maximum number to return, 1-100",
+          "description": "Max items (1-100).",
           "default": 10
         },
         {
           "name": "starting_after",
           "type": "string",
-          "description": "Cursor for pagination",
+          "description": "Cursor (customer_id).",
           "default": null
         },
         {
           "name": "email",
           "type": "string",
-          "description": "Filter by exact email",
+          "description": "Filter by email.",
           "default": null
         }
       ]
     },
     {
       "name": "create_coupon",
-      "description": "Creates a coupon with discount rules. Requires either percent_off or amount_off. Returns Coupon object.",
+      "description": "Creates a coupon with discount rules. Requires exactly one of percent_off or amount_off. Precondition: if amount_off, currency required; if duration=repeating, duration_in_months required. Effect: creates Coupon with times_redeemed=0, is_valid=true. Returns Coupon object. Errors: MISSING_DISCOUNT_VALUE, BOTH_DISCOUNT_VALUES, INVALID_CURRENCY.",
       "parameters": [
         {
           "name": "percent_off",
           "type": "float",
-          "description": "Percentage discount, 0-100 exclusive",
+          "description": "Percentage discount (0-100 exclusive).",
           "default": null
         },
         {
           "name": "amount_off",
           "type": "integer",
-          "description": "Fixed discount in cents, min 1",
+          "description": "Fixed discount in cents.",
           "default": null
         },
         {
           "name": "currency",
           "type": "string",
-          "description": "Required if amount_off, ISO 4217",
+          "description": "Currency if amount_off.",
           "default": null
         },
         {
           "name": "name",
           "type": "string",
-          "description": "Display name, max 40 chars",
+          "description": "Display name (max 40).",
           "default": null
         },
         {
           "name": "duration",
           "type": "string",
-          "description": "once, forever, or repeating",
+          "description": "once, forever, repeating.",
           "default": "once"
         },
         {
           "name": "duration_in_months",
           "type": "integer",
-          "description": "Required if repeating, 1-12",
+          "description": "Months if repeating (1-12).",
           "default": null
         },
         {
           "name": "max_redemptions",
           "type": "integer",
-          "description": "Maximum times redeemable",
+          "description": "Max redemptions (null = unlimited).",
           "default": null
         },
         {
           "name": "redeem_by",
           "type": "integer",
-          "description": "Unix timestamp of expiry",
+          "description": "Unix timestamp expiry.",
           "default": null
         },
         {
           "name": "applies_to_products",
           "type": "list",
-          "description": "List of product_ids this coupon applies to",
+          "description": "List of product IDs (null = all).",
           "default": null
         }
       ]
     },
     {
       "name": "update_coupon",
-      "description": "Updates mutable coupon fields. Returns Coupon object.",
+      "description": "Updates mutable coupon fields (name, max_redemptions, redeem_by). Precondition: coupon exists. Effect: updates allowed fields. Returns updated Coupon object. Errors: COUPON_NOT_FOUND.",
       "parameters": [
         {
           "name": "coupon_id",
           "type": "string",
-          "description": "Unique identifier",
+          "description": "Coupon ID.",
           "default": null
         },
         {
           "name": "name",
           "type": "string",
-          "description": "New name",
+          "description": "New name.",
           "default": null
         },
         {
           "name": "max_redemptions",
           "type": "integer",
-          "description": "New max redemptions",
+          "description": "New max redemptions.",
           "default": null
         },
         {
           "name": "redeem_by",
           "type": "integer",
-          "description": "New expiry timestamp",
-          "default": null
-        },
-        {
-          "name": "metadata",
-          "type": "dict",
-          "description": "New metadata",
+          "description": "New expiry timestamp.",
           "default": null
         }
       ]
     },
     {
       "name": "list_coupons",
-      "description": "Lists coupons with optional validity filter.",
+      "description": "Lists coupons with optional validity filter. Read-only. Returns list of Coupon objects. Errors: none.",
       "parameters": [
         {
           "name": "is_valid",
           "type": "boolean",
-          "description": "Filter by validity status",
+          "description": "Filter by validity.",
           "default": null
         },
         {
           "name": "limit",
           "type": "integer",
-          "description": "Maximum number to return, 1-100",
+          "description": "Max items (1-100).",
           "default": 20
         }
       ]
     },
     {
       "name": "create_subscription",
-      "description": "Creates a subscription for a customer. Generates first invoice (free trial = $0 invoice, else charges if charge_automatically). Returns Subscription object.",
+      "description": "Creates a Subscription for a customer on one or more plans (items). Generates first invoice (trial: $0; else charges if charge_automatically). Preconditions: customer exists, plans exist and active, add-ons valid, <=500 active subscriptions per customer, <=20 items, coupons valid and applicable. Effect: creates Subscription with appropriate status, SubscriptionItems, Invoice (draft), applies coupons (creates Discounts). Returns Subscription object. Errors: CUSTOMER_NOT_FOUND, PLAN_NOT_FOUND, PLAN_INACTIVE, ADDON_INVALID_FOR_PLAN, MAX_SUBSCRIPTIONS_EXCEEDED, MAX_ITEMS_EXCEEDED, INVALID_COUPON, COUPON_EXPIRED, COUPON_EXHAUSTED, INVALID_CURRENCY_MISMATCH.",
       "parameters": [
         {
           "name": "customer_id",
           "type": "string",
-          "description": "FK to Customer",
+          "description": "Customer ID.",
           "default": null
         },
         {
           "name": "items",
           "type": "list",
-          "description": "List of items: [{plan_id, addon_id?, quantity?}], max 20",
+          "description": "List of item dicts: [{plan_id, addon_id?, quantity?}].",
           "default": null
         },
         {
           "name": "currency",
           "type": "string",
-          "description": "Billing currency, ISO 4217",
+          "description": "Billing currency.",
           "default": "usd"
         },
         {
           "name": "collection_method",
           "type": "string",
-          "description": "charge_automatically or send_invoice",
+          "description": "charge_automatically or send_invoice.",
           "default": "charge_automatically"
         },
         {
           "name": "trial_period_days",
           "type": "integer",
-          "description": "Free trial days, 0-730",
+          "description": "Override plan trial days (0-730).",
           "default": 0
         },
         {
           "name": "trial_end",
           "type": "integer",
-          "description": "Unix timestamp of trial end, overrides trial_period_days",
+          "description": "Unix timestamp for trial end (overrides trial_period_days).",
           "default": null
         },
         {
           "name": "billing_cycle_anchor",
           "type": "integer",
-          "description": "Unix timestamp of first billing period start",
+          "description": "Unix timestamp for first period start.",
           "default": null
         },
         {
           "name": "coupon_ids",
           "type": "list",
-          "description": "List of coupon IDs to apply",
-          "default": null
+          "description": "List of coupon IDs to apply.",
+          "default": []
         },
         {
           "name": "metadata",
           "type": "dict",
-          "description": "Key-value pairs",
+          "description": "Key-value pairs (max 20 keys).",
           "default": {}
         }
       ]
     },
     {
       "name": "update_subscription",
-      "description": "Changes subscription items, quantity, coupons, or settings. Triggers proration if items/quantity change. Returns Subscription object.",
+      "description": "Changes subscription items, quantities, coupons, trial_end, collection_method, cancel_at_period_end, or metadata. If items/quantity change and proration_behavior is not 'none', triggers proration (generates proration line items on next invoice or immediate invoice if 'always_invoice'). Precondition: subscription exists and not in terminal state. Effect: updates fields, creates/removes items, prorations, updates coupons. Returns updated Subscription. Errors: SUBSCRIPTION_NOT_FOUND, SUBSCRIPTION_TERMINAL, PLAN_NOT_FOUND, ADDON_INVALID, INVALID_PRORATION_BEHAVIOR, INVALID_QUANTITY.",
       "parameters": [
         {
           "name": "subscription_id",
           "type": "string",
-          "description": "Unique identifier",
+          "description": "Subscription ID.",
           "default": null
         },
         {
           "name": "items",
           "type": "list",
-          "description": "New list of items: [{item_id?, plan_id?, addon_id?, quantity?}]",
+          "description": "List of item changes: [{item_id?, plan_id?, addon_id?, quantity?, price?}].",
           "default": null
         },
         {
           "name": "coupon_ids",
           "type": "list",
-          "description": "New list of coupon IDs (pass empty list to remove all)",
+          "description": "New set of coupon IDs ([] removes all).",
           "default": null
         },
         {
           "name": "trial_end",
           "type": "string",
-          "description": "Unix timestamp or 'now'",
+          "description": "Unix timestamp or 'now' to end trial.",
           "default": null
         },
         {
           "name": "proration_behavior",
           "type": "string",
-          "description": "create_prorations, always_invoice, none",
+          "description": "create_prorations, always_invoice, none.",
           "default": "create_prorations"
         },
         {
           "name": "collection_method",
           "type": "string",
-          "description": "New collection method",
+          "description": "New collection method.",
           "default": null
         },
         {
           "name": "cancel_at_period_end",
           "type": "boolean",
-          "description": "Whether to cancel at period end",
+          "description": "Whether to cancel at period end.",
           "default": null
         },
         {
           "name": "metadata",
           "type": "dict",
-          "description": "New metadata",
+          "description": "Replaces existing metadata.",
           "default": null
         }
       ]
     },
     {
       "name": "cancel_subscription",
-      "description": "Cancels a subscription. Options: immediate (with proration) or at period end. Returns Subscription object.",
+      "description": "Cancels a subscription. If cancel_at_period_end=true, sets the flag (cancellation at period end, no proration). If false, cancels immediately with proration credit. Precondition: subscription exists and not already canceled. Effect: if immediate, status='canceled', generates proration. If at period end, cancel_at_period_end=true, status remains active until period end. Returns Subscription. Errors: SUBSCRIPTION_NOT_FOUND, SUBSCRIPTION_ALREADY_CANCELED.",
       "parameters": [
         {
           "name": "subscription_id",
           "type": "string",
-          "description": "Unique identifier",
+          "description": "Subscription ID.",
           "default": null
         },
         {
           "name": "cancel_at_period_end",
           "type": "boolean",
-          "description": "If false, cancels immediately",
+          "description": "If true, cancel at period end; if false, cancel now.",
           "default": false
         },
         {
           "name": "proration_behavior",
           "type": "string",
-          "description": "Only for immediate cancellation",
+          "description": "Proration behavior for immediate cancel (default create_prorations).",
           "default": "create_prorations"
         },
         {
           "name": "metadata",
           "type": "dict",
-          "description": "Additional metadata",
+          "description": "Additional metadata.",
           "default": null
         }
       ]
     },
     {
       "name": "retrieve_subscription",
-      "description": "Returns full Subscription object with items.",
+      "description": "Retrieves a single Subscription with its items. Read-only. Returns Subscription object. Errors: SUBSCRIPTION_NOT_FOUND.",
       "parameters": [
         {
           "name": "subscription_id",
           "type": "string",
-          "description": "Unique identifier",
+          "description": "Subscription ID.",
           "default": null
         }
       ]
     },
     {
       "name": "list_subscriptions",
-      "description": "Lists subscriptions with filters.",
+      "description": "Lists subscriptions with optional filters (customer, status, plan) and pagination. Read-only. Returns list of Subscription objects. Errors: none.",
       "parameters": [
         {
           "name": "customer_id",
           "type": "string",
-          "description": "Filter by customer",
+          "description": "Filter by customer.",
           "default": null
         },
         {
           "name": "status",
           "type": "string",
-          "description": "Filter by status",
+          "description": "Filter by status.",
           "default": null
         },
         {
           "name": "plan_id",
           "type": "string",
-          "description": "Filter by plan",
+          "description": "Filter by plan (via items).",
           "default": null
         },
         {
           "name": "limit",
           "type": "integer",
-          "description": "Maximum number to return, 1-100",
+          "description": "Max items (1-100).",
           "default": 20
         },
         {
           "name": "starting_after",
           "type": "string",
-          "description": "Cursor for pagination",
+          "description": "Cursor (subscription_id).",
           "default": null
         }
       ]
     },
     {
       "name": "add_subscription_item",
-      "description": "Adds a new item (plan/add-on) to an existing subscription. Triggers proration. Returns updated Subscription.",
+      "description": "Adds a new item (plan+addon) to an existing subscription. Triggers proration. Precondition: subscription exists and not terminal, item count <20. Effect: creates SubscriptionItem, triggers proration (if proration_behavior not 'none'). Returns updated Subscription. Errors: SUBSCRIPTION_NOT_FOUND, ITEM_LIMIT_EXCEEDED.",
       "parameters": [
         {
           "name": "subscription_id",
           "type": "string",
-          "description": "Parent subscription",
+          "description": "Subscription ID.",
           "default": null
         },
         {
           "name": "plan_id",
           "type": "string",
-          "description": "Plan to add",
+          "description": "Plan ID.",
           "default": null
         },
         {
           "name": "addon_id",
           "type": "string",
-          "description": "Add-on to add, optional",
+          "description": "Add-on ID (optional).",
           "default": null
         },
         {
           "name": "quantity",
           "type": "integer",
-          "description": "Number of units",
+          "description": "Quantity for new item.",
           "default": 1
         },
         {
           "name": "proration_behavior",
           "type": "string",
-          "description": "create_prorations, always_invoice, none",
+          "description": "create_prorations, always_invoice, none.",
           "default": "create_prorations"
         }
       ]
     },
     {
       "name": "update_subscription_item",
-      "description": "Changes quantity or price on a subscription item. Triggers proration. Returns updated Subscription.",
+      "description": "Changes quantity on an existing subscription item. Triggers proration. Precondition: item exists. Effect: updates item quantity, triggers proration. Returns updated Subscription. Errors: ITEM_NOT_FOUND, INVALID_QUANTITY.",
       "parameters": [
         {
           "name": "item_id",
           "type": "string",
-          "description": "Subscription item to update",
+          "description": "SubscriptionItem ID.",
           "default": null
         },
         {
           "name": "quantity",
           "type": "integer",
-          "description": "New quantity",
+          "description": "New quantity.",
           "default": null
         },
         {
           "name": "proration_behavior",
           "type": "string",
-          "description": "create_prorations, always_invoice, none",
+          "description": "create_prorations, always_invoice, none.",
           "default": "create_prorations"
         }
       ]
     },
     {
       "name": "remove_subscription_item",
-      "description": "Removes an item from a subscription. Triggers proration credit. Cannot remove the last item.",
+      "description": "Removes a subscription item. Triggers proration credit. Precondition: item exists, item is not the last item on the subscription. Effect: removes item, triggers proration. Returns updated Subscription. Errors: ITEM_NOT_FOUND, LAST_ITEM.",
       "parameters": [
         {
           "name": "item_id",
           "type": "string",
-          "description": "Subscription item to remove",
+          "description": "SubscriptionItem ID.",
           "default": null
         },
         {
           "name": "proration_behavior",
           "type": "string",
-          "description": "create_prorations, always_invoice, none",
+          "description": "create_prorations, always_invoice, none.",
           "default": "create_prorations"
         }
       ]
     },
     {
       "name": "create_usage_record",
-      "description": "Records usage for a metered subscription item. Returns UsageRecord.",
+      "description": "Records usage for a metered subscription item. Precondition: item exists, item plan has usage_type=metered, timestamp within current period, subscription active or trialing. Effect: creates UsageRecord. If action=increment, adds quantity to running total; if action=set, sets total. Returns UsageRecord. Errors: ITEM_NOT_FOUND, ITEM_NOT_METERED, TIMESTAMP_OUTSIDE_PERIOD, USAGE_RATE_LIMIT_EXCEEDED.",
       "parameters": [
         {
           "name": "subscription_item_id",
           "type": "string",
-          "description": "Metered subscription item",
+          "description": "SubscriptionItem ID.",
           "default": null
         },
         {
           "name": "quantity",
           "type": "integer",
-          "description": "Usage quantity, >=0",
+          "description": "Usage quantity.",
           "default": null
         },
         {
           "name": "timestamp",
           "type": "integer",
-          "description": "Unix timestamp of usage (default now)",
+          "description": "Unix timestamp (default now).",
           "default": null
         },
         {
           "name": "action",
           "type": "string",
-          "description": "increment or set",
+          "description": "increment or set.",
           "default": "increment"
         }
       ]
     },
     {
       "name": "get_usage_summary",
-      "description": "Returns total usage for a metered subscription item in the current period.",
+      "description": "Returns total usage for a metered subscription item in the current period. Read-only. Returns {total_quantity, records_count, period_start, period_end}. Errors: ITEM_NOT_FOUND, ITEM_NOT_METERED.",
       "parameters": [
         {
           "name": "subscription_item_id",
           "type": "string",
-          "description": "Metered subscription item",
+          "description": "SubscriptionItem ID.",
           "default": null
         }
       ]
     },
     {
       "name": "preview_invoice",
-      "description": "Previews the upcoming invoice, optionally simulating subscription changes. Returns Invoice object with prefix upcoming_in_.",
+      "description": "Previews the upcoming invoice, optionally simulating changes (items, coupons) without applying them. Precondition: customer or subscription exists. Effect: read-only. Returns Invoice object (prefixed 'upcoming_in_') with computed line items. No side effects. Errors: CUSTOMER_NOT_FOUND, SUBSCRIPTION_NOT_FOUND.",
       "parameters": [
         {
           "name": "customer_id",
           "type": "string",
-          "description": "Customer to preview for",
+          "description": "Customer ID (optional).",
           "default": null
         },
         {
           "name": "subscription_id",
           "type": "string",
-          "description": "Subscription to preview",
+          "description": "Subscription ID (optional).",
           "default": null
         },
         {
           "name": "items",
           "type": "list",
-          "description": "Simulated item changes, same structure as update_subscription",
+          "description": "Simulated item changes.",
           "default": null
         },
         {
           "name": "coupon_ids",
           "type": "list",
-          "description": "Simulated coupon changes",
+          "description": "Simulated coupon set.",
           "default": null
         },
         {
           "name": "proration_date",
           "type": "integer",
-          "description": "Unix timestamp for proration calculation",
+          "description": "Unix timestamp for proration anchor.",
           "default": null
         }
       ]
     },
     {
       "name": "finalize_invoice",
-      "description": "Finalizes a draft invoice, transitioning it to open. Triggers payment attempt if auto_advance=true. Returns Invoice.",
+      "description": "Finalizes a draft invoice, transitioning it to 'open'. If auto_advance=true and collection_method='charge_automatically', immediately attempts payment (90% success). Precondition: invoice exists, status is 'draft'. Effect: sets status to 'open', generates hosted_invoice_url/invoice_pdf. Triggers payment attempt if auto_advance. On failure, invoice stays open, subscription goes to past_due. Returns Invoice. Errors: INVOICE_NOT_FOUND, INVOICE_NOT_DRAFT.",
       "parameters": [
         {
           "name": "invoice_id",
           "type": "string",
-          "description": "Invoice to finalize",
+          "description": "Invoice ID.",
           "default": null
         }
       ]
     },
     {
       "name": "pay_invoice",
-      "description": "Attempts to pay an open invoice. Simulates payment with 90% success rate. Returns Invoice.",
+      "description": "Attempts to pay an open invoice. Simulates payment (90% success). Precondition: invoice exists, status is 'open', amount_due>0, subscription not terminal. Effect: on success, status='paid', updates amounts and paid_at, transitions subscription from past_due to active. On failure, invoice stays open, subscription may become past_due. Errors: INVOICE_NOT_FOUND, INVOICE_NOT_OPEN, INVOICE_ALREADY_PAID, PAYMENT_FAILED, NO_PAYMENT_METHOD.",
       "parameters": [
         {
           "name": "invoice_id",
           "type": "string",
-          "description": "Invoice to pay",
+          "description": "Invoice ID.",
           "default": null
         },
         {
           "name": "payment_method",
           "type": "string",
-          "description": "Payment method identifier (defaults to customer's default)",
+          "description": "Payment method ID (defaults to customer default).",
           "default": null
         }
       ]
     },
     {
       "name": "void_invoice",
-      "description": "Voids an open invoice (marks as uncollectible without payment). Returns Invoice.",
+      "description": "Voids an open invoice (mark as uncollectible without payment). Precondition: invoice exists, status is 'open'. Effect: sets status to 'void', sets voided_at. Invoice no longer payable. Returns Invoice. Errors: INVOICE_NOT_FOUND, INVOICE_NOT_OPEN, INVOICE_ALREADY_PAID.",
       "parameters": [
         {
           "name": "invoice_id",
           "type": "string",
-          "description": "Invoice to void",
+          "description": "Invoice ID.",
           "default": null
         }
       ]
     },
     {
       "name": "retrieve_invoice",
-      "description": "Returns full Invoice object with line items.",
+      "description": "Retrieves a single Invoice with its line items. Read-only. Returns Invoice object. Errors: INVOICE_NOT_FOUND.",
       "parameters": [
         {
           "name": "invoice_id",
           "type": "string",
-          "description": "Invoice identifier",
+          "description": "Invoice ID.",
           "default": null
         }
       ]
     },
     {
       "name": "list_invoices",
-      "description": "Lists invoices with filters.",
+      "description": "Lists invoices with filters (customer, subscription, status, date range) and pagination. Read-only. Returns list of Invoice objects. Errors: none.",
       "parameters": [
         {
           "name": "customer_id",
           "type": "string",
-          "description": "Filter by customer",
+          "description": "Filter by customer.",
           "default": null
         },
         {
           "name": "subscription_id",
           "type": "string",
-          "description": "Filter by subscription",
+          "description": "Filter by subscription.",
           "default": null
         },
         {
           "name": "status",
           "type": "string",
-          "description": "Filter by status",
+          "description": "Filter by status.",
           "default": null
         },
         {
           "name": "date_from",
           "type": "string",
-          "description": "Start date (ISO 8601) for invoice creation",
+          "description": "Start date (ISO 8601).",
           "default": null
         },
         {
           "name": "date_to",
           "type": "string",
-          "description": "End date (ISO 8601) for invoice creation",
+          "description": "End date (ISO 8601).",
           "default": null
         },
         {
           "name": "limit",
           "type": "integer",
-          "description": "Maximum number to return, 1-100",
+          "description": "Max items (1-100).",
           "default": 20
         },
         {
           "name": "starting_after",
           "type": "string",
-          "description": "Cursor for pagination",
+          "description": "Cursor (invoice_id).",
           "default": null
         }
       ]
     },
     {
       "name": "apply_coupon_to_subscription",
-      "description": "Applies a coupon to a subscription. Does not trigger proration by itself. Returns Discount object.",
+      "description": "Applies a coupon to a subscription. Does not trigger proration by itself. Precondition: subscription exists and not terminal, coupon exists and is valid (not expired, not exhausted, product scope matches). Effect: creates Discount linking coupon to subscription. Increments times_redeemed on coupon. Returns Discount object. Errors: SUBSCRIPTION_NOT_FOUND, COUPON_NOT_FOUND, COUPON_EXPIRED, COUPON_EXHAUSTED, COUPON_ALREADY_APPLIED.",
       "parameters": [
         {
           "name": "subscription_id",
           "type": "string",
-          "description": "Subscription to apply",
+          "description": "Subscription ID.",
           "default": null
         },
         {
           "name": "coupon_id",
           "type": "string",
-          "description": "Coupon to apply",
+          "description": "Coupon ID.",
           "default": null
         }
       ]
     },
     {
       "name": "remove_coupon_from_subscription",
-      "description": "Removes a discount from a subscription.",
+      "description": "Removes a discount from a subscription. Precondition: subscription exists, discount exists and belongs to that subscription. Effect: removes the Discount record. Affects future invoices only. Errors: SUBSCRIPTION_NOT_FOUND, DISCOUNT_NOT_FOUND.",
       "parameters": [
         {
           "name": "subscription_id",
           "type": "string",
-          "description": "Subscription",
+          "description": "Subscription ID.",
           "default": null
         },
         {
           "name": "discount_id",
           "type": "string",
-          "description": "Discount to remove",
+          "description": "Discount ID to remove.",
           "default": null
         }
       ]
     },
     {
       "name": "get_dunning_attempts",
-      "description": "Returns the dunning retry history for an invoice.",
+      "description": "Gets the dunning retry history for an invoice. Read-only. Returns list of DunningAttempt objects. Errors: INVOICE_NOT_FOUND.",
       "parameters": [
         {
           "name": "invoice_id",
           "type": "string",
-          "description": "Invoice",
+          "description": "Invoice ID.",
           "default": null
         }
       ]
     },
     {
       "name": "retry_invoice",
-      "description": "Manually triggers a retry attempt for a past_due invoice.",
+      "description": "Manually triggers a retry attempt for a past_due invoice. Precondition: invoice exists and its subscription is past_due (or invoice open and unpaid). Effect: creates new DunningAttempt (if <=4 attempts so far). Simulates payment attempt (90% success). If success, invoice becomes paid. If fail, invoice stays open. Errors: INVOICE_NOT_FOUND, INVOICE_NOT_PAST_DUE, MAX_RETRIES_EXCEEDED.",
       "parameters": [
         {
           "name": "invoice_id",
           "type": "string",
-          "description": "Past_due invoice",
+          "description": "Invoice ID.",
           "default": null
         }
       ]
     },
     {
       "name": "advance_time",
-      "description": "Simulates time passing, triggering billing cycle events. Useful for testing.",
+      "description": "Simulates time passing, triggering billing cycle events. If process_events=true, processes: trial endings, billing cycles (new invoices), dunning retries. Precondition: none. Effect: advances internal clock by `days` days. If subscription_id given, only processes that subscription. Errors: none (admin tool).",
       "parameters": [
         {
           "name": "subscription_id",
           "type": "string",
-          "description": "Specific subscription to advance (optional)",
+          "description": "Specific subscription to advance (optional).",
           "default": null
         },
         {
           "name": "days",
           "type": "integer",
-          "description": "Number of days to advance, 1-365",
+          "description": "Number of days to advance (1-365).",
           "default": null
         },
         {
           "name": "process_events",
           "type": "boolean",
-          "description": "Whether to generate invoices and process dunning",
+          "description": "Whether to process billing events.",
           "default": true
         }
       ]
