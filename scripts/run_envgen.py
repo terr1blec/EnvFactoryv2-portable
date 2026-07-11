@@ -23,7 +23,7 @@ async def main():
         mode="complex",
         max_retries=3,
         max_iterations=12,
-        max_agent_turns=20,
+        max_agent_turns=25,
 
         # Model Settings
         temperature=1.0,
@@ -43,6 +43,9 @@ async def main():
         sketch_folder="envs/sketches",
         tool_folder="envs/tools",
         environment_config_path="configs/environment_config_v1.json",
+
+        # User Guidance
+        research_guidance = None
     )
 
     # Run pipeline

@@ -11,8 +11,6 @@ from dotenv import load_dotenv
 from agents import Agent, Runner, set_tracing_disabled
 
 from src.gen import Gen, GenConfig
-from src.tools.tool_manager import ToolManager
-from src.utils.code import get_namespace
 from src.utils.decorator import retry
 from src.utils.agent_tools import (
     search, batch_search, extract, get_sub_domains,
@@ -23,12 +21,14 @@ from src.gen.env_gen.prompts import (
     DRAFT_AGENT_USER_PROMPT,
     CODE_AGENT_PROMPT, CODE_AGENT_USER_PROMPT,
     BASIC_GUIDELINES,
-    VALIDATE_AGENT_PROMPT, VALIDATE_AGENT_USER_PROMPT,
+    VALIDATE_AGENT_USER_PROMPT,
 )
 from src.gen.env_gen.instructions import (
     get_research_agent_instructions,
     get_draft_agent_instructions,
+    get_validate_agent_instructions,
 )
+from src.tools.tool_validation import validate_env_file
 from src.utils.mapping import AVAILABLE_DOMAINS
 from src.utils.sketch import load_sketches_from_config
 
@@ -146,7 +146,7 @@ class EnvGen(Gen):
             name="ValidateAgent",
             model=self.validate_model,
             model_settings=self.model_settings,
-            instructions=VALIDATE_AGENT_PROMPT,
+            instructions=get_validate_agent_instructions,
             tools=[write_test, execute_test],
         )
 
@@ -238,12 +238,8 @@ class EnvGen(Gen):
 
         # Validate the code implementation
         assert code_path.exists(), "You must call `write_code` with the complete implementation."
-        code = code_path.read_text(encoding="utf-8")
-        namespace = get_namespace(code)
-        assert "DATABASE_SCHEMA" in namespace, "Please define `DATABASE_SCHEMA = [Model1, Model2, ...]` in the end of code."
-        assert "TOOL_CLASS" in namespace, "Please define `TOOL_CLASS = EnvName` in the end of code."
-        ToolManager.validate_server(namespace["TOOL_CLASS"])
-        context.extra_info["code"] = code
+        validate_env_file(context.extra_info["env_name"], str(code_path))
+        context.extra_info["code"] = code_path.read_text(encoding="utf-8")
         return EnvGenState.Validating
 
     @retry("validate_agent")
@@ -261,7 +257,7 @@ class EnvGen(Gen):
         if prompt is None:
             draft_guidelines = [g for g in context.extra_info.get("guidelines", []) if isinstance(g, str) and g.strip()]
             guidelines = BASIC_GUIDELINES + draft_guidelines
-            guidelines_text = "\n".join(f"{i}. {item}" for i, item in enumerate(guidelines, 1))
+            guidelines_text = "\n".join(f"[G{i}] {item}" for i, item in enumerate(guidelines, 1))
             prompt = VALIDATE_AGENT_USER_PROMPT.format(code=code, guidelines=guidelines_text)
 
         # Run the agent
@@ -271,6 +267,7 @@ class EnvGen(Gen):
         output_json = await self.log(id=context.id, sub_id=agent.name, agent=agent, output=output, history=history_steps)
 
         # Validate the agent output and route feedback back to code agent on failure
+        assert "checklist" in output_json, "Your final output must include the XML tag <checklist></checklist>."
         assert "decision" in output_json, "Your final output must include the XML tag <decision></decision>."
         if not output_json["decision"]:
             assert "feedback" in output_json, "Your final output must include the XML tag <feedback></feedback> when decision is false."

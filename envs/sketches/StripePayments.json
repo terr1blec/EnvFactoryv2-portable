@@ -1,0 +1,1216 @@
+{
+  "name": "StripePayments",
+  "description": "Faithful reproduction of Stripe's REST API for payment processing, covering payment lifecycles, money movement, and financial state machines. Manages PaymentIntents, Charges, Refunds, Disputes, Customers, and PaymentMethods.",
+  "domain": "finance",
+  "entities": [
+    {
+      "name": "Customer",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Unique identifier, auto-generated with pattern: cus_ prefix + alphanumeric. Set on creation and never changes."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Full name or business name, max 256 characters. Nullable, can be set on create or updated later."
+        },
+        {
+          "name": "email",
+          "type": "string",
+          "description": "Email address, max 512 characters. Nullable, can be set on create or updated later."
+        },
+        {
+          "name": "phone",
+          "type": "string",
+          "description": "Phone number, max 20 characters. Nullable, can be set on create or updated later."
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "Arbitrary description, max 500 characters. Nullable, can be set on create or updated later."
+        },
+        {
+          "name": "address",
+          "type": "dict",
+          "description": "Customer's address as object with fields: line1, line2, city, state, postal_code, country. Nullable, can be set on create or updated later."
+        },
+        {
+          "name": "shipping",
+          "type": "dict",
+          "description": "Shipping information as object with fields: name, phone, address. Nullable, can be set on create or updated later."
+        },
+        {
+          "name": "balance",
+          "type": "integer",
+          "description": "Credit balance in smallest currency unit. Non-negative integer, defaults to 0. Can be updated via update_customer."
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "Three-letter ISO 4217 lowercase currency code for the balance. Nullable, defaults to null if no balance set."
+        },
+        {
+          "name": "delinquent",
+          "type": "boolean",
+          "description": "Whether the customer has an unpaid invoice. Defaults to false on creation. Can change to true if invoices go unpaid."
+        },
+        {
+          "name": "created",
+          "type": "integer",
+          "description": "Unix timestamp in seconds of when this customer was created. Auto-set on creation and immutable thereafter."
+        },
+        {
+          "name": "metadata",
+          "type": "dict",
+          "description": "Key-value store with up to 50 keys, each key and value max 500 characters. Defaults to empty dict on creation. Empty dict when unset."
+        },
+        {
+          "name": "invoice_prefix",
+          "type": "string",
+          "description": "Prefix for invoice numbers. Auto-generated on creation and never changes."
+        },
+        {
+          "name": "tax_exempt",
+          "type": "string",
+          "description": "Tax exemption status, one of 'none', 'exempt', or 'reverse'. Defaults to 'none' on creation. Can be updated later."
+        }
+      ]
+    },
+    {
+      "name": "PaymentIntent",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Unique identifier, auto-generated with pattern: pi_ prefix + alphanumeric. Set on creation and never changes."
+        },
+        {
+          "name": "amount",
+          "type": "integer",
+          "description": "Amount to collect in smallest currency unit. Minimum $0.50 USD equivalent, max 8 digits. Set on creation and can be updated later."
+        },
+        {
+          "name": "amount_capturable",
+          "type": "integer",
+          "description": "Amount still capturable when capture_method=manual. Auto-computed: equals full amount initially in requires_capture state, decreases with partial captures, zero after full capture or cancellation."
+        },
+        {
+          "name": "amount_received",
+          "type": "integer",
+          "description": "Amount received so far in smallest currency unit. Auto-computed, starts at 0, increases to full amount on successful capture."
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "Three-letter ISO 4217 lowercase currency code. Set on creation and can be updated later."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Current status in PaymentIntent state machine. Initial value is 'requires_payment_method'. Transitions through states: requires_payment_method → requires_confirmation → requires_action → processing → requires_capture → succeeded, or to canceled from allowed states."
+        },
+        {
+          "name": "capture_method",
+          "type": "string",
+          "description": "When to capture payment. 'automatic' (default) or 'manual'. Set on creation and immutable."
+        },
+        {
+          "name": "confirmation_method",
+          "type": "string",
+          "description": "How to confirm. 'automatic' (default) or 'manual'. Set on creation and immutable."
+        },
+        {
+          "name": "client_secret",
+          "type": "string",
+          "description": "Secret key for client-side confirmation. Auto-generated on creation and never changes."
+        },
+        {
+          "name": "customer",
+          "type": "string",
+          "description": "ID of the Customer this PaymentIntent is for. Nullable, references Customer.id. Can be set on creation or updated later."
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "Description of the payment, max 500 characters. Nullable, can be set on creation or updated later."
+        },
+        {
+          "name": "payment_method",
+          "type": "string",
+          "description": "ID of the PaymentMethod used. Nullable, references PaymentMethod.id. Set during confirmation, can be attached earlier or provided at confirm time."
+        },
+        {
+          "name": "payment_method_types",
+          "type": "list",
+          "description": "List of allowed payment method types. Defaults to ['card'] on creation. Each element is a string from supported PM types."
+        },
+        {
+          "name": "receipt_email",
+          "type": "string",
+          "description": "Email address to send receipt to, max 800 characters. Nullable, can be set on creation or updated later."
+        },
+        {
+          "name": "shipping",
+          "type": "dict",
+          "description": "Shipping information including address. Nullable, can be set on creation or updated later."
+        },
+        {
+          "name": "statement_descriptor",
+          "type": "string",
+          "description": "Statement descriptor text, max 22 characters. Nullable, can be set on creation or updated later."
+        },
+        {
+          "name": "statement_descriptor_suffix",
+          "type": "string",
+          "description": "Suffix appended to account statement descriptor prefix, max 22 characters. Nullable."
+        },
+        {
+          "name": "last_payment_error",
+          "type": "dict",
+          "description": "Error details from last failed payment attempt. Null until a failure occurs, then populates with error information. Cleared on retry."
+        },
+        {
+          "name": "latest_charge",
+          "type": "string",
+          "description": "ID of the most recent Charge created for this PaymentIntent. Nullable, references Charge.id. Set when a charge is created and never cleared."
+        },
+        {
+          "name": "next_action",
+          "type": "dict",
+          "description": "Next action required from the customer, e.g., redirect_to_url for 3DS authentication. Nullable, set when status is 'requires_action'. Cleared when action is completed."
+        },
+        {
+          "name": "canceled_at",
+          "type": "integer",
+          "description": "Unix timestamp in seconds of when this PaymentIntent was canceled. Nullable, auto-set once on cancellation and never cleared."
+        },
+        {
+          "name": "cancellation_reason",
+          "type": "string",
+          "description": "Reason for cancellation. One of 'duplicate', 'fraudulent', 'requested_by_customer', 'abandoned'. Nullable, set once on cancellation if provided."
+        },
+        {
+          "name": "created",
+          "type": "integer",
+          "description": "Unix timestamp in seconds of when this PaymentIntent was created. Auto-set on creation and immutable thereafter."
+        },
+        {
+          "name": "metadata",
+          "type": "dict",
+          "description": "Key-value store with up to 50 keys, each key and value max 500 characters. Defaults to empty dict on creation."
+        }
+      ]
+    },
+    {
+      "name": "Charge",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Unique identifier, auto-generated with pattern: ch_ prefix + alphanumeric. Set on creation and never changes."
+        },
+        {
+          "name": "amount",
+          "type": "integer",
+          "description": "Amount charged in smallest currency unit. Same constraints as PaymentIntent.amount. Set on creation and immutable."
+        },
+        {
+          "name": "amount_captured",
+          "type": "integer",
+          "description": "Amount captured in smallest currency unit. Less than or equal to amount. Starts at 0, increases with captures."
+        },
+        {
+          "name": "amount_refunded",
+          "type": "integer",
+          "description": "Amount refunded in smallest currency unit. Non-negative integer. Starts at 0, increases with each refund, never exceeds amount."
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "Three-letter ISO 4217 lowercase currency code. Set on creation and immutable."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Payment status. One of 'succeeded', 'pending', 'failed'. Defaults to 'succeeded' for card payments."
+        },
+        {
+          "name": "captured",
+          "type": "boolean",
+          "description": "Whether the charge has been captured. Defaults to true. Set to false when charge is created for manual capture."
+        },
+        {
+          "name": "paid",
+          "type": "boolean",
+          "description": "Whether the payment was successfully completed. Defaults to true."
+        },
+        {
+          "name": "refunded",
+          "type": "boolean",
+          "description": "Whether the charge is fully refunded. Defaults to false on creation. Set to true when total refunded equals amount."
+        },
+        {
+          "name": "disputed",
+          "type": "boolean",
+          "description": "Whether the charge has an active dispute. Defaults to false on creation. Set to true when a dispute is created, set to false when dispute is resolved (won or lost)."
+        },
+        {
+          "name": "balance_transaction",
+          "type": "string",
+          "description": "ID of the balance transaction for this charge. Nullable, auto-generated on creation."
+        },
+        {
+          "name": "billing_details",
+          "type": "dict",
+          "description": "Billing information at time of transaction including address, email, name, phone."
+        },
+        {
+          "name": "customer",
+          "type": "string",
+          "description": "ID of the Customer charged. Nullable, references Customer.id. Set on creation if PaymentIntent had a customer."
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "Description, max 500 characters. Nullable."
+        },
+        {
+          "name": "failure_code",
+          "type": "string",
+          "description": "Error code if the charge failed. Nullable, set only if status is 'failed'."
+        },
+        {
+          "name": "failure_message",
+          "type": "string",
+          "description": "Error message if the charge failed. Nullable, set only if status is 'failed'."
+        },
+        {
+          "name": "outcome",
+          "type": "dict",
+          "description": "Outcome details including network_status, reason, risk_level, risk_score, seller_message, type. Nullable."
+        },
+        {
+          "name": "payment_intent",
+          "type": "string",
+          "description": "ID of the parent PaymentIntent. Nullable, references PaymentIntent.id. Set on creation."
+        },
+        {
+          "name": "payment_method",
+          "type": "string",
+          "description": "ID of the PaymentMethod used. References PaymentMethod.id."
+        },
+        {
+          "name": "payment_method_details",
+          "type": "dict",
+          "description": "Payment method details at time of charge including card brand, last4, etc. Nullable."
+        },
+        {
+          "name": "receipt_email",
+          "type": "string",
+          "description": "Email address receipt was sent to, max 800 characters. Nullable."
+        },
+        {
+          "name": "receipt_number",
+          "type": "string",
+          "description": "Receipt number for this charge. Nullable."
+        },
+        {
+          "name": "receipt_url",
+          "type": "string",
+          "description": "URL to downloadable receipt. Nullable."
+        },
+        {
+          "name": "shipping",
+          "type": "dict",
+          "description": "Shipping information at time of charge. Nullable."
+        },
+        {
+          "name": "statement_descriptor",
+          "type": "string",
+          "description": "Statement descriptor text, max 22 characters. Nullable."
+        },
+        {
+          "name": "created",
+          "type": "integer",
+          "description": "Unix timestamp in seconds of when this charge was created. Auto-set on creation and immutable thereafter."
+        },
+        {
+          "name": "metadata",
+          "type": "dict",
+          "description": "Key-value store with up to 50 keys, each key and value max 500 characters. Defaults to empty dict on creation."
+        }
+      ]
+    },
+    {
+      "name": "Refund",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Unique identifier, auto-generated with pattern: re_ prefix + alphanumeric. Set on creation and never changes."
+        },
+        {
+          "name": "amount",
+          "type": "integer",
+          "description": "Amount refunded in smallest currency unit. Must be less than or equal to the remaining unrefunded balance of the charge. Set on creation and immutable."
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "Three-letter ISO 4217 lowercase currency code. Set on creation and immutable."
+        },
+        {
+          "name": "charge",
+          "type": "string",
+          "description": "ID of the Charge being refunded. Nullable, references Charge.id. Set on creation based on which charge is being refunded."
+        },
+        {
+          "name": "payment_intent",
+          "type": "string",
+          "description": "ID of the PaymentIntent being refunded. Nullable, references PaymentIntent.id. Set on creation if refund was initiated via payment_intent."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Refund status. One of 'pending', 'requires_action', 'succeeded', 'failed', 'canceled'. Defaults to 'succeeded' for immediate refunds."
+        },
+        {
+          "name": "reason",
+          "type": "string",
+          "description": "Reason for the refund. One of 'duplicate', 'fraudulent', 'requested_by_customer', or null. Nullable, set on creation."
+        },
+        {
+          "name": "failure_balance_transaction",
+          "type": "string",
+          "description": "Balance transaction describing the impact of the failure. Nullable."
+        },
+        {
+          "name": "failure_reason",
+          "type": "string",
+          "description": "Reason the refund failed. Nullable, set only if status is 'failed'."
+        },
+        {
+          "name": "created",
+          "type": "integer",
+          "description": "Unix timestamp in seconds of when this refund was created. Auto-set on creation and immutable thereafter."
+        },
+        {
+          "name": "metadata",
+          "type": "dict",
+          "description": "Key-value store with up to 50 keys, each key and value max 500 characters. Defaults to empty dict on creation."
+        }
+      ]
+    },
+    {
+      "name": "Dispute",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Unique identifier, auto-generated with pattern: du_ prefix + alphanumeric. Set on creation and never changes."
+        },
+        {
+          "name": "amount",
+          "type": "integer",
+          "description": "Amount disputed in smallest currency unit. Usually equals the disputed charge amount. Set on creation and immutable."
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "Three-letter ISO 4217 lowercase currency code. Set on creation and immutable."
+        },
+        {
+          "name": "charge",
+          "type": "string",
+          "description": "ID of the Charge being disputed. References Charge.id. Set on creation and immutable."
+        },
+        {
+          "name": "payment_intent",
+          "type": "string",
+          "description": "ID of the PaymentIntent being disputed. Nullable, references PaymentIntent.id. Set on creation if known."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Current dispute status. One of: 'warning_needs_response', 'warning_under_review', 'warning_closed', 'needs_response', 'under_review', 'won', 'lost', 'prevented'. Defaults to 'warning_needs_response' on creation. Transitions as evidence is submitted or dispute is closed."
+        },
+        {
+          "name": "reason",
+          "type": "string",
+          "description": "Reason given by cardholder for the dispute. One of the dispute reason enum values. Set on creation and immutable."
+        },
+        {
+          "name": "evidence",
+          "type": "dict",
+          "description": "Evidence submitted to contest the dispute. Contains fields like access_activity_log, billing_address, cancellation_policy, etc., all nullable. Updated via update_dispute."
+        },
+        {
+          "name": "evidence_details",
+          "type": "dict",
+          "description": "Submission status object with fields: due_by (Unix timestamp deadline), has_evidence (boolean), past_due (boolean), submission_count (integer). Updated as evidence is submitted."
+        },
+        {
+          "name": "is_charge_refundable",
+          "type": "boolean",
+          "description": "Whether the charge can still be refunded. Defaults to true on creation, may change based on dispute state."
+        },
+        {
+          "name": "created",
+          "type": "integer",
+          "description": "Unix timestamp in seconds of when this dispute was created. Auto-set on creation and immutable thereafter."
+        },
+        {
+          "name": "metadata",
+          "type": "dict",
+          "description": "Key-value store with up to 50 keys, each key and value max 500 characters. Defaults to empty dict on creation."
+        }
+      ]
+    },
+    {
+      "name": "PaymentMethod",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Unique identifier, auto-generated with pattern: pm_ prefix + alphanumeric. Set on creation and never changes."
+        },
+        {
+          "name": "type",
+          "type": "string",
+          "description": "Payment method type. One of 'card', 'us_bank_account', 'link'. Set on creation and immutable."
+        },
+        {
+          "name": "customer",
+          "type": "string",
+          "description": "ID of the Customer this PM is saved to. Nullable, references Customer.id. Null initially after creation, set via attach, cleared via detach."
+        },
+        {
+          "name": "billing_details",
+          "type": "dict",
+          "description": "Billing information object with fields: address, email, name, phone. Set on creation."
+        },
+        {
+          "name": "card",
+          "type": "dict",
+          "description": "Card details present if type is 'card'. Contains masked fields: brand, country, exp_month, exp_year, last4, funding, networks, three_d_secure_usage. Nullable."
+        },
+        {
+          "name": "us_bank_account",
+          "type": "dict",
+          "description": "Bank account details present if type is 'us_bank_account'. Contains masked fields: bank_name, last4, routing_number, account_type. Nullable."
+        },
+        {
+          "name": "created",
+          "type": "integer",
+          "description": "Unix timestamp in seconds of when this payment method was created. Auto-set on creation and immutable thereafter."
+        },
+        {
+          "name": "metadata",
+          "type": "dict",
+          "description": "Key-value store with up to 50 keys, each key and value max 500 characters. Defaults to empty dict on creation."
+        },
+        {
+          "name": "livemode",
+          "type": "boolean",
+          "description": "Live mode flag. Always false in test environment."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "create_customer",
+      "description": "Creates a new Customer object. Precondition: none. Effect: a new Customer entity is created with generated id, timestamp, and default field values merged with provided parameters. Returns the created Customer object. On invalid parameters (e.g., name > 256 chars), returns error 400 and state is unchanged.",
+      "parameters": [
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Full name or business name, max 256 characters.",
+          "default": null
+        },
+        {
+          "name": "email",
+          "type": "string",
+          "description": "Email address, max 512 characters.",
+          "default": null
+        },
+        {
+          "name": "phone",
+          "type": "string",
+          "description": "Phone number, max 20 characters.",
+          "default": null
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "Arbitrary description, max 500 characters.",
+          "default": null
+        },
+        {
+          "name": "address",
+          "type": "dict",
+          "description": "Customer address object with fields: line1 (string), line2 (string, optional), city (string), state (string), postal_code (string), country (string).",
+          "default": null
+        },
+        {
+          "name": "shipping",
+          "type": "dict",
+          "description": "Shipping information object with fields: name, phone, address.",
+          "default": null
+        },
+        {
+          "name": "payment_method",
+          "type": "string",
+          "description": "PaymentMethod ID to attach to the new customer.",
+          "default": null
+        },
+        {
+          "name": "metadata",
+          "type": "dict",
+          "description": "Key-value metadata, up to 50 keys, each key/value max 500 characters.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "get_customer",
+      "description": "Retrieves a Customer by ID. Precondition: none. Effect: none (read-only). Returns the Customer object. If the customer ID does not exist, returns error 404 and state is unchanged.",
+      "parameters": [
+        {
+          "name": "customer",
+          "type": "string",
+          "description": "Customer ID (cus_ prefix).",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "update_customer",
+      "description": "Updates an existing Customer's mutable fields. Precondition: customer must exist. Effect: updates the specified fields on the Customer. Returns the updated Customer object. If customer ID not found, returns error 404; if invalid parameter values provided, returns error 400; state is unchanged on any error.",
+      "parameters": [
+        {
+          "name": "customer",
+          "type": "string",
+          "description": "Customer ID to update.",
+          "default": null
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Full name or business name, max 256 chars.",
+          "default": null
+        },
+        {
+          "name": "email",
+          "type": "string",
+          "description": "Email address, max 512 chars.",
+          "default": null
+        },
+        {
+          "name": "phone",
+          "type": "string",
+          "description": "Phone number, max 20 chars.",
+          "default": null
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "Arbitrary description, max 500 chars.",
+          "default": null
+        },
+        {
+          "name": "address",
+          "type": "dict",
+          "description": "Customer address object.",
+          "default": null
+        },
+        {
+          "name": "shipping",
+          "type": "dict",
+          "description": "Shipping information object.",
+          "default": null
+        },
+        {
+          "name": "balance",
+          "type": "integer",
+          "description": "Credit balance in smallest currency unit, >= 0.",
+          "default": null
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "Three-letter ISO 4217 lowercase currency code.",
+          "default": null
+        },
+        {
+          "name": "metadata",
+          "type": "dict",
+          "description": "Key-value metadata, up to 50 keys, each key/value max 500 characters. Replaces existing metadata.",
+          "default": null
+        },
+        {
+          "name": "tax_exempt",
+          "type": "string",
+          "description": "Tax exemption status: 'none', 'exempt', or 'reverse'.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "list_customers",
+      "description": "Lists all customers sorted by creation date (newest first). Precondition: none. Effect: none (read-only). Returns an object with 'object' set to 'list', 'data' as an array of Customer objects, and 'has_more' boolean indicating if more results exist beyond the returned batch. If email filter is provided, returns only customers with exactly that email.",
+      "parameters": [
+        {
+          "name": "limit",
+          "type": "integer",
+          "description": "Maximum number of customers to return (1-100).",
+          "default": 10
+        },
+        {
+          "name": "email",
+          "type": "string",
+          "description": "Exact email filter for customers.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "delete_customer",
+      "description": "Permanently deletes a customer. Precondition: customer must exist. Effect: removes the Customer entity from the environment. Returns {id: customer_id, object: 'customer', deleted: true}. If customer ID not found, returns error 404 and state is unchanged.",
+      "parameters": [
+        {
+          "name": "customer",
+          "type": "string",
+          "description": "Customer ID to delete.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "create_payment_intent",
+      "description": "Creates a new PaymentIntent. Precondition: none. Effect: creates a PaymentIntent entity in 'requires_payment_method' status. If confirm=true is specified and a payment_method is provided or can be used, also runs confirmation logic (see confirm_payment_intent). Returns the PaymentIntent object. On invalid parameters (e.g., amount too small, unsupported currency, amount > 8 digits), returns error 400 and state is unchanged.",
+      "parameters": [
+        {
+          "name": "amount",
+          "type": "integer",
+          "description": "Amount in smallest currency unit. Minimum $0.50 USD equivalent, max 8 digits (e.g., $9,999,999.99 in USD).",
+          "default": null
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "Three-letter ISO 4217 lowercase currency code (e.g., 'usd', 'eur', 'jpy'). Must be in the supported set.",
+          "default": null
+        },
+        {
+          "name": "customer",
+          "type": "string",
+          "description": "Customer ID to associate with this PaymentIntent.",
+          "default": null
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "Description of the payment, max 500 characters.",
+          "default": null
+        },
+        {
+          "name": "payment_method",
+          "type": "string",
+          "description": "PaymentMethod ID to use for this PaymentIntent.",
+          "default": null
+        },
+        {
+          "name": "payment_method_types",
+          "type": "list",
+          "description": "List of allowed payment method type strings (e.g., 'card', 'us_bank_account').",
+          "default": [
+            "card"
+          ]
+        },
+        {
+          "name": "capture_method",
+          "type": "string",
+          "description": "Either 'automatic' or 'manual'. 'automatic' captures immediately on success; 'manual' requires a later capture call.",
+          "default": "automatic"
+        },
+        {
+          "name": "confirm",
+          "type": "boolean",
+          "description": "If true, confirms the PaymentIntent immediately after creation, attempting to transition it from requires_payment_method.",
+          "default": false
+        },
+        {
+          "name": "receipt_email",
+          "type": "string",
+          "description": "Email address for receipt, max 800 characters.",
+          "default": null
+        },
+        {
+          "name": "shipping",
+          "type": "dict",
+          "description": "Shipping information including address.",
+          "default": null
+        },
+        {
+          "name": "statement_descriptor",
+          "type": "string",
+          "description": "Text on customer's bank statement, max 22 characters.",
+          "default": null
+        },
+        {
+          "name": "metadata",
+          "type": "dict",
+          "description": "Key-value metadata, up to 50 keys, each key/value max 500 characters.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "get_payment_intent",
+      "description": "Retrieves a PaymentIntent by ID. Precondition: none. Effect: none (read-only). Returns the PaymentIntent object. If the PaymentIntent ID does not exist, returns error 404 and state is unchanged.",
+      "parameters": [
+        {
+          "name": "payment_intent",
+          "type": "string",
+          "description": "PaymentIntent ID (pi_ prefix).",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "update_payment_intent",
+      "description": "Updates an existing PaymentIntent's mutable fields. Precondition: PaymentIntent must exist. Effect: updates the specified fields on the PaymentIntent. Some fields may only be updatable in certain states (e.g., amount cannot be changed after confirmation). Returns the updated PaymentIntent object. If PaymentIntent ID not found, returns error 404; if invalid parameter values, returns error 400; state is unchanged on any error.",
+      "parameters": [
+        {
+          "name": "payment_intent",
+          "type": "string",
+          "description": "PaymentIntent ID to update.",
+          "default": null
+        },
+        {
+          "name": "amount",
+          "type": "integer",
+          "description": "Updated amount in smallest currency unit.",
+          "default": null
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "Updated three-letter ISO 4217 lowercase currency code.",
+          "default": null
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "Updated description, max 500 characters.",
+          "default": null
+        },
+        {
+          "name": "metadata",
+          "type": "dict",
+          "description": "Replacement key-value metadata.",
+          "default": null
+        },
+        {
+          "name": "receipt_email",
+          "type": "string",
+          "description": "Updated receipt email, max 800 characters.",
+          "default": null
+        },
+        {
+          "name": "shipping",
+          "type": "dict",
+          "description": "Updated shipping information.",
+          "default": null
+        },
+        {
+          "name": "payment_method",
+          "type": "string",
+          "description": "Updated PaymentMethod ID.",
+          "default": null
+        },
+        {
+          "name": "statement_descriptor",
+          "type": "string",
+          "description": "Updated statement descriptor, max 22 characters.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "list_payment_intents",
+      "description": "Lists PaymentIntents sorted by creation date (newest first). Precondition: none. Effect: none (read-only). Returns an object with 'object' set to 'list', 'data' as an array of PaymentIntent objects, and 'has_more' boolean. If customer filter is provided, returns only PaymentIntents for that customer.",
+      "parameters": [
+        {
+          "name": "limit",
+          "type": "integer",
+          "description": "Maximum number of PaymentIntents to return (1-100).",
+          "default": 10
+        },
+        {
+          "name": "customer",
+          "type": "string",
+          "description": "Customer ID to filter by.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "confirm_payment_intent",
+      "description": "Confirms the PaymentIntent with a payment method and attempts to initiate payment. Precondition: status must be 'requires_payment_method' or 'requires_confirmation'. Effect: If a payment_method is provided, sets it on the PaymentIntent. Attempts the payment: if successful and capture_method=automatic, status becomes 'succeeded' and a Charge is created; if 3DS required, status becomes 'requires_action' with next_action set; if payment fails (e.g., card declined), status becomes 'requires_payment_method' (retryable) and last_payment_error is set; if confirmation limit reached, status becomes 'canceled'. If capture_method=manual and payment succeeds, status becomes 'requires_capture' and a Charge is created. If a Charge is created, latest_charge is set. Returns the PaymentIntent with updated status. If status is not valid for confirmation, returns error 400; if payment fails due to card decline, returns error 402; state is rolled back to appropriate retryable state on failure.",
+      "parameters": [
+        {
+          "name": "payment_intent",
+          "type": "string",
+          "description": "PaymentIntent ID to confirm.",
+          "default": null
+        },
+        {
+          "name": "payment_method",
+          "type": "string",
+          "description": "PaymentMethod ID to use for confirmation. Must be attached to a Customer if the PaymentIntent has a customer.",
+          "default": null
+        },
+        {
+          "name": "return_url",
+          "type": "string",
+          "description": "URL to redirect back to after handling authentication (e.g., 3DS redirect).",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "capture_payment_intent",
+      "description": "Captures funds for a PaymentIntent with capture_method=manual. Precondition: status must be 'requires_capture'. Effect: captures the full amount or the specified amount_to_capture. Updates amount_capturable to remaining uncapturable amount. Creates a Charge or updates the existing charge's amount_captured. Transitions status to 'succeeded' after full capture. Returns the PaymentIntent with updated status. If status is not 'requires_capture', returns error 400 and state is unchanged. If amount_to_capture exceeds amount_capturable, returns error 400 and state is unchanged.",
+      "parameters": [
+        {
+          "name": "payment_intent",
+          "type": "string",
+          "description": "PaymentIntent ID to capture.",
+          "default": null
+        },
+        {
+          "name": "amount_to_capture",
+          "type": "integer",
+          "description": "Amount to capture in smallest currency unit. Must not exceed amount_capturable.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "cancel_payment_intent",
+      "description": "Cancels a PaymentIntent. Precondition: status must be one of: 'requires_payment_method', 'requires_capture', 'requires_confirmation', 'requires_action', or 'processing'. Effect: sets status to 'canceled', sets canceled_at to current timestamp, and sets cancellation_reason if provided. If status was 'requires_capture' (has an uncaptured charge), any remaining amount_capturable is automatically refunded. Returns the PaymentIntent with status 'canceled'. If status is not cancelable (e.g., 'succeeded'), returns error 400 and state is unchanged.",
+      "parameters": [
+        {
+          "name": "payment_intent",
+          "type": "string",
+          "description": "PaymentIntent ID to cancel.",
+          "default": null
+        },
+        {
+          "name": "cancellation_reason",
+          "type": "string",
+          "description": "Reason for cancellation: 'duplicate', 'fraudulent', 'requested_by_customer', or 'abandoned'.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "get_charge",
+      "description": "Retrieves a Charge by ID. Precondition: none. Effect: none (read-only). Returns the Charge object. If the charge ID does not exist, returns error 404 and state is unchanged.",
+      "parameters": [
+        {
+          "name": "charge",
+          "type": "string",
+          "description": "Charge ID (ch_ prefix).",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "list_charges",
+      "description": "Lists charges sorted by creation date (newest first). Precondition: none. Effect: none (read-only). Returns an object with 'object' set to 'list', 'data' as an array of Charge objects, and 'has_more' boolean. Can be filtered by customer or payment_intent.",
+      "parameters": [
+        {
+          "name": "limit",
+          "type": "integer",
+          "description": "Maximum number of charges to return (1-100).",
+          "default": 10
+        },
+        {
+          "name": "customer",
+          "type": "string",
+          "description": "Customer ID to filter by.",
+          "default": null
+        },
+        {
+          "name": "payment_intent",
+          "type": "string",
+          "description": "PaymentIntent ID to filter by.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "capture_charge",
+      "description": "(Legacy) Captures an uncaptured charge. Precondition: charge must exist and not already be fully captured. Effect: captures the charge (full or partial amount). Updates amount_captured, captured, and status fields on the Charge. Returns updated Charge object. If charge not found, returns error 404; if charge already captured, returns error 400; state is unchanged on error.",
+      "parameters": [
+        {
+          "name": "charge",
+          "type": "string",
+          "description": "Charge ID to capture.",
+          "default": null
+        },
+        {
+          "name": "amount",
+          "type": "integer",
+          "description": "Amount to capture in smallest currency unit. Must be ≤ remaining uncaptured amount.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "create_refund",
+      "description": "Refunds a charge (partially or fully). Must specify either 'charge' or 'payment_intent' parameter. Precondition: the specified charge must exist and must not be fully refunded; the refund amount must not exceed the remaining unrefunded balance. Effect: creates a Refund entity with status 'succeeded' (for immediate refunds). Updates the charge's amount_refunded by adding the refund amount, and sets the charge's refunded to true if the new total equals the charge amount. Returns the created Refund object. If charge not found, returns error 404; if amount exceeds remaining unrefunded balance, returns error 400 and state is unchanged (no refund created).",
+      "parameters": [
+        {
+          "name": "charge",
+          "type": "string",
+          "description": "Charge ID to refund. Mutually exclusive with payment_intent.",
+          "default": null
+        },
+        {
+          "name": "payment_intent",
+          "type": "string",
+          "description": "PaymentIntent ID to refund. Mutually exclusive with charge.",
+          "default": null
+        },
+        {
+          "name": "amount",
+          "type": "integer",
+          "description": "Amount to refund in smallest currency unit. If omitted, full remaining balance is refunded.",
+          "default": null
+        },
+        {
+          "name": "reason",
+          "type": "string",
+          "description": "Reason for refund: 'duplicate', 'fraudulent', 'requested_by_customer'.",
+          "default": null
+        },
+        {
+          "name": "metadata",
+          "type": "dict",
+          "description": "Key-value metadata, up to 50 keys, each key/value max 500 characters.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "get_refund",
+      "description": "Retrieves a Refund by ID. Precondition: none. Effect: none (read-only). Returns the Refund object. If the refund ID does not exist, returns error 404 and state is unchanged.",
+      "parameters": [
+        {
+          "name": "refund",
+          "type": "string",
+          "description": "Refund ID (re_ prefix).",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "list_refunds",
+      "description": "Lists refunds sorted by creation date (newest first). Precondition: none. Effect: none (read-only). Returns an object with 'object' set to 'list', 'data' as an array of Refund objects, and 'has_more' boolean. Can be filtered by charge.",
+      "parameters": [
+        {
+          "name": "limit",
+          "type": "integer",
+          "description": "Maximum number of refunds to return (1-100).",
+          "default": 10
+        },
+        {
+          "name": "charge",
+          "type": "string",
+          "description": "Charge ID to filter refunds by.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "get_dispute",
+      "description": "Retrieves a Dispute by ID. Precondition: none. Effect: none (read-only). Returns the Dispute object. If the dispute ID does not exist, returns error 404 and state is unchanged.",
+      "parameters": [
+        {
+          "name": "dispute",
+          "type": "string",
+          "description": "Dispute ID (du_ prefix).",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "update_dispute",
+      "description": "Updates a dispute with evidence and optionally submits it. Precondition: dispute must exist. Effect: updates the evidence fields on the Dispute. If submit=true (default), submits the evidence for bank review and transitions status to 'under_review'. Also updates evidence_details fields (has_evidence, submission_count, past_due). Returns the updated Dispute object. If dispute not found, returns error 404; if invalid evidence fields, returns error 400; state is unchanged on error.",
+      "parameters": [
+        {
+          "name": "dispute",
+          "type": "string",
+          "description": "Dispute ID to update.",
+          "default": null
+        },
+        {
+          "name": "evidence",
+          "type": "dict",
+          "description": "Evidence object with fields for contesting the dispute (e.g., product_description, customer_email_address, receipt, shipping_documentation). All sub-fields are nullable strings.",
+          "default": null
+        },
+        {
+          "name": "metadata",
+          "type": "dict",
+          "description": "Key-value metadata, up to 50 keys, each key/value max 500 characters.",
+          "default": null
+        },
+        {
+          "name": "submit",
+          "type": "boolean",
+          "description": "If true, submits the evidence to the bank for review. Defaults to true.",
+          "default": true
+        }
+      ]
+    },
+    {
+      "name": "list_disputes",
+      "description": "Lists disputes sorted by creation date (newest first). Precondition: none. Effect: none (read-only). Returns an object with 'object' set to 'list', 'data' as an array of Dispute objects, and 'has_more' boolean. Can be filtered by charge or payment_intent.",
+      "parameters": [
+        {
+          "name": "limit",
+          "type": "integer",
+          "description": "Maximum number of disputes to return (1-100).",
+          "default": 10
+        },
+        {
+          "name": "charge",
+          "type": "string",
+          "description": "Charge ID to filter disputes by.",
+          "default": null
+        },
+        {
+          "name": "payment_intent",
+          "type": "string",
+          "description": "PaymentIntent ID to filter disputes by.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "close_dispute",
+      "description": "Closes a dispute without submitting evidence (effectively accepting the loss). Precondition: dispute must exist. Effect: transitions the dispute status to 'lost'. Returns the Dispute object with updated status. If dispute not found, returns error 404; if dispute cannot be closed (e.g., already resolved), returns error 400 and state is unchanged.",
+      "parameters": [
+        {
+          "name": "dispute",
+          "type": "string",
+          "description": "Dispute ID to close.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "create_payment_method",
+      "description": "Creates a PaymentMethod. Precondition: none. Effect: creates a new PaymentMethod entity with generated id, the specified type, and provided details. Returns the PaymentMethod object. On invalid parameters (e.g., unsupported type), returns error 400 and state is unchanged.",
+      "parameters": [
+        {
+          "name": "type",
+          "type": "string",
+          "description": "Payment method type: 'card', 'us_bank_account', or 'link'.",
+          "default": null
+        },
+        {
+          "name": "card",
+          "type": "dict",
+          "description": "Card details object when type='card'. Contains test card number for simulation.",
+          "default": null
+        },
+        {
+          "name": "billing_details",
+          "type": "dict",
+          "description": "Billing information object with fields: address (object), email (string), name (string), phone (string).",
+          "default": null
+        },
+        {
+          "name": "metadata",
+          "type": "dict",
+          "description": "Key-value metadata, up to 50 keys, each key/value max 500 characters.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "get_payment_method",
+      "description": "Retrieves a PaymentMethod by ID. Precondition: none. Effect: none (read-only). Returns the PaymentMethod object. If the payment method ID does not exist, returns error 404 and state is unchanged.",
+      "parameters": [
+        {
+          "name": "payment_method",
+          "type": "string",
+          "description": "PaymentMethod ID (pm_ prefix).",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "attach_payment_method_to_customer",
+      "description": "Attaches a PaymentMethod to a Customer. Precondition: both payment_method and customer must exist. Effect: sets the PaymentMethod's 'customer' field to the given Customer ID. Does NOT automatically update any default_source or invoice_settings.default_payment_method on the customer. Returns the PaymentMethod with updated customer field. If payment_method or customer not found, returns error 404; if payment_method is already attached to a different customer or cannot be attached, returns error 400; state is unchanged on error.",
+      "parameters": [
+        {
+          "name": "payment_method",
+          "type": "string",
+          "description": "PaymentMethod ID to attach.",
+          "default": null
+        },
+        {
+          "name": "customer",
+          "type": "string",
+          "description": "Customer ID to attach the payment method to.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "detach_payment_method_from_customer",
+      "description": "Detaches a PaymentMethod from a Customer. Precondition: payment_method must exist and be attached to a customer. Effect: sets the PaymentMethod's 'customer' field to null, removing the association. The PaymentMethod can no longer be used for future payments. Returns the PaymentMethod with customer set to null. If payment_method not found, returns error 404; state is unchanged on error.",
+      "parameters": [
+        {
+          "name": "payment_method",
+          "type": "string",
+          "description": "PaymentMethod ID to detach.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "list_payment_methods",
+      "description": "Lists PaymentMethods for a customer filtered by type. Precondition: customer must exist. Effect: none (read-only). Returns an object with 'object' set to 'list', 'data' as an array of PaymentMethod objects, and 'has_more' boolean. Only returns PaymentMethods of the specified type that are attached to the given customer.",
+      "parameters": [
+        {
+          "name": "customer",
+          "type": "string",
+          "description": "Customer ID to list payment methods for.",
+          "default": null
+        },
+        {
+          "name": "type",
+          "type": "string",
+          "description": "Type of payment methods to list (e.g., 'card').",
+          "default": null
+        },
+        {
+          "name": "limit",
+          "type": "integer",
+          "description": "Maximum number of payment methods to return (1-100).",
+          "default": 10
+        }
+      ]
+    }
+  ]
+}

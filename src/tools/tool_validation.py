@@ -1,0 +1,250 @@
+import ast
+import importlib.util
+import inspect
+import itertools
+import sys
+import types
+import typing
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Dict, List, Tuple
+
+from .tool_schema import OpenAIFunctionToolSchema, build_schema_from_fn
+
+# Unique module name to prevent collision
+_load_counter = itertools.count()
+
+
+ALLOWED_TYPES = (str, int, float, bool, list, dict)
+ALLOWED_UNION_TYPES = (typing.Union, types.UnionType)
+
+NONDET_TIME_ATTRS = {
+    "now": {"datetime"},
+    "utcnow": {"datetime"},
+    "today": {"datetime", "date"},
+    "time": {"time"},
+    "monotonic": {"time"},
+    "perf_counter": {"time"},
+    "time_ns": {"time"},
+    "monotonic_ns": {"time"},
+}
+NONDET_ROOTS = {"random", "secrets", "uuid"}
+# RNG constructors that are deterministic WHEN passed an explicit seed argument.
+SEEDED_RNG_CTORS = {"Random", "RandomState", "default_rng"}
+
+
+class ToolValidationError(Exception):
+    def __init__(self, errors: List[str]):
+        self.errors = list(errors)
+        body = "\n".join(f"- {p}" for p in self.errors)
+        super().__init__(f"Environment failed {len(self.errors)} validation check(s):\n{body}")
+
+
+@dataclass
+class ToolValidationResult:
+    module: object
+    tool_class: type
+    database_schema: list
+    tools: Dict[str, OpenAIFunctionToolSchema]
+
+
+def load_module_from_path(server_name: str, path: str):
+    """Load module from `.py` file."""
+    module_name = f"agent_tools.{server_name}_{next(_load_counter)}"
+    spec = importlib.util.spec_from_file_location(module_name, path)
+    if spec is None or spec.loader is None:
+        raise ImportError(f"Cannot load module from {path}")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+def _require_attrs(module):
+    """Required module-level attributes must be present."""
+    required = {"TOOL_CLASS", "DATABASE_SCHEMA"}
+    missing = [a for a in required if not hasattr(module, a)]
+    if missing:
+        raise ToolValidationError([f"Miss required attribution `{a}`" for a in missing])
+    return module.TOOL_CLASS, module.DATABASE_SCHEMA
+
+def _iter_agent_tools(instance):
+    """Yield name and method for every @tool-decorated method."""
+    for name, method in inspect.getmembers(instance, predicate=inspect.ismethod):
+        if getattr(method, "_is_agent_tool", False):
+            yield name, method
+
+def _is_allowed_param_type(ann) -> bool:
+    """Check whether a parameter type hint is allowed."""
+    if ann is inspect.Parameter.empty or ann is typing.Any:
+        return False
+    if ann in ALLOWED_TYPES:
+        return True
+
+    origin = typing.get_origin(ann)
+    if origin in ALLOWED_UNION_TYPES:  # Optional / Union
+        non_none = [a for a in typing.get_args(ann) if a is not type(None)]
+        return bool(non_none) and all(_is_allowed_param_type(a) for a in non_none)
+
+    if origin in (list, dict):  # List / Dict
+        return True
+
+    return False
+
+def _check_type_hints(tool_name: str, method) -> List[str]:
+    """Type-hint allow-list errors for one @tool method."""
+    try:
+        resolved = typing.get_type_hints(method)
+    except Exception:
+        resolved = {}
+
+    errors: List[str] = []
+    for name, p in inspect.signature(method).parameters.items():
+        if name == "self":
+            continue
+        ann = resolved.get(name, p.annotation)
+        if ann is inspect.Parameter.empty:
+            errors.append(f"Tool `{tool_name}` parameter `{name}` has no type hint.")
+        elif not _is_allowed_param_type(ann):
+            tn = getattr(ann, "__name__", str(ann))
+            errors.append(
+                f"Tool `{tool_name}` parameter `{name}` is annotated as unallowed `{tn}`."
+                "Allowed: str/int/float/bool/list/dict/Optional."
+            )
+
+    return errors
+
+def _build_tools(instance) -> Tuple[Dict[str, OpenAIFunctionToolSchema], List[str]]:
+    """Validate type hints and build tool schemas."""
+    tools: Dict[str, OpenAIFunctionToolSchema] = {}
+    errors: List[str] = []
+    for name, method in _iter_agent_tools(instance):
+        errs = _check_type_hints(name, method)
+        if errs:
+            errors.extend(errs)
+            continue
+        try:
+            tools[name] = build_schema_from_fn(method, name)
+        except Exception as e:
+            errors.append(f"Tool `{name}` cannot be loaded as an agent tool: {e}")
+    return tools, errors
+
+def _capture_outcome(fn):
+    """Capture ("ok", result) / ("err", repr) so a deterministic raise still matches."""
+    try:
+        return ("ok", fn())
+    except Exception as e:
+        return ("err", repr(e))
+
+def _check_tool_determinism(tool_class) -> List[str]:
+    """All agent tools with full default parameters must behave identically on identical fresh state."""
+    errors: List[str] = []
+    for name, method in _iter_agent_tools(tool_class({})):
+        params = [p for n, p in inspect.signature(method).parameters.items() if n != "self"]
+        if any(p.default is inspect.Parameter.empty for p in params):
+            continue
+
+        a = _capture_outcome(getattr(tool_class({}), name))
+        b = _capture_outcome(getattr(tool_class({}), name))
+        try:
+            same = a == b
+        except Exception:
+            same = False
+
+        if not same:
+            errors.append(
+                f"Nondeterministic tool `{name}`: two calls on identical fresh state produced different results."
+            )
+    return errors
+
+def _dotted_name(node) -> str:
+    """Dotted path for an attribute/name chain (e.g. `np.random.rand`)."""
+    parts: List[str] = []
+    while isinstance(node, ast.Attribute):
+        parts.append(node.attr)
+        node = node.value
+    if isinstance(node, ast.Name):
+        parts.append(node.id)
+    return ".".join(reversed(parts))
+
+def _check_behavior(tool_class, path: str) -> List[str]:
+    """Static nondeterministic-call scan plus state round-trip and determinism checks."""
+    errors: List[str] = []
+
+    # Static scan: nondeterminism stable within a process but varying across processes (e.g. `hash()`).
+    try:
+        tree = ast.parse(Path(path).read_text(encoding="utf-8"))
+    except Exception:
+        tree = None
+    seen = set()
+    for node in ast.walk(tree) if tree is not None else ():
+        if not isinstance(node, ast.Call):
+            continue
+        func = node.func
+        hit = None
+        if isinstance(func, ast.Name) and func.id == "hash":
+            hit = "builtin `hash()` (randomized per process via PYTHONHASHSEED)"
+        elif isinstance(func, ast.Attribute):
+            dotted = _dotted_name(func)
+            root = dotted.split(".")[0]
+            # A seeded RNG constructor (`random.Random(seed)`) is deterministic; bare `random.Random()` is not.
+            seeded_rng = func.attr in SEEDED_RNG_CTORS and bool(node.args or node.keywords)
+            if func.attr in NONDET_TIME_ATTRS and root in NONDET_TIME_ATTRS[func.attr]:
+                hit = f"`{dotted}()` (wall-clock)"
+            elif root in NONDET_ROOTS and not seeded_rng:
+                hit = f"`{dotted}()`"
+            elif root in {"np", "numpy"} and "random" in dotted.split(".") and not seeded_rng:
+                hit = f"`{dotted}()`"
+        line = getattr(node, "lineno", 0)
+        if hit and (hit, line) not in seen:
+            seen.add((hit, line))
+            errors.append(
+                f"Nondeterministic call at line {line}: {hit}. Derive varying values "
+                "deterministically from state (e.g. an incrementing counter in self.config)."
+            )
+
+    # Round-trip + determinism, which need a dumpable `self.config`.
+    try:
+        base = tool_class({}).config.model_dump()
+    except AttributeError:
+        errors.append("State must live in a Pydantic `self.config`; `model_dump()` is unavailable.")
+        return errors
+    except Exception as e:
+        errors.append(f"Could not read initial state via `self.config.model_dump()`: {e!r}.")
+        return errors
+
+    try:
+        if tool_class(base).config.model_dump() != base:
+            errors.append("Inconsistent state: `TOOL_CLASS(config.model_dump())` produced a different state.")
+    except Exception as e:
+        errors.append(f"Inconsistent state: `TOOL_CLASS(config.model_dump())` raised {e!r}.")
+
+    if tool_class({}).config.model_dump() != base:
+        errors.append("Nondeterministic default state: two fresh `TOOL_CLASS({})` differ.")
+
+    errors += _check_tool_determinism(tool_class)
+    return errors
+
+def validate_env_file(server_name: str, path: str, *, check_behavior: bool = True) -> ToolValidationResult:
+    """Validate environment file from `.py`"""
+    # Load module and attributes
+    module = load_module_from_path(server_name, path)
+    tool_class, database_schema = _require_attrs(module)
+
+    # Instantiate from empty dict
+    try:
+        instance = tool_class({})
+    except Exception as e:
+        raise ToolValidationError([f"Cannot instantiate TOOL_CLASS with empty config {{}}: {e!r}"])
+
+    # Validate and build tool schemas
+    tools, errors = _build_tools(instance)
+
+    # Check for nondeterministic behaviors
+    if check_behavior:
+        errors += _check_behavior(tool_class, path)
+
+    # Raise on errors
+    if errors:
+        raise ToolValidationError(errors)
+
+    return ToolValidationResult(module, tool_class, database_schema, tools)

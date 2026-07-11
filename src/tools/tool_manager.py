@@ -1,35 +1,32 @@
 """Tool manager for agent tool execution."""
 
-import importlib.util
 import inspect
 import json
 import logging
 import os
-import sys
-import types
-import typing
 from functools import lru_cache
-from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from .tool_schema import OpenAIFunctionToolSchema, build_schema_from_fn
+from .tool_schema import OpenAIFunctionToolSchema
+from .tool_validation import validate_env_file
 
 logger = logging.getLogger(__name__)
 logger.setLevel(os.getenv("LOGGING_LEVEL", "INFO"))
 
 
-ALLOWED_TYPES = (str, int, float, bool, list, dict)
-ALLOWED_UNION_TYPES = (typing.Union, types.UnionType)
-
-
 class ToolManager:
     """Manage multiple tool clients."""
 
-    def __init__(self, server_config_path: str = None) -> None:
-        """Initialize tool manager from config file."""
+    def __init__(self, server_config_path: str = None, check_behavior: bool = True) -> None:
+        """Initialize tool manager from config file.
+
+        `check_behavior` runs the same behavioral gate as EnvGen (round-trip /
+        determinism) at registration; set False to register on structural checks only.
+        """
         self._servers: Dict[str, Dict[str, Any]] = {}  # server_name -> {tool_class, tool_names, database_schema}
         self._clients: Dict[str, Dict[str, Any]] = {}   # client_id -> {instance, tools}
         self._tool_schemas: Dict[str, OpenAIFunctionToolSchema] = {}  # full_name -> schema
+        self._check_behavior = check_behavior
 
         if server_config_path:
             self._load_config(server_config_path)
@@ -53,151 +50,24 @@ class ToolManager:
 
 
     def _register_server(self, server_name: str, server_path: str) -> None:
-        """Register a tool server and extract its schemas."""
+        """Register a tool server and its schemas via the shared validator."""
         try:
-            module = self._load_module(server_name, server_path)
-            tool_class = self._get_tool_class(module)
-            self.validate_server(tool_class)
-            database_schema = self._get_database_schema(module)
-            instance = tool_class({})
-            tools = self._get_tools(instance)
+            result = validate_env_file(server_name, server_path, check_behavior=self._check_behavior)
         except Exception as e:
             logger.warning(f"❌ Fail to load server {server_name}: {e}")
             return
 
         self._servers[server_name] = {
-            "tool_class": tool_class,
-            "tool_names": list(tools.keys()),
-            "database_schema": database_schema,
+            "tool_class": result.tool_class,
+            "tool_names": list(result.tools.keys()),
+            "database_schema": result.database_schema,
         }
 
-        # Register tool schemas
-        for tool_name, (schema, _) in tools.items():
+        # Register tool schemas (already built by the validator — no rebuild).
+        for tool_name, schema in result.tools.items():
             full_name = f"{server_name.lower()}_{tool_name}"
             schema.function.name = full_name
             self._tool_schemas[full_name] = schema
-
-    # ------------------------------------------------------------------
-    # Module loading
-    # ------------------------------------------------------------------
-
-    @staticmethod
-    def _load_module(server_name: str, server_path: str):
-        """Import a Python module from server_path."""
-        spec = importlib.util.spec_from_file_location(
-            f"agent_tools.{server_name}", server_path
-        )
-        if spec is None or spec.loader is None:
-            raise ImportError(f"Cannot load module from {server_path}")
-
-        module = importlib.util.module_from_spec(spec)
-        sys.modules[spec.name] = module
-        spec.loader.exec_module(module)
-        return module
-
-    @staticmethod
-    def _get_tool_class(module) -> type:
-        """Get the tool class via TOOL_CLASS attribute."""
-        if not hasattr(module, "TOOL_CLASS"):
-            raise AttributeError(f"Module '{module.__name__}' must define TOOL_CLASS")
-        return getattr(module, "TOOL_CLASS")
-
-    @staticmethod
-    def _get_database_schema(module) -> list:
-        """Get the database schema via DATABASE_SCHEMA attribute."""
-        if not hasattr(module, "DATABASE_SCHEMA"):
-            raise AttributeError(f"Module '{module.__name__}' must define DATABASE_SCHEMA")
-        return getattr(module, "DATABASE_SCHEMA")
-
-    @staticmethod
-    def _get_tools(instance) -> Dict[str, tuple]:
-        """Get @tool-decorated methods and their schemas."""
-        tools: Dict[str, tuple] = {}
-        for name, method in inspect.getmembers(instance, predicate=inspect.ismethod):
-            if getattr(method, "_is_agent_tool", False):
-                schema = build_schema_from_fn(method, name)
-                tools[name] = (schema, method)
-        return tools
-
-    # ------------------------------------------------------------------
-    # Validation
-    # ------------------------------------------------------------------
-
-    @staticmethod
-    def _is_allowed_param_type(ann) -> bool:
-        """Check whether a paramter type hint is allowed."""
-        if ann is inspect.Parameter.empty:
-            return False
-        if ann is typing.Any:
-            return False
-        if ann in ALLOWED_TYPES:
-            return True
-
-        # Recursively check union types
-        origin = typing.get_origin(ann)
-        if origin in ALLOWED_UNION_TYPES: # Optional, Union
-            non_none = [a for a in typing.get_args(ann) if a is not type(None)]
-            return len(non_none) >= 1 and all(ToolManager._is_allowed_param_type(a) for a in non_none)
-        if origin in (list, dict): # List, Dict
-            return True
-        return False
-
-    @staticmethod
-    def _validate_param_types(tool_name: str, params: list, resolved_hints: Optional[Dict[str, Any]] = None) -> List[str]:
-        """Validate type hints for each parameters."""
-        errors: List[str] = []
-        for p in params:
-            ann = resolved_hints.get(p.name, p.annotation) if resolved_hints else p.annotation
-            if ann is inspect.Parameter.empty:
-                errors.append(
-                    f"- Tool `{tool_name}` parameter `{p.name}` has no type hint."
-                )
-            elif not ToolManager._is_allowed_param_type(ann):
-                type_name = getattr(ann, "__name__", str(ann))
-                errors.append(
-                    f"- Tool `{tool_name}` parameter `{p.name}` is annotated as unallowed `{type_name}`."
-                    f"Allowed: str/int/float/bool/list/dict/Optional."
-                )
-        return errors
-
-    @staticmethod
-    def validate_server(tool_class):
-        """Validate the server by 1) Instantiate from empty dict; 2) Check type hints; 3) Build schema."""
-
-        errors: List[str] = []
-
-        # Instantiate from empty dict
-        try:
-            instance = tool_class({})
-        except Exception as e:
-            return [f"Cannot instantiate the tool class with an empty config `{{}}`: {e!r}"]
-
-        for name, method in inspect.getmembers(instance, predicate=inspect.ismethod):
-            if not getattr(method, "_is_agent_tool", False):
-                continue
-
-            # Resolve string annotations (handles `from __future__ import annotations`)
-            try:
-                resolved_hints = typing.get_type_hints(method)
-            except Exception:
-                resolved_hints = None
-
-            # Check type hints
-            signature = inspect.signature(method)
-            params = [param for name, param in signature.parameters.items() if name != "self"]
-            type_errors = ToolManager._validate_param_types(name, params, resolved_hints)
-            if type_errors:
-                errors.extend(type_errors)
-                continue
-
-            # Build schema from function
-            try:
-                schema = build_schema_from_fn(method, name)
-            except Exception as e:
-                errors.append(f"- Tool `{name}` cannot be loaded as an agent tool: {e}")
-
-        if errors:
-            raise ValueError("Fail to validate the implemented code:\n" + "\n".join(errors))
 
     # ------------------------------------------------------------------
     # Tool schemas
