@@ -20,14 +20,16 @@ CONCURRENCY = 4
 REAL_ENVS = [
     # finance
     "StripeInvoicing", "PlaidFinancialDataAggregation", "SubscriptionManagement",
+
     # travel
-    "FlightBooking", "HotelBooking", "CarRental", "TrainBooking", "ActivityBooking",
-    "CorporateTravelBooking", "TravelGuard", "MapFlow",
+    "FlightBooking", "HotelBooking", "CarRental", "TrainBooking", "ActivityBooking", "CorporateTravelBooking", "TravelGuard", "MapFlow",
+
     # cloud / infra / code
-    "BucketManager", "CloudFrontCDN", "CloudInfrastructure", "CloudVM", "DnsManager",
-    "IAManager", "DevPlatform",
+    "BucketManager", "CloudFrontCDN", "CloudInfrastructure", "CloudVM", "DnsManager", "IAManager", "DevPlatform",
+
     # business / media / social / academic
     "DealFlow", "StoreFlow", "GameStore", "CinemaPro", "LearnHub",
+
     # health / legal / energy / agriculture / environment
     "HealthBridge", "DocketPro", "GridFlow", "CarbonLedger", "CropCycle",
 ]
@@ -98,8 +100,8 @@ async def main(mode: str = "real"):
         # Pipeline Configuration
         mode=mode,
         max_retries=3,
-        max_iterations=12,
-        max_agent_turns=30,
+        max_iterations=10,
+        max_agent_turns=20,
 
         # Model Settings
         temperature=1.0,
@@ -117,7 +119,7 @@ async def main(mode: str = "real"):
         research_folder="envs/research",
         sketch_folder="envs/sketches",
         tool_folder="envs/tools",
-        environment_config_path="configs/environment_config_v1.json",
+        environment_config_path="configs/environment_config_v2.json",
 
         # User Guidance
         research_guidance=None,

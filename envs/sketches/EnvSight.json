@@ -1,6 +1,6 @@
 {
   "name": "EnvSight",
-  "description": "An environmental monitoring and data quality platform that manages a network of monitoring stations with sensors for air pollutants and meteorological parameters. Hidden mechanics include sensor calibration drift, multi-layered quality control (range, step, persistence, spatial, internal consistency), station quality score budget, and regulatory exceedance accumulation. Users must discover that sensor readings degrade over time and that data quality—not just availability—determines trustworthiness and compliance reporting.",
+  "description": "Environmental monitoring and data quality platform managing distributed monitoring stations with hidden sensor calibration drift, multi-layered quality checks, and shared quality score constraints. Users must discover that sensor readings degrade over time, that calibration and reference-station comparison are essential for data quality, and that compliance reporting gates behind station quality and data completeness.",
   "domain": "environment",
   "entities": [
     {
@@ -9,57 +9,57 @@
         {
           "name": "station_id",
           "type": "string",
-          "description": "Unique identifier, pattern stn_[a-z0-9]{8}, auto-generated."
+          "description": "Unique identifier, pattern stn_[a-z0-9]{8}."
         },
         {
           "name": "name",
           "type": "string",
-          "description": "Human-readable name (1-200 chars, unique)."
+          "description": "Human-readable station name, 1-200 characters, unique."
         },
         {
           "name": "latitude",
           "type": "float",
-          "description": "WGS84 latitude in decimal degrees (-90 to 90)."
+          "description": "WGS84 latitude in decimal degrees, -90 to 90."
         },
         {
           "name": "longitude",
           "type": "float",
-          "description": "WGS84 longitude in decimal degrees (-180 to 180)."
+          "description": "WGS84 longitude in decimal degrees, -180 to 180."
         },
         {
           "name": "altitude_m",
           "type": "integer",
-          "description": "Altitude in meters (-100 to 8000)."
+          "description": "Altitude in meters, -100 to 8000."
         },
         {
           "name": "timezone",
           "type": "string",
-          "description": "IANA timezone ID, defaults to 'UTC'."
+          "description": "IANA timezone ID, default 'UTC'."
         },
         {
           "name": "status",
           "type": "string",
-          "description": "Lifecycle state: active, inactive, faulted, decommissioned. Default active."
+          "description": "Lifecycle state: active, inactive, faulted, decommissioned."
         },
         {
           "name": "quality_score",
           "type": "integer",
-          "description": "Composite data quality score (0-100, read-only). Starts at 100, degraded by QC failures, overdue calibrations, unresolved alerts; increased by calibrations, alert resolution, maintenance. Computed."
+          "description": "Computed composite data quality score, 0-100, read-only."
         },
         {
           "name": "quality_status",
           "type": "string",
-          "description": "Band derived from score: excellent (90-100), good (70-89), advisory (50-69), caution (30-49), unreliable (0-29). Read-only."
+          "description": "Derived quality band: excellent, good, advisory, caution, unreliable."
         },
         {
           "name": "epa_region",
           "type": "string",
-          "description": "EPA region code (1-10)."
+          "description": "EPA region code 1-10 for regulatory purposes."
         },
         {
           "name": "created_at",
           "type": "string",
-          "description": "ISO 8601 creation timestamp."
+          "description": "ISO 8601 timestamp of creation."
         },
         {
           "name": "last_maintenance_at",
@@ -74,12 +74,12 @@
         {
           "name": "sensor_id",
           "type": "string",
-          "description": "Unique identifier, pattern sen_[a-z0-9]{8}, auto-generated."
+          "description": "Unique identifier, pattern sen_[a-z0-9]{8}."
         },
         {
           "name": "station_id",
           "type": "string",
-          "description": "FK to Station."
+          "description": "Parent station identifier."
         },
         {
           "name": "parameter",
@@ -89,22 +89,22 @@
         {
           "name": "model",
           "type": "string",
-          "description": "Sensor model name (1-100 chars)."
+          "description": "Sensor model name, 1-100 characters."
         },
         {
           "name": "manufacturer",
           "type": "string",
-          "description": "Sensor manufacturer (1-100 chars)."
+          "description": "Sensor manufacturer, 1-100 characters."
         },
         {
           "name": "status",
           "type": "string",
-          "description": "Operational state: operational, degraded, faulted, offline, retired. Default operational. Auto-changes to degraded when drift_level > 0.20."
+          "description": "Operational state: operational, degraded, faulted, offline, retired."
         },
         {
           "name": "drift_level",
           "type": "float",
-          "description": "HIDDEN. Sensor drift factor (0.0-0.25). Increases ~0.005/day, accelerates after 60 days. Not exposed by get_sensor; visible only via get_calibration_history (historical) and compare_with_reference (estimate)."
+          "description": "Hidden sensor drift factor, 0.0-0.25, not exposed via get_sensor."
         },
         {
           "name": "last_calibration_date",
@@ -114,32 +114,32 @@
         {
           "name": "calibration_due_date",
           "type": "string",
-          "description": "ISO 8601 timestamp of next calibration due (90 days after last), nullable."
+          "description": "Computed date 90 days after last calibration, nullable."
         },
         {
           "name": "sensitivity",
           "type": "float",
-          "description": "Sensitivity coefficient (0.5-2.0). Set at calibration; default 1.0."
+          "description": "Sensitivity coefficient set at calibration, 0.5-2.0."
         },
         {
           "name": "offset",
           "type": "float",
-          "description": "Offset coefficient (-10.0 to 10.0). Set at calibration; default 0.0."
+          "description": "Offset coefficient set at calibration, -10.0 to 10.0."
         },
         {
           "name": "installed_date",
           "type": "string",
-          "description": "ISO 8601 deployment timestamp."
+          "description": "ISO 8601 timestamp of deployment."
         },
         {
           "name": "reading_count",
           "type": "integer",
-          "description": "Total readings produced (>=0)."
+          "description": "Total number of readings produced."
         },
         {
           "name": "qc_failure_count",
           "type": "integer",
-          "description": "Total QC check failures (>=0)."
+          "description": "Total number of QC check failures."
         }
       ]
     },
@@ -149,32 +149,32 @@
         {
           "name": "reading_id",
           "type": "string",
-          "description": "Unique identifier, pattern rdg_[a-z0-9]{10}, auto-generated."
+          "description": "Unique identifier, pattern rdg_[a-z0-9]{10}."
         },
         {
           "name": "sensor_id",
           "type": "string",
-          "description": "FK to Sensor."
+          "description": "Producing sensor identifier."
         },
         {
           "name": "timestamp",
           "type": "string",
-          "description": "ISO 8601 timestamp of measurement."
+          "description": "ISO 8601 timestamp when reading was taken."
         },
         {
           "name": "raw_value",
           "type": "float",
-          "description": "The measurement value after drift bias is applied (hidden drift error included)."
+          "description": "Raw measurement value (may include drift error)."
         },
         {
           "name": "corrected_value",
           "type": "float",
-          "description": "Value after drift correction, if calibration data available; nullable."
+          "description": "Value after drift correction if calibration data available, nullable."
         },
         {
           "name": "unit",
           "type": "string",
-          "description": "Unit of measurement (e.g., 'µg/m³', '°C', 'ppb', 'hPa')."
+          "description": "Unit of measurement (e.g., µg/m³, °C, ppb, hPa)."
         },
         {
           "name": "qc_flags",
@@ -184,12 +184,12 @@
         {
           "name": "qc_status",
           "type": "string",
-          "description": "Overall QC result: pass, warning, fail, unchecked. Set after automated QC checks on submit_reading."
+          "description": "Overall QC result: pass, warning, fail, unchecked."
         },
         {
           "name": "quality_weight",
           "type": "float",
-          "description": "Computed data quality weight (0.0-1.0); 0 = unusable."
+          "description": "Computed data quality weight, 0.0-1.0."
         }
       ]
     },
@@ -199,12 +199,12 @@
         {
           "name": "reference_id",
           "type": "string",
-          "description": "Unique identifier, pattern ref_[a-z0-9]{6}, auto-generated."
+          "description": "Unique identifier, pattern ref_[a-z0-9]{6}."
         },
         {
           "name": "name",
           "type": "string",
-          "description": "Station name (1-200 chars)."
+          "description": "Station name, 1-200 characters."
         },
         {
           "name": "latitude",
@@ -224,12 +224,12 @@
         {
           "name": "agency",
           "type": "string",
-          "description": "Operating agency (e.g., 'EPA')."
+          "description": "Operating agency (e.g., EPA, State DEC)."
         },
         {
           "name": "is_active",
           "type": "boolean",
-          "description": "Whether actively reporting; default true."
+          "description": "Whether actively reporting."
         }
       ]
     },
@@ -239,12 +239,12 @@
         {
           "name": "calibration_id",
           "type": "string",
-          "description": "Unique identifier, pattern cal_[a-z0-9]{8}, auto-generated."
+          "description": "Unique identifier, pattern cal_[a-z0-9]{8}."
         },
         {
           "name": "sensor_id",
           "type": "string",
-          "description": "FK to Sensor."
+          "description": "Calibrated sensor identifier."
         },
         {
           "name": "calibration_date",
@@ -259,32 +259,32 @@
         {
           "name": "reference_station_id",
           "type": "string",
-          "description": "FK to ReferenceStation, nullable."
+          "description": "Reference station used for co-location, nullable."
         },
         {
           "name": "sensitivity_new",
           "type": "float",
-          "description": "Updated sensitivity coefficient (0.5-2.0)."
+          "description": "Updated sensitivity coefficient, 0.5-2.0."
         },
         {
           "name": "offset_new",
           "type": "float",
-          "description": "Updated offset coefficient (-10.0 to 10.0)."
+          "description": "Updated offset coefficient, -10.0 to 10.0."
         },
         {
           "name": "drift_before",
           "type": "float",
-          "description": "Drift level before calibration (0.0-0.25). This is the only place drift_level is explicitly visible (historical)."
+          "description": "Drift level before calibration, 0.0-0.25. Exposes hidden drift retrospectively."
         },
         {
           "name": "notes",
           "type": "string",
-          "description": "Calibration notes (max 1000 chars)."
+          "description": "Calibration notes, max 1000 characters."
         },
         {
           "name": "created_at",
           "type": "string",
-          "description": "ISO 8601 record creation timestamp."
+          "description": "ISO 8601 timestamp of record creation."
         }
       ]
     },
@@ -294,17 +294,17 @@
         {
           "name": "alert_id",
           "type": "string",
-          "description": "Unique identifier, pattern alrt_[a-z0-9]{8}, auto-generated."
+          "description": "Unique identifier, pattern alrt_[a-z0-9]{8}."
         },
         {
           "name": "station_id",
           "type": "string",
-          "description": "FK to Station."
+          "description": "Affected station identifier."
         },
         {
           "name": "sensor_id",
           "type": "string",
-          "description": "FK to Sensor, nullable (null = station-wide)."
+          "description": "Affected sensor identifier, nullable (null = station-wide)."
         },
         {
           "name": "alert_type",
@@ -319,7 +319,7 @@
         {
           "name": "description",
           "type": "string",
-          "description": "Human-readable description (max 500 chars)."
+          "description": "Human-readable description, max 500 characters."
         },
         {
           "name": "generated_at",
@@ -334,7 +334,7 @@
         {
           "name": "resolved_by_action",
           "type": "string",
-          "description": "Tool action that resolved it, nullable."
+          "description": "Which tool action resolved the alert, nullable."
         }
       ]
     },
@@ -344,52 +344,52 @@
         {
           "name": "report_id",
           "type": "string",
-          "description": "Unique identifier, pattern rpt_[a-z0-9]{8}, auto-generated."
+          "description": "Unique identifier, pattern rpt_[a-z0-9]{8}."
         },
         {
           "name": "station_id",
           "type": "string",
-          "description": "FK to Station."
+          "description": "Assessed station identifier."
         },
         {
           "name": "reporting_period_start",
           "type": "string",
-          "description": "ISO 8601 date start of assessment period."
+          "description": "ISO 8601 date, start of assessment period."
         },
         {
           "name": "reporting_period_end",
           "type": "string",
-          "description": "ISO 8601 date end of assessment period."
+          "description": "ISO 8601 date, end of assessment period."
         },
         {
           "name": "parameters_assessed",
           "type": "list",
-          "description": "List of pollutant parameters assessed."
+          "description": "Which parameters were assessed."
         },
         {
           "name": "exceedances",
           "type": "dict",
-          "description": "Map of parameter -> list of exceedance events (dates, values, threshold violated)."
+          "description": "Map of parameter to list of exceedance events with dates, values, threshold violated."
         },
         {
           "name": "overall_compliance",
           "type": "string",
-          "description": "Overall status: attainment, non_attainment, insufficient_data."
+          "description": "One of: attainment, non_attainment, insufficient_data."
         },
         {
           "name": "data_completeness_pct",
           "type": "float",
-          "description": "Percentage of expected readings that were valid (0.0-100.0)."
+          "description": "Percentage of expected readings that were valid, 0.0-100.0."
         },
         {
           "name": "quality_at_reporting",
           "type": "string",
-          "description": "Station quality status at time of report: excellent, good, advisory, caution, unreliable."
+          "description": "Station quality status at time of report generation (excellent, good, advisory, caution, unreliable)."
         },
         {
           "name": "generated_at",
           "type": "string",
-          "description": "ISO 8601 report generation timestamp."
+          "description": "ISO 8601 timestamp of generation."
         }
       ]
     }
@@ -397,222 +397,222 @@
   "tools": [
     {
       "name": "register_station",
-      "description": "Creates a new monitoring station. Validates coordinates and unique name. Sets status=active, quality_score=100. Returns created Station object. Fails if name duplicate or coordinates out of range.",
+      "description": "Creates a new monitoring station. Validates coordinates within range and unique name. Sets status to 'active' and quality_score to 100. Returns the created Station object. Rejects with message if name duplicate or coordinates invalid.",
       "parameters": [
         {
           "name": "name",
           "type": "string",
-          "description": "Human-readable station name (1-200 chars).",
+          "description": "Unique station name, 1-200 characters.",
           "default": null
         },
         {
           "name": "latitude",
           "type": "float",
-          "description": "WGS84 latitude (-90 to 90).",
+          "description": "WGS84 latitude, -90 to 90.",
           "default": null
         },
         {
           "name": "longitude",
           "type": "float",
-          "description": "WGS84 longitude (-180 to 180).",
+          "description": "WGS84 longitude, -180 to 180.",
           "default": null
         },
         {
           "name": "altitude_m",
           "type": "integer",
-          "description": "Altitude in meters (-100 to 8000).",
+          "description": "Altitude in meters, -100 to 8000.",
           "default": null
         },
         {
           "name": "timezone",
           "type": "string",
-          "description": "IANA timezone ID.",
+          "description": "IANA timezone ID, default 'UTC'.",
           "default": "UTC"
         },
         {
           "name": "epa_region",
           "type": "string",
-          "description": "EPA region code (1-10).",
+          "description": "EPA region code 1-10.",
           "default": null
         }
       ]
     },
     {
       "name": "get_station",
-      "description": "Returns full station details: quality_score, quality_status, sensor count, list of active sensor IDs. Does NOT expose hidden drift_level of sensors.",
+      "description": "Returns full station details including quality_score, quality_status, sensor count, and list of active sensor IDs. Does not expose sensor drift_level.",
       "parameters": [
         {
           "name": "station_id",
           "type": "string",
-          "description": "Station identifier (stn_...).",
+          "description": "Unique station identifier.",
           "default": null
         }
       ]
     },
     {
       "name": "list_stations",
-      "description": "Paginated list of stations with optional filters (status, epa_region). Returns id, name, status, quality_status, sensor_count.",
+      "description": "Paginated list of stations with optional filters (status, epa_region). Returns summary fields: id, name, status, quality_status, sensor_count. Default page=1, per_page=20.",
       "parameters": [
         {
           "name": "status",
           "type": "string",
-          "description": "Filter by station status (active, inactive, faulted, decommissioned).",
+          "description": "Filter by station status (optional).",
           "default": null
         },
         {
           "name": "epa_region",
           "type": "string",
-          "description": "Filter by EPA region (1-10).",
+          "description": "Filter by EPA region (optional).",
           "default": null
         },
         {
           "name": "page",
           "type": "integer",
-          "description": "Page number (>=1).",
+          "description": "Page number, default 1.",
           "default": 1
         },
         {
           "name": "per_page",
           "type": "integer",
-          "description": "Items per page (1-100).",
+          "description": "Items per page, default 20.",
           "default": 20
         }
       ]
     },
     {
       "name": "update_station_status",
-      "description": "Updates station lifecycle status. Valid transitions: active<->inactive; active->faulted; faulted->active; any->decommissioned (terminal). Decommission fails if any sensor has readings in last 24h. Fails on invalid transition or active sensors preventing decommission.",
+      "description": "Updates station lifecycle status. Valid transitions: active<->inactive, active->faulted, faulted->active, any->decommissioned (terminal). Decommissioning fails if any sensor has readings in the last 24 hours. Invalid transition returns 'Cannot transition from {current} to {requested}'.",
       "parameters": [
         {
           "name": "station_id",
           "type": "string",
-          "description": "Station identifier.",
+          "description": "Station to update.",
           "default": null
         },
         {
           "name": "status",
           "type": "string",
-          "description": "New status one of: active, inactive, faulted, decommissioned.",
+          "description": "New status: active, inactive, faulted, decommissioned.",
           "default": null
         }
       ]
     },
     {
       "name": "install_sensor",
-      "description": "Installs a new sensor at an active station. Validates station active, parameter unique per station. Sets drift_level=0, last_calibration_date=now, calibration_due_date=now+90days, status=operational. Returns created Sensor object.",
+      "description": "Installs a new sensor at an active station. Parameter must be unique for the station. Sets status to 'operational', drift_level to 0.0, last_calibration_date to now, calibration_due_date to now+90days. Returns created Sensor object. Rejects if station not active or parameter already exists.",
       "parameters": [
         {
           "name": "station_id",
           "type": "string",
-          "description": "Parent station id.",
+          "description": "Parent station identifier (must be active).",
           "default": null
         },
         {
           "name": "parameter",
           "type": "string",
-          "description": "Parameter to measure (e.g., pm2_5, temperature).",
+          "description": "Measured parameter (e.g., pm2_5, temperature).",
           "default": null
         },
         {
           "name": "model",
           "type": "string",
-          "description": "Sensor model name (1-100 chars).",
+          "description": "Sensor model name, 1-100 characters.",
           "default": null
         },
         {
           "name": "manufacturer",
           "type": "string",
-          "description": "Sensor manufacturer (1-100 chars).",
+          "description": "Sensor manufacturer, 1-100 characters.",
           "default": null
         }
       ]
     },
     {
       "name": "get_sensor",
-      "description": "Returns sensor details: status, last_calibration_date, calibration_due_date, reading_count, qc_failure_count. Does NOT expose drift_level.",
+      "description": "Returns sensor details: status, last_calibration_date, calibration_due_date, reading_count, qc_failure_count. Does NOT expose drift_level. Rejects if sensor_id not found.",
       "parameters": [
         {
           "name": "sensor_id",
           "type": "string",
-          "description": "Sensor identifier (sen_...).",
+          "description": "Unique sensor identifier.",
           "default": null
         }
       ]
     },
     {
       "name": "list_sensors",
-      "description": "Paginated list of sensors with summary (id, parameter, status, last_calibration_date). Optional filters by station, parameter, status.",
+      "description": "Paginated list of sensors with summary fields: id, parameter, status, last_calibration_date. Optional filters by station_id, parameter, status.",
       "parameters": [
         {
           "name": "station_id",
           "type": "string",
-          "description": "Filter by station.",
+          "description": "Filter by parent station (optional).",
           "default": null
         },
         {
           "name": "parameter",
           "type": "string",
-          "description": "Filter by parameter.",
+          "description": "Filter by parameter (optional).",
           "default": null
         },
         {
           "name": "status",
           "type": "string",
-          "description": "Filter by sensor status.",
+          "description": "Filter by sensor status (optional).",
           "default": null
         }
       ]
     },
     {
       "name": "query_sensor_readings",
-      "description": "Returns readings from a sensor within time range, filtered by minimum QC status. Default min_quality='unchecked' (all readings). max_results default 50. Fails if sensor not found or date range>90 days.",
+      "description": "Returns readings from a sensor within time range, filtered by minimum QC status. If min_quality='pass', returns only readings with qc_status='pass'. If 'unchecked' (default), returns all readings including failed QC. Range limited to 90 days. Rejects if sensor not found or date range >90 days.",
       "parameters": [
         {
           "name": "sensor_id",
           "type": "string",
-          "description": "Sensor identifier.",
+          "description": "Sensor to query.",
           "default": null
         },
         {
           "name": "start_time",
           "type": "string",
-          "description": "ISO 8601 start of range (optional).",
+          "description": "ISO 8601 start time (optional).",
           "default": null
         },
         {
           "name": "end_time",
           "type": "string",
-          "description": "ISO 8601 end of range (optional).",
+          "description": "ISO 8601 end time (optional).",
           "default": null
         },
         {
           "name": "max_results",
           "type": "integer",
-          "description": "Maximum number of readings to return (1-100).",
+          "description": "Maximum number of readings to return, default 50.",
           "default": 50
         },
         {
           "name": "min_quality",
           "type": "string",
-          "description": "Minimum QC status: unchecked, pass, warning, fail.",
+          "description": "Minimum QC status: unchecked, pass, warning, fail. Default 'unchecked'.",
           "default": "unchecked"
         }
       ]
     },
     {
       "name": "submit_reading",
-      "description": "Submits a raw sensor reading. Applies hidden drift bias to raw value. Runs automated QC checks (range, step, persistence, internal consistency, spatial consistency). Stores raw_value (drifted), corrected_value (if correction possible), qc_flags, qc_status. Updates station quality_score. Generates QualityAlerts on threshold crossing. Returns the full Reading object including QC results. Fails if sensor not operational, timestamp >1h future, or value physically impossible.",
+      "description": "Submits a raw sensor reading. 1) Applies sensor drift: drifted_value = value * (1 + drift_level * sign) + offset. 2) Runs automated QC checks (range, step, persistence, internal-consistency, spatial-consistency). 3) Sets qc_flags and qc_status. 4) Updates station quality_score (decreases on QC failure, increases on clean). 5) Generates QualityAlerts if severity thresholds crossed. Stores raw_value (drifted), corrected_value (if drift correction possible), and qc_flags. Returns the Reading object with all QC results visible. Rejects if sensor not operational, timestamp in future (>1h), or value physically impossible.",
       "parameters": [
         {
           "name": "sensor_id",
           "type": "string",
-          "description": "Sensor identifier.",
+          "description": "Producing sensor identifier.",
           "default": null
         },
         {
           "name": "timestamp",
           "type": "string",
-          "description": "ISO 8601 measurement timestamp.",
+          "description": "ISO 8601 timestamp of reading.",
           "default": null
         },
         {
@@ -625,31 +625,31 @@
     },
     {
       "name": "calibrate_sensor",
-      "description": "Performs sensor calibration: resets drift_level to 0.0, updates sensitivity/offset based on calibration_type and optional reference_station_id. Sets last_calibration_date=now, due_date=now+90days. Creates CalibrationEvent (including drift_before). Clears 'calibration_overdue' alerts for this sensor. If reference_station_id provided, retroactively corrects last 24h readings. Returns CalibrationEvent. Fails if sensor not operational, missing reference for field_co_location, ref station too distant (>50km), or ref not found.",
+      "description": "Performs sensor calibration: resets drift_level to 0.0, updates sensitivity/offset coefficients (computed from calibration_type and optional reference_station_id), sets last_calibration_date to now, calibration_due_date to now+90days. Creates a CalibrationEvent recording drift_before (exposing previous drift). Clears calibration_overdue alerts. If reference_station_id provided, retroactively corrects last 24 hours of readings. Returns the CalibrationEvent. Rejects if sensor not operational; if field_co_location without reference_station_id; if reference_station_id not found or >50km away.",
       "parameters": [
         {
           "name": "sensor_id",
           "type": "string",
-          "description": "Sensor identifier.",
+          "description": "Sensor to calibrate.",
           "default": null
         },
         {
           "name": "calibration_type",
           "type": "string",
-          "description": "One of: factory, field_co_location, lab, remote.",
+          "description": "Method: factory, field_co_location, lab, remote.",
           "default": null
         },
         {
           "name": "reference_station_id",
           "type": "string",
-          "description": "Reference station for co-location (required for field_co_location).",
+          "description": "Reference station for co-location calibration (required if calibration_type='field_co_location').",
           "default": null
         }
       ]
     },
     {
       "name": "get_calibration_history",
-      "description": "Returns all CalibrationEvents for a sensor, ordered by date descending. Each event includes drift_before (the only place drift_level is explicitly visible, past values). Fails if sensor not found.",
+      "description": "Returns all CalibrationEvents for a sensor, ordered by date descending. Each event includes drift_before value - the only place drift_level is explicitly visible historically. Rejects if sensor not found.",
       "parameters": [
         {
           "name": "sensor_id",
@@ -661,19 +661,19 @@
     },
     {
       "name": "run_quality_assessment",
-      "description": "Runs comprehensive quality assessment on a station: checks each sensor's calibration status, re-runs spatial consistency against nearby stations (within 10km), re-runs internal consistency across co-located sensors at same timestamps. Recomputes station quality_score, updates quality_status, generates new QualityAlerts. Returns updated quality_score, quality_status, summary per sensor. Fails if station not found.",
+      "description": "Runs comprehensive quality assessment on a station: 1) Checks each sensor's calibration status and drift level; 2) Re-runs spatial consistency checks against nearby stations within 10km; 3) Re-runs internal consistency checks across sensors at same timestamps; 4) Recomputes station quality_score and updates quality_status; 5) Generates new QualityAlerts. Returns updated quality_score, quality_status, and per-sensor findings summary. Rejects if station not found.",
       "parameters": [
         {
           "name": "station_id",
           "type": "string",
-          "description": "Station identifier.",
+          "description": "Station to assess.",
           "default": null
         }
       ]
     },
     {
       "name": "list_alerts",
-      "description": "Returns QualityAlerts matching filters (station, severity, alert_type, resolved flag). Default returns unresolved alerts.",
+      "description": "Returns QualityAlerts matching filters. By default returns unresolved alerts. Can filter by station_id, severity, alert_type, and resolved.",
       "parameters": [
         {
           "name": "station_id",
@@ -684,67 +684,67 @@
         {
           "name": "severity",
           "type": "string",
-          "description": "Filter by severity: info, warning, critical (optional).",
+          "description": "Filter by severity (info, warning, critical) (optional).",
           "default": null
         },
         {
           "name": "alert_type",
           "type": "string",
-          "description": "Filter by type (optional).",
+          "description": "Filter by alert type (optional).",
           "default": null
         },
         {
           "name": "resolved",
           "type": "boolean",
-          "description": "If true, include resolved alerts. Default false.",
+          "description": "Include resolved alerts if true; default false returns only unresolved.",
           "default": false
         }
       ]
     },
     {
       "name": "resolve_alert",
-      "description": "Marks a QualityAlert as resolved with a resolution action note. Does not fix underlying issue. Fails if already resolved.",
+      "description": "Marks a QualityAlert as resolved with a resolution action note. Does not fix underlying issue. Rejects if alert already resolved.",
       "parameters": [
         {
           "name": "alert_id",
           "type": "string",
-          "description": "Alert identifier (alrt_...).",
+          "description": "Alert identifier.",
           "default": null
         },
         {
           "name": "resolution_action",
           "type": "string",
-          "description": "Free-text action note (max 200 chars).",
+          "description": "Note describing the resolution action.",
           "default": null
         }
       ]
     },
     {
       "name": "get_nearby_stations",
-      "description": "Returns list of other stations (regular and reference) within radius km of given station, including distance. Reference stations labeled as such. Default radius 10km, max 50km.",
+      "description": "Returns list of other stations (regular and reference) within specified radius of given station, including distances. Reference stations are labeled. Radius max 50km. Rejects if station not found.",
       "parameters": [
         {
           "name": "station_id",
           "type": "string",
-          "description": "Station identifier.",
+          "description": "Central station.",
           "default": null
         },
         {
           "name": "radius_km",
           "type": "float",
-          "description": "Search radius in kilometers (0.1-50).",
+          "description": "Search radius in km, default 10.0, max 50.0.",
           "default": 10.0
         }
       ]
     },
     {
       "name": "compare_with_reference",
-      "description": "Compares recent readings from a sensor against a reference station's readings for the same parameter within lookback_hours (default 24h, max 168h). Returns statistical comparison: mean_difference, max_deviation, correlation_coefficient, matched_time_points, and drift_level_estimate (the only direct estimate of current drift). Fails if reference does not measure parameter, stations >50km apart, or sensor has <10 readings in lookback.",
+      "description": "Compares recent readings from a sensor with readings from a reference station for the same parameter within lookback_hours. Returns statistical comparison: mean_difference, max_deviation, correlation_coefficient, number_of_matched_time_points, and drift_level_estimate (current drift estimate - the only direct way to estimate drift). Requires reference station within 50km, same parameter, at least 10 readings in lookback period. Rejects otherwise.",
       "parameters": [
         {
           "name": "sensor_id",
           "type": "string",
-          "description": "Sensor identifier.",
+          "description": "Sensor to compare.",
           "default": null
         },
         {
@@ -756,31 +756,31 @@
         {
           "name": "lookback_hours",
           "type": "integer",
-          "description": "Hours to look back (1-168).",
+          "description": "Number of hours to look back, default 24, max 168.",
           "default": 24
         }
       ]
     },
     {
       "name": "generate_compliance_report",
-      "description": "Generates regulatory compliance report for a station against NAAQS thresholds. Requires station quality_score >= 50 and data completeness >= 75% over period. Checks each pollutant against thresholds, counts exceedances, determines overall compliance (attainment/non_attainment/insufficient_data). Returns ComplianceReport. Fails if quality too low or data insufficient.",
+      "description": "Generates a compliance report for a station over a date range. Requires: quality_score >= 50 (data quality at least 'caution') and data_completeness >= 75% for the period. Checks each pollutant parameter against NAAQS thresholds, counts exceedance events, determines overall compliance (attainment, non_attainment, insufficient_data). Returns ComplianceReport. Rejects with message explaining which condition fails.",
       "parameters": [
         {
           "name": "station_id",
           "type": "string",
-          "description": "Station identifier.",
+          "description": "Station to assess.",
           "default": null
         },
         {
           "name": "start_date",
           "type": "string",
-          "description": "ISO 8601 date (YYYY-MM-DD).",
+          "description": "ISO 8601 start date of assessment period.",
           "default": null
         },
         {
           "name": "end_date",
           "type": "string",
-          "description": "ISO 8601 date (YYYY-MM-DD).",
+          "description": "ISO 8601 end date of assessment period.",
           "default": null
         }
       ]
