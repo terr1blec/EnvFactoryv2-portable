@@ -1,0 +1,210 @@
+{
+  "name": "SignalBreak",
+  "description": "A signals-intelligence environment where the agent intercepts encrypted radio channel traffic, performs Vigenère cryptanalysis (Kasiski examination and frequency analysis) to recover the encryption key, and submits correct decryptions to satisfy a prime objective within a call budget. Hidden mechanics include key rotation after a threshold of successful decrypts and cross-channel key sharing that creates discoverable shortcuts and side effects.",
+  "domain": "security",
+  "entities": [
+    {
+      "name": "Channel",
+      "fields": [
+        {
+          "name": "channel_id",
+          "type": "string",
+          "description": "Unique codename for the radio channel (e.g., ALPHA, BRAVO). Must be known to all tools."
+        },
+        {
+          "name": "is_active",
+          "type": "boolean",
+          "description": "Whether the channel is still transmitting. Inactive channels return an error on any operation."
+        },
+        {
+          "name": "ciphertext",
+          "type": "string",
+          "description": "Current intercepted ciphertext for this channel (200–500 uppercase letters A–Z). Changes when key rotates."
+        },
+        {
+          "name": "ciphertext_length",
+          "type": "integer",
+          "description": "Length of the current ciphertext string."
+        },
+        {
+          "name": "timestamp",
+          "type": "integer",
+          "description": "Call number at which this ciphertext was last fetched. Used for replay reference."
+        }
+      ]
+    },
+    {
+      "name": "InterceptedMessage",
+      "fields": [
+        {
+          "name": "channel_id",
+          "type": "string",
+          "description": "Which channel the message came from."
+        },
+        {
+          "name": "ciphertext",
+          "type": "string",
+          "description": "The full ciphertext string returned."
+        },
+        {
+          "name": "ciphertext_length",
+          "type": "integer",
+          "description": "Length of the ciphertext."
+        },
+        {
+          "name": "timestamp",
+          "type": "integer",
+          "description": "Call number at which this intercept was taken."
+        }
+      ]
+    },
+    {
+      "name": "DecryptionAttempt",
+      "fields": [
+        {
+          "name": "channel_id",
+          "type": "string",
+          "description": "Which channel was decrypted."
+        },
+        {
+          "name": "success",
+          "type": "boolean",
+          "description": "Whether checksum verification passed."
+        },
+        {
+          "name": "plaintext",
+          "type": "string",
+          "description": "The full decrypted message body (without trailer), present only on success."
+        },
+        {
+          "name": "key_used",
+          "type": "string",
+          "description": "The key word used for decryption, present only on success."
+        },
+        {
+          "name": "objective_complete",
+          "type": "boolean",
+          "description": "Whether this submission also completed the prime objective."
+        }
+      ]
+    },
+    {
+      "name": "SignalBreakState",
+      "fields": [
+        {
+          "name": "round_active",
+          "type": "boolean",
+          "description": "Whether the exercise is still in progress."
+        },
+        {
+          "name": "total_calls_used",
+          "type": "integer",
+          "description": "Number of tool calls made so far."
+        },
+        {
+          "name": "call_limit",
+          "type": "integer",
+          "description": "Maximum total calls allowed before timeout."
+        },
+        {
+          "name": "calls_remaining",
+          "type": "integer",
+          "description": "Total calls still available (call_limit - total_calls_used)."
+        },
+        {
+          "name": "active_channels",
+          "type": "list[string]",
+          "description": "Channel IDs of channels that are still on the air."
+        },
+        {
+          "name": "decrypted_channels",
+          "type": "list[string]",
+          "description": "Channel IDs that have been successfully decrypted at least once."
+        },
+        {
+          "name": "prime_objective",
+          "type": "string",
+          "description": "The channel whose successful decryption ends the round."
+        },
+        {
+          "name": "objective_complete",
+          "type": "boolean",
+          "description": "Whether the prime objective has been completed."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "fetch_intercept",
+      "description": "Returns the current intercepted ciphertext for the specified channel. If the channel is unknown or inactive, returns an error. Always succeeds otherwise. Increments total_calls.",
+      "parameters": [
+        {
+          "name": "channel_id",
+          "type": "string",
+          "description": "The codename of the channel to intercept.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "search_repeats",
+      "description": "Scans the named channel's current ciphertext for repeated substrings of at least min_length characters. Returns each repeated substring, its occurrence positions, and distances between consecutive occurrences. Filters out statistically unlikely repeats. If the channel is unknown or inactive, or min_length is not 3–6, returns an error. Increments total_calls.",
+      "parameters": [
+        {
+          "name": "channel_id",
+          "type": "string",
+          "description": "The channel to analyse.",
+          "default": null
+        },
+        {
+          "name": "min_length",
+          "type": "integer",
+          "description": "Minimum substring length to search for (3–6).",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "frequency_report",
+      "description": "Divides the ciphertext into stride cosets (columns) and returns a letter-frequency histogram for each column, plus the average Index of Coincidence. The histograms are meaningful when stride equals the actual key length; otherwise letter distributions are near uniform. If the channel is unknown or inactive, or stride is not 1–15, returns an error. Increments total_calls.",
+      "parameters": [
+        {
+          "name": "channel_id",
+          "type": "string",
+          "description": "The channel to analyse.",
+          "default": null
+        },
+        {
+          "name": "stride",
+          "type": "integer",
+          "description": "Assumed key length (1–15). Determines the number of columns.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "submit_decryption",
+      "description": "Submits a guessed key word to decrypt the channel's current ciphertext. Decrypts using Vigenère, then validates a 4-letter checksum embedded at the end of the plaintext. Returns success/failure based on checksum match. On success, returns the plaintext (minus trailer) and the key used; if the target was the prime objective, the round ends. On failure, returns only status. If the channel is unknown or inactive, or the key is empty or too long (>15), returns an error. Increments total_calls. After a successful decryption, triggers key rotation if the channel's hidden successful decrypt count meets its hidden rotation threshold (3–5).",
+      "parameters": [
+        {
+          "name": "channel_id",
+          "type": "string",
+          "description": "The channel to decrypt.",
+          "default": null
+        },
+        {
+          "name": "key_guess",
+          "type": "string",
+          "description": "The guessed key word (letters A–Z only, 1–15 characters).",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "status",
+      "description": "Returns a snapshot of the environment state: round active flag, call usage, active channels, decrypted channels, prime objective, and whether it has been completed. No side effects; always succeeds. Increments total_calls.",
+      "parameters": []
+    }
+  ]
+}

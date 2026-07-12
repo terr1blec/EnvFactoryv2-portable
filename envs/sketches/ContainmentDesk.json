@@ -1,0 +1,286 @@
+{
+  "name": "ContainmentDesk",
+  "description": "A public-health outbreak command center simulation. The agent manages a single Ebolavirus outbreak in a population of 100,000, following the canonical CDC outbreak-investigation workflow. Hidden transmission parameters and intervention lags require probing through repeated cycles of acting and observing the epidemic curve. Win by driving the effective reproduction number below 1 and sustaining zero new confirmed cases for 42 consecutive days.",
+  "domain": "health",
+  "entities": [
+    {
+      "name": "ContainmentDeskState",
+      "fields": [
+        {
+          "name": "day",
+          "type": "integer",
+          "description": "Current simulation day, starting at 0. Advanced by advance_day."
+        },
+        {
+          "name": "is_active",
+          "type": "boolean",
+          "description": "True until declare_over succeeds or total tool calls exceed 300."
+        },
+        {
+          "name": "total_calls",
+          "type": "integer",
+          "description": "Total tool calls made since episode start."
+        },
+        {
+          "name": "population_size",
+          "type": "integer",
+          "description": "Fixed at 100,000."
+        },
+        {
+          "name": "susceptible",
+          "type": "integer",
+          "description": "Current number of susceptible individuals."
+        },
+        {
+          "name": "exposed",
+          "type": "integer",
+          "description": "Individuals in the incubation period (infected but not yet infectious)."
+        },
+        {
+          "name": "infectious",
+          "type": "integer",
+          "description": "Symptomatic, infectious individuals not in isolation."
+        },
+        {
+          "name": "isolated",
+          "type": "integer",
+          "description": "Confirmed cases currently in isolation."
+        },
+        {
+          "name": "recovered",
+          "type": "integer",
+          "description": "Immune survivors."
+        },
+        {
+          "name": "deceased",
+          "type": "integer",
+          "description": "Cumulative deaths."
+        },
+        {
+          "name": "total_confirmed_cases",
+          "type": "integer",
+          "description": "Cumulative confirmed cases since day 0."
+        },
+        {
+          "name": "new_confirmed_today",
+          "type": "integer",
+          "description": "Confirmed cases detected on the current day."
+        },
+        {
+          "name": "days_since_last_case",
+          "type": "integer",
+          "description": "Days elapsed since the last confirmed case was detected. Reset to 0 when a new case is confirmed."
+        },
+        {
+          "name": "surveillance_active",
+          "type": "boolean",
+          "description": "True once set_case_definition has been called; required for new cases to be detected."
+        },
+        {
+          "name": "case_definition_set",
+          "type": "boolean",
+          "description": "True once set_case_definition succeeds."
+        },
+        {
+          "name": "diagnosis_verified",
+          "type": "boolean",
+          "description": "True once verify_diagnosis succeeds."
+        },
+        {
+          "name": "investigation_phase",
+          "type": "string",
+          "description": "One of initial, diagnosis_verified, case_definition_set, control_measures_deployed, surveillance. Reflects the highest workflow gate passed."
+        },
+        {
+          "name": "budget_test_kits",
+          "type": "integer",
+          "description": "Number of RT-PCR test kits available this week. Replenishes to 200 every 7 days."
+        },
+        {
+          "name": "budget_bed_days",
+          "type": "integer",
+          "description": "Quarantine bed-days available this week. Replenishes to 500 every 7 days. 21 bed-days per quarantined contact."
+        },
+        {
+          "name": "budget_vaccine_doses",
+          "type": "integer",
+          "description": "Vaccine doses available this week. Replenishes to 800 every 7 days. 1 dose per ring vaccination person."
+        },
+        {
+          "name": "budget_day_of_week",
+          "type": "integer",
+          "description": "Day counter since last budget replenishment; at day 7 budgets replenish and counter resets to 0."
+        },
+        {
+          "name": "last_case_details",
+          "type": "dict",
+          "description": "If a new confirmed case was detected today, contains {id: int, day_of_onset: int, source_cluster_id: int}. Otherwise null."
+        }
+      ]
+    },
+    {
+      "name": "Case",
+      "fields": [
+        {
+          "name": "case_id",
+          "type": "integer",
+          "description": "Unique auto-increment identifier."
+        },
+        {
+          "name": "day_detected",
+          "type": "integer",
+          "description": "Day this case was confirmed via case_finding or test."
+        },
+        {
+          "name": "day_of_onset",
+          "type": "integer",
+          "description": "Approximate day symptoms began, back-calculated from the hidden incubation distribution."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Always confirmed after detection."
+        },
+        {
+          "name": "cluster_id",
+          "type": "integer",
+          "description": "If linked to a known transmission cluster via contact tracing, the cluster ID."
+        }
+      ]
+    },
+    {
+      "name": "ContactList",
+      "fields": [
+        {
+          "name": "cluster_id",
+          "type": "integer",
+          "description": "Auto-increment ID for the transmission cluster."
+        },
+        {
+          "name": "index_case_id",
+          "type": "integer",
+          "description": "The confirmed case around which contact tracing was done."
+        },
+        {
+          "name": "contacts_identified",
+          "type": "integer",
+          "description": "Number of contacts traced (0–50), proportional to the hidden R0 and the case's infectious period before isolation."
+        },
+        {
+          "name": "contacts_quarantined",
+          "type": "integer",
+          "description": "Number of these contacts placed in quarantine."
+        },
+        {
+          "name": "day_traced",
+          "type": "integer",
+          "description": "Day on which contact_trace was called."
+        },
+        {
+          "name": "ring_size",
+          "type": "integer",
+          "description": "If ring_vaccinate has been called on this cluster, the size of the vaccinated ring (contacts + contacts of contacts)."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "verify_diagnosis",
+      "description": "No parameters. Simulates laboratory confirmation of the index case(s). Precondition: diagnosis not already verified. Sets diagnosis_verified=True and updates investigation_phase. Returns a success message. If already verified, returns a message stating so and leaves state unchanged.",
+      "parameters": []
+    },
+    {
+      "name": "set_case_definition",
+      "description": "No parameters. Precondition: diagnosis_verified must be True. Establishes a clinical case definition, activates surveillance (so cases can be detected automatically each day), and updates investigation_phase. Returns the case definition text. If diagnosis not verified, returns an explanatory refusal. If already set, returns a message stating so and leaves state unchanged.",
+      "parameters": []
+    },
+    {
+      "name": "case_finding",
+      "description": "No parameters. Precondition: case_definition_set must be True. Conducts enhanced passive surveillance by contacting clinics and reviewing records. Discovers additional cases beyond automatic detection. Returns a dict with new_cases count, a line listing of case details, and testing_consumed. Consumes test kits from budget (one per new case found). If insufficient kits, returns a warning and finds as many as kits allow. If precondition not met, returns an explanatory refusal.",
+      "parameters": []
+    },
+    {
+      "name": "test",
+      "description": "Performs RT-PCR tests on suspected cases from the community. Parameters: count (integer, min 1, max 100, default 1). Precondition: case_definition_set must be True. Each test consumes 1 test kit. Returns a dict with tested count, positive count, and kits_remaining. The positivity rate depends on the hidden prevalence. If insufficient kits, tests only as many as kits allow and returns a warning. If no kits, returns a message about weekly replenishment. If precondition not met, returns an explanatory refusal.",
+      "parameters": [
+        {
+          "name": "count",
+          "type": "integer",
+          "description": "Number of tests to perform (1–100).",
+          "default": 1
+        }
+      ]
+    },
+    {
+      "name": "contact_trace",
+      "description": "Traces contacts of a confirmed case over the past N days (N = hidden mean incubation period + 3 days). Parameters: case_id (integer, required). Precondition: the specified case must exist and be confirmed. Creates a ContactList entry. Returns cluster_id, contacts_identified, and a message. If case_id invalid or not confirmed, returns a refusal. If already traced for this case, returns the existing cluster_id.",
+      "parameters": [
+        {
+          "name": "case_id",
+          "type": "integer",
+          "description": "ID of the confirmed case to trace contacts from.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "isolate",
+      "description": "Places a confirmed case into isolation, reducing community transmission. Parameters: case_id (integer, required). Precondition: the case must exist and be confirmed, and not already in isolation. After isolation, the case's contribution to transmission is reduced (delayed compliance ramp). Returns case_id and isolated status. If precondition fails, returns an explanatory refusal.",
+      "parameters": [
+        {
+          "name": "case_id",
+          "type": "integer",
+          "description": "ID of the case to isolate.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "quarantine",
+      "description": "Places all traced contacts of a cluster into quarantine for 21 days. Parameters: cluster_id (integer, required). Precondition: a ContactList for this cluster must exist and its contacts not already in quarantine. Consumes 21 bed-days per quarantined contact from budget_bed_days. If insufficient bed-days, quarantines as many as possible and reports shortfall. Returns cluster_id, quarantined count, and bed_days_remaining. If precondition fails, returns an explanatory refusal.",
+      "parameters": [
+        {
+          "name": "cluster_id",
+          "type": "integer",
+          "description": "ID of the transmission cluster to quarantine.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "ring_vaccinate",
+      "description": "Vaccinates the ring around a confirmed case (traced contacts and their contacts). Parameters: case_id (integer, required). Precondition: the case must be confirmed and contact_trace must have been completed for this case. Consumes 1 vaccine dose per person in the ring. If insufficient doses, vaccinates as many as possible. The vaccine effect is delayed by 7 days. Returns case_id, ring_vaccinated count, doses_used, doses_remaining, and the day immunity becomes effective. If precondition fails, returns an explanatory refusal.",
+      "parameters": [
+        {
+          "name": "case_id",
+          "type": "integer",
+          "description": "ID of the index case for the ring vaccination.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "advance_day",
+      "description": "Advances the simulation by a specified number of days (1–7). Steps through the deterministic ODE model: transmission, incubation progression, outcomes, surveillance detection, budget replenishment (every 7 days), and intervention compliance ramp. Returns a DailyReport for the final day. If days out of range, returns an error and state unchanged.",
+      "parameters": [
+        {
+          "name": "days",
+          "type": "integer",
+          "description": "Number of days to advance (1–7).",
+          "default": 1
+        }
+      ]
+    },
+    {
+      "name": "monitor",
+      "description": "No parameters. Returns a complete DailyReport for the current simulation day: new_confirmed_cases, cumulative_confirmed, active_infectious, isolated_count, quarantined_count, deaths_today, cumulative_deaths, compliance_isolation, compliance_quarantine, compliance_vaccination (each one of none/ramping_up/full_effect), days_since_last_case, budget_remaining, and the epi_curve (last 30 days). No side effects, does not advance time or consume budgets.",
+      "parameters": []
+    },
+    {
+      "name": "declare_over",
+      "description": "Attempts to declare the outbreak over. Preconditions: surveillance_active (case_definition_set called), days_since_last_case >= 42, and at least one control measure deployed. If preconditions met, checks the hidden effective reproduction number R. If R < 1.0, declares the outbreak over (is_active=False) and returns a success message. If R >= 1.0, returns a message that transmission risk persists (state unchanged, days_since_last_case remains >=42). If preconditions fail, returns an explanatory refusal with specific guidance (e.g., the current days_since_last_case vs. 42).",
+      "parameters": []
+    }
+  ]
+}

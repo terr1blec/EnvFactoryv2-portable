@@ -1,0 +1,118 @@
+{
+  "name": "MainlineOracle",
+  "description": "A single-agent inductive logic card game. The environment selects a hidden rule (a pure boolean function of the candidate card and the full accepted sequence) and seeds a starter card. The agent proposes cards one at a time via play_card; each is either accepted (appended to the mainline) or rejected (placed in a sideline under the last mainline card). At any point after a correct play, the agent may call declare_rule with a guessed rule; a correct guess ends the round with success. The agent can call view_table to see the full layout. The secret rule is drawn from a bank of 2,000+ functionally distinct rules, preventing memorization.",
+  "domain": "gaming",
+  "entities": [
+    {
+      "name": "Card",
+      "fields": [
+        {
+          "name": "rank",
+          "type": "integer",
+          "description": "Numeric rank from 1 (Ace) to 13 (King)."
+        },
+        {
+          "name": "suit_name",
+          "type": "string",
+          "description": "One of \"clubs\", \"diamonds\", \"hearts\", \"spades\"."
+        },
+        {
+          "name": "color",
+          "type": "string",
+          "description": "Derived from suit: diamonds/hearts → \"red\", clubs/spades → \"black\"."
+        },
+        {
+          "name": "label",
+          "type": "string",
+          "description": "Compact display string, e.g. \"AH\", \"10S\", \"KD\"."
+        }
+      ]
+    },
+    {
+      "name": "MainlineCard",
+      "fields": [
+        {
+          "name": "card_label",
+          "type": "string",
+          "description": "Label of the accepted card at this mainline position."
+        },
+        {
+          "name": "sideline",
+          "type": "list",
+          "description": "List of card labels rejected when trying to follow this mainline card."
+        }
+      ]
+    },
+    {
+      "name": "GameState",
+      "fields": [
+        {
+          "name": "secret_rule",
+          "type": "string",
+          "description": "The hidden rule expressed as a Python boolean DSL expression (never exposed to the agent)."
+        },
+        {
+          "name": "canonical_description",
+          "type": "string",
+          "description": "Human-readable description of the rule (never exposed to the agent)."
+        },
+        {
+          "name": "mainline",
+          "type": "list",
+          "description": "Ordered list of MainlineCard objects representing the accepted sequence."
+        },
+        {
+          "name": "last_play_accepted",
+          "type": "boolean",
+          "description": "Whether the most recent play_card call resulted in acceptance."
+        },
+        {
+          "name": "round_active",
+          "type": "boolean",
+          "description": "Whether the round is still in progress (true until a correct declare_rule call)."
+        },
+        {
+          "name": "turn_number",
+          "type": "integer",
+          "description": "Total play attempts so far (accepted + rejected), starting at 0."
+        },
+        {
+          "name": "n_accepted",
+          "type": "integer",
+          "description": "Number of cards on the mainline (length of mainline list)."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "play_card",
+      "description": "Proposes a card for the mainline. Evaluates the card against the secret rule in the context of the current mainline. If accepted, appends a new MainlineCard with an empty sideline to the mainline and sets last_play_accepted = True. If rejected, appends the card label to the sideline of the last MainlineCard in the mainline and sets last_play_accepted = False. Increments turn_number. Returns status, card label, mainline_position or sideline_position, mainline_length, round_active. Errors: if round is over, returns error message; if card label is invalid, returns error message. State unchanged on error.",
+      "parameters": [
+        {
+          "name": "card",
+          "type": "string",
+          "description": "Card label, e.g. \"AH\", \"10S\", \"KD\". Case-insensitive. Must be a valid card in the 52-card deck.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "view_table",
+      "description": "Returns a complete snapshot of the current layout: mainline (list of accepted card labels), sidelines (parallel list of rejected card labels per mainline position), counts, round_active, and last_play_accepted. No side effects.",
+      "parameters": []
+    },
+    {
+      "name": "declare_rule",
+      "description": "Submits a guessed rule expressed in the DSL. Precondition: last_play_accepted must be True (most recent play_card was accepted). If precondition fails, returns not_allowed status with message. If guess is syntactically invalid, returns error with details. Otherwise, checks functional equivalence against the secret rule on a fixed probe set. If correct, sets round_active = False and returns success. If incorrect, sets last_play_accepted = False and returns failure; play continues.",
+      "parameters": [
+        {
+          "name": "guess",
+          "type": "string",
+          "description": "A Python boolean expression using the rule DSL variables: value, suit, color (candidate); prev_value, prev_suit, prev_color (last mainline card); values, suits, colors (lists of full mainline); n (mainline length). Available functions: abs, min, max, len, sum.",
+          "default": null
+        }
+      ]
+    }
+  ]
+}

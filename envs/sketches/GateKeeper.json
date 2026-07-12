@@ -1,0 +1,151 @@
+{
+  "name": "GateKeeper",
+  "description": "A vault secured by an internal logic circuit with hidden wiring and unlabeled gates. The agent must probe pins, discover the combinational gates and a sequential SR-latch, manage a limited fuse budget on decoy input pins, and derive the correct multi-step unlock sequence. A lockout cooldown after three wrong attempts forces strategic probing.",
+  "domain": "code",
+  "entities": [
+    {
+      "name": "Pin",
+      "fields": [
+        {
+          "name": "pin_id",
+          "type": "string",
+          "description": "Unique identifier for the test point: one of IN_A, IN_B, IN_C, IN_D, OUT_LOCK, OUT_STATE."
+        },
+        {
+          "name": "direction",
+          "type": "string",
+          "description": "Either 'input' or 'output'. Signals whether the agent can drive this pin (input) or only read it (output)."
+        },
+        {
+          "name": "current_value",
+          "type": "integer",
+          "description": "The logic level (0 or 1) currently held on this pin. For input pins it is the last driven value; for output pins it reflects the circuit state after the most recent clock pulse."
+        },
+        {
+          "name": "has_fuse",
+          "type": "boolean",
+          "description": "True for IN_C and IN_D; False for all other pins."
+        },
+        {
+          "name": "fuse_remaining",
+          "type": "integer",
+          "description": "Number of set_pin calls left before the fuse blows (0–5). Only present for fused pins; absent for others."
+        },
+        {
+          "name": "is_disabled",
+          "type": "boolean",
+          "description": "True once fuse_remaining reaches 0. When disabled, set_pin on this pin is silently ignored and the pin no longer affects the circuit."
+        }
+      ]
+    },
+    {
+      "name": "VaultState",
+      "fields": [
+        {
+          "name": "total_pulses",
+          "type": "integer",
+          "description": "Number of pulse_clock calls made so far."
+        },
+        {
+          "name": "consecutive_wrong_unlocks",
+          "type": "integer",
+          "description": "Consecutive wrong attempt_unlock calls that did not trigger lockout. Reset to 0 after a correct unlock or after lockout cooldown completes."
+        },
+        {
+          "name": "lockout_pulses_remaining",
+          "type": "integer",
+          "description": "Number of pulse_clock calls still needed before attempt_unlock can be used again. Non-zero only during lockout."
+        },
+        {
+          "name": "is_unlocked",
+          "type": "boolean",
+          "description": "Set to True when the correct unlock sequence is submitted via attempt_unlock."
+        },
+        {
+          "name": "round_active",
+          "type": "boolean",
+          "description": "True until is_unlocked becomes True or the episode call limit is exceeded."
+        },
+        {
+          "name": "calls_made",
+          "type": "integer",
+          "description": "Total tool calls made so far (implicit, available through status)."
+        },
+        {
+          "name": "calls_remaining",
+          "type": "integer",
+          "description": "Remaining calls before the episode ends (default limit 200)."
+        }
+      ]
+    },
+    {
+      "name": "UnlockResult",
+      "fields": [
+        {
+          "name": "success",
+          "type": "boolean",
+          "description": "True if the sequence matched the hidden unlock condition and the vault is unlocked."
+        },
+        {
+          "name": "message",
+          "type": "string",
+          "description": "One of: 'VAULT UNLOCKED', 'WRONG SEQUENCE', 'LOCKOUT ACTIVE — x more pulses needed', or 'INVALID SEQUENCE FORMAT'."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "set_pin",
+      "description": "Drive an input pin to 0 or 1. For fused pins (IN_C, IN_D) decrements fuse_remaining; if it reaches 0, the pin is disabled and future calls are silently ignored. Records the drive and sets a staleness marker. Does not propagate through the circuit until the next clock pulse. Returns the pin's current value and remaining fuse (if fused).",
+      "parameters": [
+        {
+          "name": "pin_id",
+          "type": "string",
+          "description": "The identifier of an input pin (IN_A, IN_B, IN_C, IN_D). Must be a valid input pin; output pins or unknown names are rejected with 'UNKNOWN PIN'.",
+          "default": null
+        },
+        {
+          "name": "value",
+          "type": "integer",
+          "description": "The logic level to set: 0 or 1. Any other value is rejected with 'INVALID VALUE'.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "read_pin",
+      "description": "Read the current stable logic level on an output pin. Returns the value from the most recent clock pulse. If inputs have been changed since the last pulse, the returned value is stale and the 'stale' flag is set to True. Only output pins (OUT_LOCK, OUT_STATE) are valid; input pins or unknown IDs return 'UNKNOWN PIN'.",
+      "parameters": [
+        {
+          "name": "pin_id",
+          "type": "string",
+          "description": "The identifier of an output pin (OUT_LOCK or OUT_STATE).",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "pulse_clock",
+      "description": "Advance the global clock by one tick. All sequential elements (the SR-latch) update based on current input values. Combinational outputs recompute. After this call, output reads return the fresh circuit state. If the vault is in lockout (lockout_pulses_remaining > 0), the cooldown is decreased by one. Returns the new total_pulses and remaining lockout pulses.",
+      "parameters": []
+    },
+    {
+      "name": "attempt_unlock",
+      "description": "Submit an ordered sequence of pin states to unlock the vault. The sequence is a list of dicts, each mapping input pin IDs (IN_A, IN_B, IN_C, IN_D) to 0 or 1, describing the expected states over consecutive clock pulses. The vault checks this against the hidden state machine. If lockout is active, the call is refused. After three wrong attempts (not counting refusals during lockout), the vault enters a 5-pulse lockout. Returns an UnlockResult with success flag and message.",
+      "parameters": [
+        {
+          "name": "sequence",
+          "type": "list[dict]",
+          "description": "A list of dicts. Each dict must have keys 'IN_A', 'IN_B', 'IN_C', 'IN_D' mapped to 0 or 1. Invalid structure (wrong keys, missing keys, values not 0/1, non-list) returns INVALID SEQUENCE FORMAT. The length is the number of clock steps the agent asserts the vault will traverse.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "status",
+      "description": "Return a read-only snapshot of the vault state: total_pulses, consecutive_wrong_unlocks, lockout_pulses_remaining, is_unlocked, round_active, accessible_pins (list of pin IDs), fused_pins (list of each fused pin's id, fuse_remaining, is_disabled), calls_made, and calls_remaining.",
+      "parameters": []
+    }
+  ]
+}

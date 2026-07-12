@@ -1,0 +1,410 @@
+{
+  "name": "DrownedArchive",
+  "description": "A flooded subterranean fortress with deterministic lock-and-key dependency DAG. The agent must discover hidden coupling mechanics across multiple tool calls to reach the Inner Reliquary and recover the Sealing Tablet.",
+  "domain": "gaming",
+  "entities": [
+    {
+      "name": "GameState",
+      "fields": [
+        {
+          "name": "is_active",
+          "type": "boolean",
+          "description": "False once the episode is won (tablet_recovered) or call limit exceeded."
+        },
+        {
+          "name": "call_limit",
+          "type": "integer",
+          "description": "Maximum tool calls before episode loss (default 250)."
+        },
+        {
+          "name": "calls_made",
+          "type": "integer",
+          "description": "Total tool calls so far."
+        },
+        {
+          "name": "objective",
+          "type": "string",
+          "description": "Win condition: 'Recover the Sealing Tablet from the Inner Reliquary'."
+        },
+        {
+          "name": "tablet_recovered",
+          "type": "boolean",
+          "description": "Set to true when pass_gate(\"inner_reliquary\") succeeds under all preconditions."
+        },
+        {
+          "name": "sump_gate_sealed",
+          "type": "boolean",
+          "description": "Set true the first time pass_gate(\"sump\") succeeds; irreversible."
+        },
+        {
+          "name": "visited_rooms",
+          "type": "list",
+          "description": "List of room_id strings the agent has entered."
+        }
+      ]
+    },
+    {
+      "name": "Room",
+      "fields": [
+        {
+          "name": "room_id",
+          "type": "string",
+          "description": "Unique ID: entrance_hall, east_corridor, west_corridor, annex, sluice_room, dials_chamber, vault, east_wing_chamber, west_wing_chamber, sump, inner_reliquary."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Human-readable title e.g. 'Sunken Entrance Hall'."
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "Flavor text; changes with is_flooded, block_on_plate, and contents_visible."
+        },
+        {
+          "name": "exits",
+          "type": "dict",
+          "description": "Maps direction strings ('north','south','east','west','up','down') to target room_id or null if gated."
+        },
+        {
+          "name": "contents_visible",
+          "type": "list",
+          "description": "Item IDs the agent can see and pick up in this room. Depends on water level and previous pickups."
+        },
+        {
+          "name": "is_flooded",
+          "type": "boolean",
+          "description": "If true, certain passages are impassable and loose items may be swept away by current."
+        },
+        {
+          "name": "has_block",
+          "type": "boolean",
+          "description": "Whether a pushable stone block exists in this room (only in vault for M2)."
+        },
+        {
+          "name": "block_on_plate",
+          "type": "boolean",
+          "description": "True when the block has been pushed onto the pressure plate; controls reliquary_portcullis_open."
+        },
+        {
+          "name": "block_position",
+          "type": "string",
+          "description": "One of 'center','plate','corner' for Sokoban state."
+        },
+        {
+          "name": "reliquary_portcullis_open",
+          "type": "boolean",
+          "description": "True iff block_on_plate is true."
+        },
+        {
+          "name": "lever_states",
+          "type": "dict",
+          "description": "Maps lever_id to 'up' or 'down' for levers in this room."
+        }
+      ]
+    },
+    {
+      "name": "Item",
+      "fields": [
+        {
+          "name": "item_id",
+          "type": "string",
+          "description": "Unique ID: copper_key, iron_key_shard, binding_ring, iron_key, annex_ledger, sluice_cipher, silver_key, sealing_tablet."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Display name e.g. 'Rusted Copper Key'."
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "Text returned by examine(item_id). May contain hints."
+        },
+        {
+          "name": "is_key",
+          "type": "boolean",
+          "description": "True if this item can be used with use_key."
+        },
+        {
+          "name": "opens_gate",
+          "type": "string",
+          "description": "The gate_id this key unlocks (if is_key)."
+        },
+        {
+          "name": "is_consumable",
+          "type": "boolean",
+          "description": "Keys are consumed on use; ledgers/ciphers are not."
+        },
+        {
+          "name": "is_combinable",
+          "type": "boolean",
+          "description": "True if this item participates in combine()."
+        },
+        {
+          "name": "combines_with",
+          "type": "string",
+          "description": "The item_id this can combine with."
+        },
+        {
+          "name": "combine_result",
+          "type": "string",
+          "description": "The item_id produced by combine()."
+        },
+        {
+          "name": "is_inventory",
+          "type": "boolean",
+          "description": "Whether the agent currently holds this item."
+        },
+        {
+          "name": "location",
+          "type": "string",
+          "description": "Current location: a room_id if on the floor, or 'inventory'."
+        },
+        {
+          "name": "is_swept_away",
+          "type": "boolean",
+          "description": "True if the item was lost to water current (M1). If true, relocates to sump room."
+        }
+      ]
+    },
+    {
+      "name": "Gate",
+      "fields": [
+        {
+          "name": "gate_id",
+          "type": "string",
+          "description": "Unique ID: east_portcullis, west_portcullis, annex_door, sluice_door, vault_door, reliquary_portcullis, sump_gate."
+        },
+        {
+          "name": "type",
+          "type": "string",
+          "description": "One of: key_lock, lever, weight_plate, one_way_drop, dial_lock."
+        },
+        {
+          "name": "is_open",
+          "type": "boolean",
+          "description": "Whether the gate is currently passable."
+        },
+        {
+          "name": "is_irreversible",
+          "type": "boolean",
+          "description": "True for one_way_drop gates; once is_open and agent passes, pass_gate seals it behind them."
+        },
+        {
+          "name": "key_required",
+          "type": "string",
+          "description": "For key_lock gates, the item_id of the key needed."
+        },
+        {
+          "name": "lever_id_required",
+          "type": "string",
+          "description": "For lever gates, the lever that controls this gate."
+        },
+        {
+          "name": "lever_state_required",
+          "type": "string",
+          "description": "'up' or 'down' – the required lever position."
+        },
+        {
+          "name": "dial_state_required",
+          "type": "dict",
+          "description": "For dial_lock, maps dial_id to 'up' for the winning combination."
+        },
+        {
+          "name": "source_room",
+          "type": "string",
+          "description": "The room the gate connects from."
+        },
+        {
+          "name": "target_room",
+          "type": "string",
+          "description": "The room the gate connects to."
+        }
+      ]
+    },
+    {
+      "name": "Lever",
+      "fields": [
+        {
+          "name": "lever_id",
+          "type": "string",
+          "description": "Unique ID: east_valve, west_valve, dial_alpha, dial_beta, dial_gamma."
+        },
+        {
+          "name": "state",
+          "type": "string",
+          "description": "'up' or 'down'."
+        },
+        {
+          "name": "room_id",
+          "type": "string",
+          "description": "Which room this lever occupies."
+        },
+        {
+          "name": "is_dial",
+          "type": "boolean",
+          "description": "True if this lever is a rotating dial (M3), not a simple toggle."
+        },
+        {
+          "name": "neighbors",
+          "type": "list",
+          "description": "For dials (M3), list of dial_ids toggled when this one is pulled."
+        }
+      ]
+    },
+    {
+      "name": "Player",
+      "fields": [
+        {
+          "name": "current_room",
+          "type": "string",
+          "description": "The agent's current location (room_id)."
+        },
+        {
+          "name": "inventory",
+          "type": "list",
+          "description": "List of item_ids currently held; max 6 slots."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "move",
+      "description": "Move the agent one room in the given direction. Returns room state if successful, or refusal if blocked by a closed gate, invalid direction, or flooded passage.",
+      "parameters": [
+        {
+          "name": "direction",
+          "type": "string",
+          "description": "One of: north, south, east, west, up, down.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "examine",
+      "description": "Return a detailed textual description of a target (room, item, gate, lever, or special object) in the current room or inventory. Only reveals objects present.",
+      "parameters": [
+        {
+          "name": "target",
+          "type": "string",
+          "description": "ID or name of the object to examine.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "pull_lever",
+      "description": "Toggle a lever in the current room from up to down or vice versa. For coupled sluice valves (east_valve/west_valve), also adjusts is_flooded in linked rooms and sweeps loose items. For dials (dial_alpha/beta/gamma), toggles self and neighbors (Lights-Out rule). Returns new state of all dials if applicable.",
+      "parameters": [
+        {
+          "name": "lever_id",
+          "type": "string",
+          "description": "Lever to pull; must be in current room.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "push_block",
+      "description": "Push a stone block one cell in the given direction. Cannot pass through walls. Only available in rooms with a block. If pushed onto the pressure plate in vault, sets block_on_plate=true and opens reliquary_portcullis.",
+      "parameters": [
+        {
+          "name": "block_id",
+          "type": "string",
+          "description": "Block to push.",
+          "default": null
+        },
+        {
+          "name": "direction",
+          "type": "string",
+          "description": "One of: north, south, east, west.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "pick_up",
+      "description": "Transfer an item from the room floor to inventory. Fails if item not present, inventory full (6 max), or item swept away (relocated to sump). Max inventory 6.",
+      "parameters": [
+        {
+          "name": "item_id",
+          "type": "string",
+          "description": "Item to pick up; must be in current room's contents_visible.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "use_key",
+      "description": "Use a key from inventory on a gate in the current room. If key matches the gate's key_required, gate opens and key is consumed. Returns success/message.",
+      "parameters": [
+        {
+          "name": "key_id",
+          "type": "string",
+          "description": "Key to use (must be in inventory).",
+          "default": null
+        },
+        {
+          "name": "gate_id",
+          "type": "string",
+          "description": "Gate to unlock (must be in current room).",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "pass_gate",
+      "description": "Pass through an open gate in the current room to the target room. For one-way drop gates (sump_gate), seals the gate irreversibly behind the agent, preventing return.",
+      "parameters": [
+        {
+          "name": "gate_id",
+          "type": "string",
+          "description": "Gate to pass (must be in current room and is_open).",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "combine",
+      "description": "Combine two items from inventory into a new item. Consumes both source items. Only valid if item_a.combines_with == item_b or vice versa. Known valid: iron_key_shard + binding_ring → iron_key; annex_ledger + sluice_cipher → silver_key.",
+      "parameters": [
+        {
+          "name": "item_a",
+          "type": "string",
+          "description": "First item (must be in inventory).",
+          "default": null
+        },
+        {
+          "name": "item_b",
+          "type": "string",
+          "description": "Second item (must be in inventory).",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "inventory",
+      "description": "Return the agent's current inventory as a list of item objects (item_id, name, description). Returns 'Your inventory is empty.' if none.",
+      "parameters": []
+    },
+    {
+      "name": "read_glyph",
+      "description": "Read inscribed text on specified object in current room. Returns glyph text (1-3 sentences) that may contain hints about dependencies. Glyph text may change based on state.",
+      "parameters": [
+        {
+          "name": "object_id",
+          "type": "string",
+          "description": "Object with readable glyph.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "status",
+      "description": "Return a snapshot of the environment: current room, visited rooms, inventory count, calls made/remaining, is_active, objective. Does not reveal hidden mechanics or map.",
+      "parameters": []
+    }
+  ]
+}

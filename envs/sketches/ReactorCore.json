@@ -1,0 +1,117 @@
+{
+  "name": "ReactorCore",
+  "description": "Research reactor control-room simulation where the agent must raise thermal power to a target and hold it for 120 consecutive ticks while managing hidden reactivity feedbacks (S-curve rod worth, Doppler temperature coefficient, xenon-135 poisoning) and avoiding a SCRAM.",
+  "domain": "energy",
+  "entities": [
+    {
+      "name": "ReactorState",
+      "fields": [
+        {
+          "name": "thermal_power",
+          "type": "float",
+          "description": "Current thermal power as percentage of 250 kW (0–120). Reproduced after each tick."
+        },
+        {
+          "name": "core_temperature",
+          "type": "float",
+          "description": "Average core temperature in °C, driven by power and coolant flow (25–400)."
+        },
+        {
+          "name": "reactor_period",
+          "type": "float",
+          "description": "Reactor period in seconds. Positive = rising power, negative = falling, 9999 ≈ stable critical. Shortening positive period warns of approaching SCRAM."
+        },
+        {
+          "name": "tick_count",
+          "type": "integer",
+          "description": "Total simulated minutes elapsed since episode start."
+        },
+        {
+          "name": "rod_position",
+          "type": "float",
+          "description": "Control rod position in cm (0 = fully inserted, 100 = fully withdrawn). Changes via withdraw_rod or insert_rod."
+        },
+        {
+          "name": "coolant_flow",
+          "type": "float",
+          "description": "Coolant flow rate as percentage of nominal (10–100). Set via adjust_coolant_flow."
+        },
+        {
+          "name": "scrammed",
+          "type": "boolean",
+          "description": "True if a SCRAM has occurred; remains true for the rest of the episode."
+        },
+        {
+          "name": "target_power",
+          "type": "float",
+          "description": "Target thermal power percentage that must be held within ±5% for 120 consecutive ticks to win."
+        },
+        {
+          "name": "hold_window_remaining",
+          "type": "integer",
+          "description": "Consecutive ticks power has been within ±5% of target (0–120). Resets to 0 if power leaves the band."
+        },
+        {
+          "name": "scram_reason",
+          "type": "string",
+          "description": "If scrammed, one of 'power_excursion', 'short_period', 'overtemperature'; otherwise null."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "withdraw_rod",
+      "description": "Move the control rod upward by a specified number of centimeters (0.1–10.0). The new position is clamped at 100 cm. This is a provisional action – its effect on power, temperature, and period only materialises after a subsequent tick call. Increments total_calls (counts against budget). Fails if reactor is SCRAMmed or episode inactive.",
+      "parameters": [
+        {
+          "name": "cm",
+          "type": "float",
+          "description": "Centimeters to withdraw the rod (0.1–10.0).",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "insert_rod",
+      "description": "Move the control rod downward by a specified number of centimeters (0.1–10.0). The new position is clamped at 0 cm. Provisional – effects show after next tick. Increments total_calls. Fails if reactor is SCRAMmed or episode inactive.",
+      "parameters": [
+        {
+          "name": "cm",
+          "type": "float",
+          "description": "Centimeters to insert the rod (0.1–10.0).",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "adjust_coolant_flow",
+      "description": "Set the coolant flow rate (10–100% of nominal). Higher flow extracts heat faster. The effect on core temperature is immediate for the heat-transfer coefficient but only manifests in changed temperature after subsequent tick calls. Does not change power or rod position. Increments total_calls.",
+      "parameters": [
+        {
+          "name": "rate",
+          "type": "float",
+          "description": "Target coolant flow as percentage of nominal (10–100).",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "read_instruments",
+      "description": "Returns a snapshot of all observable state from the last completed tick. Does not advance time and does not count against the call budget. Always succeeds.",
+      "parameters": []
+    },
+    {
+      "name": "tick",
+      "description": "Advance the simulation by a given number of simulated minutes (1–60). This is the mandatory driver that computes new thermal power, core temperature, reactor period, xenon concentrations, and checks for SCRAM conditions and win condition. Returns a summary dict with the new state. Increments total_calls. Fails if episode inactive or minutes out of range.",
+      "parameters": [
+        {
+          "name": "minutes",
+          "type": "integer",
+          "description": "Number of simulated minutes to advance (1–60). Default 1.",
+          "default": 1
+        }
+      ]
+    }
+  ]
+}

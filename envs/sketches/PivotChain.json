@@ -1,0 +1,152 @@
+{
+  "name": "PivotChain",
+  "description": "A corporate network simulation where the agent starts with a low-privilege foothold and must pivot through hidden credential-reuse, HasSession, and AdminTo edges between hosts and accounts to reach ADMIN on the crown-jewel Domain Controller. Lockout and password-spray constraints force careful exploration.",
+  "domain": "security",
+  "entities": [
+    {
+      "name": "Host",
+      "fields": [
+        {
+          "name": "hostname",
+          "type": "string",
+          "description": "Unique NetBIOS hostname (e.g., DC01, FS02). Discovered via scan_host."
+        },
+        {
+          "name": "ip_address",
+          "type": "string",
+          "description": "Internal IPv4 address (e.g., 10.10.10.5). Returned by scan_host."
+        },
+        {
+          "name": "host_type",
+          "type": "string",
+          "description": "Role classification: DC, FS, DB, WEB, APP, or WKSTN. Returned by scan_host."
+        },
+        {
+          "name": "os",
+          "type": "string",
+          "description": "Operating system string (e.g., Windows Server 2022). Returned by scan_host."
+        },
+        {
+          "name": "services",
+          "type": "list",
+          "description": "List of services the host exposes (subset of SMB, RDP, WinRM, SSH). Returned by scan_host."
+        },
+        {
+          "name": "is_crown_jewel",
+          "type": "boolean",
+          "description": "True only for the target crown-jewel host (always hidden from the agent; not directly readable by any tool)."
+        },
+        {
+          "name": "reachable",
+          "type": "boolean",
+          "description": "Whether the host is reachable from the agent's current position. Always true in this simulation."
+        }
+      ]
+    },
+    {
+      "name": "Account",
+      "fields": [
+        {
+          "name": "username",
+          "type": "string",
+          "description": "SAM account name (e.g., jdoe, svc_backup). Used in authenticate."
+        },
+        {
+          "name": "password",
+          "type": "string",
+          "description": "Plaintext password. Initially unknown for most accounts; revealed only via dump_credentials or by successful authentication with a reused password."
+        },
+        {
+          "name": "account_type",
+          "type": "string",
+          "description": "Category: user, service, or admin. Returned by authenticate on success."
+        },
+        {
+          "name": "domain",
+          "type": "string",
+          "description": "NetBIOS domain name (always CORP)."
+        },
+        {
+          "name": "bad_pwd_count",
+          "type": "integer",
+          "description": "Domain-wide count of failed authenticate attempts using this account. Resets to 0 on successful authentication. Readable via list_sessions."
+        },
+        {
+          "name": "locked_until",
+          "type": "integer",
+          "description": "Unix timestamp when the account lockout expires, or null if not locked. Readable via list_sessions (as list of locked accounts with remaining seconds)."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "scan_host",
+      "description": "Probes a host by IP or hostname to discover its properties. Adds the host to discovered_hosts if not already present. Returns hostname, ip_address, host_type, os, and services. Errors if target does not exist in the environment.",
+      "parameters": [
+        {
+          "name": "target",
+          "type": "string",
+          "description": "IP address or hostname to scan.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "authenticate",
+      "description": "Attempts to authenticate to a discovered host using a username and password. Preconditions: target must be in discovered_hosts. If the account is locked, returns locked message with remaining seconds. Wrong password increments bad_pwd_count and may lock the account. Correct password checks the hidden privilege mapping: if the account has no session (NONE), returns INSUFFICIENT_PRIVILEGE without granting access. If USER or ADMIN, sets privilege level on the host, updates current_host and current_identity, resets bad_pwd_count to 0, and returns success with privilege level.",
+      "parameters": [
+        {
+          "name": "target",
+          "type": "string",
+          "description": "Hostname of the target (must be in discovered_hosts).",
+          "default": null
+        },
+        {
+          "name": "username",
+          "type": "string",
+          "description": "Domain username (e.g., jdoe).",
+          "default": null
+        },
+        {
+          "name": "password",
+          "type": "string",
+          "description": "Plaintext password to try.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "escalate_privilege",
+      "description": "Attempts to escalate from USER to ADMIN on the current host. Preconditions: current_host must be set and privileges[current_host] must be exactly USER. Checks hidden AdminTo edge for current_identity on current_host. If present, sets privilege to ADMIN and returns success. Otherwise returns failure with recommendation to dump credentials.",
+      "parameters": []
+    },
+    {
+      "name": "dump_credentials",
+      "description": "Harvests credentials from the current host. Preconditions: current_host must be set and privileges[current_host] must be ADMIN. Retrieves passwords for all accounts that have a hidden HasToken edge to this host (their credentials are cached). Adds those passwords to known_credentials. Returns a list of dumped account usernames and their passwords.",
+      "parameters": []
+    },
+    {
+      "name": "list_sessions",
+      "description": "Returns the agent's current session state: current_host, current_identity, privileges (per-host), discovered_hosts, known_credentials, bad_pwd_counts (dict of username to integer), locked_accounts (list of locked usernames with remaining seconds), total_actions, and round_active flag. No side effects.",
+      "parameters": []
+    },
+    {
+      "name": "list_hosts",
+      "description": "Returns a list of all hosts discovered so far, each with hostname, ip_address, and host_type. No side effects.",
+      "parameters": []
+    },
+    {
+      "name": "advance_time",
+      "description": "Advances the simulated clock by a given number of seconds. This is the only way to progress lockout cooldowns. No side effects on credentials or privileges. Returns the number of seconds advanced and the new current timestamp.",
+      "parameters": [
+        {
+          "name": "seconds",
+          "type": "integer",
+          "description": "Number of seconds to advance the clock (must be ≥ 1).",
+          "default": null
+        }
+      ]
+    }
+  ]
+}
