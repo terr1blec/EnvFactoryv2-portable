@@ -46,7 +46,7 @@ def build_config(seed: int) -> QueryGenConfig:
 
         # Solve / Judge
         pass_k=8,
-        max_solve_turns=20,
+        max_tool_rounds=20,
         max_interaction_turns=5,
         judge_backend=JUDGE_BACKEND,
         run_agent_judge_teacher=RUN_AGENT_JUDGE_TEACHER,

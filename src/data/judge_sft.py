@@ -233,6 +233,7 @@ def convert_sample_to_judge_sft_rows(
                         "turn_index": turn_index,
                         "task_index": task_index,
                         "attempt_index": attempt_index,
+                        "termination_reason": attempt.get("termination_reason"),
                         "envs": sample.get("envs") or [],
                         "judge_backend": backend,
                         "canonical_judge": backend == "agent",

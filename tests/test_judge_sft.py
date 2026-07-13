@@ -39,6 +39,7 @@ def _attempt(
     attempt = {
         "trajectory": [],
         "final_state": {},
+        "termination_reason": "max_tool_rounds",
         "judge_decision": decision,
         "grade_score": grade_score,
         "agent_judge_teacher_trajectory": _teacher_trajectory(decision),
@@ -115,6 +116,7 @@ class JudgeSftConversionTest(unittest.TestCase):
         self.assertEqual("demo_get", row["tools"][0]["function"]["name"])
         self.assertEqual("full", row["metadata"]["trajectory_mode"])
         self.assertIsNone(row["metadata"]["trajectory_compression"])
+        self.assertEqual("max_tool_rounds", row["metadata"]["termination_reason"])
         self.assertEqual("verify this task", row["messages"][1]["content"])
 
     def test_legacy_config_recovers_ajbench_trajectory_mode(self):

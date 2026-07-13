@@ -39,7 +39,8 @@ class SftViewerTest(unittest.TestCase):
         response = self.client.get("/api/sample/live-sample/task/0/0")
 
         self.assertEqual(200, response.status_code)
-        preview = response.get_json()["attempts"][0]["judge_sft"]
+        attempt = response.get_json()["attempts"][0]
+        preview = attempt["judge_sft"]
         self.assertTrue(preview["available"])
         self.assertTrue(preview["eligible_all"])
         self.assertTrue(preview["eligible_verified"])
@@ -54,6 +55,11 @@ class SftViewerTest(unittest.TestCase):
             preview["metadata"]["grade_report"]["subgoals"][0]["id"],
         )
         self.assertEqual("ajbench", preview["metadata"]["trajectory_mode"])
+        self.assertEqual("max_tool_rounds", attempt["termination_reason"])
+        self.assertEqual(
+            "max_tool_rounds",
+            preview["metadata"]["termination_reason"],
+        )
 
     def test_parser_includes_uncommitted_current_turn(self):
         raw = json.loads(Path("tests/fixtures/judge_sft_sample.json").read_text(encoding="utf-8"))

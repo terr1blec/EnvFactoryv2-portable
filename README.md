@@ -70,6 +70,12 @@ the tool-capable AgentJudgeTeacher as the canonical judge. With the default back
 `run_agent_judge_teacher=True` runs the teacher in shadow mode without changing the
 canonical labels.
 
+SolveAgent uses `max_tool_rounds` as the limit on executed tool-call rounds. The
+deprecated `max_solve_turns` setting remains a compatibility alias. If the final
+allowed round still calls tools, QueryGen executes those calls and then runs one
+extra no-tools finalization inference. Attempts persist `termination_reason` as
+`assistant_final`, `max_tool_rounds`, or `error`.
+
 The default `judge_trajectory_mode="full"` gives AgentJudgeTeacher the complete
 observable candidate trajectory, including tool calls, full tool responses, and
 the final answer, while excluding actor `reasoning_content`. The judge prompt does

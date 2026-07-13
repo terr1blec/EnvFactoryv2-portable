@@ -46,12 +46,13 @@ class FakeParser:
         return str(responses)
 
     def is_tool_call_attempt(self, output):
-        return False
+        return output == "BAD_TOOL"
 
 
 class FakeToolManager:
     def __init__(self):
         self.clients = {}
+        self.call_count = 0
 
     def get_or_create_client(self, client_id, config):
         self.clients[client_id] = deepcopy(config)
@@ -60,6 +61,7 @@ class FakeToolManager:
         return "Demo"
 
     def call_tool(self, client_id, tool_name, arguments):
+        self.call_count += 1
         self.clients[client_id]["value"] = 2
         return '{"value": 2}'
 
@@ -73,6 +75,21 @@ class JudgeConfigTest(unittest.TestCase):
 
     def test_full_trajectory_is_the_default_judge_mode(self):
         self.assertEqual("full", QueryGenConfig().judge_trajectory_mode)
+
+    def test_tool_round_limit_has_canonical_name(self):
+        config = QueryGenConfig()
+
+        self.assertEqual(8, config.max_tool_rounds)
+        self.assertIsNone(config.max_solve_turns)
+
+    def test_legacy_solve_turn_limit_sets_tool_round_limit(self):
+        config = QueryGenConfig(max_solve_turns=3)
+
+        self.assertEqual(3, config.max_tool_rounds)
+
+    def test_conflicting_tool_round_limits_are_rejected(self):
+        with self.assertRaisesRegex(ValueError, "max_tool_rounds"):
+            QueryGenConfig(max_tool_rounds=4, max_solve_turns=3)
 
     def test_rejects_unknown_backend(self):
         with self.assertRaisesRegex(ValueError, "judge_backend"):
@@ -149,9 +166,139 @@ class JudgeBackendTest(unittest.IsolatedAsyncioTestCase):
         self.assertCountEqual(["llm:0", "llm:1", "agent:0", "agent:1"], calls)
 
 
+class SolveFinalizationTest(unittest.IsolatedAsyncioTestCase):
+    def make_gen_and_context(self, *, max_tool_rounds=2):
+        config = SimpleNamespace(max_tool_rounds=max_tool_rounds, max_agent_turns=2)
+        context = QueryGenContext(
+            config=config,
+            id="solve-finalization",
+            current_turn=Turn(
+                init_state={"Demo": {"value": 1}},
+                tasks=[Task(query="set value and report the result")],
+            ),
+        )
+        gen = QueryGen.__new__(QueryGen)
+        gen.config = config
+        gen.solve_agent = SimpleNamespace(name="SolveAgent")
+        gen.solve_finalize_agent = SimpleNamespace(name="SolveFinalizeAgent")
+        gen.context_manager = FakeContextManager()
+        gen.template = SimpleNamespace(tool_parser=FakeParser())
+        gen.tool_manager = FakeToolManager()
+        gen.logger = SimpleNamespace(logger=logging.getLogger("solve-finalization-test"))
+        return gen, context
+
+    async def test_normal_assistant_response_stops_without_finalizer(self):
+        gen, context = self.make_gen_and_context()
+        outputs = [SimpleNamespace(final_output="TOOL"), SimpleNamespace(final_output="DONE")]
+        gen.log = AsyncMock(side_effect=[
+            {"reasoning_content": "write"},
+            {"reasoning_content": "report"},
+        ])
+        runner = AsyncMock(side_effect=outputs)
+
+        with patch("src.gen.query_gen.Runner.run", new=runner):
+            trajectory, final_state, termination_reason = await gen._solve_one(
+                context, 0, sub_id="solve:0"
+            )
+
+        self.assertEqual("assistant_final", termination_reason)
+        self.assertEqual("assistant", trajectory[-1]["role"])
+        self.assertEqual("DONE", trajectory[-1]["content"])
+        self.assertEqual(1, gen.tool_manager.call_count)
+        self.assertEqual(gen.solve_agent, runner.await_args_list[-1].args[0])
+        self.assertEqual(2, final_state["Demo"]["value"])
+
+    async def test_tool_budget_runs_one_no_tools_finalization(self):
+        gen, context = self.make_gen_and_context(max_tool_rounds=2)
+        outputs = [
+            SimpleNamespace(final_output="TOOL"),
+            SimpleNamespace(final_output="TOOL"),
+            SimpleNamespace(final_output="FINAL REPORT"),
+        ]
+        gen.log = AsyncMock(side_effect=[
+            {"reasoning_content": "write once"},
+            {"reasoning_content": "write twice"},
+            {"reasoning_content": "finalize"},
+        ])
+        runner = AsyncMock(side_effect=outputs)
+
+        with patch("src.gen.query_gen.Runner.run", new=runner):
+            trajectory, _, termination_reason = await gen._solve_one(
+                context, 0, sub_id="solve:0"
+            )
+
+        self.assertEqual("max_tool_rounds", termination_reason)
+        self.assertEqual(2, gen.tool_manager.call_count)
+        self.assertEqual(3, runner.await_count)
+        self.assertEqual(gen.solve_finalize_agent, runner.await_args_list[-1].args[0])
+        self.assertEqual("assistant", trajectory[-1]["role"])
+        self.assertEqual("FINAL REPORT", trajectory[-1]["content"])
+
+    async def test_malformed_tool_attempt_does_not_consume_tool_round(self):
+        gen, context = self.make_gen_and_context(max_tool_rounds=1)
+        outputs = [
+            SimpleNamespace(final_output="BAD_TOOL"),
+            SimpleNamespace(final_output="TOOL"),
+            SimpleNamespace(final_output="FINAL REPORT"),
+        ]
+        gen.log = AsyncMock(side_effect=[
+            {"reasoning_content": "malformed"},
+            {"reasoning_content": "write"},
+            {"reasoning_content": "finalize"},
+        ])
+        runner = AsyncMock(side_effect=outputs)
+
+        with patch("src.gen.query_gen.Runner.run", new=runner):
+            trajectory, _, termination_reason = await gen._solve_one(
+                context, 0, sub_id="solve:0"
+            )
+
+        self.assertEqual("max_tool_rounds", termination_reason)
+        self.assertEqual(1, gen.tool_manager.call_count)
+        self.assertEqual(3, runner.await_count)
+        self.assertEqual("FINAL REPORT", trajectory[-1]["content"])
+
+    async def test_finalizer_tool_syntax_is_recorded_but_not_executed(self):
+        gen, context = self.make_gen_and_context(max_tool_rounds=1)
+        outputs = [SimpleNamespace(final_output="TOOL"), SimpleNamespace(final_output="TOOL")]
+        gen.log = AsyncMock(side_effect=[
+            {"reasoning_content": "write"},
+            {"reasoning_content": "bad finalizer output"},
+        ])
+
+        with patch("src.gen.query_gen.Runner.run", new=AsyncMock(side_effect=outputs)):
+            trajectory, _, termination_reason = await gen._solve_one(
+                context, 0, sub_id="solve:0"
+            )
+
+        self.assertEqual("max_tool_rounds", termination_reason)
+        self.assertEqual(1, gen.tool_manager.call_count)
+        self.assertEqual("assistant", trajectory[-1]["role"])
+        self.assertEqual("TOOL", trajectory[-1]["content"])
+
+    async def test_tool_execution_error_sets_error_termination_reason(self):
+        gen, context = self.make_gen_and_context(max_tool_rounds=1)
+        gen.log = AsyncMock(return_value={"reasoning_content": "write"})
+
+        def fail_tool(*args, **kwargs):
+            raise RuntimeError("tool failed")
+
+        gen.tool_manager.call_tool = fail_tool
+        with patch(
+            "src.gen.query_gen.Runner.run",
+            new=AsyncMock(return_value=SimpleNamespace(final_output="TOOL")),
+        ):
+            trajectory, _, termination_reason = await gen._solve_one(
+                context, 0, sub_id="solve:0"
+            )
+
+        self.assertEqual("error", termination_reason)
+        self.assertEqual("tool_call", trajectory[-1]["role"])
+
+
 class AgentJudgePersistenceTest(unittest.IsolatedAsyncioTestCase):
     def make_gen_and_context(self):
-        config = SimpleNamespace(max_solve_turns=2, max_agent_turns=2)
+        config = SimpleNamespace(max_tool_rounds=2, max_agent_turns=2)
         attempt = Attempt(
             trajectory=[{"role": "user", "content": "do it"}],
             final_state={"Demo": {"value": 1}},
@@ -267,7 +414,10 @@ class JudgeMetadataPersistenceTest(unittest.IsolatedAsyncioTestCase):
                 id="sample",
                 envs=["Demo"],
                 assistant_tools=[{"type": "function", "function": {"name": "demo_get"}}],
-                current_turn=Turn(tasks=[Task(query="unfinished", attempts=[Attempt()])]),
+                current_turn=Turn(tasks=[Task(
+                    query="unfinished",
+                    attempts=[Attempt(termination_reason="max_tool_rounds")],
+                )]),
             )
             gen = QueryGen.__new__(QueryGen)
             gen.config = config
@@ -284,6 +434,10 @@ class JudgeMetadataPersistenceTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual("full", saved["judge_config"]["trajectory_mode"])
             self.assertIsNone(saved["judge_config"]["trajectory_compression"])
             self.assertEqual("unfinished", saved["current_turn"]["tasks"][0]["query"])
+            self.assertEqual(
+                "max_tool_rounds",
+                saved["current_turn"]["tasks"][0]["attempts"][0]["termination_reason"],
+            )
 
 
 class StructuredGradePersistenceTest(unittest.IsolatedAsyncioTestCase):

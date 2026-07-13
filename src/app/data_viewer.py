@@ -321,6 +321,7 @@ def _judge_sft_preview(attempt, judge_config):
             'prompt_version': judge_config.get('prompt_version'),
             'trajectory_mode': trajectory_mode,
             'trajectory_compression': trajectory_compression,
+            'termination_reason': attempt.get('termination_reason', ''),
             'decision': attempt.get('agent_judge_teacher_decision'),
             'evidence': attempt.get('agent_judge_teacher_evidence', ''),
             'grade_score': attempt.get('grade_score'),
@@ -598,6 +599,7 @@ def api_sample_task(sample_id, turn_idx, task_idx):
             continue
         attempts.append({
             'index': i,
+            'termination_reason': attempt.get('termination_reason', ''),
             'llm_judge_decision': bool(_judge_decision(attempt)),
             'rubric_fcn_decision': _grade_decision(attempt),
             'grade_score': attempt.get('grade_score'),

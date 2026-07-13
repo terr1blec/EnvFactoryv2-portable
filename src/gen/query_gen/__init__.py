@@ -47,7 +47,7 @@ from src.gen.query_gen.prompts import (
     PLAN_AGENT_PROMPT, PLAN_AGENT_USER_PROMPT,
     SEED_AGENT_USER_PROMPT,
     EVOLVE_AGENT_PROMPT, EVOLVE_PROPOSE_USER_PROMPT, EVOLVE_MUTATE_USER_PROMPT, EVOLVE_REPAIR_USER_PROMPT,
-    SOLVE_AGENT_PROMPT,
+    SOLVE_AGENT_PROMPT, SOLVE_FINALIZE_AGENT_PROMPT,
     JUDGE_AGENT_PROMPT, JUDGE_AGENT_USER_PROMPT,
     AGENT_JUDGE_TEACHER_PROMPT, AGENT_JUDGE_TEACHER_USER_PROMPT,
     SELECT_AGENT_PROMPT, SELECT_AGENT_USER_PROMPT,
@@ -92,7 +92,8 @@ class QueryGenConfig(GenConfig):
 
     # Solve / Judge
     pass_k: int = 8
-    max_solve_turns: int = 8
+    max_tool_rounds: int = 8
+    max_solve_turns: Optional[int] = None
     max_interaction_turns: int = 5
     max_tool_response_len: int = 1024
     judge_backend: Literal["llm", "agent"] = "llm"
@@ -123,6 +124,14 @@ class QueryGenConfig(GenConfig):
             raise ValueError("judge_trajectory_mode must be either 'full' or 'ajbench'")
         if not 0.0 < self.grade_holdout_ratio < 1.0:
             raise ValueError("grade_holdout_ratio must be between 0 and 1 (exclusive)")
+        if self.max_solve_turns is not None:
+            if self.max_tool_rounds != 8 and self.max_tool_rounds != self.max_solve_turns:
+                raise ValueError(
+                    "max_tool_rounds conflicts with deprecated max_solve_turns"
+                )
+            self.max_tool_rounds = self.max_solve_turns
+        if self.max_tool_rounds < 0:
+            raise ValueError("max_tool_rounds must be non-negative")
 
         self.environment_config_path = Path(self.environment_config_path)
         self.sketch_folder = Path(self.sketch_folder)
@@ -196,6 +205,12 @@ class QueryGen(Gen):
             model=self.solve_model,
             model_settings=self.model_settings,
             instructions=get_solve_agent_instructions,
+        )
+        self.solve_finalize_agent = Agent(
+            name="SolveFinalizeAgent",
+            model=self.solve_model,
+            model_settings=self.model_settings,
+            instructions=SOLVE_FINALIZE_AGENT_PROMPT,
         )
         self.judge_agent = Agent(
             name="JudgeAgent",
@@ -524,8 +539,9 @@ class QueryGen(Gen):
                 trajectory=trajectory,
                 final_state=final_state,
                 state_diff=self._render_state_diff(turn.init_state, final_state),
+                termination_reason=termination_reason,
             )
-            for trajectory, final_state in results
+            for trajectory, final_state, termination_reason in results
         ]
 
         await self._run_judges(context, turn_idx=turn_idx)
@@ -641,7 +657,13 @@ class QueryGen(Gen):
                 len(teacher_decisions),
             )
 
-    async def _solve_one(self, context: QueryGenContext, k: int, *, sub_id: str) -> Tuple[List[dict], Dict[str, dict]]:
+    async def _solve_one(
+        self,
+        context: QueryGenContext,
+        k: int,
+        *,
+        sub_id: str,
+    ) -> Tuple[List[dict], Dict[str, dict], str]:
         """Solve the task with tool agentic loop."""
         agent = self.solve_agent
         parser = self.template.tool_parser
@@ -652,6 +674,9 @@ class QueryGen(Gen):
         trajectory = [{"role": "user", "content": query}]
         client_ids = {}
         final_state = deepcopy(init_state)
+        termination_reason = "error"
+        tool_rounds = 0
+        malformed_tool_attempts = 0
 
         # Carry the assistant memory
         if context.assistant_memory:
@@ -667,7 +692,7 @@ class QueryGen(Gen):
 
         # Start the tool agentic loop
         try:
-            for _ in range(self.config.max_solve_turns):
+            while tool_rounds < self.config.max_tool_rounds:
                 history_steps = await self.context_manager.get_session_steps(context.id, sub_id)
                 output = await Runner.run(
                     agent, input=prompt, session=session, context=context, max_turns=self.config.max_agent_turns,
@@ -691,6 +716,7 @@ class QueryGen(Gen):
                         "content": tool_responses
                     })
                     prompt = parser.format_tool_responses(tool_responses)
+                    tool_rounds += 1
                 else:
                     trajectory.append({
                         "role": "assistant",
@@ -698,20 +724,50 @@ class QueryGen(Gen):
                         "content": output.final_output,
                     })
                     if parser.is_tool_call_attempt(output.final_output):
+                        malformed_tool_attempts += 1
+                        if malformed_tool_attempts >= self.config.max_agent_turns:
+                            raise RuntimeError(
+                                "SolveAgent repeatedly emitted malformed tool calls"
+                            )
                         trajectory.append({
                             "role": "user",
                             "content": TOOL_PARSE_ERROR,
                         })
                         prompt = TOOL_PARSE_ERROR
                         continue
+                    termination_reason = "assistant_final"
                     break
+            else:
+                history_steps = await self.context_manager.get_session_steps(
+                    context.id, sub_id
+                )
+                output = await Runner.run(
+                    self.solve_finalize_agent,
+                    input=prompt,
+                    session=session,
+                    context=context,
+                    max_turns=self.config.max_agent_turns,
+                )
+                output_json = await self.log(
+                    id=context.id,
+                    sub_id=sub_id,
+                    agent=self.solve_finalize_agent,
+                    output=output,
+                    history=history_steps,
+                )
+                trajectory.append({
+                    "role": "assistant",
+                    "reasoning_content": output_json["reasoning_content"],
+                    "content": output.final_output,
+                })
+                termination_reason = "max_tool_rounds"
         except Exception as e:
             self.logger.logger.warning("❌ Solve attempt %d failed: %s", k, e, exc_info=True)
         finally:
             for env, client_id in client_ids.items():
                 final_state[env] = self.tool_manager.close_client(client_id)
 
-        return trajectory, final_state
+        return trajectory, final_state, termination_reason
 
     @retry("agent_judge_teacher_agent")
     async def _agent_judge_teacher_one(self, context: QueryGenContext, k: int, *, sub_id: str) -> None:
@@ -768,7 +824,7 @@ class QueryGen(Gen):
             return client_id
 
         try:
-            for _ in range(self.config.max_solve_turns):
+            for _ in range(self.config.max_tool_rounds):
                 history_steps = await self.context_manager.get_session_steps(context.id, sub_id)
                 output = await Runner.run(
                     agent, input=prompt, session=session, context=context, max_turns=self.config.max_agent_turns,

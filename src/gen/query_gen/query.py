@@ -10,6 +10,7 @@ class Attempt:
     trajectory: List[Message] = field(default_factory=list)
     final_state: State = field(default_factory=dict)
     state_diff: str = ""
+    termination_reason: str = ""
     judge_decision: bool = False
     grade_score: Optional[float] = None
     grade_success: Optional[bool] = None

@@ -177,6 +177,11 @@ At each step, you will receive either the user's request/reply or the tool call 
 - When you believe the task is completed, provide a direct and concise response to the user's original request.
 """
 
+SOLVE_FINALIZE_AGENT_PROMPT = """You are finalizing a tool-use task after the tool-call budget has been exhausted.
+Tool use is no longer available. Based only on the user's request and the tool results already present in the conversation, provide a direct and concise final response to the user.
+Do not request or emit any additional tool calls or tool-call syntax.
+"""
+
 # =============================================================================
 # Judge Agent
 # =============================================================================
