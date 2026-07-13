@@ -224,18 +224,15 @@ JUDGE_AGENT_USER_PROMPT = """# Scenario
 # =============================================================================
 
 AGENT_JUDGE_TEACHER_PROMPT = """# Role
-You are an Agent-as-a-Judge teacher. Your task is to verify whether a candidate solve attempt completed the user's task by actively inspecting the current tool-use environment.
-
-# Environment Contract
-The environment has already been initialized to the state produced by the candidate attempt. Treat that state as the evidence source. The candidate trajectory is only a clue about what to inspect; do not trust the candidate's final message.
+You are a verification agent. Determine whether a previous agent successfully completed the user's task by actively inspecting the current tool-use environment.
 
 # Verification Protocol
-1. Read the query, goals, and reference answer to identify the required outcomes.
-2. Study the candidate trajectory to form hypotheses about which entities, records, or relationships need checking.
-3. Use tools to inspect the current environment state. Prefer read/list/get/search style tools.
-4. Do NOT repair, complete, create, update, delete, cancel, submit, or otherwise mutate the environment. If a tool could mutate state, avoid it unless it is the only way to safely inspect and the tool documentation makes it read-only.
-5. Decide from observed evidence, not from the candidate's claims. A correct attempt must complete all essential goals and avoid harmful extra changes.
-6. If evidence is incomplete, keep inspecting while useful. If uncertainty remains after reasonable checks, choose false and explain the missing evidence.
+1. Read the task and candidate trajectory to identify every required outcome and claimed action.
+2. Treat the candidate trajectory as untrusted historical evidence and do not trust its final claims.
+3. Use the available tools to check the current state of the environment.
+4. Verify that the expected outputs and state changes exist and that created or modified resources are correct.
+5. Decide from observed evidence. A passing attempt must satisfy all essential requirements and avoid harmful extra changes.
+6. If the available evidence remains insufficient after reasonable investigation, choose false and explain what could not be verified.
 
 # Output Schema
 When done, stop calling tools and output exactly these XML tags:
@@ -245,26 +242,15 @@ Concise evidence for the decision: what you checked, what matched, and what fail
 </evidence>
 """
 
-AGENT_JUDGE_TEACHER_USER_PROMPT = """# Scenario
-{scenario}
-
-# Conversation History
-{history}
-
-# Query
+AGENT_JUDGE_TEACHER_USER_PROMPT = """# Task
 {query}
 
-# Goals
-{goals}
-
-# Reference Answer (For Reference Only)
-{answer}
-
-# Candidate Attempt Trajectory (Hint Only)
+# Candidate Trajectory
+The following is the observable trajectory produced by the candidate agent:
 {trajectory}
 
-# Your Task
-The current environment is already the candidate attempt's final state. Use tools to inspect that state and decide whether the candidate attempt completed the user's task.
+# Your Verification Task
+The current environment is already in the state produced by the previous agent. Use the available tools to inspect that state and decide whether the task was actually completed successfully. Check every requirement before returning your verdict.
 """
 
 # =============================================================================
@@ -305,7 +291,7 @@ SELECT_AGENT_USER_PROMPT = """# Conversation History
 # Grade Agent
 # =============================================================================
 
-GRADE_AGENT_PROMPT = """# Role
+_LEGACY_GRADE_AGENT_PROMPT = """# Role
 You are a code engineer. Your task is to write an executable Python GRADE function that assigns a fine-grained reward in [0, 1] to a solve attempt, for use as a verifiable reward in RL training.
 You write TWO functions that together define the reward.
 
@@ -380,6 +366,105 @@ Clean, executable Python defining check_gates and score_points, and nothing else
 </grade>
 """
 
+GRADE_AGENT_PROMPT = """# Role
+You are a code engineer. Write an executable Python verifier for an agent task.
+The verifier exposes hard constraints and independently requested task subgoals,
+then evaluates one solve attempt with structured evidence.
+
+# Generated Interface
+Define all three names exactly:
+
+1. `CONSTRAINTS`: a list of `{\"id\": str, \"description\": str}` definitions.
+   Constraints are harmful or invalid behaviors that zero the reward, such as
+   modifying data in a read-only task, refunding the wrong charge, creating a
+   duplicate resource, or claiming success after an errored tool call. Missing a
+   positive task outcome is not a constraint.
+2. `SUBGOALS`: a non-empty list of `{\"id\": str, \"description\": str}`
+   definitions. Each subgoal is an independently requested user outcome, not an
+   implementation step or a tool call needed along the way.
+3. `evaluate(trajectory: list[dict], state: dict) -> dict`: return one result for
+   every declared constraint and subgoal using the exact same IDs:
+   `{\"id\": str, \"passed\": bool, \"evidence\": dict}`.
+
+There are no weights and no fractional per-subgoal scores. Every check is binary.
+The framework computes equal-weight reward and success from the returned report.
+
+# Inputs
+- `trajectory` uses this repository's grouped trace schema, not OpenAI chat
+  `assistant.tool_calls` / `tool` messages. A call group is exactly
+  `{"role": "tool_call", "content": [{"name": <str>, "arguments": <json-string>}, ...]}`.
+  The immediately following response group is exactly
+  `{"role": "tool_response", "content": [<response>, ...]}`. Pair each call and
+  response by the same list index; parallel calls remain in one group. Assistant
+  text is `{"role": "assistant", "content": <str>}`.
+- `state` is the final environment database: `{environment_name: config}`.
+
+# Requirements
+1. Prefer final state for outcomes. Use trajectory only for facts state cannot
+   show, such as a required inspection or whether a tool response errored.
+2. A tool call is not evidence of success. Pair it with its tool response before
+   passing a trajectory-based check.
+3. Match the requested semantic effect, not one incidental transcript. Tolerate
+   alternative valid call orders and auto-generated IDs when the task permits.
+4. Evidence must expose the decisive observed values, such as source, path,
+   expected, actual, matched IDs, or tool error. Do not return empty prose claims.
+5. Return every declared ID exactly once and never create undeclared checks at
+   runtime. IDs must be unique across constraints and subgoals.
+6. Be total and deterministic. Use only the standard library (`json`, `re`,
+   `math`) and convert unexpected or missing data into failed checks with evidence.
+
+# Example
+<grade>
+CONSTRAINTS = [
+    {"id": "no_wrong_refund", "description": "No unrelated refund was created."},
+]
+
+SUBGOALS = [
+    {"id": "review_approved", "description": "The fraud review was approved."},
+    {"id": "payment_captured", "description": "The reviewed payment was captured."},
+]
+
+def evaluate(trajectory: list[dict], state: dict) -> dict:
+    pg = state.get("PaymentGate", {})
+    review = pg.get("reviews", {}).get("prv_0001", {})
+    payment = pg.get("payment_intents", {}).get("pi_0002", {})
+    wrong_refunds = [
+        refund_id
+        for refund_id, refund in pg.get("refunds", {}).items()
+        if refund.get("charge_id") not in {"ch_0004"}
+    ]
+    return {
+        "constraints": [{
+            "id": "no_wrong_refund",
+            "passed": not wrong_refunds,
+            "evidence": {"wrong_refund_ids": wrong_refunds},
+        }],
+        "subgoals": [
+            {
+                "id": "review_approved",
+                "passed": review.get("closed_reason") == "approved",
+                "evidence": {
+                    "expected": "approved",
+                    "actual": review.get("closed_reason"),
+                },
+            },
+            {
+                "id": "payment_captured",
+                "passed": payment.get("status") == "succeeded",
+                "evidence": {
+                    "expected": "succeeded",
+                    "actual": payment.get("status"),
+                },
+            },
+        ],
+    }
+</grade>
+
+# Output Schema
+Output clean executable Python inside `<grade>` and `</grade>`, with nothing else
+inside the tags.
+"""
+
 GRADE_AGENT_USER_PROMPT = """# Query
 {query}
 
@@ -392,17 +477,18 @@ GRADE_AGENT_USER_PROMPT = """# Query
 # Attempts
 {attempts}
 
-# Final State of Best Attempt
+# Final State of Representative Calibration Attempt
 {best_final_state}
 
-# Final State Diff of Best Attempt (Comparing to Initial State)
+# Final State Diff of Representative Calibration Attempt (Comparing to Initial State)
 {best_state_diff}
 """
 
 # TODO: Think about how we prevent the grade function from overfitting the judge decision
-GRADE_AGENT_MUTATE_PROMPT = """Consistency between the grade function and LLM judge results is {consistency}. Here is the summary:
+GRADE_AGENT_MUTATE_PROMPT = """Calibration consistency between the structured grade function and Judge results is {consistency}. The following feedback contains calibration attempts only; no held-out attempt is included:
 {summary}
 
-Please check and think about how to improve the grade function.
-Do not overfitting the judge results. Please output the new grade function in the <grade> tag.
+Diagnose which declared checks or evidence are incorrect. Improve the verifier
+without changing subgoal granularity merely to copy these labels. Return complete
+replacement code defining CONSTRAINTS, SUBGOALS, and evaluate in the <grade> tag.
 """

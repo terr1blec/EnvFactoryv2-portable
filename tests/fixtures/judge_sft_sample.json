@@ -1,0 +1,84 @@
+{
+  "id": "fixture-sample",
+  "envs": ["Demo"],
+  "judge_config": {
+    "backend": "agent",
+    "agent_model": "teacher-model",
+    "model_family": "Qwen3",
+    "prompt_version": "ajbench_ds_v1",
+    "system_prompt": "You are a verification agent.",
+    "tools": [
+      {
+        "type": "function",
+        "function": {
+          "name": "demo_get",
+          "description": "Get a record",
+          "parameters": {"type": "object", "properties": {}}
+        }
+      }
+    ],
+    "trajectory_compression": {
+      "max_entries": 30,
+      "max_assistant_text_len": 200,
+      "max_tool_arguments_len": 100
+    }
+  },
+  "turns": [
+    {
+      "tasks": [
+        {
+          "query": "Check the record",
+          "grade_fcn": "CONSTRAINTS = []\nSUBGOALS = [{\"id\": \"record_exists\", \"description\": \"The record exists.\"}]\ndef evaluate(trajectory, state):\n    return {\"constraints\": [], \"subgoals\": [{\"id\": \"record_exists\", \"passed\": True, \"evidence\": {\"record_id\": 1}}]}",
+          "grade_acc": 1.0,
+          "consistency": 1.0,
+          "grade_calibration_indices": [0],
+          "grade_heldout_indices": [],
+          "grade_calibration_consistency": 1.0,
+          "grade_heldout_consistency": null,
+          "attempts": [
+            {
+              "grade_score": 1.0,
+              "grade_success": true,
+              "grade_report": {
+                "constraints": [],
+                "subgoals": [
+                  {
+                    "id": "record_exists",
+                    "description": "The record exists.",
+                    "passed": true,
+                    "evidence": {"record_id": 1}
+                  }
+                ],
+                "reward": 1.0,
+                "success": true,
+                "error": ""
+              },
+              "agent_judge_teacher_trajectory": [
+                {"role": "user", "content": "Verify the task"},
+                {
+                  "role": "tool_call",
+                  "reasoning_content": "Inspect the record.",
+                  "content": [
+                    {"name": "demo_get", "arguments": "{\"id\": 1}"}
+                  ]
+                },
+                {"role": "tool_response", "content": ["{\"id\": 1}"]},
+                {
+                  "role": "assistant",
+                  "reasoning_content": "The record exists.",
+                  "content": "<decision>true</decision>\n<evidence>The record exists.</evidence>"
+                }
+              ],
+              "agent_judge_teacher_decision": true,
+              "agent_judge_teacher_evidence": "The record exists.",
+              "agent_judge_teacher_state_diff": "No environment state changed.",
+              "agent_judge_teacher_mutated": false,
+              "agent_judge_teacher_error": ""
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "current_turn": null
+}

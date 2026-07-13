@@ -12,10 +12,14 @@ class Attempt:
     state_diff: str = ""
     judge_decision: bool = False
     grade_score: Optional[float] = None
+    grade_success: Optional[bool] = None
+    grade_report: Dict[str, object] = field(default_factory=dict)
     agent_judge_teacher_trajectory: List[Message] = field(default_factory=list)
     agent_judge_teacher_decision: Optional[bool] = None
     agent_judge_teacher_evidence: str = ""
     agent_judge_teacher_state_diff: str = ""
+    agent_judge_teacher_mutated: bool = False
+    agent_judge_teacher_error: str = ""
 
 
 @dataclass
@@ -33,8 +37,12 @@ class Task:
 
     grade_fcn: str = ""
     grade_acc: float = 0.0
+    grade_calibration_indices: List[int] = field(default_factory=list)
+    grade_heldout_indices: List[int] = field(default_factory=list)
+    grade_calibration_consistency: Optional[float] = None
+    grade_heldout_consistency: Optional[float] = None
 
-    consistency: float = 0.0  # Soft judge↔grade agreement in [0, 1]
+    consistency: float = 0.0  # Held-out judge↔grade agreement when available.
 
     @property
     def successful_attempts(self) -> List[Attempt]:

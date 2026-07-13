@@ -14,6 +14,9 @@ CONCURRENCY = 5
 SEEDS = range(110, 111)
 CKPT_PATH = None
 RUN_AGENT_JUDGE_TEACHER = False
+JUDGE_BACKEND = "llm"
+JUDGE_TRAJECTORY_MODE = "full"
+GRADE_HOLDOUT_RATIO = 0.25
 
 
 def build_config(seed: int) -> QueryGenConfig:
@@ -45,7 +48,10 @@ def build_config(seed: int) -> QueryGenConfig:
         pass_k=8,
         max_solve_turns=20,
         max_interaction_turns=5,
+        judge_backend=JUDGE_BACKEND,
         run_agent_judge_teacher=RUN_AGENT_JUDGE_TEACHER,
+        judge_trajectory_mode=JUDGE_TRAJECTORY_MODE,
+        grade_holdout_ratio=GRADE_HOLDOUT_RATIO,
 
         # Difficulty Evolution
         max_evolve=3,
