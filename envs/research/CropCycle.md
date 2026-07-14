@@ -1,712 +1,222 @@
-# CropCycle — Farm Management System
-
-## 1. Existing-Environment Analysis
-
-**Domain coverage across existing environments:**
-
-| Domain | Count | Environments |
-|---|---|---|
-| travel | 11 | ActivityBooking, CarRental, CarRentalLegacy, CorporateTravelBooking, FlightBooking, FlightHub, HotelBooking, HotelBookingLegacy, RailConnect, TrainBooking, TravelGuard |
-| finance | 6 | PaymentGate, PaymentGateway, PaymentHub, PaymentProcessing, SubManager, SubscriptionManagement |
-| resource | 5 | BucketManager, CloudFrontCDN, CloudInfraManager, CloudInfrastructure, CloudVM |
-| business | 2 | DealFlow, StoreFlow |
-| security | 1 | IAManager |
-| social_media | 1 | SocialConnect |
-| health | 1 | HealthBridge |
-| legal | 1 | DocketPro |
-| ip | 1 | DnsManager |
-| energy | 1 | GridFlow |
-| code | 1 | DevPlatform |
-| gaming | 1 | GameStore |
-| film | 1 | CinemaPro |
-| academic | 1 | LearnHub |
-| **environment** | **0** | — |
-| **agriculture** | **0** | — |
-
-Two domains remain completely uncovered: **environment** and **agriculture**. The agriculture domain is particularly rich for tool-use scenarios because it involves complex state machines (crop phenology), cross-entity dependencies, temporal constraints (pre-harvest intervals, growing seasons), regulatory compliance (pesticide recordkeeping, organic certification), and multi-step operational workflows (soil sampling → analysis → fertilizer recommendation → application → harvest → sale).
-
-## 2. Proposed Research Directions
-
-### Direction A: **CropCycle** — Precision Farm Management Platform (agriculture)
-A farm management system modeled on real-world platforms (Farmable, xarvio Field Manager, farmOS, Cropwise by Syngenta, KisanHub, John Deere Operations Center). Users manage farms, fields, crops, growing seasons, and a full lifecycle of field operations (planting, spraying, fertilizing, irrigating, harvesting) with regulatory compliance, soil testing, equipment tracking, and yield recording. Complexities include BBCH growth-stage-based application windows, pre-harvest intervals, crop rotation constraints, pesticide recordkeeping mandates, and organic buffer zone rules.
-
-### Direction B: **CarbonLedger** — Carbon Credit Registry and Trading Platform (environment)
-A voluntary carbon market platform modeled on Verra, Gold Standard, and ICR registries. Users register emission-reduction projects, get them validated/verified, issue carbon credits, trade them on an exchange, and retire them. Complexities include project methodology qualification, double-counting prevention, vintage management, buffer pool contributions, and registry interoperability.
-
-### Direction C: **WasteWatch** — Waste Management & Compliance Platform (environment)
-A waste management platform modeled on Sensoneo and WasteCheck APIs. Users manage waste containers with fill-level sensors, schedule collection routes, classify waste by EWC codes, generate digital waste transfer notes, and track CO2e emissions. Complexities include hazardous waste classification, carrier verification, regulatory reporting, and route optimization.
-
-**Committed direction: CropCycle** — Agriculture is completely uncovered, has the richest set of real-world APIs to model from, involves the most complex domain-specific state machines (crop growth stages), and offers the deepest regulatory and temporal constraint layers.
-
----
-
-## 3. Overview
-
-**CropCycle** is a precision farm management platform that helps growers plan, execute, and record all field operations throughout a growing season. It models the full agricultural lifecycle: from soil preparation and planting through crop protection, irrigation, fertilization, and harvest — with compliance, traceability, and analytics.
-
-### Core Resources
-
-**Farm** — An agricultural enterprise (organization) that owns or manages land. A farm has a name, address, timezone, production methods (conventional, organic, transitional), and accreditations.
-
-**Field** — A discrete land parcel with known boundaries, area, soil type, and crop rotation history. Fields belong to a Farm and are the fundamental spatial unit.
-
-**Crop** — A plant species / variety catalog (e.g., Corn `Pioneer P1197Y`, Soybean `Asgrow AG36X6`). Crops have typical maturity durations, recommended planting windows, and BBCH growth-stage definitions.
-
-**Season** — A time-bounded growing period (e.g., "2025 Spring"). A season has a start/end date, a crop assignment at the farm level, and may span multiple fields.
-
-**CropSeason** — The unique combination of a Season × Field × Crop. This is the core operational entity: it tracks the crop planted in a specific field during a specific season, with its current BBCH growth stage, planting date, and expected harvest window.
-
-**Activity** — A field operation: land preparation, planting, spraying (pesticide/herbicide/fungicide), fertilizing, irrigation, scouting, or harvesting. Activities have a type, status (PLANNED, IN_PROGRESS, COMPLETED, CANCELLED), assigned worker, used equipment, applied products (with rates), and completion timestamps.
-
-**Product** — An agricultural input: seed variety, fertilizer (with NPK rating), or pesticide (with EPA registration number, active ingredient, REI, PHI). Products have application units and recommended rates.
-
-**Equipment** — Farm machinery: tractors, sprayers, harvesters, planters, irrigation systems. Equipment has type, make/model, tank capacity (for sprayers), working width, and maintenance schedule.
-
-**Worker** — A farm employee or contractor assigned to perform activities. Workers have roles, certifications (pesticide applicator license), and contact information.
-
-**HarvestYield** — A harvest record tied to a CropSeason: yield quantity, quality grade, moisture content, harvest date, and destination (storage, sale, feed).
-
-**SoilSample** — A soil test result from a field location: pH, organic matter, N-P-K levels, cation exchange capacity, and micronutrients. Soil tests drive fertilizer recommendations.
-
-**ComplianceRecord** — A regulatory record mandated for restricted-use pesticide applications: product used, amount, location, date, applicator name/certification, and pre-harvest interval observance.
-
-**CropRotationPlan** — A multi-year plan specifying which crops follow which in each field, enforcing minimum rotation gaps to prevent disease buildup and nutrient depletion.
-
----
-
-## 4. Research Findings
-
-### 4.1 Real-World API Ecosystems
-
-**Farmable API** (Spain-focused, EU regulatory) — RESTful v2 API with CRUD for farms, fields, spray jobs, fertilizer jobs, equipment, treatments, members, sales. Write capabilities for spray/fertilizer job submissions. Rate limit: 60 req/min. Supports Spanish regulatory IDs (SIEX codes) and sewage sludge documentation.
-
-**xarvio Field Manager API** (BASF Digital Farming) — Comprehensive REST API covering farms, fields, crop seasons, tasks (spraying, fertilizing, land preparation, harvesting, soil sampling, seed treatment, water management, crop residue management), growth-stage predictions, satellite imagery, risk assessments, action recommendations, and nutritional status. Uses a crop-season-as-primary-entity model where each field has one crop per season.
-
-**farmOS** (Open-source Drupal-based) — JSON:API with entity types: Asset (land, plant, animal, equipment, structure, sensor, water, material, product), Log (activity, observation, input, harvest, seeding, transplanting, lab test, maintenance, medical), Plan, Taxonomy Term. Logs have status (pending, done, abandoned), timestamps, geometry, flags, and movement tracking. Plant assets track variety, seeding/transplanting history.
-
-**Cropwise Open Platform** (Syngenta) — Season-focused with Crop Zones (Season × Field unique pair). Operation types: irrigation, land preparation, planting, sampling, scouting, spraying, harvesting, maintenance, CP treatment, transportation, soil test, detasseling, flowering, roguing. Operation status lifecycle: PLANNED → IN_PROGRESS → COMPLETED → ARCHIVED. Supports agronomic info, variety tracking, and GeoJSON geometry.
-
-**John Deere Operations Center** — Field Operations API for harvest, seeding, and application layers. Equipment API for machines (self-propelled) and implements (paired). Shapefile export with point-level data. Webhooks for async notifications.
-
-**KisanHub** — Plot/growing-area level management with operations, crop schedules, soil testing, crop quality assessments, and variety tracking.
-
-### 4.2 Crop Growth Stages (BBCH Scale)
-
-The BBCH scale is the global standard for describing crop phenological development, adopted by BASF, Bayer, Syngenta, and the German Federal Research Centre. Principal stages:
-
-| Code | Stage | Example for Cereals |
-|---|---|---|
-| 00-09 | Germination | Dry seed → coleoptile emerges |
-| 10-19 | Leaf development | 1st leaf through coleoptile → 9+ leaves |
-| 20-29 | Tillering | First tiller → max tillers |
-| 30-39 | Stem elongation | Node 1 → flag leaf stage |
-| 40-49 | Booting | Sheath extending → awns visible |
-| 50-59 | Inflorescence emergence | Heading begins → fully emerged |
-| 60-69 | Flowering (anthesis) | First anthers → flowering complete |
-| 70-79 | Fruit development | Watery ripe → late milk |
-| 80-89 | Ripening | Early dough → fully ripe |
-| 90-99 | Senescence | Over-ripe → plant dead |
-
-Action windows depend on BBCH stage: herbicides applied at BBCH 12-16 (2-6 leaves), fungicides at BBCH 37-39 (flag leaf), PGRs at BBCH 30-32 (start stem elongation).
-
-### 4.3 Regulatory Compliance
-
-**Pesticide Recordkeeping** (USDA 7 CFR §110) — For restricted-use pesticides (RUPs), applicators must record within 14 days: product name & EPA registration number, total amount applied, location (county/range/township, field ID, or legal description), date, applicator name & certification number. Records retained for 2 years. Spot treatments (<1/10 acre) have simplified requirements.
-
-**Pre-Harvest Interval (PHI)** — The minimum days between last pesticide application and harvest. Varies by product and crop (0-60+ days). Violation can lead to crop seizure. Restricted-Entry Interval (REI) — minimum time before workers can enter treated areas.
-
-**Organic Certification** (USDA 7 CFR §205) — 3-year transition period with no prohibited substances. Requires buffer zones from conventional fields. Mandates crop rotation, cover crops, and prohibitions on synthetic pesticides, GMOs, sewage sludge, and ionizing radiation.
-
-**Crop Rotation** — Agronomic best practice and organic requirement: minimum 2 different crops in sequence. Purpose: break pest/disease cycles, manage soil fertility, reduce erosion. Nutrient management requires accounting for N from previous legume crop.
-
-### 4.4 Soil Testing
-
-Standard soil tests measure: pH (target 6.0-7.0 for most crops), phosphorus (P), potassium (K), calcium (Ca), magnesium (Mg), organic matter, cation exchange capacity (CEC), and micronutrients (Zn, Mn, Cu, Fe, B). Fertilizer recommendations are based on soil test results and crop-specific removal rates. NPK fertilizer labeling: e.g., 10-20-10 = 10% N, 20% P₂O₅, 10% K₂O.
-
----
-
-## 5. Entities
-
-### Farm
-- **farm_id** (string, PK, prefix: `farm_`): Unique identifier
-- **name** (string, 1-200 chars): Farm name
-- **address** (string, 1-500 chars): Physical address
-- **timezone** (string): IANA timezone identifier
-- **production_method** (string): `CONVENTIONAL`, `ORGANIC`, `TRANSITIONAL`
-- **total_acres** (float, >0): Total managed acreage
-- **organic_certification_body** (string, nullable): Certifying agency if organic
-- **organic_transition_date** (string, ISO date, nullable): Date transition started
-- **created_at** (string, ISO 8601): Creation timestamp
-- **updated_at** (string, ISO 8601): Last update
-
-### Field
-- **field_id** (string, PK, prefix: `field_`): Unique identifier
-- **farm_id** (string, FK -> Farm): Owning farm
-- **name** (string, 1-200 chars): Field name or ID (e.g., "North 40")
-- **acres** (float, 0.1-10000.0): Field size
-- **soil_type** (string): `SANDY_LOAM`, `SILT_LOAM`, `CLAY_LOAM`, `LOAM`, `SAND`, `CLAY`, `PEAT`
-- **soil_ph** (float, nullable, 0.0-14.0): Last measured pH
-- **soil_organic_matter_pct** (float, nullable, 0.0-100.0): Last measured OM%
-- **slope** (string): `FLAT`, `GENTLE`, `MODERATE`, `STEEP`
-- **irrigation_type** (string, nullable): `DRYLAND`, `PIVOT`, `DRIP`, `FLOOD`, `MICRO_SPRINKLER`
-- **has_buffer_zone** (boolean): Whether organic buffer exists from adjacent non-organic land
-- **status** (string): `ACTIVE`, `FALLOW`, `RETIRED`
-- **last_crop** (string, nullable): Crop code from last season's planting
-- **created_at** (string, ISO 8601): Creation timestamp
-
-### Crop
-- **crop_code** (string, PK, e.g., `CORN`, `SOYBN`, `WWHT`): Unique crop identifier
-- **name** (string, 1-200 chars): Common name
-- **scientific_name** (string, nullable): Botanical name
-- **crop_family** (string): `GRASS`, `LEGUME`, `BRASSICA`, `SOLANACEAE`, `CUCURBIT`, `COMPOSITAE`, `CHENOPOD`, `OTHER`
-- **typical_maturity_days** (integer, 30-365): Days from planting to harvest
-- **nitrogen_need** (string): `LOW`, `MEDIUM`, `HIGH`
-- **is_cover_crop** (boolean): Whether used as cover/green manure
-- **active** (boolean): Whether this crop is available for planting
-
-### CropVariety
-- **variety_id** (string, PK, prefix: `var_`): Unique identifier
-- **crop_code** (string, FK -> Crop): Parent crop
-- **name** (string, 1-200 chars): Variety name (e.g., "Pioneer P1197Y")
-- **brand** (string, nullable): Seed company
-- **relative_maturity_days** (integer): CRM days
-- **traits** (list of strings): `RR`, `BT`, `HT`, `LL`, `CONV`, `ORGANIC`
-- **active** (boolean): Available for use
-
-### Season
-- **season_id** (string, PK, prefix: `seas_`): Unique identifier
-- **farm_id** (string, FK -> Farm): Owning farm
-- **name** (string, 1-200 chars): e.g., "2025 Spring"
-- **start_date** (string, ISO date): Season begins
-- **end_date** (string, ISO date): Season ends
-- **status** (string): `PLANNING`, `ACTIVE`, `COMPLETE`, `ARCHIVED`
-- **created_at** (string, ISO 8601)
-
-### CropSeason
-- **crop_season_id** (string, PK, prefix: `cs_`): Unique identifier
-- **season_id** (string, FK -> Season): Parent season
-- **field_id** (string, FK -> Field): Field planted
-- **crop_code** (string, FK -> Crop): Crop planted
-- **variety_id** (string, FK -> CropVariety, nullable): Specific variety
-- **planting_date** (string, ISO date, nullable): Actual planting date
-- **bbch_stage** (integer, 0-99, nullable): Current BBCH growth stage
-- **bbch_updated_at** (string, ISO 8601, nullable): When stage was last assessed
-- **expected_harvest_date** (string, ISO date, nullable): Projected harvest window
-- **actual_harvest_date** (string, ISO date, nullable): When harvested
-- **planting_density** (float, nullable): Seeds/plants per acre
-- **row_spacing_inches** (float, nullable): Row spacing
-- **status** (string): `PLANNED`, `PLANTED`, `GROWING`, `HARVESTED`, `FAILED`, `ABANDONED`
-- **notes** (string, max 2000, nullable)
-- **created_at** (string, ISO 8601)
-
-### Activity
-- **activity_id** (string, PK, prefix: `act_`): Unique identifier
-- **crop_season_id** (string, FK -> CropSeason): Which crop/field/season
-- **type** (string): `LAND_PREPARATION`, `PLANTING`, `SPRAYING`, `FERTILIZING`, `IRRIGATION`, `SCOUTING`, `HARVESTING`, `CULTIVATION`, `MAINTENANCE`
-- **status** (string): `PLANNED`, `IN_PROGRESS`, `COMPLETED`, `CANCELLED`
-- **assigned_worker_id** (string, FK -> Worker, nullable)
-- **equipment_id** (string, FK -> Equipment, nullable)
-- **start_datetime** (string, ISO 8601, nullable): When work began
-- **end_datetime** (string, ISO 8601, nullable): When work finished
-- **acres_covered** (float, nullable): Area treated
-- **notes** (string, max 2000, nullable)
-- **created_at** (string, ISO 8601)
-- **updated_at** (string, ISO 8601)
-
-### ActivityProduct
-- **activity_product_id** (string, PK, prefix: `ap_`): Unique identifier
-- **activity_id** (string, FK -> Activity): Parent activity
-- **product_id** (string, FK -> Product): Applied product
-- **rate_per_acre** (float): Application rate
-- **rate_unit** (string): `GALLONS`, `POUNDS`, `LITERS`, `KILOGRAMS`, `OUNCES`, `SEEDS`
-- **total_amount** (float): Total product used
-- **tank_mix_ratio** (float, nullable): If tank mixed, proportion
-
-### Product
-- **product_id** (string, PK, prefix: `prod_`): Unique identifier
-- **name** (string, 1-200 chars): Product name
-- **category** (string): `SEED`, `FERTILIZER`, `PESTICIDE`, `HERBICIDE`, `FUNGICIDE`, `INSECTICIDE`, `ADJUVANT`, `BIOLOGICAL`
-- **manufacturer** (string): Manufacturer name
-- **epa_registration_number** (string, nullable): EPA Reg No. for pesticides
-- **active_ingredient** (string, nullable): Chemical name
-- **signal_word** (string, nullable): `CAUTION`, `WARNING`, `DANGER`
-- **restricted_use** (boolean): Whether RUP
-- **reentry_interval_hours** (integer, nullable): REI in hours
-- **pre_harvest_interval_days** (integer, nullable): PHI in days
-- **phi_by_crop** (dict, nullable): Crop-specific PHI overrides `{crop_code: days}`
-- **npk_ratio** (string, nullable): e.g., "10-20-10" for fertilizers
-- **unit** (string): `GALLONS`, `POUNDS`, `LITERS`, `KILOGRAMS`, `BAGS`, `SEEDS`
-- **active** (boolean): Available for use
-
-### Equipment
-- **equipment_id** (string, PK, prefix: `eq_`): Unique identifier
-- **farm_id** (string, FK -> Farm): Owning farm
-- **name** (string, 1-200 chars): Equipment name
-- **type** (string): `TRACTOR`, `SPRAYER`, `HARVESTER`, `PLANTER`, `TILLAGE`, `IRRIGATION`, `HAND_TOOL`, `DRONE`, `OTHER`
-- **make** (string): Manufacturer
-- **model** (string): Model number
-- **year** (integer, nullable): Model year
-- **tank_capacity_gallons** (float, nullable): For sprayers
-- **working_width_feet** (float, nullable): Implement width
-- **horsepower** (integer, nullable): Engine power
-- **status** (string): `OPERATIONAL`, `MAINTENANCE`, `BROKEN`, `RETIRED`
-- **last_maintenance_date** (string, ISO date, nullable)
-- **created_at** (string, ISO 8601)
-
-### Worker
-- **worker_id** (string, PK, prefix: `wkr_`): Unique identifier
-- **farm_id** (string, FK -> Farm): Employing farm
-- **first_name** (string, 1-100 chars)
-- **last_name** (string, 1-100 chars)
-- **role** (string): `FARMER`, `MANAGER`, `OPERATOR`, `AGRO`, `LABOR`, `CONTRACTOR`
-- **pesticide_license_number** (string, nullable): Applicator cert #
-- **pesticide_license_expiry** (string, ISO date, nullable)
-- **phone** (string, nullable)
-- **email** (string, nullable)
-- **active** (boolean)
-
-### HarvestYield
-- **harvest_id** (string, PK, prefix: `harv_`): Unique identifier
-- **crop_season_id** (string, FK -> CropSeason)
-- **activity_id** (string, FK -> Activity): Harvesting activity
-- **harvest_date** (string, ISO date)
-- **yield_amount** (float): Quantity harvested
-- **yield_unit** (string): `BUSHELS`, `TONS`, `POUNDS`, `KILOGRAMS`, `BARRELS`
-- **moisture_pct** (float, nullable, 0.0-100.0): Moisture content at harvest
-- **quality_grade** (string, nullable): `NO_1`, `NO_2`, `NO_3`, `FEED`, `PREMIUM`
-- **destination** (string, nullable): `STORAGE`, `SOLD`, `FEED`, `SEED`
-- **buyer** (string, nullable): If sold, buyer name
-- **price_per_unit** (float, nullable): Sale price
-- **notes** (string, max 2000, nullable)
-
-### SoilSample
-- **sample_id** (string, PK, prefix: `soil_`): Unique identifier
-- **field_id** (string, FK -> Field): Field sampled
-- **sample_date** (string, ISO date): When sampled
-- **sampling_depth_inches** (integer): Typically 6 or 8
-- **ph** (float, nullable, 0.0-14.0)
-- **nitrogen_ppm** (float, nullable)
-- **phosphorus_ppm** (float, nullable)
-- **potassium_ppm** (float, nullable)
-- **calcium_ppm** (float, nullable)
-- **magnesium_ppm** (float, nullable)
-- **sulfur_ppm** (float, nullable)
-- **zinc_ppm** (float, nullable)
-- **manganese_ppm** (float, nullable)
-- **organic_matter_pct** (float, nullable)
-- **cec_meq100g** (float, nullable): Cation exchange capacity
-- **laboratory** (string, nullable): Lab name
-- **notes** (string, max 2000, nullable)
-
-### ComplianceRecord
-- **compliance_id** (string, PK, prefix: `comp_`): Unique identifier
-- **activity_id** (string, FK -> Activity): Associated spraying activity
-- **product_id** (string, FK -> Product): Applied pesticide
-- **epa_registration_number** (string): EPA Reg No.
-- **total_amount_applied** (float): Quantity used
-- **application_date** (string, ISO date): When applied
-- **field_location** (string): Location description
-- **applicator_worker_id** (string, FK -> Worker): Who applied
-- **phi_observed_days** (integer): Days until harvest
-- **phi_compliant** (boolean): Was PHI respected?
-- **record_created_date** (string, ISO date): Within 14 days?
-- **created_at** (string, ISO 8601)
-
-### CropRotationPlan
-- **rotation_id** (string, PK, prefix: `rot_`): Unique identifier
-- **field_id** (string, FK -> Field): Field this plan covers
-- **plan_years** (integer): Number of years in rotation cycle
-- **sequence** (list of strings): Ordered list of crop_codes
-- **current_position** (integer): Index in sequence for current season
-- **active** (boolean)
-
----
-
-## 6. Tools
-
-### Farm Management
-
-**`create_farm`** — Create a new farm. Validates name uniqueness per user.
-- Params: `name` (required), `address`, `timezone` (required), `production_method` (default: `CONVENTIONAL`), `total_acres`, `organic_certification_body`, `organic_transition_date`
-- Returns: Farm object
-- Errors: `INVALID_PRODUCTION_METHOD`, `NAME_TAKEN`, `INVALID_TIMEZONE`
-
-**`get_farm`** — Retrieve farm details.
-- Params: `farm_id`
-- Returns: Farm with summary (field count, active seasons, total acres)
-
-**`update_farm`** — Update farm fields. Cannot change `production_method` from `ORGANIC` to `CONVENTIONAL` if any field has certified organic crop.
-- Params: `farm_id`, mutable fields
-- Errors: `ORGANIC_CERT_ACTIVE`, `INVALID_TRANSITION`
-
-**`delete_farm`** — Soft-delete. Fails if any field has an active CropSeason.
-- Params: `farm_id`
-- Errors: `FARM_HAS_ACTIVE_SEASONS`
-
-**`list_farms`** — Paginated list with filters by `production_method`, `status`.
-
-### Field Management
-
-**`create_field`** — Create a field on a farm. If farm is `ORGANIC`, `has_buffer_zone` is required.
-- Params: `farm_id` (required), `name` (required), `acres` (required), `soil_type`, `slope`, `irrigation_type`, `has_buffer_zone`
-- Errors: `FARM_NOT_FOUND`, `NAME_TAKEN_ON_FARM`, `BUFFER_REQUIRED_FOR_ORGANIC`
-
-**`get_field`** — Retrieve field with soil test history summary and current crop.
-- Params: `field_id`
-
-**`update_field`** — Update field properties. Status changes validated.
-- Params: `field_id`, mutable fields
-
-**`delete_field`** — Soft-delete. Fails if any active or planned CropSeason exists.
-- Params: `field_id`
-- Errors: `FIELD_HAS_ACTIVE_CROPS`
-
-**`list_fields`** — Filter by `farm_id`, `soil_type`, `status`, `irrigation_type`.
-
-### Crop & Variety Management
-
-**`list_crops`** — List available crops, filterable by `crop_family`, `is_cover_crop`.
-
-**`get_crop`** — Crop details including BBCH stage descriptions.
-
-**`list_crop_varieties`** — Filter by `crop_code`, `brand`, `traits`.
-
-### Season & CropSeason Management
-
-**`create_season`** — Create a growing season. Validates date range and uniqueness.
-- Params: `farm_id` (required), `name` (required), `start_date` (required), `end_date` (required), `status` (default: `PLANNING`)
-- Errors: `START_AFTER_END`, `NAME_TAKEN`, `OVERLAPS_EXISTING_SEASON`
-
-**`get_season`** — Season with list of CropSeasons.
-
-**`update_season`** — Update season. Can't change dates after any CropSeason has status `PLANTED` or later.
-- Errors: `CROPS_ACTIVE`
-
-**`list_seasons`** — Filter by `farm_id`, `status`, `year`.
-
-**`plant_crop`** — Create a CropSeason (plant a crop in a field). Validates: field is on same farm as season; no other CropSeason exists for same field+season; crop rotation plan (if any) allows this crop. Sets status to `PLANTED`, records planting_date, sets initial BBCH based on crop.
-- Params: `season_id` (required), `field_id` (required), `crop_code` (required), `variety_id`, `planting_date` (required), `planting_density`, `row_spacing_inches`
-- Errors: `FIELD_NOT_ON_FARM`, `FIELD_ALREADY_PLANTED`, `CROP_NOT_IN_ROTATION`, `SEASON_NOT_ACTIVE`, `INVALID_VARIETY_FOR_CROP`
-
-**`update_crop_season`** — Update BBCH stage, status, or other fields. Status transitions: `PLANNED`→`PLANTED`→`GROWING`→`HARVESTED`, `GROWING`→`FAILED`. No backward transitions.
-- Errors: `INVALID_STATUS_TRANSITION`
-
-**`get_crop_season`** — Full details with linked activities, harvests, and compliance records.
-
-**`list_crop_seasons`** — Filter by `season_id`, `field_id`, `crop_code`, `status`.
-
-### Activity Management
-
-**`create_activity`** — Create a field operation. Validates that the activity type is allowed for the CropSeason's current BBCH stage (e.g., SPRAYING only on certain growth stages; HARVESTING only after PHI has elapsed since last spray).
-- Params: `crop_season_id` (required), `type` (required), `assigned_worker_id`, `equipment_id`, `start_datetime`, `notes`
-- Errors: `INVALID_FOR_BBCH_STAGE`, `PHI_NOT_MET`, `EQUIPMENT_NOT_AVAILABLE`, `WORKER_NOT_CERTIFIED`
-
-**`update_activity`** — Change activity fields. Once `COMPLETED`, only `notes` can change.
-- Errors: `ACTIVITY_ALREADY_COMPLETED`
-
-**`complete_activity`** — Mark activity as `COMPLETED`, record `end_datetime`. For SPRAYING activities, also creates ComplianceRecord if the product is RUP.
-- Params: `activity_id`, `end_datetime`, `acres_covered`
-- Errors: `MISSING_PRODUCT_DATA`
-
-**`cancel_activity`** — Set status to `CANCELLED`.
-
-**`list_activities`** — Filter by `crop_season_id`, `type`, `status`, `assigned_worker_id`, date range.
-
-### Product & Application Management
-
-**`add_product_to_activity`** — Record a product used in an activity. For SPRAYING, validates PHI and REI for the crop. For FERTILIZING, validates NPK rate.
-- Params: `activity_id` (required), `product_id` (required), `rate_per_acre` (required), `rate_unit` (required), `tank_mix_ratio`
-- Errors: `PRODUCT_NOT_FOR_ACTIVITY_TYPE`, `RATE_EXCEEDS_MAX`, `PHI_TOO_LONG_FOR_CROP`, `PRODUCT_EXPIRED`
-
-**`remove_product_from_activity`** — Remove a product record.
-
-**`list_products`** — Filter by `category`, `manufacturer`, `restricted_use`.
-
-### Harvest Management
-
-**`record_harvest`** — Record yield for a CropSeason. Validates: CropSeason status is `GROWING` (transitions to `HARVESTED`); if any SPRAYING activity exists on this CropSeason, checks that PHI is satisfied for all sprayed products. Creates HarvestYield record.
-- Params: `crop_season_id` (required), `harvest_date` (required), `yield_amount` (required), `yield_unit` (required), `moisture_pct`, `quality_grade`, `destination`, `buyer`, `price_per_unit`
-- Errors: `CROP_NOT_GROWING`, `PHI_NOT_SATISFIED`, `MOISTURE_TOO_HIGH`
-
-**`get_harvest`** — Retrieve harvest record.
-
-**`list_harvests`** — Filter by `crop_season_id`, `field_id`, `harvest_date` range.
-
-### Soil Sampling
-
-**`submit_soil_sample`** — Submit a soil test result for a field. Can also trigger a fertilizer recommendation.
-- Params: `field_id` (required), `sample_date` (required), `ph`, `nitrogen_ppm`, `phosphorus_ppm`, `potassium_ppm`, `organic_matter_pct`, `cec_meq100g`, plus optional micronutrients, `laboratory`
-- Errors: `FIELD_NOT_FOUND`
-
-**`get_soil_samples`** — Retrieve soil test history for a field. Returns latest result summary plus trend.
-
-**`get_fertilizer_recommendation`** — Given a field and upcoming crop, returns N-P-K recommendation based on latest soil sample and crop removal rates.
-- Params: `field_id`, `crop_code`, `expected_yield`
-- Returns: Recommendation with pounds N/P₂O₅/K₂O per acre
-
-### Equipment Management
-
-**`register_equipment`** — Add equipment to farm.
-- Errors: `DUPLICATE_NAME_ON_FARM`
-
-**`update_equipment_status`** — Set status. If `BROKEN`, checks no active activity uses this equipment.
-
-**`list_equipment`** — Filter by `farm_id`, `type`, `status`.
-
-### Worker Management
-
-**`add_worker`** — Add farm worker.
-- Errors: `LICENSE_EXPIRED`
-
-**`update_worker`** — Update worker info and license.
-
-**`list_workers`** — Filter by `farm_id`, `role`, `active`.
-
-### Compliance
-
-**`get_compliance_record`** — Retrieve a compliance record by ID.
-
-**`list_compliance_records`** — Filter by `farm_id`, `worker_id`, `date_range`, `phi_compliant`.
-
-**`generate_compliance_report`** — Generate summary of RUP applications for a date range. Validates all records were created within 14 days of application.
-- Params: `farm_id`, `start_date`, `end_date`
-- Returns: Summary with total applications, PHI compliance rate, applicator breakdown
-
-### Crop Rotation
-
-**`create_rotation_plan`** — Define a multi-year rotation sequence for a field.
-- Params: `field_id` (required), `sequence` (required, array of crop_codes, min 2), `plan_years`
-- Errors: `SEQUENCE_TOO_SHORT`, `DUPLICATE_CROP_IN_SEQUENCE`
-
-**`get_rotation_plan`** — Retrieve plan with current position and upcoming crops.
-- Errors: `PLAN_NOT_FOUND`
-
-**`update_rotation_plan`** — Change sequence. Fails if current season planting already committed.
-- Errors: `CURRENT_SEASON_LOCKED`
-
-### BBCH & Growth Monitoring
-
-**`update_bbch_stage`** — Manually update a CropSeason's BBCH stage.
-- Params: `crop_season_id`, `bbch_stage` (0-99)
-- Errors: `INVALID_BBCH_FOR_CROP`, `BBCH_OUT_OF_RANGE`
-
-**`get_growth_stage_info`** — Return BBCH stage name/description for a given crop and stage number.
-
-### Dashboard & Analytics
-
-**`get_field_dashboard`** — Overview of a field: current crop, BBCH stage, days since planting, upcoming activities, soil test summary, rotation position.
-
-**`get_season_summary`** — Season totals: planted acres by crop, completed activities, total harvest by crop, cost summary.
-
----
-
-## 7. Complexity Design
-
-### Lifecycle & State Machines
-
-**CropSeason State Machine:**
-```
-PLANNED ──(plant)──→ PLANTED ──(bbch > 10)──→ GROWING ──(harvest)──→ HARVESTED
-                        │                     │
-                        └──(fail)──→ FAILED    └──(fail)──→ FAILED
-                                              GROWING ──→ ABANDONED
-```
-- Transitions from `PLANTED→GROWING` happen automatically when the BBCH stage exceeds 10 (first leaf through coleoptile for cereals).
-- `HARVESTED` is the terminal success state; `FAILED` and `ABANDONED` are terminal failure states.
-
-**Activity State Machine:**
-```
-PLANNED ──(start)──→ IN_PROGRESS ──(complete)──→ COMPLETED
-    │                      │
-    └──(cancel)──→ CANCELLED   └──(cancel)──→ CANCELLED
-```
-- A `COMPLETED` activity cannot be modified (except notes).
-- A SPRAYING activity that is `COMPLETED` automatically generates a ComplianceRecord.
-
-**Season State Machine:**
-```
-PLANNING ──(activate)──→ ACTIVE ──(close)──→ COMPLETE ──→ ARCHIVED
-```
-- CropSeasons can only be created when Season is `PLANNING` or `ACTIVE`.
-- Changing from `PLANNING→ACTIVE` validates at least one CropSeason exists.
+1. **Direction**
+**CropCycle** — an agricultural crop-rotation management simulation in the uncovered `agriculture` domain, filling the gap for a complex hidden-mechanics world where the agent must infer interdependent soil chemistry, crop rotation penalties, pest buildup, companion planting effects, and fertilizer dynamics across multiple growing cycles through repeated cycles of planting, observing yields, testing soil, and adjusting strategy.
+
+2. **Overview**
+The agent manages a small farm with 4 fields across a growing season divided into Spring, Summer, Fall, and Winter cycles. Each field has hidden soil chemistry (Nitrogen, Phosphorus, Potassium, pH, Organic Matter). The agent chooses what crop to plant in each field each Spring, then advances through the season observing yields and qualitative soil reports. The objective is to achieve a target yield across all fields for 3 consecutive years while maintaining soil health above a minimum threshold — without knowing exact nutrient values, pest pressures, or the precise depletion/recovery rates of crops and fertilizers. Hidden mechanics — including crop-specific nutrient extraction, monoculture pest buildup, forecrop-dependent yield bonuses, companion planting adjacency effects, fallow recovery rates, and fertilizer diminishing returns — must be inferred by systematically varying planting decisions, observing yield changes, testing soil, and forming hypotheses over multiple annual cycles.
+
+3. **Entities**
+
+**FarmState**
+- *purpose*: Top-level simulation state.
+- *fields*: list[Field], list of 4 Field objects, indices 0-3.
+- *current_season*: string, one of "spring", "summer", "fall", "winter". Initially "spring".
+- *current_year*: integer, 1–15. Starts at 1, increments when season wraps winter→spring.
+- *total_years_completed*: integer, number of full years elapsed.
+- *weather_pattern*: string, "dry" or "wet", assigned randomly per episode at start. Hidden from agent; affects natural pest mortality and rain leaching rates.
+- *consecutive_successful_years*: integer, years where all fields met target yield and avg_soil_health >= threshold.
+- *is_active*: boolean, true while episode runs.
+- *calls_used*: integer.
+- *call_limit*: integer, default 250.
+
+**Field**
+- *purpose*: A tillable plot with independent soil chemistry and planting history.
+- *field_id*: string, e.g. "field_0" through "field_3".
+- *nitrogen*: float, 0.0–100.0, initial 50–70 (randomized per episode). Hidden; only qualitative category observable via test_soil.
+- *phosphorus*: float, 0.0–100.0, initial 40–60. Hidden.
+- *potassium*: float, 0.0–100.0, initial 40–60. Hidden.
+- *ph*: float, 4.0–8.0, initial 5.5–6.5. Hidden; affects nutrient availability (nutrients less available below 5.5 or above 7.5).
+- *organic_matter*: float, 1.0–10.0, initial 2.0–4.0. Hidden; increases slowly via fallow/cover crops, buffers pH swings and slows leaching.
+- *current_crop*: string or null, the crop planted this season, one of: "wheat", "corn", "soybean", "potato", "sunflower", "alfalfa", "fallow", "cover_crop_clover". Null if unplanted.
+- *planted_this_year*: boolean, true if a crop was planted this year.
+- *yield*: float, 0.0–100.0, set at harvest (end of summer). Observable.
+- *pest_pressure*: float, 0.0–1.0, hidden. Accumulates each year when same crop family is planted; decays during fallow/different crop.
+- *weed_pressure*: float, 0.0–1.0, hidden. Increases each year; reduced by certain crops and fallow with tillage.
+- *crop_history*: list[string], last 5 crops planted (including "fallow"). Used to compute rotation bonuses/penalties.
+- *target_yield*: float, the minimum yield needed for this field to count as successful this year. Depends on crop type. Observable.
+- *soil_health_score*: float, 0.0–1.0, computed from N, P, K, pH, OM, pest_pressure, weed_pressure. Not directly observable; only a qualitative category via test_soil.
+
+**CropType** (reference data, not mutable)
+- *purpose*: Defines the properties of each plantable crop.
+- *name*: string, one of the crop names.
+- *family*: string — "cereal" (wheat, corn), "legume" (soybean, alfalfa), "root" (potato), "oilseed" (sunflower), "cover" (cover_crop_clover).
+- *n_demand*: float, nitrogen extracted at harvest (0–30).
+- *p_demand*: float, phosphorus extracted (0–20).
+- *k_demand*: float, potassium extracted (0–25).
+- *ph_tolerance*: (float, float), acceptable pH range.
+- *base_yield*: float, yield when all conditions perfect (100).
+- *pest_host*: boolean, whether this crop hosts the pest that builds up.
+- *good_forecrops*: list[string], crops that provide a yield bonus when planted before this one.
+- *bad_forecrops*: list[string], crops that incur a yield penalty when planted before this one.
+- *companion_bonus*: string or null, the crop that gives a yield bonus when planted in an adjacent field.
+- *companion_penalty*: string or null, the crop that gives a yield penalty when adjacent.
+- *weed_suppression*: float, 0.0–1.0, how much this crop suppresses weeds (higher = more suppression).
+- *n_fixation*: float, nitrogen added to soil per season (only for legumes/cover, 0 for others).
+
+4. **Tools**
+
+**plant_crop(field_id, crop)**
+- *parameters*: field_id (string, required), crop (string, required — one of the crop names or "fallow").
+- *behavior*: Plants the specified crop in the field for the current year. Can only be called in Spring. If the field already has a crop planted this year, returns "Field [id] already planted with [crop] this season." If season is not Spring, returns "Planting can only be done in Spring." Sets planted_this_year = true. If crop is "fallow", the field is left unplanted, which allows nutrient recovery. If crop is "cover_crop_clover", it's a legume cover crop that fixes nitrogen and suppresses weeds but produces no harvestable yield.
+- *return*: Confirmation message: "Planted [crop] in [field_id]." Returns the updated field status as a dict.
+- *fails*: Invalid field_id returns "Unknown field." Invalid crop name returns "Unknown crop."
+
+**advance_season(count=1)**
+- *parameters*: count (integer, 1–4, default 1).
+- *behavior*: Advances the simulation forward by the specified number of seasons. Each season has effects:
+  - **Spring→Summer**: Crops grow. Nutrient uptake begins (partial). Weeds grow. Pest population reproduces if host crop present.
+  - **Summer→Fall**: Harvest occurs (end of Summer). Yield is computed based on: base_yield × nutrient_availability_factor × ph_factor × rotation_factor × pest_factor × weed_factor × companion_factor. After harvest, nutrients are depleted based on crop's n_demand/p_demand/k_demand. Pest pressure and weed pressure are updated. Crop history is updated.
+  - **Fall→Winter**: Soil recovery processes. Fallow fields recover nutrients faster. Rain leaching occurs (more in wet years, less in dry). Organic matter slowly builds.
+  - **Winter→Spring**: Year increments. Pest pressure naturally decays (faster in dry/cold winters, slower in wet/mild). Nutrients get a small spring boost from microbial activity. Budget may be implicitly tracked.
+  - At any season boundary, if weather is "wet", rain leaching reduces N and K by 5–15%; if "dry", leaching is 0–5%.
+- *return*: Dict with: current_season, current_year, events list (e.g., "field_0: harvested 72.3 bushels of wheat", "field_2: pest pressure increased", "field_1: moderate rain leaching"), yield values per field if harvest occurred, any warnings (e.g., "field_3: soil pH is acidic — nutrient availability reduced").
+- *fails*: If count < 1 or > 4, returns "Invalid season count. Use 1–4."
+
+**test_soil(field_id)**
+- *parameters*: field_id (string, required).
+- *behavior*: Returns a qualitative soil analysis report. Does NOT reveal exact numeric values. Uses fuzzy categories:
+  - N, P, K: "depleted" (<20), "low" (20–40), "moderate" (40–60), "sufficient" (60–80), "abundant" (80–100)
+  - pH: "acidic" (<5.5), "slightly acidic" (5.5–6.5), "neutral" (6.5–7.5), "alkaline" (>7.5)
+  - Organic Matter: "poor" (<2), "moderate" (2–5), "rich" (>5)
+  - Pest Pressure: "low" (<0.25), "moderate" (0.25–0.5), "high" (0.5–0.75), "severe" (>0.75)
+  - Weed Pressure: "low" (<0.25), "moderate" (0.25–0.5), "high" (0.5–0.75), "severe" (>0.75)
+  - Also returns last 3 crops planted, rotation_status ("good", "neutral", "poor", "monoculture"), and a text note: e.g., "Soil is acidic — lime recommended to unlock nutrients."
+- *return*: Dict with all qualitative fields.
+- *fails*: Invalid field_id returns "Unknown field."
+
+**apply_fertilizer(field_id, fertilizer_type, amount)**
+- *parameters*: field_id (string, required), fertilizer_type (string, required — one of: "npk_balanced", "nitrogen_only", "phosphorus_only", "potassium_only", "lime", "compost"), amount (string, required — "light", "moderate", "heavy").
+- *behavior*: Applies the specified fertilizer to the field. Effects:
+  - "npk_balanced": Adds moderate N, P, K. Heavy application has diminishing returns (second heavy application in same year adds only 60% of the first).
+  - "nitrogen_only": Adds substantial N. If over-applied (heavy in consecutive seasons), can acidify soil (-0.2 pH).
+  - "phosphorus_only": Adds P. P binds tightly to soil and doesn't leach much.
+  - "potassium_only": Adds K. K leaches readily, especially in wet weather.
+  - "lime": Raises pH by 0.3–0.8 depending on amount. Only effective if pH < 7.0. Has no effect on nutrients directly but unlocks existing nutrients.
+  - "compost": Boosts organic matter moderately, adds small amounts of N, P, K. Slow-release.
+  - Nutrient addition values: light = +10 to relevant nutrient(s), moderate = +20, heavy = +35. But if soil pH < 5.5 or > 7.5, nutrient uptake from fertilizer is reduced by 40% (hidden mechanic: "lime first, then fertilize").
+  - Over-fertilization: if a field receives heavy fertilizer twice or more in a single year, a runoff event may occur (50% chance in wet year, 10% in dry) that reduces nutrients in adjacent fields by 5–10%.
+- *return*: Confirmation with qualitative result, e.g., "Applied moderate nitrogen fertilizer to field_0. Soil nitrogen now sufficient."
+- *fails*: Invalid field_id, fertilizer_type, or amount returns descriptive error. Cannot be applied during Winter. Cannot be applied if soil is frozen (Winter returns "Fertilizer application not possible in Winter.")
+
+**get_field_history(field_id)**
+- *parameters*: field_id (string, required).
+- *behavior*: Returns full planting history (last 5 years: year, crop, yield) and any fertilizer applications recorded. No side effects.
+- *return*: Dict with history arrays.
+- *fails*: Invalid field_id.
+
+**survey_landscape()**
+- *parameters*: none.
+- *behavior*: Returns a high-level overview of all fields: current crop per field, last yield, qualitative soil summary per field, current season/year. No side effects.
+- *return*: Dict with current_state (season, year, weather — but weather is hidden), fields array with summary per field.
+
+**check_goal_progress()**
+- *parameters*: none.
+- *behavior*: Returns the current goal status: whether each field met its target yield in the most recent harvest, average soil health across fields (qualitative), consecutive_successful_years count, and whether the yearly goal has been achieved. No side effects.
+- *return*: Dict.
+
+**declare_success()**
+- *parameters*: none.
+- *behavior*: Checks win condition: consecutive_successful_years >= 3. If true, returns success message and sets is_active = false. If false, returns "Goal not yet met — need 3 consecutive successful years. Current streak: [N]."
+- *fails*: Can only be called at end of year (winter or spring). If called mid-year, returns "Wait until end of year to evaluate."
+
+5. **Hidden Mechanics**
 
 ### Rules
 
-**R1 — Pre-Harvest Interval Enforcement:** When a SPRAYING activity is recorded using a product with a PHI > 0, any HARVESTING activity on that CropSeason is blocked until `(harvest_date - last_spray_date) >= max(phi_by_crop.get(crop, product.phi))`. If a tank mix includes multiple products, the longest PHI applies. This models real-world regulation where violating PHI can lead to crop destruction.
+**R1 — pH Lock on Nutrient Availability**
+- *What is hidden*: Soil pH acts as a gatekeeper: when pH is below 5.5 (acidic) or above 7.5 (alkaline), all fertilizer applications and natural nutrient uptake are only 60% effective. The agent sees "sufficient" nitrogen on a soil test but poor yields, and must infer that pH is blocking availability.
+- *How discovered*: The agent plants a crop, fertilizes heavily, tests soil showing "sufficient" nutrients, yet yield is lower than expected. Applying lime raises pH and the next season's yield jumps even without additional fertilizer. The pattern across multiple fields with different pH levels reveals the relationship. test_soil gives a qualitative pH reading ("acidic", "slightly acidic") and a cryptic note "nutrient availability may be limited" when pH is out of range.
+- *Consequence*: The agent must learn to prioritize liming before fertilizing. Wasting fertilizer on acidic soil produces marginal gains, leading to budget/resource waste across multiple seasons before the root cause is identified.
 
-**R2 — Restricted-Entry Interval Adherence:** After a SPRAYING activity is completed with a product having an REI > 0, no worker can be assigned a SCOUTING or HARVESTING activity on that CropSeason until `(current_time - spray_end_time) >= REI_hours`. Models the real-world regulation protecting workers from pesticide exposure.
+**R2 — Crop Rotation Yield Modulation (Forecrop Effects)**
+- *What is hidden*: Every crop has a hidden list of "good forecrops" (crops that, when planted in the previous year, boost current yield by 5–15%) and "bad forecrops" (crops that reduce yield by 5–20%). These are not documented anywhere. For example, soybean planted after corn gets a 10% bonus; potato planted after sunflower gets a 15% penalty. The effect is computed from the last 2 years of crop history, not just 1.
+- *How discovered*: The agent plants soybean in field_0 after corn → yield is 82 (above baseline). Next year, plants soybean again after soybean → yield drops to 58 (monoculture penalty + bad forecrop). Switch to wheat after soybean → yield 73 (neutral). The agent must systematically vary sequences across fields and compare yields to map out the forecrop preference matrix.
+- *Consequence*: Optimal yield requires planning 2–3 years ahead. A hasty planting decision creates ripple effects on future seasons. The agent must maintain diverse crop histories across different fields to compare and contrast.
 
-**R3 — Crop Rotation Compliance:** When planting a crop (`plant_crop`), if a CropRotationPlan exists for that field, the system checks that the new crop_code is the next expected crop in the rotation sequence. If the same crop family was planted in the same field within the last 2 seasons, the operation is blocked. Models real-world agronomy: planting corn after corn increases pest pressure and depletes specific nutrients.
+**R3 — Monoculture Pest Buildup**
+- *What is hidden*: Planting the same crop (or same-family crop) in a field for two or more consecutive years causes hidden pest_pressure to accumulate. Pest_pressure grows by +0.15 after second consecutive planting, +0.1 each additional year, up to a cap of 0.9. Pest_pressure multiplies yield penalty: yield *= (1.0 - pest_pressure * 0.5). A single year of a different crop (or fallow) reduces pest_pressure by 0.3. Two years reduces by 0.5 total.
+- *How discovered*: The agent plants wheat in field_0 for 3 consecutive years. Year 1 yield = 70. Year 2 yield = 63. Year 3 yield = 47. test_soil shows pest_pressure rising from "low" to "moderate" to "high". Rotating to soybean the next year brings yield back up despite no fertilizer change. The decay pattern (pest drops more after year 1 of rotation than year 2) can be inferred by testing soil after each season.
+- *Consequence*: Monoculture is a slow trap — the penalty grows gradually and may not be obvious until year 3 when yield crashes. Recovery takes 1–2 years of rotated crops, so the agent must plan recovery well in advance of the goal deadline.
 
-**R4 — Organic Buffer Zone Requirement:** For a farm with `production_method = ORGANIC`, any field adjacent (same farm, within 100 ft) to a field with conventional pesticide use must have `has_buffer_zone = true`. If a conventional field is created adjacent to an organic one, the organic field's buffer requirement is flagged and the organic certifier must be notified. Models USDA organic regulation §205.202(c).
+**R4 — Legume Nitrogen Fixation Carryover**
+- *What is hidden*: When a legume (soybean, alfalfa, cover_crop_clover) is planted, it fixes atmospheric nitrogen, adding +10–15 N to the soil by harvest time. However, this fixed nitrogen is only available to the *next* season's crop, not the current one. Additionally, if a non-legume follows a legume, it gets an extra +0.5 N/day boost during the first 3 days of spring (simplified as a one-time +5–8 N bonus at spring start).
+- *How discovered*: The agent plants alfalfa in field_0, tests soil N as "moderate" after harvest (it actually increased from planting). Next spring, even without any fertilizer, the field tests as "sufficient" in N. A crop planted after alfalfa yields higher than expected. Meanwhile, same crop after wheat shows lower N. The agent must connect the legume planting → higher next-year N → better yields.
+- *Consequence*: Legumes become a natural fertility strategy, but their benefit is delayed by a full season. This rewards forward planning and creates a natural 2-year rhythm (legume → heavy-feeding crop).
 
-**R5 — Pesticide Applicator Certification Validity:** A SPRAYING activity using a restricted-use product requires the `assigned_worker` to have a valid `pesticide_license_number` with an unexpired `pesticide_license_expiry`. Without a valid license, the activity creation is blocked. Models federal and state regulations requiring certified applicators for RUPs.
-
-**R6 — 14-Day Compliance Recording Window:** Any completed SPRAYING activity using a restricted-use product must have its ComplianceRecord created within 14 days of the application date (triggered automatically on `complete_activity`). If the `generate_compliance_report` spans dates where records were created >14 days late, it flags a "late record" violation. Models USDA 7 CFR §110.3(c).
-
-**R7 — BBCH-Based Application Windows:** Certain activity types are restricted by the CropSeason's current BBCH stage. For example:
-- Pre-emergence herbicides: only allowed at BBCH 00-09
-- Post-emergence herbicides: BBCH 10-16 (for cereals)
-- Fungicides: BBCH 30-59
-- Harvest: BBCH 80-99 (for most crops)
-If an activity type is attempted at a disallowed BBCH stage, the `create_activity` call fails with `INVALID_FOR_BBCH_STAGE`.
-
-**R8 — Equiment Maintenance Interlock:** Equipment in `MAINTENANCE` or `BROKEN` status cannot be assigned to any activity. If equipment maintenance is overdue (based on `last_maintenance_date` + 365 days), the system warns but does not block — modeling real-world where deferred maintenance is common but risky.
-
-**R9 — Organic Transition Lock:** A farm with `production_method = TRANSITIONAL` that has been in that state for < 3 years cannot use synthetic pesticides or fertilizers on fields designated for eventual organic certification. The system checks the `organic_transition_date` and blocks prohibited inputs. Models the USDA 3-year transition rule.
-
-**R10 — Maximum Soil Sample Age:** Fertilizer recommendations (`get_fertilizer_recommendation`) require a soil sample no older than 3 years. If the most recent sample is older, the tool returns a warning and a null recommendation, forcing the user to submit a new soil sample. Models real-world agronomy: stale soil tests lead to inaccurate fertilizer recommendations.
-
-### Dependencies
-
-**D1 — Season Activation Requires Plantings:** A Season cannot transition from `PLANNING` to `ACTIVE` unless at least one CropSeason exists on it (representing a planted crop). This prevents empty seasons from being marked active.
-
-**D2 — Field Deletion Cascades:** A field cannot be deleted (soft or hard) if it has any non-terminal CropSeasons (status ≠ `HARVESTED`, `FAILED`, `ABANDONED`). The user must first harvest, fail, or abandon all active CropSeasons on that field.
-
-**D3 — Worker Unavailable for Activities:** A Worker cannot be assigned as the applicator for a SPRAYING activity using a restricted-use product if their pesticide license has expired. Additionally, if a Worker has 40+ hours of `COMPLETED` activities in the past 7 days, they cannot be assigned new activities (models realistic labor regulations / fatigue management).
-
-**D4 — Product Disposal Cascade:** A Product cannot be deleted if there are any existing ActivityProduct records referencing it. The product must be deactivated (`active = false`) instead, which prevents new usage while preserving historical records.
-
-**D5 — Farm Production Method Lock:** A farm with `production_method = ORGANIC` cannot switch to `CONVENTIONAL` if any CropSeason in the past 2 years was certified organic and harvested. This prevents "greenwashing" — farms flipping back and forth.
-
-**D6 — CropSeason Status Consistency:** A CropSeason's status must remain `GROWING` until all planned activities for that season are completed (or cancelled). If a user tries to transition to `HARVESTED` without having first recorded a HARVESTING activity, the system blocks it.
+**R5 — Companion Planting Adjacency Effect**
+- *What is hidden*: Crops in adjacent fields influence each other. Certain pairs receive a yield bonus when planted next to each other (e.g., corn and soybean: +8% to both; potato and sunflower: -10% to potato). The effect is computed at harvest using the adjacency graph of fields (field_0 adjacent to field_1 only; field_1 adjacent to field_0 and field_2; etc.). The effect is symmetric but not always equal magnitude for both crops.
+- *How discovered*: The agent plants corn in field_1 and soybean in field_2 one year → both yield higher than expected. Next year, reverses the planting order → same boost. Then plants corn in field_1 and potato in field_2 → corn yield normal, potato yield slightly reduced. Systematically testing all adjacency pairs across fields reveals the hidden compatibility matrix. The effect is also detectable because it only manifests when both adjacent fields are planted (fallow next to a crop gives no bonus/penalty).
+- *Consequence*: This forces the agent to consider the *spatial* arrangement of crops, not just the temporal rotation. A locally optimal rotation sequence may be suboptimal if it pairs antagonistic crops in adjacent fields.
 
 ### Constraints
 
-**C1 — Name Uniqueness per Farm:** Farm, Field, and Equipment names must be unique within their parent farm (case-insensitive). This models real-world farm management where you can't have two "North 40" fields.
+**C1 — Fertilizer Diminishing Returns and Burn**
+- *Hidden constraint*: Each field has a hidden "fertilizer_saturation" counter that resets at year end. The first fertilizer application in a year is 100% effective. The second is 70% effective. The third is only 40% effective. Additionally, if the total nutrient added exceeds 80 points in a single year AND weather is dry, there is a 25% chance of "fertilizer burn" — yield penalty of -15% that year. If weather is wet, heavy fertilization causes runoff: adjacent fields lose 5–10% of their nutrients.
+- *How discovered*: The agent applies heavy fertilizer to a field three times in one year. First application shows good response. Second shows less improvement. Third shows minimal change and the yield is actually lower than expected. Comparing season notes across years, the agent sees that heavy fertilization followed by dry weather triggered a "burn" event. Adjacent fields mysteriously show slight nutrient drops after heavy fertilization of a neighbor.
+- *Consequence*: More is not always better. The agent must learn to apply moderate, timely fertilizer rather than dumping it all at once. This creates a resource allocation problem across four fields with a shared implicit budget.
 
-**C2 — Maximum Application Rate Per Acre:** Product application rates are capped by a `max_rate` derived from the product registration (for pesticides) or agronomic guidelines (for fertilizers). If the `rate_per_acre` exceeds the maximum, the call fails with `RATE_EXCEEDS_MAX`. Models real-world label restrictions.
+**C2 — Shared Seasonal Labor Constraint**
+- *Hidden constraint*: Each season has a hidden "labor_points" pool that starts at 100 and is shared across all fields. Each tool call that modifies a field (plant_crop, apply_fertilizer) consumes labor points (plant = 20, fertilizer = 10 per field). When labor points reach 0 in a season, further operations are refused with the message "No available labor for this season." Labor points reset each Spring.
+- *How discovered*: The agent tries to plant all 4 fields and fertilize all 4 in the same Spring. After planting 4 fields (80 labor) and fertilizing 2 fields (20 labor), the third fertilizer call is refused. The pattern cannot be attributed to budget or season — the agent must recognize it's a per-season action budget. Testing reveals that labor resets at Spring (can plant again next year). The exact allocation (20 per plant, 10 per fertilize) must be inferred by observing how many operations succeed before refusal.
+- *Consequence*: The agent cannot do everything in one season. Trade-offs must be made: plant all fields but fertilize none, or plant only 3 fields and fertilize them well. This interacts with all other hidden mechanics — for example, choosing between planting a legume (fixes N for next year) vs. applying fertilizer (immediate N boost) when labor is tight.
 
-**C3 — Season Date Boundaries:** A Season's `start_date` must be at least 30 days before its `end_date`. CropSeason `planting_date` must fall within the parent Season's `[start_date, end_date]`. This prevents unrealistically short seasons.
+**C3 — Weather-Dependent Pest Dynamics**
+- *Hidden constraint*: Pest pressure decay at winter depends on the hidden weather pattern. In "dry" years, winter pest decay is 0.3 (pests die more in cold/dry). In "wet" years, winter pest decay is only 0.1 (mild/wet winters help pests survive). This means monoculture penalties accumulate faster and decay slower in wet years. The weather pattern is fixed for the entire episode but unknown to the agent.
+- *How discovered*: The agent plants the same rotation sequence in two different episodes. In one episode, pest pressure after 2 years of wheat reaches "moderate" (0.35). In another episode, same sequence reaches "high" (0.55). Comparing across episodes reveals the hidden weather variable. Within an episode, the agent can notice that winter always produces the same decay rate — suggesting a persistent hidden parameter rather than random variation. Checking against test_soil notes ("Pest pressure: moderate" → next spring "Pest pressure: low" in dry episodes vs. still "moderate" in wet) across multiple winters confirms the pattern.
+- *Consequence*: The agent must adapt strategy to the hidden weather regime. In wet episodes, more aggressive rotation is needed to keep pests in check. In dry episodes, slightly more monoculture is tolerable, but fertilizer burn risk is higher. Since weather is only inferable mid-episode, early mistakes are more costly.
 
-**C4 — Harvest Yield vs. Field Size:** Recorded yield amounts are capped at reasonable maxima per crop: for corn, max ~300 bu/acre; for soybeans ~100 bu/acre. Values exceeding these crop-specific thresholds are flagged as potential data-entry errors (warn, do not block).
+6. **Reference Data**
 
-**C5 — Soil pH Range:** Soil pH must be 0.0-14.0 (chemically impossible outside this range). Most agricultural soils fall between 4.5-8.5. A value outside 3.5-10.0 triggers a warning.
+**Crop Properties Table**
 
-**C6 — Multiple SPRAYING PHI Enforcement:** If multiple SPRAYING activities on the same CropSeason use products with different PHIs, the `record_harvest` tool uses the MAX PHI of all products applied. This models the real-world rule: "if you tank mix, use the longest PHI."
+| Crop | Family | N Demand | P Demand | K Demand | pH Min | pH Max | Pest Host | Good Forecrops | Bad Forecrops | Companion Bonus | Companion Penalty | Weed Suppression | N Fixation |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| wheat | cereal | 15 | 8 | 10 | 5.5 | 7.5 | yes | soybean, alfalfa | wheat, corn | — | potato | 0.3 | 0 |
+| corn | cereal | 20 | 10 | 15 | 5.5 | 7.5 | yes | soybean, alfalfa | corn | soybean | sunflower | 0.2 | 0 |
+| soybean | legume | 5 | 8 | 12 | 5.5 | 7.0 | no | corn, wheat | soybean | corn | — | 0.4 | 12 |
+| potato | root | 10 | 12 | 20 | 5.0 | 6.5 | yes | alfalfa, wheat | potato, sunflower | — | sunflower | 0.1 | 0 |
+| sunflower | oilseed | 18 | 10 | 15 | 5.5 | 7.0 | yes | corn, potato | sunflower, soybean | — | potato | 0.3 | 0 |
+| alfalfa | legume | 3 | 10 | 15 | 5.5 | 7.5 | no | any | alfalfa | potato | — | 0.5 | 15 |
+| fallow | — | 0 | 0 | 0 | — | — | no | — | — | — | — | 0.0 | 0 |
+| cover_crop_clover | cover | 2 | 3 | 5 | 5.0 | 7.0 | no | any | any | — | — | 0.6 | 10 |
 
-**C7 — CropSeason Count per Field per Season:** A field can have at most one active CropSeason per Season (represented by the unique `(season_id, field_id)` pair). This prevents double-planting the same field in the same season.
+**Map Layout & Adjacency**
+- Field adjacency (undirected): field_0 ↔ field_1, field_1 ↔ field_2, field_2 ↔ field_3.
+- field_0 and field_3 are not adjacent to each other.
 
-**C8 — Work Hour Limits on Equipment:** A single piece of equipment cannot be assigned to overlapping activities (time-based conflict detection). Additionally, equipment cannot be used for more than 14 hours in a continuous 24-hour period (realistic operator fatigue rules).
+**Initial Soil Ranges (per-episode randomization)**
 
-**C9 — Perennial Crop Rotation Exception:** For perennial crops (e.g., alfalfa, tree fruit), the crop rotation rule (R3) is waived — the same crop can be planted year after year. The system maintains a `perennial` flag on the Crop entity to implement this exception.
-
----
-
-## 8. Reference Data
-
-### Crops (10 entries)
-
-| crop_code | name | crop_family | typical_maturity_days | nitrogen_need | is_cover_crop |
-|---|---|---|---|---|---|
-| CORN | Corn (Maize) | GRASS | 110-130 | HIGH | false |
-| SOYBN | Soybean | LEGUME | 100-120 | LOW | false |
-| WWHT | Winter Wheat | GRASS | 240-270 | MEDIUM | false |
-| SWHT | Spring Wheat | GRASS | 100-120 | MEDIUM | false |
-| COTTO | Cotton | OTHER | 140-160 | MEDIUM | false |
-| RICE | Rice | GRASS | 120-150 | HIGH | false |
-| ALFAL | Alfalfa | LEGUME | 60-75 (cut) | LOW | false |
-| SUNFL | Sunflower | COMPOSITAE | 100-120 | MEDIUM | false |
-| CRYE | Cereal Rye | GRASS | — | LOW | true |
-| CRP | Crimson Clover | LEGUME | — | LOW | true |
-
-### Products (12 entries)
-
-| product_id | name | category | manufacturer | npk_ratio | restricted_use | pre_harvest_interval_days | reentry_interval_hours |
-|---|---|---|---|---|---|---|---|
-| prod_001 | Urea 46-0-0 | FERTILIZER | Nutrien | 46-0-0 | false | 0 | 0 |
-| prod_002 | DAP 18-46-0 | FERTILIZER | Nutrien | 18-46-0 | false | 0 | 0 |
-| prod_003 | Potash 0-0-60 | FERTILIZER | Mosaic | 0-0-60 | false | 0 | 0 |
-| prod_004 | 10-34-0 Starter | FERTILIZER | Yara | 10-34-0 | false | 0 | 0 |
-| prod_005 | Roundup PowerMAX | HERBICIDE | Bayer | — | false | 14 | 4 |
-| prod_006 | Liberty 280 SL | HERBICIDE | BASF | — | false | 24 | 12 |
-| prod_007 | Warrior II | INSECTICIDE | Syngenta | — | true | 21 | 24 |
-| prod_008 | Priaxor | FUNGICIDE | BASF | — | false | 21 | 12 |
-| prod_009 | Force 3G | INSECTICIDE | Amvac | — | true | 30 | 24 |
-| prod_010 | Gramoxone SL 2.0 | HERBICIDE | Syngenta | — | true | 60 | 12 |
-| prod_011 | Mancozeb 75 WG | FUNGICIDE | UPL | — | false | 14 | 24 |
-| prod_012 | 2,4-D Amine 4 | HERBICIDE | Nufarm | — | false | 30 | 12 |
-
-### Equipment (8 entries)
-
-| name | type | tank_capacity_gallons | working_width_feet | horsepower |
+| Parameter | field_0 | field_1 | field_2 | field_3 |
 |---|---|---|---|---|
-| John Deere 8295R | TRACTOR | — | — | 295 |
-| Case IH 9250 | SPRAYER | 1200 | 90 | 280 |
-| John Deere S770 | HARVESTER | — | 35 | 471 |
-| Kinze 3660 | PLANTER | — | 40 | — |
-| John Deere 625F | HARVESTER | — | 30 | 375 |
-| Ammonia Applicator | TILLAGE | — | 45 | — |
-| Case IH Patriot 4440 | SPRAYER | 1200 | 100 | 300 |
-| Valley Pivot | IRRIGATION | — | — | — |
+| N | 50–60 | 55–65 | 45–55 | 50–60 |
+| P | 45–55 | 40–50 | 50–60 | 45–55 |
+| K | 45–55 | 50–60 | 40–50 | 45–55 |
+| pH | 5.8–6.2 | 5.5–6.0 | 6.0–6.5 | 5.8–6.2 |
+| OM | 2.5–3.5 | 2.0–3.0 | 3.0–4.0 | 2.5–3.5 |
 
-### Workers (4 entries)
+**Target Yields (per crop, used for goal evaluation)**
 
-| first_name | last_name | role | pesticide_license_number | pesticide_license_expiry |
-|---|---|---|---|---|
-| John | Farmer | FARMER | CA-12345 | 2026-12-31 |
-| Maria | Agronomo | AGRO | CA-23456 | 2025-06-30 |
-| Bob | Operator | OPERATOR | CA-34567 | 2024-03-15 |
-| Carlos | Garcia | LABOR | null | null |
+| Crop | Target Yield |
+|---|---|
+| wheat | 65 |
+| corn | 75 |
+| soybean | 55 |
+| potato | 80 |
+| sunflower | 60 |
+| alfalfa | 50 (as fodder value) |
+| cover_crop_clover | N/A (no harvest) |
+| fallow | N/A |
 
-### Soil Types (7 entries)
+**Goal**
+Achieve all planted fields meeting their target yield AND average soil health (computed from N, P, K, pH, OM, pest, weed — composite index) >= 0.5 for 3 consecutive years. The agent calls declare_success() at any point after a completed year (winter or spring) when consecutive_successful_years >= 3.
 
-| code | description | typical_ph_range |
-|---|---|---|
-| SANDY_LOAM | Sandy loam — well drained, low OM | 5.5-7.0 |
-| SILT_LOAM | Silt loam — moderate drainage, moderate OM | 6.0-7.5 |
-| CLAY_LOAM | Clay loam — slow drainage, moderate OM | 5.5-7.0 |
-| LOAM | Loam — ideal texture, good drainage | 6.0-7.5 |
-| SAND | Sand — very well drained, low OM | 5.0-6.5 |
-| CLAY | Clay — poor drainage, high OM | 5.5-7.0 |
-| PEAT | Peat — organic soil, acidic | 4.0-6.0 |
-
-### BBCH Principal Growth Stages (cereals)
-
-| code | name | description |
-|---|---|---|
-| 0 | Germination | Dry seed through emergence |
-| 1 | Leaf development | 1st leaf through 9+ leaves |
-| 2 | Tillering | Side shoot formation |
-| 3 | Stem elongation | Node formation through flag leaf |
-| 4 | Booting | Flag leaf sheath swelling |
-| 5 | Inflorescence emergence | Head emerges from boot |
-| 6 | Flowering | Anthesis |
-| 7 | Fruit development | Grain fill stages |
-| 8 | Ripening | Dough stages through maturity |
-| 9 | Senescence | Plant death/dormancy |
-
-### Activity Type to BBCH Stage Allowances
-
-| activity_type | allowed_bbch_start | allowed_bbch_end | notes |
-|---|---|---|---|
-| LAND_PREPARATION | 0 | 9 | Before planting |
-| PLANTING | 0 | 9 | At or before emergence |
-| SPRAYING (pre-emerge herbicide) | 0 | 9 | Before crop emerges |
-| SPRAYING (post-emerge herbicide) | 10 | 19 | Cereal leaf stages |
-| SPRAYING (fungicide T1) | 30 | 32 | 1st node detectable |
-| SPRAYING (fungicide T2) | 37 | 39 | Flag leaf stage |
-| SPRAYING (fungicide T3) | 51 | 59 | Head emergence |
-| FERTILIZING (N sidedress) | 12 | 16 | V4-V6 corn |
-| SCOUTING | 0 | 99 | Any stage |
-| IRRIGATION | 10 | 89 | After emergence through maturity |
-| HARVESTING | 80 | 99 | Ripened crop |
-
----
-
-## 9. Sources
-
-1. **Farmable API Documentation** (docs.farmable.tech) — Entity definitions for farms, fields, treatments, equipment, spray/fertilizer jobs, members, sales. Regulatory compliance with Spanish SIEX codes.
-2. **xarvio Field Manager Public API** (developer.xarvio.com) — Comprehensive farm management endpoints: crop seasons, tasks (spraying, fertilizing, harvesting, soil sampling, land preparation, water management), growth stage predictions, risk assessment. Crop-season-as-primary-entity model.
-3. **farmOS Data Model Documentation** (farmos.org/model/type) — Entity types: Asset (land, plant, animal, equipment), Log (activity, observation, input, harvest, seeding, transplanting, lab test). Log status lifecycle (pending→done→abandoned). Planting, harvesting, and equipment tracking patterns.
-4. **Cropwise Open Platform** (open-platform.cropwise.com) — Season/Farm/Field/CropZone entity model with uniqueness constraint (Season×Field). Operation types and lifecycle (PLANNED→IN_PROGRESS→COMPLETED→ARCHIVED). Agronomic info, varieties, geometry.
-5. **John Deere Operations Center / Develop with Deere** (developer.deere.com) — Field Operations API for harvest/seeding/application layers. Equipment classification (machine vs implement), measurement data, shapefile exports.
-6. **KisanHub API Documentation** (docs.kisanhub.com) — Plot management, crop schedules, operations, soil testing, crop quality assessments, variety tracking.
-7. **BBCH Monograph** (julius-kuehn.de) — Complete BBCH growth stage scale definition. Principal stages 0-9, secondary stages 0-9. Used by BASF, Bayer, Syngenta for timing recommendations.
-8. **USDA Pesticide Recordkeeping 7 CFR §110** (law.cornell.edu/cfr/text/7/110.3) — Requirements: records within 14 days, 2-year retention, data fields (EPA reg number, location, date, applicator), spot treatment exceptions.
-9. **Pre-Harvest Interval Regulations** (canada.ca — Health Canada PHI guidelines; npic.orst.edu — NPIC PHI facts) — PHI definition, REI distinction, tank mix rule (longest PHI applies), legal consequences of violation.
-10. **USDA Organic Regulations 7 CFR §205** (govinfo.gov, justia.com) — 3-year transition period, buffer zones, crop rotation requirements, prohibited substances. Land requirements §205.202.
-11. **USDA NRCS Conservation Crop Rotation Standard (Code 328)** (nrcs.usda.gov) — Minimum 2 crops in rotation, purposes (erosion control, soil health, pest management, nutrient management).
-12. **Soil Testing Guidelines** (University of Georgia Extension, Michigan State Extension, BC Ministry of Ag) — Sampling procedures, depth (6-8"), pH range 0-14, NPK measurement, CEC, organic matter. Fertilizer recommendation based on crop removal rates.
-13. **NPK Fertilizer Labeling** (en.wikipedia.org/wiki/NPK_rating; Mississippi State Extension P2500) — Convention: N-P2O5-K2O percentages. Conversion factors. Common formulations.
-14. **Crop Rotation Planning** (Penn State Extension, SARE) — Rotation groups by botanical family, nitrogen needs, disease cycles. Minimum rotation gaps recommended.
+**Yield Computation Formula (hidden from agent, used by advance_season at harvest)**
+```
+effective_n = N * min(1.0, max(0.4, (pH - 4.0) / 3.0))  # pH scaling
+nutrient_factor = min(1.0, effective_n / n_demand, P / p_demand, K / k_demand)
+ph_factor = 1.0 if ph_min <= pH <= ph_max else max(0.4, 1.0 - abs(pH - optimal_pH) * 0.15)
+rotation_factor = 1.0 + good_forecrop_bonus(-0.05 to +0.15 based on last 2 crops) + monoculture_penalty(-0.25 to 0.0)
+pest_factor = max(0.4, 1.0 - pest_pressure * 0.6)
+weed_factor = max(0.6, 1.0 - weed_pressure * 0.4)
+companion_factor = 1.0 + sum of adjacency bonuses/penalties (typically -0.1 to +0.08)
+yield = base_yield * nutrient_factor * ph_factor * rotation_factor * pest_factor * weed_factor * companion_factor
+```

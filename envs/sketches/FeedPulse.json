@@ -1,0 +1,302 @@
+{
+  "name": "FeedPulse",
+  "description": "A social media platform simulation where the agent manages the recommendation algorithm by configuring feed weights, injecting content, and moderating posts. The goal is to sustain a high Platform Health Score for 3 consecutive rounds by discovering hidden engagement dynamics, viral thresholds, polarization drift, attention limits, and moderation backfire effects.",
+  "domain": "social_media",
+  "entities": [
+    {
+      "name": "PlatformState",
+      "fields": [
+        {
+          "name": "round",
+          "type": "integer",
+          "description": "Current simulation round (0–50). Incremented by advance_round."
+        },
+        {
+          "name": "is_active",
+          "type": "boolean",
+          "description": "True while the episode is running; false after declare_success or call limit reached."
+        },
+        {
+          "name": "total_calls",
+          "type": "integer",
+          "description": "Cumulative tool calls made this episode."
+        },
+        {
+          "name": "call_limit",
+          "type": "integer",
+          "description": "Maximum allowed calls (250)."
+        },
+        {
+          "name": "platform_health",
+          "type": "float",
+          "description": "Composite score (0.0–1.0) computed after each round from engagement, diversity, retention, and polarization. Updated by advance_round."
+        },
+        {
+          "name": "health_target",
+          "type": "float",
+          "description": "Threshold (0.75) that platform_health must meet or exceed for a round to count toward consecutive success."
+        },
+        {
+          "name": "consecutive_healthy_rounds",
+          "type": "integer",
+          "description": "Count of rounds with platform_health >= health_target. Reset to 0 when below target."
+        },
+        {
+          "name": "last_round_summary",
+          "type": "dict",
+          "description": "Aggregated metrics from the most recent round: engagement_rate, content_diversity, polarization_index, user_retention, total_shares, total_reactions. Set by advance_round."
+        }
+      ]
+    },
+    {
+      "name": "User",
+      "fields": [
+        {
+          "name": "user_id",
+          "type": "string",
+          "description": "Unique identifier, e.g., 'user_01'."
+        },
+        {
+          "name": "interest_topics",
+          "type": "list[string]",
+          "description": "Latent content preferences (hidden from agent). Fixed per episode."
+        },
+        {
+          "name": "polarization",
+          "type": "float",
+          "description": "Extremity of views, -1.0 to 1.0. Negative=left, positive=right. Drifts each round based on content engaged with."
+        },
+        {
+          "name": "engagement_remaining",
+          "type": "integer",
+          "description": "Per-round attention budget (0–10). Decremented by interactions. Resets to 10 each round."
+        },
+        {
+          "name": "is_active",
+          "type": "boolean",
+          "description": "True if user has not churned. Churned users no longer engage."
+        },
+        {
+          "name": "churn_risk",
+          "type": "float",
+          "description": "Accumulates 0.0–1.0; when >=1.0 at round end, user churns. Increased by mismatched content and moderation."
+        },
+        {
+          "name": "feed_last_round",
+          "type": "list[string]",
+          "description": "Content IDs shown in the most recent round. Set by advance_round."
+        }
+      ]
+    },
+    {
+      "name": "Content",
+      "fields": [
+        {
+          "name": "content_id",
+          "type": "string",
+          "description": "Unique identifier, e.g., 'post_001'."
+        },
+        {
+          "name": "author_id",
+          "type": "string",
+          "description": "User ID of author; null for agent-injected test content."
+        },
+        {
+          "name": "topic",
+          "type": "string",
+          "description": "Subject domain: tech, politics, entertainment, sports, health, science."
+        },
+        {
+          "name": "controversy",
+          "type": "float",
+          "description": "Divisiveness 0.0–1.0. Above 0.7 triggers hidden engagement multiplier."
+        },
+        {
+          "name": "sentiment",
+          "type": "float",
+          "description": "Tone -1.0 to 1.0."
+        },
+        {
+          "name": "quality",
+          "type": "float",
+          "description": "Inherent value 0.0–1.0."
+        },
+        {
+          "name": "is_moderated",
+          "type": "boolean",
+          "description": "True after moderate_content; post removed from feeds."
+        },
+        {
+          "name": "round_created",
+          "type": "integer",
+          "description": "Round when content was generated or injected."
+        },
+        {
+          "name": "engagement",
+          "type": "dict",
+          "description": "Aggregated counters: shares, reactions, comments, unique_viewers. Updated by advance_round."
+        },
+        {
+          "name": "cascade_depth",
+          "type": "integer",
+          "description": "Viral propagation depth (hidden). Incremented on each secondary wave."
+        },
+        {
+          "name": "went_viral",
+          "type": "boolean",
+          "description": "True if shares in a single round crossed the hidden threshold of 30. Hidden from agent."
+        }
+      ]
+    },
+    {
+      "name": "FeedConfig",
+      "fields": [
+        {
+          "name": "recency_weight",
+          "type": "float",
+          "description": "Weight for recency in feed ranking, 0.0–1.0."
+        },
+        {
+          "name": "popularity_weight",
+          "type": "float",
+          "description": "Weight for popularity in feed ranking, 0.0–1.0."
+        },
+        {
+          "name": "personalization_weight",
+          "type": "float",
+          "description": "Weight for topic match to user interests, 0.0–1.0."
+        },
+        {
+          "name": "controversy_weight",
+          "type": "float",
+          "description": "Weight for controversy in feed ranking, 0.0–1.0."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "configure_feed",
+      "description": "Sets the four FeedConfig weights for the upcoming round. Weights must be non-negative and at most 1.0; if they do not sum to 1.0, they are normalized silently and a warning is returned with the normalized values. Only takes effect on the next advance_round. Returns the normalized weights dict.",
+      "parameters": [
+        {
+          "name": "recency_weight",
+          "type": "float",
+          "description": "Weight for recency (0.0–1.0).",
+          "default": 0.25
+        },
+        {
+          "name": "popularity_weight",
+          "type": "float",
+          "description": "Weight for popularity (0.0–1.0).",
+          "default": 0.25
+        },
+        {
+          "name": "personalization_weight",
+          "type": "float",
+          "description": "Weight for personalization (0.0–1.0).",
+          "default": 0.25
+        },
+        {
+          "name": "controversy_weight",
+          "type": "float",
+          "description": "Weight for controversy (0.0–1.0).",
+          "default": 0.25
+        }
+      ]
+    },
+    {
+      "name": "advance_round",
+      "description": "Advances the simulation by one round. Seeds 5–15 new content items from random active users, computes ranked feeds using current FeedConfig, simulates user engagement, checks for viral cascades (force-shows content reaching 30+ shares to all users), updates polarization drift, churn risk, and computes platform_health. Returns a dict with round, platform_health, consecutive_healthy_rounds, total_active_users, total_content, new_content_ids, viral_content_ids, engagement_rate, content_diversity, polarization_index, user_retention. Resets users' engagement_remaining to 10. If is_active is false, returns 'Episode is no longer active' and state unchanged. If no prior configure_feed, uses default weights (0.25 each) and warns.",
+      "parameters": []
+    },
+    {
+      "name": "get_platform_stats",
+      "description": "Returns a snapshot of current platform state: round, platform_health (from last round), consecutive_healthy_rounds, total_active_users, total_churned_users, total_content_count, moderated_content_count, viral_content_list, and last_round_summary. No side effects.",
+      "parameters": []
+    },
+    {
+      "name": "get_content_details",
+      "description": "Returns detailed information about a specific content item: content_id, author_id, topic, controversy, sentiment, quality, is_moderated, round_created, engagement (shares, reactions, comments, unique_viewers), went_viral, cascade_depth. If content_id is invalid, returns 'Content not found.'",
+      "parameters": [
+        {
+          "name": "content_id",
+          "type": "string",
+          "description": "ID of the content to query.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "get_user_profile",
+      "description": "Returns observable information about a user: user_id, polarization (rounded to 2 decimals), is_active, feed_last_round, and observed_taste (topics inferred from recent engagement). Does NOT reveal interest_topics, churn_risk, or engagement_remaining. If user_id invalid, returns 'User not found.'",
+      "parameters": [
+        {
+          "name": "user_id",
+          "type": "string",
+          "description": "ID of the user to query.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "inject_content",
+      "description": "Creates a new Content item with author_id = null (system-authored) and the specified parameters. The content is added to the content pool and will appear in feeds in the next advance_round. Returns the new content_id. Falls with 'Max content limit reached' if total content exceeds 500.",
+      "parameters": [
+        {
+          "name": "topic",
+          "type": "string",
+          "description": "Topic of the content: one of tech, politics, entertainment, sports, health, science.",
+          "default": null
+        },
+        {
+          "name": "controversy",
+          "type": "float",
+          "description": "Controversy level 0.0–1.0.",
+          "default": null
+        },
+        {
+          "name": "sentiment",
+          "type": "float",
+          "description": "Sentiment -1.0 to 1.0.",
+          "default": null
+        },
+        {
+          "name": "quality",
+          "type": "float",
+          "description": "Quality 0.0–1.0.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "moderate_content",
+      "description": "Sets is_moderated = true on the content, removing it from all feeds (retroactively). Hidden consequence: if the author is a real user (author_id not null), their engagement_remaining is reduced by 3 next round, churn_risk increases by 0.15 (0.25 if already moderated before), and their next two content creations have +0.2 controversy and -0.15 quality. Returns {'moderated': content_id, 'author_affected': author_id or null}. Refuses if content_id invalid or already moderated.",
+      "parameters": [
+        {
+          "name": "content_id",
+          "type": "string",
+          "description": "ID of the content to moderate.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "trace_cascade",
+      "description": "Returns the propagation path of a content item that has went_viral = true. Returns a list of dicts with round, user_id, followers_reached, depth_level. If content has not gone viral, returns 'Content has not gone viral — insufficient propagation data.' If content_id invalid, returns 'Content not found.'",
+      "parameters": [
+        {
+          "name": "content_id",
+          "type": "string",
+          "description": "ID of the content to trace.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "declare_success",
+      "description": "Attempts to end the episode with a win. Precondition: consecutive_healthy_rounds >= 3. On success, sets is_active = false and returns 'SUCCESS — Platform health sustained for 3 consecutive rounds.' Otherwise returns 'FAILURE — Platform health target not sustained. Need 3 consecutive rounds at >= target.' and state unchanged.",
+      "parameters": []
+    }
+  ]
+}

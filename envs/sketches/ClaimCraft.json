@@ -1,0 +1,437 @@
+{
+  "name": "ClaimCraft",
+  "description": "Patent prosecution simulation where the agent drafts and prosecutes a patent application through examination, discovering hidden patentability standards (novelty, obviousness, claim construction, after-final restrictions, and examiner tendencies) by interacting with an examiner and prior art database. The goal is to receive a Notice of Allowance for all claims within 200 tool calls.",
+  "domain": "legal",
+  "entities": [
+    {
+      "name": "PatentApplication",
+      "fields": [
+        {
+          "name": "app_id",
+          "type": "string",
+          "description": "Unique identifier, e.g. APP-001, assigned at filing."
+        },
+        {
+          "name": "invention_id",
+          "type": "string",
+          "description": "Identifies which invention from the pool is used this episode; set at filing."
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "description": "Invention title from the client brief."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Prosecution status: filed, under_exam, oa_issued, response_due, final_rejected, allowed, abandoned. Set to filed on creation; transitions automatically when advancing time."
+        },
+        {
+          "name": "filing_day",
+          "type": "integer",
+          "description": "Current day of prosecution, advanced by advance_time; starts at 0 after filing."
+        },
+        {
+          "name": "total_calls",
+          "type": "integer",
+          "description": "Cumulative tool calls used; incremented on every call. Starts at 0."
+        },
+        {
+          "name": "call_limit",
+          "type": "integer",
+          "description": "Maximum tool calls before automatic loss; fixed at 200 per episode."
+        },
+        {
+          "name": "examiner_id",
+          "type": "string",
+          "description": "ID of assigned examiner (hidden entity ID), assigned when first Office Action is generated."
+        },
+        {
+          "name": "oa_count",
+          "type": "integer",
+          "description": "Number of office actions received so far; incremented each time advance_time generates a new OA."
+        },
+        {
+          "name": "is_active",
+          "type": "boolean",
+          "description": "False when patent is allowed or abandoned; prevents further prosecution actions."
+        },
+        {
+          "name": "win_condition",
+          "type": "string",
+          "description": "Goal description, always 'allow_all': all non-canceled claims must be allowed and a Notice of Allowance issued."
+        },
+        {
+          "name": "interview_scheduled",
+          "type": "boolean",
+          "description": "True if an interview has been scheduled but not yet held; cleared after the interview occurs."
+        }
+      ]
+    },
+    {
+      "name": "Claim",
+      "fields": [
+        {
+          "name": "claim_id",
+          "type": "string",
+          "description": "Unique identifier, e.g. cl-1, assigned at creation."
+        },
+        {
+          "name": "app_id",
+          "type": "string",
+          "description": "Foreign key to PatentApplication.app_id."
+        },
+        {
+          "name": "text",
+          "type": "string",
+          "description": "Assembled claim text from selected element descriptions."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "One of: pending, rejected_102, rejected_103, rejected_112, objected, allowed, canceled. Set to pending on creation; updated by examiner when OA is generated."
+        },
+        {
+          "name": "is_independent",
+          "type": "boolean",
+          "description": "True if independent claim, false if dependent."
+        },
+        {
+          "name": "parent_claim_id",
+          "type": "string",
+          "description": "For dependent claims, the claim_id they depend from; null for independent claims."
+        },
+        {
+          "name": "rejection_reasoning",
+          "type": "string",
+          "description": "Examiner's reasoning for the rejection; visible to agent via read_office_action."
+        }
+      ]
+    },
+    {
+      "name": "OfficeAction",
+      "fields": [
+        {
+          "name": "oa_id",
+          "type": "string",
+          "description": "Unique identifier, e.g. OA-001."
+        },
+        {
+          "name": "app_id",
+          "type": "string",
+          "description": "Foreign key to PatentApplication.app_id."
+        },
+        {
+          "name": "action_type",
+          "type": "string",
+          "description": "One of: non_final, final, advisory, notice_of_allowance."
+        },
+        {
+          "name": "issue_day",
+          "type": "integer",
+          "description": "Prosecution day when the OA was generated."
+        },
+        {
+          "name": "rejections",
+          "type": "list",
+          "description": "List of rejection objects, each with claim_id, statute (102/103/112), reasoning (string), cited_references (list of ref_ids)."
+        },
+        {
+          "name": "examiner_notes",
+          "type": "string",
+          "description": "Any hints or suggestions from the examiner, e.g. about claim construction or allowable subject matter."
+        },
+        {
+          "name": "is_response_to",
+          "type": "string",
+          "description": "oa_id this OA is responding to; null for first OA."
+        }
+      ]
+    },
+    {
+      "name": "Invention",
+      "fields": [
+        {
+          "name": "invention_id",
+          "type": "string",
+          "description": "Unique ID, e.g. INV-001; set at episode start."
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "description": "Title of the invention."
+        },
+        {
+          "name": "specification",
+          "type": "string",
+          "description": "Full written description returned by view_client_brief."
+        },
+        {
+          "name": "claim_elements",
+          "type": "list",
+          "description": "List of element building blocks each with element_id and description; elements the agent can assemble into claims."
+        },
+        {
+          "name": "inventive_concept",
+          "type": "string",
+          "description": "Hidden combination that makes the invention patentable; never exposed to agent."
+        },
+        {
+          "name": "prior_art_overlaps",
+          "type": "dict",
+          "description": "Hidden mapping from element_id to list of ref_ids that partially disclose that element; used by examiner logic."
+        }
+      ]
+    },
+    {
+      "name": "PriorArtReference",
+      "fields": [
+        {
+          "name": "ref_id",
+          "type": "string",
+          "description": "Unique identifier, e.g. US-1001."
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "description": "Title of the patent or publication."
+        },
+        {
+          "name": "type",
+          "type": "string",
+          "description": "Either patent or publication."
+        },
+        {
+          "name": "abstract",
+          "type": "string",
+          "description": "Brief description of the reference."
+        },
+        {
+          "name": "disclosed_elements",
+          "type": "list",
+          "description": "Hidden list of element IDs that this reference discloses; used by examiner to determine rejections."
+        },
+        {
+          "name": "full_text",
+          "type": "string",
+          "description": "Full text returned by read_prior_art; may contain statements that teach away from combinations."
+        },
+        {
+          "name": "inventor",
+          "type": "string",
+          "description": "Inventor name if patent."
+        },
+        {
+          "name": "filing_year",
+          "type": "integer",
+          "description": "Year of filing or publication."
+        }
+      ]
+    },
+    {
+      "name": "Examiner",
+      "fields": [
+        {
+          "name": "examiner_id",
+          "type": "string",
+          "description": "Unique ID, e.g. EXAM-01."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Display name visible in office actions."
+        },
+        {
+          "name": "strictness",
+          "type": "float",
+          "description": "Hidden float 0.0-1.0: how likely to maintain rejections after response."
+        },
+        {
+          "name": "argument_sensitivity",
+          "type": "float",
+          "description": "Hidden float 0.0-1.0: how responsive to legal arguments vs amendments."
+        },
+        {
+          "name": "allowance_rate_bucket",
+          "type": "string",
+          "description": "Hidden; one of low, medium, high."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "view_client_brief",
+      "description": "Returns the invention specification: title, full description, and claim element building blocks (list of dicts with element_id and description). No preconditions. No side effects. Always succeeds.",
+      "parameters": []
+    },
+    {
+      "name": "file_application",
+      "description": "Creates a new PatentApplication with the provided claims. Claims are built by selecting element_ids from the invention brief; each claim may be independent or dependent. On success, sets status to 'filed', automatically submits to examination (assigns examiner after a hidden delay on first advance_time). Returns app_id and claim summary. Fails if no claims provided or if unknown element_ids referenced; state unchanged.",
+      "parameters": [
+        {
+          "name": "claims",
+          "type": "list",
+          "description": "Ordered list of claim dicts. Each dict: elements (list of element_ids), is_independent (boolean), depends_on (claim index or null for independent).",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "search_prior_art",
+      "description": "Searches the prior art database using a free-text query. Returns up to max_results matching references with ref_id, title, type, abstract, and relevance score. Matches against titles, abstracts, and inventor names. No side effects. Fails if query is empty.",
+      "parameters": [
+        {
+          "name": "query",
+          "type": "string",
+          "description": "Free-text search query.",
+          "default": null
+        },
+        {
+          "name": "max_results",
+          "type": "integer",
+          "description": "Maximum number of results to return (1-20).",
+          "default": 10
+        }
+      ]
+    },
+    {
+      "name": "read_prior_art",
+      "description": "Returns the full text and metadata of a specified prior art reference. Also reveals which claim elements from the invention the reference explicitly discloses (as a 'Disclosures' section). No side effects. Fails if ref_id not found.",
+      "parameters": [
+        {
+          "name": "ref_id",
+          "type": "string",
+          "description": "ID of the prior art reference to read.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "read_office_action",
+      "description": "Returns the most recent OfficeAction for the application. If no OA has been issued yet, returns a message that the application is still under examination (agent should advance time). If an OA is pending response, returns it. After agent responds, the next OA is generated on the next advance_time call. Fails if app_id not found.",
+      "parameters": [
+        {
+          "name": "app_id",
+          "type": "string",
+          "description": "Application ID.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "advance_time",
+      "description": "Advances the prosecution timeline by the given number of days (1-90). Triggers generation of new Office Actions: (a) if application is filed and no OA exists, generates first OA after a hidden 30-60 day delay; (b) if agent has responded to an OA, generates next OA after a hidden 15-45 day delay; (c) if an interview was scheduled, the interview occurs (adds 7 days) and improves examiner receptivity. Returns status update including any new OA summary. Fails if days out of range or application in allowed/abandoned state.",
+      "parameters": [
+        {
+          "name": "days",
+          "type": "integer",
+          "description": "Number of days to advance (1-90).",
+          "default": 30
+        },
+        {
+          "name": "app_id",
+          "type": "string",
+          "description": "Application ID.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "amend_claims",
+      "description": "Submits claim amendments to the examiner. Supports three actions: cancel (removes claim), replace (updates claim text with new elements), add (creates new claim). For each amendment, specify claim_id (or 'new' for add), action, and optional elements (for replace/add). After a final rejection, broad amendments (adding new elements or broadening scope) are not entered; only narrow/cancel/suggestion-adopting amendments are entered. The amendments are applied when the next OA is generated via advance_time. Fails if app_id not found, or if amending nonexistent claims. Returns list of amended claims with entry_status ('entered' or 'not_entered_with_reason').",
+      "parameters": [
+        {
+          "name": "app_id",
+          "type": "string",
+          "description": "Application ID.",
+          "default": null
+        },
+        {
+          "name": "amendments",
+          "type": "list",
+          "description": "List of amendment dicts. Each: claim_id (string or 'new'), action ('cancel','replace','add'), elements (list of element_ids; required for replace/add), is_independent (boolean; optional for replace/add), depends_on (claim index or null; optional for dependent claims).",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "submit_argument",
+      "description": "Submits a written legal argument responding to rejections in the most recent Office Action. Argument is recorded and evaluated by the examiner when the next OA is generated (via advance_time). The argument's effectiveness depends on hidden examiner tendencies (strictness, argument_sensitivity) and the argument's content (e.g., teaching-away arguments work for §103). Returns confirmation with argument preview. Fails if app_id not found or if no OA is pending response.",
+      "parameters": [
+        {
+          "name": "app_id",
+          "type": "string",
+          "description": "Application ID.",
+          "default": null
+        },
+        {
+          "name": "argument_text",
+          "type": "string",
+          "description": "Free-text legal argument.",
+          "default": null
+        },
+        {
+          "name": "target_claim_ids",
+          "type": "list",
+          "description": "List of claim IDs the argument addresses; if null, addresses all rejected claims.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "request_interview",
+      "description": "Schedules an examiner interview to discuss topics (e.g., claim_construction, prior_art_combination). The interview occurs on the next advance_time call (adds 7 days) and improves the probability that the examiner will be receptive to subsequent arguments/amendments. Effect is one-time and stronger if done before filing a response. Returns confirmation with scheduled day. Fails if an interview is already scheduled and not yet held, or if application is allowed/abandoned.",
+      "parameters": [
+        {
+          "name": "app_id",
+          "type": "string",
+          "description": "Application ID.",
+          "default": null
+        },
+        {
+          "name": "topics",
+          "type": "list",
+          "description": "Optional list of topic strings to discuss (e.g., 'claim_construction', 'prior_art_combination').",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "file_rce",
+      "description": "Files a Request for Continued Examination. Resets application to pre-final state: all pending claims revert to 'pending' (except canceled ones), oa_count resets, and fresh examination begins. Consumes 30 tool calls from the budget and advances time by 30 days. Can only be used when application status is 'final_rejected'. Returns status update. Fails if not in final_rejected state or app_id not found.",
+      "parameters": [
+        {
+          "name": "app_id",
+          "type": "string",
+          "description": "Application ID.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "status",
+      "description": "Returns full application status: current status, day, total_calls, examiner name, claim summary (each claim_id, text, status), OA history (count and type of each), and is_active flag. No side effects. Fails if app_id not found.",
+      "parameters": [
+        {
+          "name": "app_id",
+          "type": "string",
+          "description": "Application ID.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "declare_success",
+      "description": "Attempts to declare that the patent has been successfully obtained. Precondition: all non-canceled claims must have status 'allowed' and the latest OA must be a 'notice_of_allowance'. If met, sets is_active=false and returns success message. Otherwise returns an informative refusal explaining what is missing (e.g., which claims are still rejected). State unchanged on failure.",
+      "parameters": [
+        {
+          "name": "app_id",
+          "type": "string",
+          "description": "Application ID.",
+          "default": null
+        }
+      ]
+    }
+  ]
+}

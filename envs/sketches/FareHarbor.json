@@ -1,0 +1,431 @@
+{
+  "name": "FareHarbor",
+  "description": "Simulates a domestic airline booking system where an agent (travel consultant) must discover hidden fare rules (advance purchase, minimum stay, day-of-week restrictions, blackout dates, hidden-city pricing, nested inventory depletion) by probing fare availability, testing itineraries, and observing failures, in order to find a valid booking within a client's budget and preferences.",
+  "domain": "travel",
+  "entities": [
+    {
+      "name": "FareHarborState",
+      "fields": [
+        {
+          "name": "current_date",
+          "type": "integer",
+          "description": "Current simulated day of year (1-365). Advanced by advance_date tool."
+        },
+        {
+          "name": "is_active",
+          "type": "boolean",
+          "description": "True while episode is active; set to false after a successful booking or after 200 tool calls."
+        },
+        {
+          "name": "total_calls",
+          "type": "integer",
+          "description": "Cumulative tool call count (0-200)."
+        },
+        {
+          "name": "call_limit",
+          "type": "integer",
+          "description": "Fixed at 200; episode ends as a loss if reached without success."
+        },
+        {
+          "name": "airline_code",
+          "type": "string",
+          "description": "Fixed 'HA'."
+        },
+        {
+          "name": "booking_counter",
+          "type": "integer",
+          "description": "Auto-incrementing counter for booking IDs."
+        }
+      ]
+    },
+    {
+      "name": "ClientBrief",
+      "fields": [
+        {
+          "name": "brief_id",
+          "type": "string",
+          "description": "Fixed per episode, e.g. 'brief_01'."
+        },
+        {
+          "name": "origin",
+          "type": "string",
+          "description": "IATA departure airport code."
+        },
+        {
+          "name": "destination",
+          "type": "string",
+          "description": "IATA arrival airport code."
+        },
+        {
+          "name": "preferred_departure_date",
+          "type": "integer",
+          "description": "Client's first-choice departure day (1-365)."
+        },
+        {
+          "name": "flexibility_days",
+          "type": "integer",
+          "description": "Days before/after preferred date the client can travel (0-7)."
+        },
+        {
+          "name": "max_budget",
+          "type": "float",
+          "description": "Maximum total price per passenger (0-2000)."
+        },
+        {
+          "name": "passenger_count",
+          "type": "integer",
+          "description": "Number of seats needed (1-4)."
+        },
+        {
+          "name": "trip_type",
+          "type": "string",
+          "description": "'one_way' or 'round_trip'."
+        },
+        {
+          "name": "return_date",
+          "type": "integer",
+          "description": "Preferred return day (1-365), required if round_trip."
+        },
+        {
+          "name": "preference",
+          "type": "string",
+          "description": "'direct_only' or 'any' (default 'any')."
+        }
+      ]
+    },
+    {
+      "name": "Flight",
+      "fields": [
+        {
+          "name": "flight_id",
+          "type": "string",
+          "description": "e.g. 'HA123'."
+        },
+        {
+          "name": "origin",
+          "type": "string",
+          "description": "IATA departure airport."
+        },
+        {
+          "name": "destination",
+          "type": "string",
+          "description": "IATA arrival airport."
+        },
+        {
+          "name": "departure_time",
+          "type": "string",
+          "description": "HH:MM in 24h format."
+        },
+        {
+          "name": "arrival_time",
+          "type": "string",
+          "description": "HH:MM in 24h format."
+        },
+        {
+          "name": "duration_minutes",
+          "type": "integer",
+          "description": "Flight time in minutes."
+        }
+      ]
+    },
+    {
+      "name": "FareClass",
+      "fields": [
+        {
+          "name": "fare_class_id",
+          "type": "string",
+          "description": "Unique ID, e.g. 'HA123_42_Q'."
+        },
+        {
+          "name": "flight_id",
+          "type": "string",
+          "description": "Foreign key to Flight."
+        },
+        {
+          "name": "departure_day",
+          "type": "integer",
+          "description": "Calendar day of departure (1-365)."
+        },
+        {
+          "name": "booking_code",
+          "type": "string",
+          "description": "Single letter A-Z representing the fare class."
+        },
+        {
+          "name": "base_price",
+          "type": "float",
+          "description": "Per-passenger price in USD."
+        },
+        {
+          "name": "seats_remaining",
+          "type": "integer",
+          "description": "Seats left in this bucket (display capped at 9, actual up to 40). 0 means closed."
+        },
+        {
+          "name": "advance_purchase_days",
+          "type": "integer",
+          "description": "Hidden: min days before departure the fare can be booked."
+        },
+        {
+          "name": "min_stay_days",
+          "type": "integer",
+          "description": "Hidden: for round-trip, minimum days between outbound and return."
+        },
+        {
+          "name": "day_of_week_restriction",
+          "type": "string",
+          "description": "Hidden: null, 'weekday', or 'weekend'."
+        },
+        {
+          "name": "is_blacked_out",
+          "type": "boolean",
+          "description": "Hidden: if true, fare is unavailable on this date regardless of seats."
+        },
+        {
+          "name": "is_hidden_city_candidate",
+          "type": "boolean",
+          "description": "Hidden: marks fare where a longer routing is cheaper than direct."
+        }
+      ]
+    },
+    {
+      "name": "Itinerary",
+      "fields": [
+        {
+          "name": "itinerary_id",
+          "type": "string",
+          "description": "Auto-generated."
+        },
+        {
+          "name": "segment_flights",
+          "type": "list[string]",
+          "description": "Ordered list of flight_ids."
+        },
+        {
+          "name": "segment_dates",
+          "type": "list[int]",
+          "description": "Departure day for each segment."
+        },
+        {
+          "name": "selected_fare_classes",
+          "type": "dict[string, string]",
+          "description": "Maps flight_id → booking_code."
+        },
+        {
+          "name": "total_price",
+          "type": "float",
+          "description": "Sum of base prices × passenger_count."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "'draft', 'priced', or 'confirmed'."
+        }
+      ]
+    },
+    {
+      "name": "BookingRecord",
+      "fields": [
+        {
+          "name": "booking_id",
+          "type": "string",
+          "description": "Auto-generated, e.g. 'BK-0001'."
+        },
+        {
+          "name": "itinerary_id",
+          "type": "string",
+          "description": "FK to Itinerary."
+        },
+        {
+          "name": "total_charged",
+          "type": "float",
+          "description": "Total amount charged."
+        },
+        {
+          "name": "booking_day",
+          "type": "integer",
+          "description": "Day of year the booking was made."
+        },
+        {
+          "name": "is_skiplagged",
+          "type": "boolean",
+          "description": "True if built as a hidden-city booking."
+        },
+        {
+          "name": "consequences_triggered",
+          "type": "boolean",
+          "description": "True if airline has detected the skiplag pattern."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "view_client_brief",
+      "description": "Returns the full ClientBrief object. No side effects. Always succeeds.",
+      "parameters": []
+    },
+    {
+      "name": "search_flights",
+      "description": "Searches for non-stop flights between origin and destination on a given day. Returns list of Flight objects (flight_id, times, duration). Does not return prices or fare classes. On invalid airport returns informative list of supported codes; on invalid day returns error; no flights returns empty list. No side effects.",
+      "parameters": [
+        {
+          "name": "origin",
+          "type": "string",
+          "description": "IATA departure airport code.",
+          "default": null
+        },
+        {
+          "name": "destination",
+          "type": "string",
+          "description": "IATA arrival airport code.",
+          "default": null
+        },
+        {
+          "name": "departure_day",
+          "type": "integer",
+          "description": "Day of year (1-365).",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "get_fares",
+      "description": "Retrieves visible fare classes for a flight on a specific date. Returns list of objects each with booking_code, base_price, seats_remaining (capped at 9). Only shows classes with seats > 0, not blacked out, and satisfying advance purchase from current_date. Hidden fields (advance_purchase_days, min_stay_days, day_of_week_restriction, is_blacked_out, is_hidden_city_candidate) are never returned. On invalid flight_id or date mismatch returns error. No side effects.",
+      "parameters": [
+        {
+          "name": "flight_id",
+          "type": "string",
+          "description": "Flight ID to inspect.",
+          "default": null
+        },
+        {
+          "name": "departure_day",
+          "type": "integer",
+          "description": "Departure date (1-365).",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "search_connecting",
+      "description": "Searches for two-leg connecting itineraries between origin and destination on a given date (departure of first leg). Minimum connection time 45 minutes. Returns list of objects with first leg flight_id, second leg flight_id, times, total duration, via hub. No prices. On invalid input returns error; no connections returns empty list. No side effects.",
+      "parameters": [
+        {
+          "name": "origin",
+          "type": "string",
+          "description": "Departure airport.",
+          "default": null
+        },
+        {
+          "name": "destination",
+          "type": "string",
+          "description": "Arrival airport.",
+          "default": null
+        },
+        {
+          "name": "departure_day",
+          "type": "integer",
+          "description": "Day of first leg.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "build_itinerary",
+      "description": "Assembles a draft itinerary from ordered lists of flight_ids, departure_days, and fare_classes (booking codes). Validates that each fare class exists on its flight+date and has seats_remaining > 0. For round-trip (first segment origin == final segment destination) checks deferred to price_itinerary. Returns itinerary_id and per-passenger subtotal of base prices (excluding hidden rule effects). On failure (unknown flight, missing fare class, sold-out class, length mismatch, non-monotonic departure days) returns error and state unchanged. Creates itinerary with status 'draft'.",
+      "parameters": [
+        {
+          "name": "flights",
+          "type": "list[string]",
+          "description": "Ordered list of flight IDs.",
+          "default": null
+        },
+        {
+          "name": "departure_days",
+          "type": "list[int]",
+          "description": "Day for each flight (same length as flights).",
+          "default": null
+        },
+        {
+          "name": "fare_classes",
+          "type": "list[string]",
+          "description": "Booking code for each flight.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "price_itinerary",
+      "description": "Applies all hidden fare rules to a draft itinerary. Checks: advance purchase (if current_date > departure - advance_purchase_days fails), day-of-week restriction, blackout date, minimum stay for round-trip (return - outbound < min_stay_days), and inventory hold (decrements seats_remaining temporarily, rolls back if insufficient). On success sets status to 'priced', stores total, returns price breakdown including fare basis codes revealing some hidden info. On failure returns specific error message describing violated rule; itinerary remains draft. On seat race condition returns insufficient seats error and releases holds.",
+      "parameters": [
+        {
+          "name": "itinerary_id",
+          "type": "string",
+          "description": "ID of a draft itinerary.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "confirm_booking",
+      "description": "Confirms a priced itinerary. Permanently deducts passenger_count from seats_remaining of each used fare class. Sets itinerary status to 'confirmed', creates BookingRecord. Checks total against max_budget; returns price_within_budget boolean (warning if over, booking still goes through). On not-priced itinerary returns error. If a fare class now has insufficient seats (race condition), reverts itinerary to draft with error. Returns booking_id and total_charged.",
+      "parameters": [
+        {
+          "name": "itinerary_id",
+          "type": "string",
+          "description": "ID of a priced itinerary.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "search_hidden_city",
+      "description": "Searches for hidden-city (skiplag) opportunities from origin to intended_destination where a through-flight to a farther destination is cheaper. Returns list of itineraries (origin → intended_destination → final destination) with total price and savings compared to direct. On none found returns empty list. No side effects.",
+      "parameters": [
+        {
+          "name": "intended_destination",
+          "type": "string",
+          "description": "Client's actual destination airport.",
+          "default": null
+        },
+        {
+          "name": "origin",
+          "type": "string",
+          "description": "Departure airport.",
+          "default": null
+        },
+        {
+          "name": "departure_day",
+          "type": "integer",
+          "description": "Departure date.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "advance_date",
+      "description": "Advances current_date by 1-30 days (parameter). If new date passes a departure date for any priced (held) itinerary, those holds expire and itinerary reverts to draft (warning returned). Can change which fare classes appear in get_fares (advance purchase windows). Irreversible forward movement. On invalid days returns error.",
+      "parameters": [
+        {
+          "name": "days",
+          "type": "integer",
+          "description": "Number of days to advance (1-30).",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "view_calendar",
+      "description": "Returns calendar for a given month (1-12) showing each day's day-of-year, day-of-week, and is_blackout flag (only appears if agent has previously discovered a blackout on that date via price_itinerary failure). No side effects.",
+      "parameters": [
+        {
+          "name": "month",
+          "type": "integer",
+          "description": "Month to display (1-12).",
+          "default": null
+        }
+      ]
+    }
+  ]
+}

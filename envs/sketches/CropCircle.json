@@ -1,0 +1,456 @@
+{
+  "name": "CropCircle",
+  "description": "A multi-season farm simulation where the agent manages four fields, planting crops, applying fertilizer and pesticides, and managing soil nutrients, pests, and budget across seasons. Hidden mechanics include crop rotation penalties/bonuses, companion planting synergy matrix, pest lifecycle timing, pesticide resistance, and cumulative soil NPK depletion and regional pest pressure.",
+  "domain": "agriculture",
+  "entities": [
+    {
+      "name": "FarmState",
+      "fields": [
+        {
+          "name": "current_season",
+          "type": "integer",
+          "description": "Current season index: 0=Spring, 1=Summer, 2=Fall, 3=Winter. Incremented by advance_season."
+        },
+        {
+          "name": "current_year",
+          "type": "integer",
+          "description": "Current year, incremented when season wraps from 3 to 0."
+        },
+        {
+          "name": "is_active",
+          "type": "boolean",
+          "description": "True while the episode is active; set to false on win (submit_balance), call limit exhaustion (250 calls), or bankruptcy (budget < 0 and no pending harvest revenue)."
+        },
+        {
+          "name": "total_calls",
+          "type": "integer",
+          "description": "Total number of tool calls made so far, capped at 250."
+        },
+        {
+          "name": "budget",
+          "type": "integer",
+          "description": "Available budget; spent on seeds, fertilizer, pesticide, soil tests; increased by harvest revenue and annual subsidy (50 in winter wrap). Episode fails if budget reaches 0."
+        },
+        {
+          "name": "cumulative_profit",
+          "type": "integer",
+          "description": "Sum of all harvest revenues minus all costs so far."
+        },
+        {
+          "name": "target_profit",
+          "type": "integer",
+          "description": "Win condition threshold (10,000)."
+        },
+        {
+          "name": "season_events",
+          "type": "list[string]",
+          "description": "List of key events from the last season update (e.g., 'Field_01: Corn harvested, yield 47 units')."
+        },
+        {
+          "name": "pest_resistance_log",
+          "type": "dict",
+          "description": "Maps pest species to their current resistance multiplier (hidden from direct observation, used internally)."
+        }
+      ]
+    },
+    {
+      "name": "Field",
+      "fields": [
+        {
+          "name": "field_id",
+          "type": "string",
+          "description": "Unique identifier: 'field_01' to 'field_04'."
+        },
+        {
+          "name": "current_crop",
+          "type": "string",
+          "description": "Crop ID of the currently planted crop, or null if fallow."
+        },
+        {
+          "name": "companion_crop",
+          "type": "string",
+          "description": "Crop ID of the companion crop interplanted, or null."
+        },
+        {
+          "name": "growth_stage",
+          "type": "string",
+          "description": "Current growth stage: 'bare', 'seedling', 'growing', 'mature', 'ready'."
+        },
+        {
+          "name": "days_until_ready",
+          "type": "integer",
+          "description": "Seasons remaining until harvest-ready; decremented each season by advance_season."
+        },
+        {
+          "name": "soil_n",
+          "type": "integer",
+          "description": "Soil nitrogen level (0-100); depleted by crop demand at harvest, replenished by legumes, fertilizer, and winter fallow."
+        },
+        {
+          "name": "soil_p",
+          "type": "integer",
+          "description": "Soil phosphorus level (0-100); depleted by crop demand, replenished by fertilizer."
+        },
+        {
+          "name": "soil_k",
+          "type": "integer",
+          "description": "Soil potassium level (0-100); depleted by crop demand (especially root crops), replenished by fertilizer."
+        },
+        {
+          "name": "pest_level",
+          "type": "integer",
+          "description": "Current pest infestation intensity (0-100); increases based on crop pest attraction and regional pressure; decreases by pesticide or natural decay."
+        },
+        {
+          "name": "pest_species",
+          "type": "string",
+          "description": "Dominant pest species if pest_level > 10, else null."
+        },
+        {
+          "name": "rotation_history",
+          "type": "list[string]",
+          "description": "Last 3 crops planted in this field (most recent first), used for rotation bonus/penalty at harvest."
+        },
+        {
+          "name": "yield_multiplier",
+          "type": "float",
+          "description": "Computed at harvest from soil fertility, rotation, companion, and pest factors (0.1-2.0)."
+        },
+        {
+          "name": "companion_history",
+          "type": "list[string]",
+          "description": "Last 3 companion crops used (for detecting repeated companion patterns)."
+        }
+      ]
+    },
+    {
+      "name": "Crop",
+      "fields": [
+        {
+          "name": "crop_id",
+          "type": "string",
+          "description": "Unique identifier, e.g., 'corn', 'soybean', 'tomato'."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Human-readable name."
+        },
+        {
+          "name": "family",
+          "type": "string",
+          "description": "Crop family: 'grass', 'legume', 'solanaceae', 'brassica', 'root', 'cucurbit'."
+        },
+        {
+          "name": "type",
+          "type": "string",
+          "description": "General category: 'grain', 'legume', 'vegetable', 'root'."
+        },
+        {
+          "name": "seasons_to_mature",
+          "type": "integer",
+          "description": "Number of growing seasons from planting to harvest-ready (1-3)."
+        },
+        {
+          "name": "plant_seasons",
+          "type": "list[integer]",
+          "description": "Seasons in which this crop can be planted: subset of [0,1,2] (Spring, Summer, Fall)."
+        },
+        {
+          "name": "base_yield_value",
+          "type": "integer",
+          "description": "Revenue units per unit of yield before multipliers."
+        },
+        {
+          "name": "base_yield_units",
+          "type": "integer",
+          "description": "Base quantity harvested from one field-season before multiplier."
+        },
+        {
+          "name": "seed_cost",
+          "type": "integer",
+          "description": "Budget cost to buy seed for one field."
+        },
+        {
+          "name": "n_demand",
+          "type": "integer",
+          "description": "Nitrogen depletion per harvest (units from soil_n)."
+        },
+        {
+          "name": "p_demand",
+          "type": "integer",
+          "description": "Phosphorus depletion per harvest."
+        },
+        {
+          "name": "k_demand",
+          "type": "integer",
+          "description": "Potassium depletion per harvest."
+        },
+        {
+          "name": "pest_attraction",
+          "type": "dict[string, int]",
+          "description": "Maps pest_id to attraction weight (0-100); higher weight increases infestation probability."
+        },
+        {
+          "name": "n_fixation_rate",
+          "type": "integer",
+          "description": "Nitrogen added to soil per season if legume and past seedling stage (0 for non-legumes)."
+        }
+      ]
+    },
+    {
+      "name": "Pest",
+      "fields": [
+        {
+          "name": "pest_id",
+          "type": "string",
+          "description": "Unique identifier, e.g., 'corn_earworm', 'hornworm'."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Human-readable name."
+        },
+        {
+          "name": "preferred_families",
+          "type": "list[string]",
+          "description": "Crop families this pest targets."
+        },
+        {
+          "name": "base_proliferation_rate",
+          "type": "float",
+          "description": "How fast pest_level increases per season with a host crop present."
+        },
+        {
+          "name": "pesticide_weakness_stage",
+          "type": "string",
+          "description": "Life stage at which pesticide is most effective: 'egg', 'larva', or 'adult'."
+        }
+      ]
+    },
+    {
+      "name": "Inventory",
+      "fields": [
+        {
+          "name": "seeds",
+          "type": "dict[string, int]",
+          "description": "Maps crop_id to count of seed packets owned."
+        },
+        {
+          "name": "fertilizer_n",
+          "type": "integer",
+          "description": "Units of nitrogen fertilizer in inventory."
+        },
+        {
+          "name": "fertilizer_p",
+          "type": "integer",
+          "description": "Units of phosphorus fertilizer in inventory."
+        },
+        {
+          "name": "fertilizer_k",
+          "type": "integer",
+          "description": "Units of potassium fertilizer in inventory."
+        },
+        {
+          "name": "pesticide",
+          "type": "integer",
+          "description": "Units of broad-spectrum pesticide in inventory."
+        },
+        {
+          "name": "harvested_crops",
+          "type": "dict[string, int]",
+          "description": "Maps crop_id to units harvested and not yet sold."
+        }
+      ]
+    },
+    {
+      "name": "PestPopulation",
+      "fields": [
+        {
+          "name": "regional_pest_pressure",
+          "type": "dict[string, int]",
+          "description": "Maps pest_id to baseline pressure (0-100) for the farm, affecting how quickly fields get infested (hidden from direct observation)."
+        },
+        {
+          "name": "resistance_level",
+          "type": "dict[string, float]",
+          "description": "Maps pest_id to resistance multiplier (starts at 1.0, increases by 0.2 per pesticide use against that pest; hidden)."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "survey_field",
+      "description": "Returns observable data for the specified field: current_crop, companion_crop, growth_stage, days_until_ready, and qualitative reports for soil nutrients (bands: 'depleted', 'low', 'moderate', 'adequate', 'rich') and pest level (bands: 'none', 'trace', 'light', 'moderate', 'heavy', 'severe'). Also returns a qualitative crop health note. Precondition: field_id must be valid. Effect: none. Return: dict with field info. Failure: 'Unknown field.' if field_id invalid.",
+      "parameters": [
+        {
+          "name": "field_id",
+          "type": "string",
+          "description": "The field identifier (field_01 to field_04).",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "survey_farm",
+      "description": "Returns a summary of all fields (crop, growth_stage, qualitative health, pest status) plus global farm state: current_season, current_year, budget, cumulative_profit, and recent season_events. Precondition: none. Effect: none. Return: dict with farm summary.",
+      "parameters": []
+    },
+    {
+      "name": "order_soil_test",
+      "description": "Returns a laboratory soil analysis with semi-quantitative NPK readings reported in bands of 10 (e.g., 'N: 40-50'), plus organic matter qualitative reading. Costs 10 budget. Precondition: budget >= 10. Effect: deducts 10 from budget. Return: dict with soil data. Failure: 'BUDGET EXHAUSTED.' if budget < 10.",
+      "parameters": [
+        {
+          "name": "field_id",
+          "type": "string",
+          "description": "The field to test.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "plant_crop",
+      "description": "Plants the specified main crop (and optional companion) in the field. Deducts 1 seed from inventory for each; if seeds unavailable and budget >= seed_cost, auto-purchases seed and deducts budget. Sets growth_stage to 'seedling', days_until_ready to the crop's seasons_to_mature. Companion crop will affect yield at harvest (synergy matrix). Preconditions: field must be bare or ready; current season must be in the crop's plant_seasons list. If companion is incompatible (hidden matrix), planting proceeds with a warning and yield penalty applies at harvest. Effect: updates field state, deducts seeds and/or budget. Return: confirmation with seed cost. Failures: 'Field is not ready for planting — it contains [current state].' if not bare/ready; '[Crop] cannot be planted in [season].' if season mismatch; 'Cannot afford [crop] seeds.' if insufficient budget.",
+      "parameters": [
+        {
+          "name": "field_id",
+          "type": "string",
+          "description": "Target field.",
+          "default": null
+        },
+        {
+          "name": "crop_id",
+          "type": "string",
+          "description": "Crop to plant.",
+          "default": null
+        },
+        {
+          "name": "companion_id",
+          "type": "string",
+          "description": "Optional companion crop to interplant.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "apply_fertilizer",
+      "description": "Applies specified units of NPK fertilizer to the field. Deducts from inventory each unit; if insufficient inventory, auto-purchases at 2 budget per unit. Each unit increases the respective soil nutrient by 1, capped at 100. Hidden: efficiency drops to 50% for P when soil_p > 80 (diminishing returns). Precondition: budget sufficient for auto-purchase. Effect: updates soil nutrients, deducts inventory and budget. Return: confirmation and total cost. Failure: 'BUDGET EXHAUSTED.' if budget insufficient.",
+      "parameters": [
+        {
+          "name": "field_id",
+          "type": "string",
+          "description": "Target field.",
+          "default": null
+        },
+        {
+          "name": "n_amount",
+          "type": "integer",
+          "description": "Units of N fertilizer (0-30).",
+          "default": 0
+        },
+        {
+          "name": "p_amount",
+          "type": "integer",
+          "description": "Units of P fertilizer (0-30).",
+          "default": 0
+        },
+        {
+          "name": "k_amount",
+          "type": "integer",
+          "description": "Units of K fertilizer (0-30).",
+          "default": 0
+        }
+      ]
+    },
+    {
+      "name": "apply_pesticide",
+      "description": "Applies 1 unit of pesticide to the field. Effectiveness depends on the dominant pest's current life stage (hidden: stage progression egg->larva->adult over seasons; pesticide is 3x effective during larval stage, 2x effective on eggs, 0.5x on adults) and the pest's resistance_level (starts at 1.0, increases by 0.2 each use against that pest). Reduces pest_level by: base_effectiveness (30) * stage_multiplier / resistance_level. Deducts 1 pesticide unit from inventory (auto-purchases at 15 budget if none). Precondition: pest_level > 0. Effect: reduces pest_level, increases resistance level for that pest (hidden), deducts inventory/budget. Return: qualitative outcome ('Pest population decimated' >=60% reduction, 'reduced' 30-59%, 'limited effect' <30%), plus pest species. Failures: 'No pest detected in this field.' if pest_level=0; 'BUDGET EXHAUSTED.' if auto-purchase fails.",
+      "parameters": [
+        {
+          "name": "field_id",
+          "type": "string",
+          "description": "Target field.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "advance_season",
+      "description": "Advances time by the specified number of seasons (1-4). For each season: (1) growth: days_until_ready decrements, reaches 0 -> stage 'ready'; (2) legume N fixation; (3) nutrient depletion for crops at 'growing' or later; (4) pest dynamics: proliferation based on crop attraction and regional pressure, spread between adjacent fields (10% of source); (5) winter (season=3): auto-harvest ready crops at 50% yield, kill non-hardy growing crops, soil regeneration (+3 NPK); (6) year wrap (3->0): budget +50 annual subsidy; (7) pest overwintering: regional pressure decays 30%, resistant strains carry over. Populates season_events. Precondition: count in range. Effect: advances state. Return: dict with new season, year, and list of events. Failure: error if count out of range.",
+      "parameters": [
+        {
+          "name": "count",
+          "type": "integer",
+          "description": "Number of seasons to advance (1-4).",
+          "default": 1
+        }
+      ]
+    },
+    {
+      "name": "harvest_field",
+      "description": "Harvests the crop in the specified field. Computes yield = base_yield_units * yield_multiplier, where yield_multiplier is computed from: soil fertility factor (average of soil_N/100, soil_P/100, soil_K/100; if any nutrient <20, cap at 0.5), rotation factor (same family consecutive: 0.75, 0.6, 0.4; legume->grass: 1.2), companion factor (synergy matrix: +15% for compatible, -15% for incompatible, else 1.0), pest factor (1.0 - pest_level/200). Adds yield units to inventory.harvested_crops. Resets field to 'bare'. Deducts crop demand from soil NPK. Records crop in rotation_history. Precondition: field growth_stage must be 'ready'. Effect: updates field and inventory. Return: harvest summary with yield amount, revenue value, and qualitative multiplier breakdown. Failure: 'Field is not ready for harvest.' if not ready.",
+      "parameters": [
+        {
+          "name": "field_id",
+          "type": "string",
+          "description": "Field to harvest.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "sell_crop",
+      "description": "Sells the specified quantity of harvested crop from inventory at its base_yield_value per unit. Adds revenue to budget and cumulative_profit. Precondition: sufficient quantity in inventory. Effect: reduces inventory, increases budget and profit. Return: confirmation with total revenue. Failure: 'Not enough [crop] in storage.'",
+      "parameters": [
+        {
+          "name": "crop_id",
+          "type": "string",
+          "description": "Crop to sell.",
+          "default": null
+        },
+        {
+          "name": "quantity",
+          "type": "integer",
+          "description": "Quantity to sell.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "buy_supplies",
+      "description": "Purchases the specified item and adds to inventory. Item can be 'seeds_<crop_id>' (seed cost per crop), 'fertilizer_n', 'fertilizer_p', 'fertilizer_k' (2 per unit), 'pesticide' (15 per unit). Quantity 1-50. Precondition: budget sufficient. Effect: deducts budget, adds to inventory. Return: confirmation with total cost. Failure: 'BUDGET EXHAUSTED.' if insufficient budget.",
+      "parameters": [
+        {
+          "name": "item",
+          "type": "string",
+          "description": "Item to buy (e.g., 'seeds_corn', 'fertilizer_n', 'pesticide').",
+          "default": null
+        },
+        {
+          "name": "quantity",
+          "type": "integer",
+          "description": "Number of units (1-50).",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "inspect_pest_lifecycle",
+      "description": "Returns a report on the pest population's current life stage distribution: qualitative breakdown (e.g., 'Mostly eggs with some larvae') and population trend (growing/stable/declining). Cost: 8 budget. Precondition: pest_level > 0 and budget >= 8. Effect: deducts budget. Return: dict with stage distribution and trend. Failures: 'No pest population detected.' if pest_level=0; 'BUDGET EXHAUSTED.' if budget < 8.",
+      "parameters": [
+        {
+          "name": "field_id",
+          "type": "string",
+          "description": "Field to inspect.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "submit_balance",
+      "description": "Win-condition check. If cumulative_profit >= target_profit (10000) and budget > 0, sets is_active=false and returns success. Otherwise returns a message showing the shortfall. Precondition: none. Effect: may end episode. Return: success or 'Not yet — cumulative profit is [X], need [target].'",
+      "parameters": []
+    }
+  ]
+}

@@ -1,0 +1,370 @@
+{
+  "name": "ReelDeal",
+  "description": "A film production simulation where the agent produces a mid-budget feature film from pre-production through release, discovering hidden crew and cast chemistry, editing decay, test screening saturation, shooting order fatigue, and marketing saturation to achieve critical (critic_score ≥ 70) and commercial (box office ≥ 2.5× total spend) success.",
+  "domain": "film",
+  "entities": [
+    {
+      "name": "ProductionState",
+      "fields": [
+        {
+          "name": "phase",
+          "type": "string",
+          "description": "Current production phase: pre_production, production, post_production, marketing, released, or failed. Gates which tools are available."
+        },
+        {
+          "name": "total_budget",
+          "type": "float",
+          "description": "Fixed total production budget (default 45,000,000)."
+        },
+        {
+          "name": "spent_so_far",
+          "type": "float",
+          "description": "Cumulative spend; deducts on hires and other costs."
+        },
+        {
+          "name": "contingency_remaining",
+          "type": "float",
+          "description": "10% reserve (default 4,500,000) that can be tapped via release_contingency."
+        },
+        {
+          "name": "marketing_budget",
+          "type": "float",
+          "description": "Accumulated marketing spend set via allocate_marketing."
+        },
+        {
+          "name": "days_elapsed",
+          "type": "integer",
+          "description": "Days since start; production must finish within 45 days, post-production within 90 days."
+        },
+        {
+          "name": "total_calls",
+          "type": "integer",
+          "description": "Total tool calls so far (max 250)."
+        },
+        {
+          "name": "call_limit",
+          "type": "integer",
+          "description": "Maximum allowed tool calls (250)."
+        },
+        {
+          "name": "is_active",
+          "type": "boolean",
+          "description": "True until win or loss."
+        },
+        {
+          "name": "genre",
+          "type": "string",
+          "description": "Film genre: action, comedy, drama, horror, sci_fi, thriller. Set at episode start."
+        },
+        {
+          "name": "raw_cut_quality_level",
+          "type": "string",
+          "description": "Qualitative descriptor of raw cut quality: rough, adequate, good, excellent, masterful."
+        },
+        {
+          "name": "editing_passes_used",
+          "type": "integer",
+          "description": "Number of editing passes completed (max 5)."
+        },
+        {
+          "name": "test_screenings_done",
+          "type": "integer",
+          "description": "Number of test screenings conducted (max 5)."
+        }
+      ]
+    },
+    {
+      "name": "CrewMember",
+      "fields": [
+        {
+          "name": "crew_id",
+          "type": "string",
+          "description": "Unique identifier."
+        },
+        {
+          "name": "role",
+          "type": "string",
+          "description": "One of: director, dp, composer, editor, production_designer."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Display name."
+        },
+        {
+          "name": "base_fee",
+          "type": "float",
+          "description": "Hiring cost."
+        },
+        {
+          "name": "reputation",
+          "type": "integer",
+          "description": "Public reputation 1–100."
+        }
+      ]
+    },
+    {
+      "name": "CastMember",
+      "fields": [
+        {
+          "name": "cast_id",
+          "type": "string",
+          "description": "Unique identifier."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Display name."
+        },
+        {
+          "name": "base_fee",
+          "type": "float",
+          "description": "Casting cost."
+        },
+        {
+          "name": "reputation",
+          "type": "integer",
+          "description": "Public reputation 1–100."
+        }
+      ]
+    },
+    {
+      "name": "Scene",
+      "fields": [
+        {
+          "name": "scene_id",
+          "type": "string",
+          "description": "Unique identifier."
+        },
+        {
+          "name": "requires_cast",
+          "type": "list",
+          "description": "List of cast_id strings required for this scene."
+        }
+      ]
+    },
+    {
+      "name": "TestScreeningResult",
+      "fields": [
+        {
+          "name": "screening_number",
+          "type": "integer",
+          "description": "Auto-incremented."
+        },
+        {
+          "name": "top_two_box_score",
+          "type": "float",
+          "description": "Percentage rating Excellent or Very Good (0–100)."
+        },
+        {
+          "name": "definite_recommend",
+          "type": "float",
+          "description": "Percentage Definitely Recommend (0–100)."
+        },
+        {
+          "name": "feedback_categories",
+          "type": "dict",
+          "description": "Map of category (pacing, characters, story_clarity, visuals, ending) to qualitative rating: needs_work, good, strong."
+        },
+        {
+          "name": "generated_after_editing",
+          "type": "boolean",
+          "description": "True if screening was conducted after an editing pass."
+        }
+      ]
+    },
+    {
+      "name": "FinishedFilm",
+      "fields": [
+        {
+          "name": "final_quality_score",
+          "type": "float",
+          "description": "Composite quality 0–100."
+        },
+        {
+          "name": "critic_score",
+          "type": "float",
+          "description": "Average critic rating 0–100."
+        },
+        {
+          "name": "box_office_revenue",
+          "type": "float",
+          "description": "Total domestic box office."
+        },
+        {
+          "name": "profit",
+          "type": "float",
+          "description": "Revenue minus total spend (production + marketing)."
+        },
+        {
+          "name": "award_nominations",
+          "type": "list",
+          "description": "List of award categories earned."
+        },
+        {
+          "name": "audience_score",
+          "type": "string",
+          "description": "CinemaScore-equivalent letter grade."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "list_crew",
+      "description": "Returns a list of all available CrewMember objects with their visible fields (crew_id, role, name, base_fee, reputation). No hidden fields are exposed.",
+      "parameters": [],
+      "returns": "list of CrewMember"
+    },
+    {
+      "name": "list_cast",
+      "description": "Returns a list of all available CastMember objects with their visible fields (cast_id, name, base_fee, reputation). No hidden fields are exposed.",
+      "parameters": [],
+      "returns": "list of CastMember"
+    },
+    {
+      "name": "list_scenes",
+      "description": "Returns a list of all Scene objects with their visible fields (scene_id, requires_cast). No hidden fields are exposed.",
+      "parameters": [],
+      "returns": "list of Scene"
+    },
+    {
+      "name": "hire_crew",
+      "description": "Hires a crew member for their base_fee. Deducts fee from budget. Fails if insufficient budget or if a crew member with the same role is already hired. Phase must be pre_production. After this call, phase advances to production if at least one director is hired and total spent < budget. Returns confirmation with crew_id, role, name, fee_charged, budget_remaining.",
+      "parameters": [
+        {
+          "name": "crew_id",
+          "type": "string",
+          "description": "ID of crew member to hire.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "cast_actor",
+      "description": "Casts an actor for their base_fee. Deducts from budget. Fails if insufficient budget or if the actor is already cast. Phase must be pre_production. Returns confirmation with cast_id, name, fee_charged, budget_remaining.",
+      "parameters": [
+        {
+          "name": "cast_id",
+          "type": "string",
+          "description": "ID of actor to cast.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "allocate_budget",
+      "description": "Sets departmental budget allocations. Must be called after crew hired but before any shoot_scene. Phase must be pre_production. Allocations dict keys: camera, art_direction, visual_effects, sound, music, costumes. Values are amounts. Sum cannot exceed remaining production budget. Each department has a hidden efficiency curve; returns confirmation with each department's allocation and a qualitative assessment ('moderate', 'well funded', 'lavish') that hints at position on efficiency curve.",
+      "parameters": [
+        {
+          "name": "allocations",
+          "type": "dict",
+          "description": "Mapping of department names to allocated amounts.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "schedule_scenes",
+      "description": "Sets the shooting order of all scenes. Takes a list of all scene_ids in desired order. Must be called after allocate_budget and before any shoot_scene. Fails if scenes already scheduled or if any scene_id is invalid. Phase advances to production after successful call. Returns mapping of scene_id to scheduled day (1-indexed).",
+      "parameters": [
+        {
+          "name": "scene_order",
+          "type": "list",
+          "description": "List of scene_ids in shooting order.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "shoot_scene",
+      "description": "Shoots one scene. Requires scene to be scheduled and crew/cast hired. Phase must be production. Computes base_quality using hidden factors (script_quality, crew chemistry, cast chemistry, genre affinity, budget allocation effect, fatigue penalty). Returns scene_id and a qualitative descriptor ('rough', 'adequate', 'good', 'excellent', 'masterful'). Updates raw_cut_quality_level accordingly.",
+      "parameters": [
+        {
+          "name": "scene_id",
+          "type": "string",
+          "description": "ID of scene to shoot.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "reshoot_scene",
+      "description": "Reshoots a previously shot scene. Increments internal reshoot count. Costs $150,000. Each reshoot yields diminishing improvement (first +~15% of gap to max, second +~8%, third +~3%, fourth+ may reduce quality). Returns a qualitative quality change descriptor ('improved', 'slightly improved', 'no noticeable change', 'overworked'). Phase must be production.",
+      "parameters": [
+        {
+          "name": "scene_id",
+          "type": "string",
+          "description": "ID of scene to reshoot.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "conduct_test_screening",
+      "description": "Shows current rough cut to a test audience. Requires at least 3 scenes shot and phase must be production or post_production. Returns a TestScreeningResult with top_two_box_score, definite_recommend, feedback_categories, and generated_after_editing flag. Hidden: after the 3rd screening, scores become ±8% noisy and feedback categories unreliable. Cannot be called more than 5 times.",
+      "parameters": []
+    },
+    {
+      "name": "edit_film",
+      "description": "Performs one editing pass on the rough cut. Consumes 10 days and $200,000. Phase must be post_production. Improves raw_cut_quality by a hidden percentage based on editor's experience_bonus (10–25% of gap to max on first pass, then diminishing). After 5 passes, if raw cut is low, quality may decrease. Returns qualitative description ('minor polish', 'significant improvement', 'transformative cut'). Can be called up to 5 times.",
+      "parameters": []
+    },
+    {
+      "name": "set_release_date",
+      "description": "Sets the release season. Phase must be post_production. Season must be one of: winter, spring, summer, fall. Can only be called once. After calling, phase advances to marketing. Returns confirmation with season set.",
+      "parameters": [
+        {
+          "name": "season",
+          "type": "string",
+          "description": "Release season.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "allocate_marketing",
+      "description": "Allocates additional marketing spend. Phase must be marketing. Can be called multiple times; amount accumulates. Marketing has hidden diminishing returns: first $5M strong, $5–10M moderate, $10–15M weak, beyond negligible. Returns qualitative assessment ('moderate campaign', 'strong campaign', 'saturation-level campaign').",
+      "parameters": [
+        {
+          "name": "amount",
+          "type": "float",
+          "description": "Marketing dollars to allocate.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "release_film",
+      "description": "Finalizes and releases the film. Phase must be marketing. Computes final quality, critic score, box office, profit, award nominations, audience score using all hidden mechanics (chemistry, editing, screenings, season, marketing, etc.). Returns a FinishedFilm object with all fields. Phase becomes released.",
+      "parameters": []
+    },
+    {
+      "name": "release_contingency",
+      "description": "Taps into the contingency reserve. Can only be used when another tool fails due to insufficient budget (i.e., a prior call refused with 'insufficient budget'). Deducts amount from contingency_remaining and adds to main budget. Returns updated budget info.",
+      "parameters": [
+        {
+          "name": "amount",
+          "type": "float",
+          "description": "Amount to release from contingency.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "status",
+      "description": "Returns the current ProductionState with all visible fields: phase, total_budget, spent_so_far, contingency_remaining, marketing_budget, days_elapsed, total_calls, call_limit, is_active, genre, raw_cut_quality_level, editing_passes_used, test_screenings_done. No hidden values are exposed.",
+      "parameters": []
+    },
+    {
+      "name": "declare_success",
+      "description": "Checks win condition: critic_score >= 70 AND box_office_revenue >= 2.5 × (total_budget + marketing_budget). Can only be called after release_film. If met, sets is_active = false and returns success. Otherwise returns failure message listing which condition(s) not met.",
+      "parameters": []
+    },
+    {
+      "name": "get_market_insights",
+      "description": "Provides qualitative hints about the film's genre. Returns a message like: 'Your film is a [genre]. According to industry trends, [genre] films tend to perform best when released in [hinted season] and critics often prioritize [hinted aspects].' This is the only source of hidden genre-season and critic preference information. Phase-independent.",
+      "parameters": []
+    }
+  ]
+}

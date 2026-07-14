@@ -1,0 +1,335 @@
+{
+  "name": "CropWarden",
+  "description": "A crop rotation and soil management discovery environment where the agent manages a 2×3 grid of farm plots over 9 growing seasons. The agent must discover hidden mechanics governing soil nutrient dynamics, rotation effects, pest emergence, companion planting synergies, and budget constraints, while achieving a cumulative yield of 600 units and maintaining soil health above 0.4 each season.",
+  "domain": "agriculture",
+  "entities": [
+    {
+      "name": "FarmState",
+      "fields": [
+        {
+          "name": "current_season",
+          "type": "integer",
+          "description": "0=Spring, 1=Summer, 2=Fall. Wraps every 3; year increments on wrap to 0."
+        },
+        {
+          "name": "current_year",
+          "type": "integer",
+          "description": "Year counter (1-3)."
+        },
+        {
+          "name": "total_seasons_elapsed",
+          "type": "integer",
+          "description": "Seasons elapsed (0-8)."
+        },
+        {
+          "name": "is_active",
+          "type": "boolean",
+          "description": "Episode ongoing. Set False on win, loss, or after 250 tool calls."
+        },
+        {
+          "name": "total_calls",
+          "type": "integer",
+          "description": "Tool calls made so far."
+        },
+        {
+          "name": "cumulative_yield",
+          "type": "float",
+          "description": "Sum of all harvested crop yields across all plots and seasons."
+        },
+        {
+          "name": "cumulative_revenue",
+          "type": "float",
+          "description": "Sum of revenue from harvested crops (yield × market_price)."
+        },
+        {
+          "name": "yield_target",
+          "type": "float",
+          "description": "600.0 – cumulative yield needed to win."
+        },
+        {
+          "name": "soil_health_index",
+          "type": "float",
+          "description": "Composite index (0.0–1.0) computed from average N, P, K, pH across all plots. Recalculated at each season end. Win requires > 0.4 every season."
+        },
+        {
+          "name": "budget",
+          "type": "float",
+          "description": "Remaining budget for seeds, fertilizer, pesticide. Non-renewable, starts at 200."
+        },
+        {
+          "name": "last_event_log",
+          "type": "list",
+          "description": "Key events from the most recent season advance."
+        },
+        {
+          "name": "hidden_weather_pattern",
+          "type": "string",
+          "description": "Per-episode random assignment: 'normal' (60%), 'wet' (20%), or 'dry' (20%). Affects pest emergence probability and irrigation effectiveness. Not directly observable; inferred from yield anomalies."
+        }
+      ]
+    },
+    {
+      "name": "Plot",
+      "fields": [
+        {
+          "name": "plot_id",
+          "type": "string",
+          "description": "One of 'plot_01' through 'plot_06' arranged in a 2×3 grid."
+        },
+        {
+          "name": "crop_planted",
+          "type": "string",
+          "description": "Current crop or None (fallow). One of: 'corn', 'soybean', 'wheat', 'tomato', 'pea', 'sunflower', 'squash', 'marigold', or None."
+        },
+        {
+          "name": "growth_stage",
+          "type": "string",
+          "description": "'fallow', 'planted', 'seedling', 'mature', or 'harvested'. Advanced by advance_season."
+        },
+        {
+          "name": "yield_this_season",
+          "type": "float",
+          "description": "Yield harvested when crop reaches maturity. Computed at harvest time."
+        },
+        {
+          "name": "revenue_this_season",
+          "type": "float",
+          "description": "Revenue = yield × market_price."
+        },
+        {
+          "name": "has_pest_infestation",
+          "type": "boolean",
+          "description": "True if a pest is currently active."
+        },
+        {
+          "name": "pest_type",
+          "type": "string",
+          "description": "One of 'corn_rootworm', 'soybean_aphid', 'tomato_hornworm', 'whitefly', or None."
+        },
+        {
+          "name": "pest_severity",
+          "type": "float",
+          "description": "0.0–1.0. Reduces yield proportionally."
+        },
+        {
+          "name": "previous_crop",
+          "type": "string",
+          "description": "Crop planted in the previous season (for rotation effect calculation)."
+        },
+        {
+          "name": "n_level",
+          "type": "float",
+          "description": "Soil nitrogen (0–100 scale, hidden exact value). Initial random 60–80."
+        },
+        {
+          "name": "p_level",
+          "type": "float",
+          "description": "Soil phosphorus (0–100 scale, hidden exact value). Initial random 40–60."
+        },
+        {
+          "name": "k_level",
+          "type": "float",
+          "description": "Soil potassium (0–100 scale, hidden exact value). Initial random 50–70."
+        },
+        {
+          "name": "ph",
+          "type": "float",
+          "description": "Soil pH (4.0–8.0, hidden exact value). Initial random 6.0–7.0."
+        },
+        {
+          "name": "organic_matter",
+          "type": "float",
+          "description": "Organic matter (0–1.0). Increases slowly from fallow/cover crops, decreases with pesticide use."
+        },
+        {
+          "name": "consecutive_same_crop",
+          "type": "integer",
+          "description": "How many consecutive seasons this plot has had the same crop (resets on change or fallow). Hidden, used for pest emergence."
+        },
+        {
+          "name": "n_applied",
+          "type": "float",
+          "description": "N fertilizer applied this season (tracks cumulative for over-application penalty)."
+        },
+        {
+          "name": "p_applied",
+          "type": "float",
+          "description": "P fertilizer applied this season."
+        },
+        {
+          "name": "k_applied",
+          "type": "float",
+          "description": "K fertilizer applied this season."
+        }
+      ]
+    },
+    {
+      "name": "CropType",
+      "fields": [
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Crop name."
+        },
+        {
+          "name": "base_yield",
+          "type": "float",
+          "description": "Base yield before modifiers."
+        },
+        {
+          "name": "seed_cost",
+          "type": "float",
+          "description": "Cost to plant this crop."
+        },
+        {
+          "name": "n_removal",
+          "type": "float",
+          "description": "Nitrogen removed per unit harvested."
+        },
+        {
+          "name": "p_removal",
+          "type": "float",
+          "description": "Phosphorus removed per unit harvested."
+        },
+        {
+          "name": "k_removal",
+          "type": "float",
+          "description": "Potassium removed per unit harvested."
+        },
+        {
+          "name": "ideal_ph_min",
+          "type": "float",
+          "description": "Minimum ideal pH."
+        },
+        {
+          "name": "ideal_ph_max",
+          "type": "float",
+          "description": "Maximum ideal pH."
+        },
+        {
+          "name": "pest_attracted",
+          "type": "string",
+          "description": "Pest type this crop attracts (or 'none')."
+        },
+        {
+          "name": "market_price",
+          "type": "float",
+          "description": "Price per unit yield."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "plant_crop",
+      "description": "Plants a crop in a specified plot. The plot must be fallow or have a harvested crop. Costs seed cost from budget. After planting, growth progresses over seasons via advance_season. Refuses if plot already has an unharvested crop, budget insufficient, invalid plot_id, or unknown crop_type. Returns confirmation with budget remaining.",
+      "parameters": [
+        {
+          "name": "plot_id",
+          "type": "string",
+          "description": "ID of the plot to plant in.",
+          "default": null
+        },
+        {
+          "name": "crop_type",
+          "type": "string",
+          "description": "Crop to plant: corn, soybean, wheat, tomato, pea, sunflower, squash, marigold, or None for fallow.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "apply_fertilizer",
+      "description": "Applies N, P, K fertilizer to a specified plot. The amounts are recorded and used in yield computation at harvest. Over-application above crop uptake capacity triggers yield penalty and soil pH decline. Costs 0.2 budget per total unit applied. Refuses if budget insufficient, no crop planted, negative amounts, or invalid plot_id.",
+      "parameters": [
+        {
+          "name": "plot_id",
+          "type": "string",
+          "description": "ID of the plot to fertilize.",
+          "default": null
+        },
+        {
+          "name": "n_amount",
+          "type": "float",
+          "description": "Amount of nitrogen to apply (0-50).",
+          "default": null
+        },
+        {
+          "name": "p_amount",
+          "type": "float",
+          "description": "Amount of phosphorus to apply (0-50).",
+          "default": null
+        },
+        {
+          "name": "k_amount",
+          "type": "float",
+          "description": "Amount of potassium to apply (0-50).",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "apply_pesticide",
+      "description": "Applies broad-spectrum pesticide to a plot. Reduces pest_severity by 70% (floor 0). Costs 8 budget units. Each application reduces organic_matter by 0.02 and soil_health_index by 0.01 (hidden side effects). Warns if no pest present but still applies cost and penalties. Refuses if budget insufficient or invalid plot_id.",
+      "parameters": [
+        {
+          "name": "plot_id",
+          "type": "string",
+          "description": "ID of the plot to apply pesticide.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "irrigate",
+      "description": "Applies irrigation to a plot. Costs 3 budget units. In dry weather, prevents drought stress penalty. In normal weather, provides a 3% yield bonus. In wet weather, does nothing but costs budget. Refuses if budget insufficient or invalid plot_id.",
+      "parameters": [
+        {
+          "name": "plot_id",
+          "type": "string",
+          "description": "ID of the plot to irrigate.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "advance_season",
+      "description": "Advances time by one season. For each planted plot, advances growth_stage: planted→seedling→mature→harvested. For plots reaching mature, computes yield using hidden formula (base_yield × soil_suitability × rotation_factor × companion_factor × pest_factor × over_fertilization_penalty). Depletes soil nutrients, checks pest emergence, applies companion effects, recomputes soil_health_index, and updates budget. Returns new season, year, season_events list, cumulative_yield, soil_health_index, budget_remaining. Refuses if not active.",
+      "parameters": []
+    },
+    {
+      "name": "soil_test",
+      "description": "Returns qualitative soil assessments for a plot: N, P, K levels (depleted, low, moderate, adequate, excessive), pH (exact numeric), organic matter (low, moderate, high), and a soil health note. Refuses if invalid plot_id.",
+      "parameters": [
+        {
+          "name": "plot_id",
+          "type": "string",
+          "description": "ID of the plot to test.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "observe_plot",
+      "description": "Returns visible plot state: crop_planted, growth_stage, has_pest_infestation, pest_type, pest_severity (qualitative: light, moderate, severe), previous_crop, and qualitative soil report (same as soil_test but without organic matter note). Refuses if invalid plot_id.",
+      "parameters": [
+        {
+          "name": "plot_id",
+          "type": "string",
+          "description": "ID of the plot to observe.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "farm_status",
+      "description": "Returns global state: current_season, current_year, cumulative_yield, yield_target, soil_health_index, budget_remaining, is_active, total_calls, and a summary table of all plots (plot_id, crop, growth_stage, has_pest). No side effects.",
+      "parameters": []
+    },
+    {
+      "name": "declare_complete",
+      "description": "Checks win conditions: cumulative_yield ≥ 600 AND soil_health_index > 0.4 for all past seasons. On success sets is_active=False and returns success message. On failure explains which condition is unmet. Refuses if not active.",
+      "parameters": []
+    }
+  ]
+}
