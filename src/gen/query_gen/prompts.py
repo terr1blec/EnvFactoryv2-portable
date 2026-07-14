@@ -258,6 +258,18 @@ The following is the observable trajectory produced by the candidate agent:
 The current environment is already in the state produced by the previous agent. Use the available tools to inspect that state and decide whether the task was actually completed successfully. Check every requirement before returning your verdict.
 """
 
+AGENT_JUDGE_TEACHER_FINALIZE_PROMPT = """# Role
+You are finalizing a verification task after the tool-call budget has been exhausted.
+Tool use is no longer available. Use only the task, candidate trajectory, and tool evidence already present in the conversation.
+
+# Output Schema
+Output exactly these XML tags and do not request or emit additional tool calls:
+<decision>true or false</decision>
+<evidence>
+Concise evidence for the decision: what was checked, what matched, and what failed or remained missing.
+</evidence>
+"""
+
 # =============================================================================
 # Select Agent
 # =============================================================================

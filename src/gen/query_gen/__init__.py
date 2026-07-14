@@ -50,6 +50,7 @@ from src.gen.query_gen.prompts import (
     SOLVE_AGENT_PROMPT, SOLVE_FINALIZE_AGENT_PROMPT,
     JUDGE_AGENT_PROMPT, JUDGE_AGENT_USER_PROMPT,
     AGENT_JUDGE_TEACHER_PROMPT, AGENT_JUDGE_TEACHER_USER_PROMPT,
+    AGENT_JUDGE_TEACHER_FINALIZE_PROMPT,
     SELECT_AGENT_PROMPT, SELECT_AGENT_USER_PROMPT,
     GRADE_AGENT_PROMPT, GRADE_AGENT_USER_PROMPT, GRADE_AGENT_MUTATE_PROMPT
 )
@@ -223,6 +224,12 @@ class QueryGen(Gen):
             model=self.agent_judge_teacher_model,
             model_settings=self.model_settings,
             instructions=get_agent_judge_teacher_instructions,
+        )
+        self.agent_judge_teacher_finalize_agent = Agent(
+            name="AgentJudgeTeacherFinalize",
+            model=self.agent_judge_teacher_model,
+            model_settings=self.model_settings,
+            instructions=AGENT_JUDGE_TEACHER_FINALIZE_PROMPT,
         )
         self.select_agent = Agent(
             name="SelectAgent",
@@ -779,6 +786,7 @@ class QueryGen(Gen):
         session = self.context_manager.get_session(id=context.id, sub_id=sub_id)
         init_state = deepcopy(attempt.final_state)
         prompt = self.context_manager.get_prompt(id=context.id, sub_id=sub_id)
+        previous_trajectory = []
         if prompt is None:
             trajectory_mode = getattr(self.config, "judge_trajectory_mode", "full")
             if trajectory_mode == "ajbench":
@@ -806,14 +814,19 @@ class QueryGen(Gen):
                 query=task.query,
                 trajectory=candidate_trajectory,
             )
+        else:
+            attempt.agent_judge_teacher_retry_count += 1
+            previous_trajectory = deepcopy(attempt.agent_judge_teacher_trajectory)
 
-        trajectory = [{"role": "user", "content": prompt}]
+        trajectory = previous_trajectory + [{"role": "user", "content": prompt}]
         client_ids = {}
         final_state = deepcopy(init_state)
         output_json = {}
         decision = None
         evidence = ""
         error = ""
+        tool_rounds = 0
+        malformed_tool_attempts = 0
 
         def get_client(env: str) -> str:
             client_id = client_ids.get(env)
@@ -824,7 +837,7 @@ class QueryGen(Gen):
             return client_id
 
         try:
-            for _ in range(self.config.max_tool_rounds):
+            while tool_rounds < self.config.max_tool_rounds:
                 history_steps = await self.context_manager.get_session_steps(context.id, sub_id)
                 output = await Runner.run(
                     agent, input=prompt, session=session, context=context, max_turns=self.config.max_agent_turns,
@@ -848,6 +861,7 @@ class QueryGen(Gen):
                         "content": tool_responses,
                     })
                     prompt = parser.format_tool_responses(tool_responses)
+                    tool_rounds += 1
                 else:
                     trajectory.append({
                         "role": "assistant",
@@ -855,6 +869,11 @@ class QueryGen(Gen):
                         "content": output.final_output,
                     })
                     if parser.is_tool_call_attempt(output.final_output):
+                        malformed_tool_attempts += 1
+                        if malformed_tool_attempts >= self.config.max_agent_turns:
+                            raise RuntimeError(
+                                "AgentJudgeTeacher repeatedly emitted malformed tool calls"
+                            )
                         trajectory.append({
                             "role": "user",
                             "content": TOOL_PARSE_ERROR,
@@ -862,20 +881,47 @@ class QueryGen(Gen):
                         prompt = TOOL_PARSE_ERROR
                         continue
                     break
+            else:
+                history_steps = await self.context_manager.get_session_steps(
+                    context.id, sub_id
+                )
+                output = await Runner.run(
+                    self.agent_judge_teacher_finalize_agent,
+                    input=prompt,
+                    session=session,
+                    context=context,
+                    max_turns=self.config.max_agent_turns,
+                )
+                output_json = await self.log(
+                    id=context.id,
+                    sub_id=sub_id,
+                    agent=self.agent_judge_teacher_finalize_agent,
+                    output=output,
+                    history=history_steps,
+                )
+                trajectory.append({
+                    "role": "assistant",
+                    "reasoning_content": output_json["reasoning_content"],
+                    "content": output.final_output,
+                })
             assert "decision" in output_json, "Your final output must include the XML tag <decision></decision>."
             assert "evidence" in output_json, "Your final output must include the XML tag <evidence></evidence>."
             decision = to_bool(output_json["decision"])
             evidence = output_json["evidence"]
         except Exception as exc:
             error = f"{type(exc).__name__}: {exc}"
+            attempt.agent_judge_teacher_retry_errors.append(error)
             raise
         finally:
             for env, client_id in client_ids.items():
                 final_state[env] = self.tool_manager.close_client(client_id)
             attempt.agent_judge_teacher_trajectory = trajectory
-            attempt.agent_judge_teacher_state_diff = self._render_state_diff(init_state, final_state)
+            state_diff = self._render_state_diff(init_state, final_state)
+            mutated = state_diff != "No environment state changed."
+            if mutated or not attempt.agent_judge_teacher_mutated:
+                attempt.agent_judge_teacher_state_diff = state_diff
             attempt.agent_judge_teacher_mutated = (
-                attempt.agent_judge_teacher_state_diff != "No environment state changed."
+                attempt.agent_judge_teacher_mutated or mutated
             )
             attempt.agent_judge_teacher_decision = decision
             attempt.agent_judge_teacher_evidence = evidence

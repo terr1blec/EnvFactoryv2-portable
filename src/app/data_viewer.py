@@ -330,6 +330,8 @@ def _judge_sft_preview(attempt, judge_config):
             'grade_agreement': status['grade_agreement'],
             'judge_mutated_environment': status['mutated'],
             'judge_state_diff': attempt.get('agent_judge_teacher_state_diff', ''),
+            'judge_retry_count': status['retry_count'],
+            'judge_retry_errors': attempt.get('agent_judge_teacher_retry_errors', []) or [],
             'judge_error': status['judge_error'],
             'rejection_reasons': status['rejection_reasons'],
         },

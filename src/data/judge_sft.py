@@ -122,6 +122,20 @@ def _grade_agrees(
     return decision == checklist_decision
 
 
+def _judge_retry_count(attempt: dict) -> int:
+    explicit_count = attempt.get("agent_judge_teacher_retry_count")
+    if not isinstance(explicit_count, int) or isinstance(explicit_count, bool):
+        explicit_count = 0
+    trajectory_count = sum(
+        1
+        for step in (attempt.get("agent_judge_teacher_trajectory") or [])
+        if step.get("role") == "user"
+        and "Error attempt:" in str(step.get("content", ""))
+        and "Please retry" in str(step.get("content", ""))
+    )
+    return max(explicit_count, trajectory_count)
+
+
 def judge_attempt_status(attempt: dict) -> dict:
     """Return the shared all/verified eligibility decision for one judge trace."""
     complete = _is_complete_attempt(attempt)
@@ -141,7 +155,14 @@ def judge_attempt_status(attempt: dict) -> dict:
             "No environment state changed.",
         )
     judge_error = attempt.get("agent_judge_teacher_error") or ""
-    verified = complete and not judge_error and not mutated and grade_agreement is True
+    retry_count = _judge_retry_count(attempt)
+    verified = (
+        complete
+        and not judge_error
+        and not mutated
+        and retry_count == 0
+        and grade_agreement is True
+    )
 
     reasons = []
     if not complete:
@@ -150,6 +171,8 @@ def judge_attempt_status(attempt: dict) -> dict:
         reasons.append("judge_error")
     if mutated:
         reasons.append("mutation")
+    if retry_count:
+        reasons.append("retry")
     if grade_agreement is None:
         reasons.append("missing_grade")
     elif not grade_agreement:
@@ -160,6 +183,7 @@ def judge_attempt_status(attempt: dict) -> dict:
         "verified": verified,
         "grade_agreement": grade_agreement,
         "mutated": mutated,
+        "retry_count": retry_count,
         "judge_error": judge_error,
         "rejection_reasons": reasons,
     }
@@ -174,6 +198,7 @@ def _empty_stats() -> dict:
         "rejected": {
             "judge_error": 0,
             "mutation": 0,
+            "retry": 0,
             "missing_grade": 0,
             "grade_disagreement": 0,
         },
@@ -219,6 +244,7 @@ def convert_sample_to_judge_sft_rows(
                 grade_score = attempt.get("grade_score")
                 grade_agreement = status["grade_agreement"]
                 mutated = status["mutated"]
+                retry_count = status["retry_count"]
                 judge_error = status["judge_error"]
 
                 row = {
@@ -249,6 +275,10 @@ def convert_sample_to_judge_sft_rows(
                         "grade_report": attempt.get("grade_report") or {},
                         "grade_agreement": grade_agreement,
                         "judge_mutated_environment": mutated,
+                        "judge_retry_count": retry_count,
+                        "judge_retry_errors": (
+                            attempt.get("agent_judge_teacher_retry_errors") or []
+                        ),
                         "judge_error": judge_error,
                     },
                 }
@@ -262,6 +292,8 @@ def convert_sample_to_judge_sft_rows(
                         stats["rejected"]["judge_error"] += 1
                     if mutated:
                         stats["rejected"]["mutation"] += 1
+                    if retry_count:
+                        stats["rejected"]["retry"] += 1
                     if grade_agreement is None:
                         stats["rejected"]["missing_grade"] += 1
                     elif not grade_agreement:

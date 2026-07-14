@@ -60,6 +60,8 @@ class SftViewerTest(unittest.TestCase):
             "max_tool_rounds",
             preview["metadata"]["termination_reason"],
         )
+        self.assertEqual(0, preview["metadata"]["judge_retry_count"])
+        self.assertEqual([], preview["metadata"]["judge_retry_errors"])
 
     def test_parser_includes_uncommitted_current_turn(self):
         raw = json.loads(Path("tests/fixtures/judge_sft_sample.json").read_text(encoding="utf-8"))

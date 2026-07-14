@@ -172,6 +172,35 @@ class JudgeSftConversionTest(unittest.TestCase):
         self.assertEqual([], verified_rows)
         self.assertEqual(1, stats["incomplete"])
 
+    def test_retry_trace_is_kept_in_all_but_rejected_from_verified(self):
+        retried = _attempt(True, 1.0)
+        retried["agent_judge_teacher_retry_count"] = 1
+        retried["agent_judge_teacher_retry_errors"] = ["AssertionError: missing decision"]
+
+        all_rows, verified_rows, stats = convert_sample_to_judge_sft_rows(
+            _sample([retried]), "sample.json"
+        )
+
+        self.assertEqual(1, len(all_rows))
+        self.assertEqual([], verified_rows)
+        self.assertEqual(1, stats["rejected"]["retry"])
+        self.assertEqual(1, all_rows[0]["metadata"]["judge_retry_count"])
+
+    def test_legacy_retry_prompt_is_rejected_from_verified(self):
+        retried = _attempt(True, 1.0)
+        retried["agent_judge_teacher_trajectory"][0] = {
+            "role": "user",
+            "content": "⚠️ Error attempt: AssertionError('missing decision'). Please retry...",
+        }
+
+        all_rows, verified_rows, stats = convert_sample_to_judge_sft_rows(
+            _sample([retried]), "legacy.json"
+        )
+
+        self.assertEqual(1, len(all_rows))
+        self.assertEqual([], verified_rows)
+        self.assertEqual(1, stats["rejected"]["retry"])
+
     def test_includes_uncommitted_current_turn(self):
         sample = _sample([])
         sample["current_turn"] = {

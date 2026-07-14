@@ -14,12 +14,16 @@ from src.gen.query_gen.query import Attempt, Task, Turn
 class FakeContextManager:
     def __init__(self):
         self.session = object()
+        self.prompts = {}
 
     def get_session(self, **kwargs):
         return self.session
 
     def get_prompt(self, **kwargs):
-        return None
+        return self.prompts.pop((kwargs["id"], kwargs["sub_id"]), None)
+
+    def set_prompt(self, id, sub_id, prompt):
+        self.prompts[(id, sub_id)] = prompt
 
     async def get_session_steps(self, *args, **kwargs):
         return 0
@@ -298,7 +302,7 @@ class SolveFinalizationTest(unittest.IsolatedAsyncioTestCase):
 
 class AgentJudgePersistenceTest(unittest.IsolatedAsyncioTestCase):
     def make_gen_and_context(self):
-        config = SimpleNamespace(max_tool_rounds=2, max_agent_turns=2)
+        config = SimpleNamespace(max_tool_rounds=2, max_agent_turns=2, max_retries=1)
         attempt = Attempt(
             trajectory=[{"role": "user", "content": "do it"}],
             final_state={"Demo": {"value": 1}},
@@ -314,6 +318,9 @@ class AgentJudgePersistenceTest(unittest.IsolatedAsyncioTestCase):
         gen.config = config
         gen.logger = SimpleNamespace(logger=logging.getLogger("judge-persistence-test"))
         gen.agent_judge_teacher_agent = SimpleNamespace(name="AgentJudgeTeacher")
+        gen.agent_judge_teacher_finalize_agent = SimpleNamespace(
+            name="AgentJudgeTeacherFinalize"
+        )
         gen.context_manager = FakeContextManager()
         gen.template = SimpleNamespace(tool_parser=FakeParser())
         gen.tool_manager = FakeToolManager()
@@ -334,6 +341,67 @@ class AgentJudgePersistenceTest(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(attempt.agent_judge_teacher_mutated)
         self.assertIn("value", attempt.agent_judge_teacher_state_diff)
         self.assertEqual(True, attempt.agent_judge_teacher_decision)
+        self.assertEqual("", attempt.agent_judge_teacher_error)
+
+    async def test_tool_budget_runs_one_no_tools_judge_finalization(self):
+        gen, context, attempt = self.make_gen_and_context()
+        outputs = [
+            SimpleNamespace(final_output="TOOL"),
+            SimpleNamespace(final_output="TOOL"),
+            SimpleNamespace(final_output="DONE"),
+        ]
+        gen.log = AsyncMock(side_effect=[
+            {"reasoning_content": "inspect once"},
+            {"reasoning_content": "inspect twice"},
+            {
+                "reasoning_content": "finalize",
+                "decision": "true",
+                "evidence": "value is 2",
+            },
+        ])
+        runner = AsyncMock(side_effect=outputs)
+
+        with patch("src.gen.query_gen.Runner.run", new=runner):
+            await QueryGen._agent_judge_teacher_one.__wrapped__(
+                gen, context, 0, sub_id="judge:0"
+            )
+
+        self.assertEqual(2, gen.tool_manager.call_count)
+        self.assertEqual(3, runner.await_count)
+        self.assertEqual(
+            gen.agent_judge_teacher_finalize_agent,
+            runner.await_args_list[-1].args[0],
+        )
+        self.assertEqual("assistant", attempt.agent_judge_teacher_trajectory[-1]["role"])
+        self.assertTrue(attempt.agent_judge_teacher_decision)
+
+    async def test_successful_retry_preserves_original_judge_trajectory(self):
+        gen, context, attempt = self.make_gen_and_context()
+        gen.log = AsyncMock(side_effect=[
+            {"reasoning_content": "missing verdict"},
+            {
+                "reasoning_content": "corrected verdict",
+                "decision": "true",
+                "evidence": "verified after retry",
+            },
+        ])
+        runner = AsyncMock(side_effect=[
+            SimpleNamespace(final_output="I am not done"),
+            SimpleNamespace(final_output="<decision>true</decision>"),
+        ])
+
+        with patch("src.gen.query_gen.Runner.run", new=runner):
+            await gen._agent_judge_teacher_one(context, 0, sub_id="judge:0")
+
+        trajectory = attempt.agent_judge_teacher_trajectory
+        self.assertIn("# Task", trajectory[0]["content"])
+        self.assertEqual(
+            ["user", "assistant", "user", "assistant"],
+            [step["role"] for step in trajectory],
+        )
+        self.assertIn("Error attempt", trajectory[2]["content"])
+        self.assertEqual(1, attempt.agent_judge_teacher_retry_count)
+        self.assertEqual(1, len(attempt.agent_judge_teacher_retry_errors))
         self.assertEqual("", attempt.agent_judge_teacher_error)
 
     async def test_invalid_verdict_saves_partial_trajectory_and_error(self):

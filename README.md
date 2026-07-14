@@ -76,6 +76,11 @@ allowed round still calls tools, QueryGen executes those calls and then runs one
 extra no-tools finalization inference. Attempts persist `termination_reason` as
 `assistant_final`, `max_tool_rounds`, or `error`.
 
+AgentJudgeTeacher uses the same tool-round budget and receives its own no-tools
+finalization inference before verdict validation. Successful retry traces are
+preserved in `judge_all_*` with retry metadata, but are excluded from
+`judge_verified_*`; legacy retry prompts are detected during export as well.
+
 The default `judge_trajectory_mode="full"` gives AgentJudgeTeacher the complete
 observable candidate trajectory, including tool calls, full tool responses, and
 the final answer, while excluding actor `reasoning_content`. The judge prompt does

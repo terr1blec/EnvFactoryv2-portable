@@ -21,6 +21,8 @@ class Attempt:
     agent_judge_teacher_state_diff: str = ""
     agent_judge_teacher_mutated: bool = False
     agent_judge_teacher_error: str = ""
+    agent_judge_teacher_retry_count: int = 0
+    agent_judge_teacher_retry_errors: List[str] = field(default_factory=list)
 
 
 @dataclass
