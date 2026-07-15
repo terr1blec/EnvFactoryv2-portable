@@ -22,8 +22,10 @@ class ToolCall(BaseModel):
 
 
 class ToolParser(ABC):
-    tool_call_start_token: str = ""
-    tool_call_end_token: str = ""
+    tool_call_start_token: str = "<tool_call>"
+    tool_call_end_token: str = "</tool_call>"
+    tool_response_start_token: str = "<tool_response>"
+    tool_response_end_token: str = "</tool_response>"
 
     @abstractmethod
     def extract_tool_calls(self, text: str, tools: list = None) -> list:
@@ -34,6 +36,31 @@ class ToolParser(ABC):
     def format_tool_responses(self, responses: list) -> str:
         """"Format tool responses."""
         raise NotImplementedError
+
+    def reconstruct_trajectory(self, text: str, tools: list = None) -> list:
+        """Reconstruct the tool-calling trajectory from text."""
+        start, end = self.tool_response_start_token, self.tool_response_end_token
+        if start and end:
+            parts = re.split(re.escape(start) + r"(.*?)" + re.escape(end), text, flags=re.DOTALL)
+        else:
+            parts = [text]
+
+        trajectory = []
+        for index, part in enumerate(parts):
+            segment = part.strip()
+            if index % 2:  # tool-response payload
+                if trajectory and trajectory[-1]["role"] == "tool_response":
+                    trajectory[-1]["content"].append(segment)
+                else:
+                    trajectory.append({"role": "tool_response", "content": [segment]})
+            elif segment:  # assistant / tool_call text
+                calls = self.extract_tool_calls(segment, tools)
+                if calls:
+                    content = [{"name": c.name, "arguments": c.arguments} for c in calls]
+                    trajectory.append({"role": "tool_call", "content": content})
+                else:
+                    trajectory.append({"role": "assistant", "content": segment})
+        return trajectory
 
     def is_tool_call_attempt(self, text: str) -> bool:
         """Check whether text includes tool calls"""
@@ -55,6 +82,8 @@ class Qwen3ToolParser(ToolParser):
     def __init__(self):
         self.tool_call_start_token: str = "<tool_call>"
         self.tool_call_end_token: str = "</tool_call>"
+        self.tool_response_start_token: str = "<tool_response>"
+        self.tool_response_end_token: str = "</tool_response>"
         self.tool_call_regex = re.compile(r"<tool_call>(.*?)</tool_call>", re.DOTALL)
 
     def extract_tool_calls(self, text, tools=None) -> list:
@@ -94,6 +123,8 @@ class DeepSeek_V4ToolParser(ToolParser):
     def __init__(self):
         self.tool_call_start_token: str = "<tool_calls>"
         self.tool_call_end_token: str = "</tool_calls>"
+        self.tool_response_start_token: str = "<tool_result>"
+        self.tool_response_end_token: str = "</tool_result>"
         self.invoke_regex = re.compile(
             r"<invoke\s+name=\"(?P<name>[^\"]+)\"\s*>(?P<body>.*?)</invoke>",
             re.DOTALL,
@@ -172,6 +203,8 @@ class Qwen35ToolParser(ToolParser):
     def __init__(self):
         self.tool_call_start_token: str = "<tool_call>"
         self.tool_call_end_token: str = "</tool_call>"
+        self.tool_response_start_token: str = "<tool_response>"
+        self.tool_response_end_token: str = "</tool_response>"
         self.tool_call_regex = re.compile(r"<tool_call>(.*?)</tool_call>", re.DOTALL)
         # Alternations recover a call whose closing </function> is missing (second
         # branch runs to end-of-content). The parameter regex terminates a value at
@@ -294,7 +327,7 @@ class Qwen35ToolParser(ToolParser):
         return "\n".join(f"<tool_response>\n{r}\n</tool_response>" for r in responses)
 
 
-_TOOL_PARSERS: dict[str, type[ToolParser]] = {
+TOOL_PARSERS_MAPPING: dict[str, type[ToolParser]] = {
     "qwen3": Qwen3ToolParser,
     "hermes": Qwen3ToolParser,
     "qwen35": Qwen35ToolParser,
@@ -307,8 +340,8 @@ _TOOL_PARSERS: dict[str, type[ToolParser]] = {
 def get_tool_parser(name: str) -> ToolParser:
     """Return a cached parser instance by format name."""
     key = name.lower()
-    if key not in _TOOL_PARSERS:
-        raise ValueError(f"❌ Unknown tool parser '{name}'. Available: {sorted(_TOOL_PARSERS)}.")
-    return _TOOL_PARSERS[key]()
+    if key not in TOOL_PARSERS_MAPPING:
+        raise ValueError(f"❌ Unknown tool parser '{name}'. Available: {sorted(TOOL_PARSERS_MAPPING)}.")
+    return TOOL_PARSERS_MAPPING[key]()
 
 

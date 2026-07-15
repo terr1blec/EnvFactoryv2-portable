@@ -345,9 +345,9 @@ The framework computes equal-weight reward and all-pass success from your report
 - When the task asks the user to be TOLD a figure (a balance, total, count, date), add a subgoal that checks the value the assistant reported in its final message against the state — a correct state reported with a wrong number is still a failure.
 
 # Requirements
-1. Prefer final state for outcomes. Use the trajectory only for facts state cannot show, such as a required inspection, an ordering, or whether a tool response errored.
-2. A tool call is not evidence of success. Pair it with its response and confirm the response did not error before crediting a trajectory-based check.
-3. Accept alternative valid orders, retries after failure, and auto-generated ids. Do not require one specific call sequence or hard-coded argument when the task permits others.
+1. Use trajectory only when a tool call is absolutely necessary to complete a task or subtask.
+2. Use state for expected outcome changes and modification of entries.
+3. Try to incorporate different solution paths that achieve the same goals. Do not require a specific call sequence or hard-coded argument unless they are a must to complete the task.
 4. Evidence must expose the decisive observed values, such as source, path, expected, actual, matched ids, or tool error. Do not return empty prose claims.
 5. Return every declared id exactly once and never create undeclared checks at runtime. Ids must be unique across constraints and subgoals.
 6. Be total and deterministic. Use only the standard library (`json`, `re`, `math`) and convert unexpected or missing data into failed checks with evidence.

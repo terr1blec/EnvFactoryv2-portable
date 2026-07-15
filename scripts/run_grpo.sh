@@ -87,8 +87,8 @@ DATA=(
 )
 
 REWARD=(
-    reward.custom_reward_function.path=src/tools/tool_reward.py
-    reward.custom_reward_function.name=compute_tool_reward
+    reward.custom_reward_function.path=src/rewards/tool_reward_rule.py
+    reward.custom_reward_function.name=compute_tool_reward_rule
     +reward.custom_reward_function.reward_kwargs.tool_format=${tool_format}
     +reward.custom_reward_function.reward_kwargs.trace_weight=0.5
     +reward.custom_reward_function.reward_kwargs.state_weight=0.5

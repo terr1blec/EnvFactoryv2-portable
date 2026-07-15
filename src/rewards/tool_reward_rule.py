@@ -3,15 +3,11 @@ import logging
 import math
 import os
 
+from src.rewards.penalty import format_penalty, length_penalty
 from src.tools.tool_parser import get_tool_parser
 
 logger = logging.getLogger(__name__)
 logger.setLevel(os.getenv("VERL_LOGGING_LEVEL", "WARN"))
-
-
-LENGTH_PENALTY_PER_CALL = 0.05
-FORMAT_PENALTY_PER_FAIL = 0.05
-MAX_PENALTY = 0.5
 
 
 def _load_json(obj):
@@ -97,19 +93,7 @@ def _state_score(solution, ground_truth) -> float:
     return matches / len(ground_truth)
 
 
-def _length_penalty(solution: list[dict], ground_truth: list[dict]) -> float:
-    """Penalize each surplus tool call beyond the ground-truth count."""
-    if not solution or not ground_truth:
-        return 0.0
-    return min(max(len(solution) - len(ground_truth), 0) * LENGTH_PENALTY_PER_CALL, MAX_PENALTY)
-
-
-def _format_penalty(fail_count: int) -> float:
-    """Penalize each malformed tool call."""
-    return min(fail_count * FORMAT_PENALTY_PER_FAIL, MAX_PENALTY)
-
-
-def compute_tool_reward(
+def compute_tool_reward_rule(
     data_source,
     solution_str,
     ground_truth,
@@ -119,19 +103,7 @@ def compute_tool_reward(
     tool_format: str = "qwen3",
     **kwargs,
 ) -> dict:
-    """Reward for a tool-agent rollout: weighted trace + state score, minus penalties.
-
-    ``trace_weight`` / ``state_weight`` / ``tool_format`` are set at launch via
-    ``custom_reward_function.reward_kwargs`` and are constant across training.
-
-    Args:
-        solution_str: Decoded rollout response (source of the model's tool calls).
-        ground_truth: Gold tool-call list; each call may declare ``masked_arguments``.
-        extra_info: Supplies the final environment states for the state score:
-            - ``rollout_state``: the rollout's final states (env -> state).
-            - ``final_state``: the gold final states (env -> state), from the RL sample.
-        tool_format: Parser format; must match ``rollout.multi_turn.format``.
-    """
+    """Compute reward for tool agent loop using rule-based method."""
     extra_info = extra_info or {}
     try:
         gt_calls = _load_json(ground_truth)
@@ -139,12 +111,13 @@ def compute_tool_reward(
             gt_calls = []
         sol_calls, fail_count = _extract_tool_calls(solution_str, tool_format)
 
+        rollout_state = extra_info.get("rollout_state", {})
+        if not rollout_state:
+            logger.warning("⚠️ compute_tool_reward_rule: rollout_state missing; state_score will be 0")
+
         trace_score = _trace_score(sol_calls, gt_calls)
-        state_score = _state_score(
-            extra_info.get("rollout_state", {}),
-            extra_info.get("final_state", {}),
-        )
-        penalty = _length_penalty(sol_calls, gt_calls) + _format_penalty(fail_count)
+        state_score = _state_score(rollout_state, extra_info.get("final_state", {}))
+        penalty = length_penalty(len(sol_calls), len(gt_calls)) + format_penalty(fail_count)
 
         score = max(0.0, trace_weight * trace_score + state_weight * state_score - penalty)
         return {
@@ -154,5 +127,5 @@ def compute_tool_reward(
             "penalty": penalty,
         }
     except Exception as e:
-        logger.warning(f"compute_tool_reward failed: {e}")
+        logger.warning(f"⚠️ compute_tool_reward_rule failed: {e}")
         return {"score": 0.0, "trace_score": 0.0, "state_score": 0.0, "penalty": 0.0}

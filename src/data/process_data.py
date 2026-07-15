@@ -110,6 +110,11 @@ def convert_to_verl_format(
     """Convert one QueryGen sample into verl RL rows: one row per solvable task (turn).
 
     The prompt for turn N carries the prior turns' gold conversation as frozen history.
+
+    Each row is reward-agnostic: ``reward_model.ground_truth`` holds the gold tool
+    calls for the rule reward (``compute_tool_reward``), while ``extra_info.grade_fcn``
+    holds the generated grade function source for the fcn reward
+    (``compute_tool_reward_fcn``). Which one is used is a launch-time choice.
     """
     rows = []
     history = []  # accumulated prior-turn gold conversation
@@ -136,10 +141,14 @@ def convert_to_verl_format(
                 "envs": envs,
                 "reward_model": {"style": "rule", "ground_truth": json.dumps(gold_calls, ensure_ascii=False)},
                 "extra_info": {
-                    "accuracy": task.get("acc", 0.0),
+                    "accuracy": task.get("judge_acc", 0.0),
                     "need_tools_kwargs": False,
                     "initial_state": initial_state,
                     "final_state": json.dumps(best.get("final_state") or {}, ensure_ascii=False),
+                    # Grade function for the fcn reward (empty when the task has no grader).
+                    "grade_fcn": task.get("grade_fcn") or "",
+                    "consistency": task.get("consistency") or 0.0,
+                    "grade_acc": task.get("grade_acc") or 0.0,
                 },
             })
 
@@ -184,10 +193,11 @@ def _print_stats(path: Path, n_files: int, rows: list) -> None:
     n_calls = [len(_load_json(r["reward_model"]["ground_truth"])) for r in rows]
     zero_call = sum(1 for n in n_calls if n == 0)
     acc = sum(r["extra_info"]["accuracy"] for r in rows) / len(rows)
+    graded = sum(1 for r in rows if r["extra_info"].get("grade_fcn"))
     print(
         f"✅ Saved {len(rows)} rows from {n_files} file(s) -> {path}\n"
         f"        avg gold calls {sum(n_calls) / len(rows):.1f} | "
-        f"zero-call rows {zero_call} | mean acc {acc:.2f}"
+        f"zero-call rows {zero_call} | graded rows {graded} | mean acc {acc:.2f}"
     )
 
 
