@@ -1,0 +1,482 @@
+{
+  "name": "WortWarden",
+  "description": "A craft brewery simulation where the agent manages multiple batches through five stages and must brew a batch scoring ≥75 quality by discovering hidden biochemical and process interactions.",
+  "domain": "gaming",
+  "entities": [
+    {
+      "name": "BreweryState",
+      "fields": [
+        {
+          "name": "day",
+          "type": "integer",
+          "description": "Current simulated day. Advances only when advance_time is called. Starts at 0."
+        },
+        {
+          "name": "budget",
+          "type": "integer",
+          "description": "Remaining budget units. Starts at 200. Spent on ingredients, yeast orders, and QC tests. Non-renewable."
+        }
+      ]
+    },
+    {
+      "name": "Batch",
+      "fields": [
+        {
+          "name": "batch_id",
+          "type": "string",
+          "description": "Auto-generated identifier, e.g., batch_001."
+        },
+        {
+          "name": "stage",
+          "type": "string",
+          "description": "Current stage: recipe, mashing, boiling, fermenting, conditioning, packaged."
+        },
+        {
+          "name": "stage_day",
+          "type": "integer",
+          "description": "Days elapsed since entering current stage."
+        },
+        {
+          "name": "recipe_grist",
+          "type": "dict",
+          "description": "Maps malt type name to pounds. Only set during design_recipe."
+        },
+        {
+          "name": "recipe_hop_schedule",
+          "type": "list",
+          "description": "List of dicts: {variety: string, amount_oz: float, boil_time_min: int}. Only set during design_recipe."
+        },
+        {
+          "name": "recipe_water_profile",
+          "type": "dict",
+          "description": "Dict with so4_ppm and cl_ppm, default 50/50."
+        },
+        {
+          "name": "recipe_target_og",
+          "type": "float",
+          "description": "Target original gravity computed from grist."
+        },
+        {
+          "name": "mash_temp_f",
+          "type": "float",
+          "description": "Mash temperature in °F. Set during start_mash."
+        },
+        {
+          "name": "mash_duration_min",
+          "type": "integer",
+          "description": "Mash duration in minutes. Set during start_mash."
+        },
+        {
+          "name": "og_achieved",
+          "type": "float",
+          "description": "Original gravity after mashing. Set by complete_mash."
+        },
+        {
+          "name": "fg_final",
+          "type": "float",
+          "description": "Final gravity after fermentation. Set by start_conditioning."
+        },
+        {
+          "name": "fermentation_temp_f",
+          "type": "float",
+          "description": "Fermentation temperature in °F. Set by pitch_yeast."
+        },
+        {
+          "name": "yeast_strain_used",
+          "type": "string",
+          "description": "Name of yeast strain used. Set by pitch_yeast."
+        },
+        {
+          "name": "pitch_rate",
+          "type": "string",
+          "description": "Pitch rate: low, normal, high. Set by pitch_yeast."
+        },
+        {
+          "name": "diacetyl_rest_performed",
+          "type": "boolean",
+          "description": "Whether a diacetyl rest was performed. Set by perform_diacetyl_rest."
+        },
+        {
+          "name": "diacetyl_rest_days",
+          "type": "integer",
+          "description": "Days of diacetyl rest. Set by perform_diacetyl_rest."
+        },
+        {
+          "name": "conditioning_days",
+          "type": "integer",
+          "description": "Total days spent in conditioning stage."
+        },
+        {
+          "name": "abv",
+          "type": "float",
+          "description": "Alcohol by volume, computed from OG and FG."
+        },
+        {
+          "name": "ibu",
+          "type": "float",
+          "description": "International Bitterness Units, computed from hop schedule."
+        },
+        {
+          "name": "srm",
+          "type": "float",
+          "description": "Standard Reference Method color from grist."
+        },
+        {
+          "name": "quality_score",
+          "type": "float",
+          "description": "Composite quality score (0-100). Only set when packaged."
+        },
+        {
+          "name": "sensory_notes",
+          "type": "list",
+          "description": "List of flavor descriptors from sensory panel."
+        },
+        {
+          "name": "off_flavors_detected",
+          "type": "list",
+          "description": "List of off-flavor categories detected."
+        },
+        {
+          "name": "attenuation_pct",
+          "type": "float",
+          "description": "Apparent attenuation percentage."
+        }
+      ]
+    },
+    {
+      "name": "QCTestResult",
+      "fields": [
+        {
+          "name": "test_id",
+          "type": "string",
+          "description": "Auto-generated identifier."
+        },
+        {
+          "name": "batch_id",
+          "type": "string",
+          "description": "Batch tested."
+        },
+        {
+          "name": "test_type",
+          "type": "string",
+          "description": "One of: gravity, ibu, ph, diacetyl_force, sensory_panel, microscope."
+        },
+        {
+          "name": "readings",
+          "type": "dict",
+          "description": "Key-value pairs of test results: e.g., {fg: 1.012} for gravity, {ibu: 45} for ibu, {ph: 4.2} for ph, {result: buttery} for diacetyl_force, {notes: [fruity esters: moderate]} for sensory_panel, {viability: 85, contamination: false} for microscope."
+        },
+        {
+          "name": "day_performed",
+          "type": "integer",
+          "description": "Day the test was conducted."
+        }
+      ]
+    },
+    {
+      "name": "Inventory",
+      "fields": [
+        {
+          "name": "malt_stock",
+          "type": "dict",
+          "description": "Mapping from malt type to pounds remaining."
+        },
+        {
+          "name": "hop_stock",
+          "type": "dict",
+          "description": "Mapping from hop variety to ounces remaining."
+        },
+        {
+          "name": "yeast_generations",
+          "type": "dict",
+          "description": "Mapping from yeast strain name to current generation number (starts at 0 for fresh strains)."
+        },
+        {
+          "name": "yeast_viability_pct",
+          "type": "dict",
+          "description": "Mapping from yeast strain name to estimated viability percentage."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "design_recipe",
+      "description": "Creates a recipe for a new batch in 'recipe' stage. Sets grist, hop schedule, water profile. Computes target OG, SRM, IBU. Deducts 30 budget for base ingredients. Returns batch_id and computed values. Fails if batch not at 'recipe' stage, grist total not 50-200 lbs, unknown malt/hop, or budget <30.",
+      "parameters": [
+        {
+          "name": "batch_id",
+          "type": "string",
+          "description": "The batch identifier.",
+          "default": null
+        },
+        {
+          "name": "grist",
+          "type": "dict",
+          "description": "Maps malt type to pounds. Total must be 50-200.",
+          "default": null
+        },
+        {
+          "name": "hop_schedule",
+          "type": "list",
+          "description": "List of dicts with fields: variety (string), amount_oz (float), boil_time_min (int).",
+          "default": null
+        },
+        {
+          "name": "water_profile",
+          "type": "dict",
+          "description": "Optional dict with so4_ppm and cl_ppm. Defaults to {so4_ppm: 50, cl_ppm: 50}.",
+          "default": {
+            "so4_ppm": 50,
+            "cl_ppm": 50
+          }
+        }
+      ]
+    },
+    {
+      "name": "start_mash",
+      "description": "Transitions batch from 'recipe' to 'mashing'. Sets mash_temp_f and mash_duration_min. Fails if batch not at 'recipe' stage, temp outside 140-170, duration outside 30-120.",
+      "parameters": [
+        {
+          "name": "batch_id",
+          "type": "string",
+          "description": "The batch identifier.",
+          "default": null
+        },
+        {
+          "name": "mash_temp_f",
+          "type": "float",
+          "description": "Mash temperature in °F, 140-170.",
+          "default": null
+        },
+        {
+          "name": "mash_duration_min",
+          "type": "integer",
+          "description": "Mash duration in minutes, 30-120.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "complete_mash",
+      "description": "Advances batch from 'mashing' to 'boiling'. Computes og_achieved from recipe_target_og adjusted by mash efficiency (hidden function of mash_temp and duration). Returns achieved OG and volume estimate. Fails if batch not at 'mashing'.",
+      "parameters": [
+        {
+          "name": "batch_id",
+          "type": "string",
+          "description": "The batch identifier.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "boil",
+      "description": "Advances batch from 'boiling' to 'fermenting'. boil_duration_min must be 30-90. Final IBU computed from hop schedule with utilization based on boil times. If duration <45, DMS precursor may remain (hidden). Fails if batch not at 'boiling' or duration out of range.",
+      "parameters": [
+        {
+          "name": "batch_id",
+          "type": "string",
+          "description": "The batch identifier.",
+          "default": null
+        },
+        {
+          "name": "boil_duration_min",
+          "type": "integer",
+          "description": "Boil duration in minutes, 30-90.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "pitch_yeast",
+      "description": "Transitions batch to 'fermenting'. Sets yeast strain, fermentation temp, pitch rate. Hidden viability penalty if yeast generation >3. Fails if batch not at 'fermenting', unknown strain, temp outside 40-100, or strain not in inventory.",
+      "parameters": [
+        {
+          "name": "batch_id",
+          "type": "string",
+          "description": "The batch identifier.",
+          "default": null
+        },
+        {
+          "name": "yeast_strain",
+          "type": "string",
+          "description": "One of: us05, s04, w34_70, belgian_abbey, kveik, london_iii.",
+          "default": null
+        },
+        {
+          "name": "fermentation_temp_f",
+          "type": "float",
+          "description": "Fermentation temperature in °F, 40-100.",
+          "default": null
+        },
+        {
+          "name": "pitch_rate",
+          "type": "string",
+          "description": "Pitch rate: low, normal, high.",
+          "default": "normal"
+        }
+      ]
+    },
+    {
+      "name": "perform_diacetyl_rest",
+      "description": "Performs a diacetyl rest on a batch in 'fermenting' stage. Raises temperature by 5°F (simulated) for given days. Only allowed after batch has been in fermenting at least 3 days. Reduces hidden diacetyl precursor level. Fails if batch not fermenting, days not 1-7, or stage_day <3.",
+      "parameters": [
+        {
+          "name": "batch_id",
+          "type": "string",
+          "description": "The batch identifier.",
+          "default": null
+        },
+        {
+          "name": "days",
+          "type": "integer",
+          "description": "Days of diacetyl rest, 1-7.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "start_conditioning",
+      "description": "Transitions batch from 'fermenting' to 'conditioning'. Computes fg_final based on OG, mash_temp (fermentability), yeast strain attenuation, pitch rate, and fermentation temp. Computes ABV and attenuation. Fails if batch not at 'fermenting'.",
+      "parameters": [
+        {
+          "name": "batch_id",
+          "type": "string",
+          "description": "The batch identifier.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "condition",
+      "description": "Advances batch in 'conditioning' stage by given days (1-30). Each day conditions; hidden benefits in first 14 days, oxidation risk after 30 days. Fails if batch not at 'conditioning' or days out of range.",
+      "parameters": [
+        {
+          "name": "batch_id",
+          "type": "string",
+          "description": "The batch identifier.",
+          "default": null
+        },
+        {
+          "name": "days",
+          "type": "integer",
+          "description": "Number of days to condition, 1-30.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "package_batch",
+      "description": "Transitions batch from 'conditioning' to 'packaged'. Computes final quality_score based on balance, off-flavors, ester appropriateness, conditioning bonus, water chemistry match. Fails if batch not at 'conditioning'.",
+      "parameters": [
+        {
+          "name": "batch_id",
+          "type": "string",
+          "description": "The batch identifier.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "run_qc_test",
+      "description": "Runs a quality-control test on a packaged batch. test_type options: gravity (returns FG, cost 0), ibu (returns IBU estimate, cost 2), ph (returns pH, cost 2), diacetyl_force (returns qualitative: buttery/trace/clean, cost 3), sensory_panel (returns flavor notes list, cost 5), microscope (returns viability % and contamination flag, cost 4). Fails if batch not packaged, test_type unknown, budget insufficient.",
+      "parameters": [
+        {
+          "name": "batch_id",
+          "type": "string",
+          "description": "The batch identifier.",
+          "default": null
+        },
+        {
+          "name": "test_type",
+          "type": "string",
+          "description": "One of: gravity, ibu, ph, diacetyl_force, sensory_panel, microscope.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "advance_time",
+      "description": "Advances global day by 1-7 days. For each active batch, increments stage_day. Checks fermenting stage minimum days based on yeast strain. Returns new day and per-batch stage summaries. Fails if days not 1-7.",
+      "parameters": [
+        {
+          "name": "days",
+          "type": "integer",
+          "description": "Days to advance, 1-7.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "view_batch",
+      "description": "Returns full observable state of a batch: stage, stage_day, recipe parameters, mash temp/duration, fermentation details, FG, ABV, attenuation, quality_score (if packaged), sensory_notes, off_flavors_detected.",
+      "parameters": [
+        {
+          "name": "batch_id",
+          "type": "string",
+          "description": "The batch identifier.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "view_inventory",
+      "description": "Returns malt_stock, hop_stock, yeast_strains_available with generations and viability estimates, budget remaining.",
+      "parameters": []
+    },
+    {
+      "name": "purchase_ingredients",
+      "description": "Adds ingredients to inventory. Deducts budget: malt 0.2/lb, hops 1.5/oz. Fails if budget insufficient or unknown ingredient types.",
+      "parameters": [
+        {
+          "name": "malt_type",
+          "type": "string",
+          "description": "Malt type name.",
+          "default": null
+        },
+        {
+          "name": "pounds",
+          "type": "integer",
+          "description": "Pounds of malt to add.",
+          "default": null
+        },
+        {
+          "name": "hop_variety",
+          "type": "string",
+          "description": "Hop variety name.",
+          "default": null
+        },
+        {
+          "name": "ounces",
+          "type": "integer",
+          "description": "Ounces of hops to add.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "order_yeast_strain",
+      "description": "Orders a fresh yeast strain (generation 0, viability 95%). Cost 10. Available strains: us05, s04, w34_70, belgian_abbey, kveik, london_iii. Fails if budget insufficient or strain unknown.",
+      "parameters": [
+        {
+          "name": "strain_id",
+          "type": "string",
+          "description": "Yeast strain ID.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "declare_success",
+      "description": "Winning operation. Checks if batch quality_score >= 75. If yes, episode ends with success. If no, returns message that score is below 75. Batch remains packaged.",
+      "parameters": [
+        {
+          "name": "batch_id",
+          "type": "string",
+          "description": "The batch identifier.",
+          "default": null
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,146 @@
+{
+  "name": "PipelinePulse",
+  "description": "A 4-echelon serial supply chain simulation (Factory → Distributor → Wholesaler → Retailer) over 35 weeks. The agent places weekly orders for each echelon, managing inventory, backlog, and pipeline flows while discovering hidden lead times, demand patterns, batch constraints, capacity limits, and spoilage caps. The goal is to finish with cumulative cost below a hidden threshold, evoking the bullwhip effect through time-delayed feedback.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "PipelinePulseState",
+      "fields": [
+        {
+          "name": "current_week",
+          "type": "integer",
+          "description": "Current simulation week, starts at 1 and increments by 1 after each successful place_orders call."
+        },
+        {
+          "name": "is_active",
+          "type": "boolean",
+          "description": "True while the episode is ongoing; set to False when declare_success succeeds, or when total_calls reaches call_limit."
+        },
+        {
+          "name": "total_calls",
+          "type": "integer",
+          "description": "Accumulated number of tool calls made this episode, starts at 0."
+        },
+        {
+          "name": "call_limit",
+          "type": "integer",
+          "description": "Hard cap on total tool calls per episode, always 250."
+        },
+        {
+          "name": "customer_demand",
+          "type": "integer",
+          "description": "Customer demand at the Retailer for the current week. Changes stepwise from 4 to 8 between weeks 4-6 (exact week varies per episode). Revealed each week."
+        },
+        {
+          "name": "cumulative_cost",
+          "type": "float",
+          "description": "Sum of all holding and backlog costs incurred so far, starts at 0.0."
+        }
+      ]
+    },
+    {
+      "name": "Echelon",
+      "fields": [
+        {
+          "name": "echelon_id",
+          "type": "string",
+          "description": "One of 'retailer', 'wholesaler', 'distributor', 'factory'. Unique identifier."
+        },
+        {
+          "name": "inventory",
+          "type": "integer",
+          "description": "Current on-hand inventory at the end of the week, starts at 12."
+        },
+        {
+          "name": "backlog",
+          "type": "integer",
+          "description": "Cumulative unfilled orders from the downstream echelon, starts at 0. Never negative."
+        },
+        {
+          "name": "pipeline",
+          "type": "list[dict]",
+          "description": "In-transit goods en route from the upstream supplier. Each entry: {'qty': int, 'weeks_remaining': int}. Entry with weeks_remaining 0 has arrived and is summed into goods_received."
+        },
+        {
+          "name": "order_placed",
+          "type": "integer",
+          "description": "The order quantity the agent set for this echelon this week (after possible rounding or capping). Starts at 0."
+        },
+        {
+          "name": "goods_received",
+          "type": "integer",
+          "description": "Units received from the upstream supplier this week (sum of pipeline entries that arrived). Computed each week."
+        },
+        {
+          "name": "goods_shipped",
+          "type": "integer",
+          "description": "Units shipped downstream this week (min of available inventory and total demand). Computed each week."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "place_orders",
+      "description": "Advances the simulation by one week. Validates inputs, applies hidden batch and capacity constraints, then runs the week processing (advance pipelines, fulfill demand, produce, accrue costs, check spoilage). Returns the new state after the week completes. Preconditions: is_active must be true, current_week <= 35. Side effects: increments current_week and total_calls; updates all echelon fields; appends events. Invalid non-integer or out-of-range (0-50) orders return an error with no state change. If factory_order violates batch constraint (must be multiple of 4), it is silently rounded up to the next multiple of 4 and an event is logged. If factory_order exceeds capacity (max 12), it is silently capped to 12 and an event is logged. If any echelon's end-of-week inventory exceeds 30, excess is discarded and an event is logged.",
+      "parameters": [
+        {
+          "name": "retailer_order",
+          "type": "integer",
+          "description": "Units ordered by Retailer from Wholesaler. Must be integer 0-50.",
+          "default": null
+        },
+        {
+          "name": "wholesaler_order",
+          "type": "integer",
+          "description": "Units ordered by Wholesaler from Distributor. Must be integer 0-50.",
+          "default": null
+        },
+        {
+          "name": "distributor_order",
+          "type": "integer",
+          "description": "Units ordered by Distributor from Factory. Must be integer 0-50.",
+          "default": null
+        },
+        {
+          "name": "factory_order",
+          "type": "integer",
+          "description": "Production quantity to start at Factory. Must be integer 0-50; hidden constraints: must be multiple of 4 (rounded up) and cannot exceed 12 (capped).",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "get_snapshot",
+      "description": "Returns the complete current state without advancing the simulation. No side effects. Returns the same structure as place_orders but reflecting the state before any orders are placed for the current week. The customer_demand field shows the demand that will apply in the upcoming week.",
+      "parameters": []
+    },
+    {
+      "name": "get_history",
+      "description": "Returns a chronological log of the specified echelon's activity across all completed weeks. No side effects. Each history entry includes week number, start inventory, goods received, customer demand (for retailer) or order placed by downstream (for other echelons), goods shipped, backlog, end inventory, order placed, holding cost, backlog cost.",
+      "parameters": [
+        {
+          "name": "echelon_id",
+          "type": "string",
+          "description": "One of 'retailer', 'wholesaler', 'distributor', 'factory'. The echelon to retrieve history for.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "get_pipeline_graph",
+      "description": "Returns a human-readable ASCII/table visualization of the current pipeline state for all echelons, showing quantities in each week-of-transit slot. No side effects.",
+      "parameters": []
+    },
+    {
+      "name": "declare_success",
+      "description": "Checks win condition: cumulative_cost < hidden win_threshold AND current_week > 35 (all weeks completed). If both met, sets is_active=False and returns success message. If cost exceeds threshold, returns failure message indicating current cost and that it exceeds the threshold. If weeks remain, returns message indicating only X of 35 weeks completed. State unchanged on failure; agent may continue if under call limit.",
+      "parameters": []
+    },
+    {
+      "name": "reset",
+      "description": "Reinitializes the environment with a fresh random seed. New demand pattern (step-change week varies 4-6), new hidden win threshold. All state reset to defaults: current_week=1, is_active=true, total_calls=0, cumulative_cost=0, customer_demand=4, echelon inventory=12, backlog=0, pipelines initialised with 4 units at 2 weeks out and 4 units at 1 week out. Returns a confirmation with the new initial snapshot.",
+      "parameters": []
+    }
+  ]
+}

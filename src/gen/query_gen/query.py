@@ -6,12 +6,30 @@ State = Dict[str, dict]
 
 
 @dataclass
+class Judge:
+    mode: str = ""
+    decision: bool = False
+    evidence: str = ""
+
+    # Agent-as-Judge
+    trajectory: List[Message] = field(default_factory=list)
+    state_diff: str = ""
+    mutated: bool = False
+    error: str = ""
+    retry_count: int = 0
+    retry_errors: List[str] = field(default_factory=list)
+
+
+@dataclass
 class Attempt:
     trajectory: List[Message] = field(default_factory=list)
     final_state: State = field(default_factory=dict)
     state_diff: str = ""
-    judge_decision: bool = False
+    termination_reason: str = ""
+    judge: Judge = field(default_factory=Judge)
     grade_score: Optional[float] = None
+    grade_success: Optional[bool] = None
+    grade_report: Dict[str, object] = field(default_factory=dict)
 
 
 @dataclass
@@ -29,18 +47,22 @@ class Task:
 
     grade_fcn: str = ""
     grade_acc: float = 0.0
+    grade_calibration_indices: List[int] = field(default_factory=list)
+    grade_heldout_indices: List[int] = field(default_factory=list)
+    grade_calibration_consistency: Optional[float] = None
+    grade_heldout_consistency: Optional[float] = None
 
-    consistency: float = 0.0  # Soft judge↔grade agreement in [0, 1]
+    consistency: float = 0.0  # Agreement between judge and grade.
 
     @property
     def successful_attempts(self) -> List[Attempt]:
         """Attempts the judge decided correct."""
-        return [a for a in self.attempts if a.judge_decision]
+        return [a for a in self.attempts if a.judge.decision]
 
     @property
     def solvable(self) -> bool:
         """Whether the judge decided any attempt correct."""
-        return any(a.judge_decision for a in self.attempts)
+        return any(a.judge.decision for a in self.attempts)
 
 
 @dataclass

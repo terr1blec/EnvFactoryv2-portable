@@ -10,9 +10,11 @@ from src.gen.query_gen import QueryGen, QueryGenConfig
 logger = logging.getLogger(__name__)
 
 # Batch configuration
-CONCURRENCY = 5
-SEEDS = range(110, 111)
+CONCURRENCY = 1
+SEEDS = range(0, 1)
 CKPT_PATH = None
+JUDGE_BACKEND = "llm"
+JUDGE_TRAJECTORY_MODE = "full"
 
 
 def build_config(seed: int) -> QueryGenConfig:
@@ -28,7 +30,7 @@ def build_config(seed: int) -> QueryGenConfig:
         grade_model="deepseek",
 
         # Pipeline Configuration
-        max_retries=3,
+        max_retries=5,
         max_iterations=20,
         max_agent_turns=15,
         max_turns=1,
@@ -36,16 +38,19 @@ def build_config(seed: int) -> QueryGenConfig:
         # Environment Sampling
         sample_strategy="naive",
         min_envs=1,
-        max_envs=1,
+        max_envs=2,
         seed=seed,
 
         # Solve / Judge
         pass_k=8,
         max_solve_turns=20,
+        max_judge_turns=20,
         max_interaction_turns=5,
+        judge_backend=JUDGE_BACKEND,
+        judge_trajectory_mode=JUDGE_TRAJECTORY_MODE,
 
         # Difficulty Evolution
-        max_evolve=3,
+        max_evolve=2,
         accept_threshold=0.5,
 
         # Model Settings
@@ -62,7 +67,7 @@ def build_config(seed: int) -> QueryGenConfig:
 
         # File Management
         save_folder="data/queries_v1",
-        environment_config_path="configs/environment_config.json",
+        environment_config_path="configs/environment_config_v1.json",
     )
 
 

@@ -1,13 +1,24 @@
 import json
 import os
+import sys
 import time
 
+_BASE_DIR = os.path.dirname(os.path.dirname(os.path.dirname(__file__)))
+if _BASE_DIR not in sys.path:
+    sys.path.insert(0, _BASE_DIR)
+
 from flask import Flask, render_template, request, jsonify
+
+from src.data.judge_sft import (
+    DEFAULT_SYSTEM_PROMPT as DEFAULT_JUDGE_SYSTEM_PROMPT,
+    judge_attempt_status,
+    resolve_judge_trajectory_mode,
+    trajectory_to_sft_messages,
+)
 
 app = Flask(__name__)
 
 SAMPLE_FILE_EXTENSION = ".json"
-_BASE_DIR = os.path.dirname(os.path.dirname(os.path.dirname(__file__)))
 _DATA_ROOT = os.path.join(_BASE_DIR, "data")
 
 # Caches: a short-lived directory scan and an mtime-validated per-file parse cache.
@@ -102,9 +113,8 @@ def find_sample_index(sample_id, indices):
 
 # ---------- Parsing ----------
 def _judge_decision(attempt):
-    """Judge verdict (new field), falling back to the legacy llm_judge_decision."""
-    decision = attempt.get('judge_decision')
-    return decision if decision is not None else attempt.get('llm_judge_decision')
+    """Judge verdict from the nested judge object."""
+    return (attempt.get('judge') or {}).get('decision')
 
 
 def _judge_acc(task):
@@ -113,7 +123,10 @@ def _judge_acc(task):
 
 
 def _grade_decision(attempt):
-    """Grade full-credit verdict, derived from grade_score, then legacy fields."""
+    """Structured grade success, falling back to legacy full-credit signals."""
+    success = attempt.get('grade_success')
+    if isinstance(success, bool):
+        return success
     score = attempt.get('grade_score')
     if score is not None:
         return score >= 1.0
@@ -133,8 +146,31 @@ def _grade_acc(task):
 
 
 def _consistency(task):
-    """Task-level consistency (judge↔grade agreement)."""
+    """Task-level held-out consistency, with legacy fallback."""
+    heldout = task.get('grade_heldout_consistency')
+    if heldout is not None:
+        return heldout
     return task.get('consistency', 0.0)
+
+
+def _grade_split_metrics(task):
+    """Return auditable grade split metrics while preserving legacy samples."""
+    has_split = any(
+        key in task
+        for key in (
+            'grade_calibration_indices',
+            'grade_heldout_indices',
+            'grade_calibration_consistency',
+            'grade_heldout_consistency',
+        )
+    )
+    return {
+        'has_grade_split': has_split,
+        'grade_calibration_indices': task.get('grade_calibration_indices', []) or [],
+        'grade_heldout_indices': task.get('grade_heldout_indices', []) or [],
+        'grade_calibration_consistency': task.get('grade_calibration_consistency'),
+        'grade_heldout_consistency': task.get('grade_heldout_consistency'),
+    }
 
 
 def _task_sig(task):
@@ -180,12 +216,15 @@ def parse_sample_data(raw, file_path=None):
     if not isinstance(raw, dict) or 'turns' not in raw:
         return None  # not a query sample; caller skips it
 
-    turns = raw.get('turns', []) or []
+    turns = list(raw.get('turns', []) or [])
+    if isinstance(raw.get('current_turn'), dict):
+        turns.append(raw['current_turn'])
     task_index = []
     for ti, turn in enumerate(turns):
         best_sig = _task_sig(turn.get('best_task'))
         for ki, task in enumerate(turn.get('tasks', []) or []):
             counts = _attempt_counts(task.get('attempts', []) or [])
+            grade_split = _grade_split_metrics(task)
             task_index.append({
                 'key': f'{ti}:{ki}',
                 'turn_idx': ti,
@@ -200,6 +239,7 @@ def parse_sample_data(raw, file_path=None):
                 'n_correct': counts['correct'],
                 'n_disagree': counts['disagree'],
                 'is_best': best_sig is not None and _task_sig(task) == best_sig,
+                **grade_split,
             })
 
     return {
@@ -211,6 +251,7 @@ def parse_sample_data(raw, file_path=None):
         'envs': raw.get('envs', []) or [],
         'scenario': raw.get('scenario', ''),
         'init_state': raw.get('init_state', {}) or {},
+        'judge_config': raw.get('judge_config', {}) or {},
         'turns': turns,
         'task_index': task_index,
         'n_turns': len(turns),
@@ -254,6 +295,47 @@ def load_sample_by_file(file_path, use_cache=True):
         _sample_cache[file_path] = {'mtime': mtime, 'data': parsed, 'ts': time.time()}
         _evict_cache_if_needed()
     return parsed
+
+
+def _judge_sft_preview(attempt, judge_config):
+    judge = attempt.get('judge') or {}
+    trajectory = judge.get('trajectory') or []
+    status = judge_attempt_status(attempt)
+    system_prompt = judge_config.get('system_prompt') or DEFAULT_JUDGE_SYSTEM_PROMPT
+    trajectory_mode = resolve_judge_trajectory_mode(judge_config)
+    trajectory_compression = judge_config.get('trajectory_compression')
+    if trajectory_mode == 'full':
+        trajectory_compression = None
+    elif trajectory_compression is None:
+        trajectory_compression = {}
+    return {
+        'available': bool(trajectory),
+        'eligible_all': status['complete'],
+        'eligible_verified': status['verified'],
+        'messages': trajectory_to_sft_messages(system_prompt, trajectory) if trajectory else [],
+        'tools': judge_config.get('tools', []) or [],
+        'metadata': {
+            'judge_backend': judge_config.get('backend'),
+            'agent_model': judge_config.get('agent_model'),
+            'model_family': judge_config.get('model_family'),
+            'prompt_version': judge_config.get('prompt_version'),
+            'trajectory_mode': trajectory_mode,
+            'trajectory_compression': trajectory_compression,
+            'termination_reason': attempt.get('termination_reason', ''),
+            'decision': judge.get('decision'),
+            'evidence': judge.get('evidence', ''),
+            'grade_score': attempt.get('grade_score'),
+            'grade_success': attempt.get('grade_success'),
+            'grade_report': attempt.get('grade_report') or {},
+            'grade_agreement': status['grade_agreement'],
+            'judge_mutated_environment': status['mutated'],
+            'judge_state_diff': judge.get('state_diff', ''),
+            'judge_retry_count': status['retry_count'],
+            'judge_retry_errors': judge.get('retry_errors') or [],
+            'judge_error': status['judge_error'],
+            'rejection_reasons': status['rejection_reasons'],
+        },
+    }
 
 
 # ---------- Cross-sample index (for the Environment / Sample dropdowns) ----------
@@ -507,21 +589,27 @@ def api_sample_task(sample_id, turn_idx, task_idx):
 
     task = tasks[task_idx]
     best_sig = _attempt_sig(task.get('best_attempt')) if task.get('best_attempt') else None
+    grade_split = _grade_split_metrics(task)
 
     # Attempt (pass-k) filter: 'all'/'All' keeps every attempt, else a single index.
     attempt_filter = request.args.get('attempt', 'all')
 
     attempts = []
+    judge_config = sample_data.get('judge_config', {}) or {}
     for i, attempt in enumerate(task.get('attempts', []) or []):
         if attempt_filter not in ('all', 'All') and str(i) != attempt_filter:
             continue
         attempts.append({
             'index': i,
+            'termination_reason': attempt.get('termination_reason', ''),
             'llm_judge_decision': bool(_judge_decision(attempt)),
             'rubric_fcn_decision': _grade_decision(attempt),
             'grade_score': attempt.get('grade_score'),
+            'grade_success': attempt.get('grade_success'),
+            'grade_report': attempt.get('grade_report') or {},
             'trajectory': attempt.get('trajectory', []),
             'state_diff': attempt.get('state_diff', ''),
+            'judge_sft': _judge_sft_preview(attempt, judge_config),
             'is_best': best_sig is not None and _attempt_sig(attempt) == best_sig,
         })
 
@@ -538,6 +626,7 @@ def api_sample_task(sample_id, turn_idx, task_idx):
         'acc': _judge_acc(task),
         'rubric_acc': _grade_acc(task),
         'consistency': _consistency(task),
+        **grade_split,
         'attempts': attempts,
     })
 

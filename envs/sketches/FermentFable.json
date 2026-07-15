@@ -1,0 +1,383 @@
+{
+  "name": "FermentFable",
+  "description": "A craft brewery R&D simulation where the agent discovers hidden biochemical relationships by designing recipes and running multi-stage batches. The goal is to produce a beer matching a target style specification within 10 batches.",
+  "domain": "gaming",
+  "entities": [
+    {
+      "name": "BreweryState",
+      "fields": [
+        {
+          "name": "is_active",
+          "type": "boolean",
+          "description": "True while batches remain and no batch has won; set to False after win or 10 batches used."
+        },
+        {
+          "name": "total_batches",
+          "type": "integer",
+          "description": "Number of batches brewed so far (0–10)."
+        },
+        {
+          "name": "max_batches",
+          "type": "integer",
+          "description": "Fixed at 10. Hard limit on total batches."
+        },
+        {
+          "name": "target_style",
+          "type": "string",
+          "description": "Name of the target beer style for this episode."
+        },
+        {
+          "name": "target_og_min",
+          "type": "float",
+          "description": "Minimum target original gravity (specific gravity)."
+        },
+        {
+          "name": "target_og_max",
+          "type": "float",
+          "description": "Maximum target original gravity."
+        },
+        {
+          "name": "target_fg_min",
+          "type": "float",
+          "description": "Minimum target final gravity."
+        },
+        {
+          "name": "target_fg_max",
+          "type": "float",
+          "description": "Maximum target final gravity."
+        },
+        {
+          "name": "target_abv_min",
+          "type": "float",
+          "description": "Minimum target ABV percentage."
+        },
+        {
+          "name": "target_abv_max",
+          "type": "float",
+          "description": "Maximum target ABV percentage."
+        },
+        {
+          "name": "target_ibu_min",
+          "type": "float",
+          "description": "Minimum target IBU."
+        },
+        {
+          "name": "target_ibu_max",
+          "type": "float",
+          "description": "Maximum target IBU."
+        },
+        {
+          "name": "max_diacetyl_ppb",
+          "type": "float",
+          "description": "Maximum allowable diacetyl in parts per billion."
+        },
+        {
+          "name": "max_esters_ppm",
+          "type": "float",
+          "description": "Maximum allowable total esters in parts per million."
+        },
+        {
+          "name": "max_fusels_ppm",
+          "type": "float",
+          "description": "Maximum allowable fusel alcohols in parts per million."
+        },
+        {
+          "name": "max_acetaldehyde_ppm",
+          "type": "float",
+          "description": "Maximum allowable acetaldehyde in parts per million."
+        }
+      ]
+    },
+    {
+      "name": "Batch",
+      "fields": [
+        {
+          "name": "batch_id",
+          "type": "integer",
+          "description": "Assigned sequentially from 1 to 10."
+        },
+        {
+          "name": "phase",
+          "type": "string",
+          "description": "Current stage: formulation, mash, fermentation, conditioning, evaluation."
+        },
+        {
+          "name": "recipe",
+          "type": "dict",
+          "description": "Nested recipe: grain_bill (list of {malt_id, percentage}), hop_additions (list of {hop_id, grams, boil_time_min}), yeast_strain (string)."
+        },
+        {
+          "name": "mash_temp_c",
+          "type": "float",
+          "description": "Mash temperature in °C (40–80)."
+        },
+        {
+          "name": "mash_duration_min",
+          "type": "integer",
+          "description": "Mash duration in minutes (30–120)."
+        },
+        {
+          "name": "original_gravity",
+          "type": "float",
+          "description": "Specific gravity measured post-boil (1.020–1.120). Observable via sample."
+        },
+        {
+          "name": "final_gravity",
+          "type": "float",
+          "description": "Specific gravity post-fermentation (1.000–1.050). Computed at evaluation."
+        },
+        {
+          "name": "abv",
+          "type": "float",
+          "description": "Alcohol by volume percentage (0–20). Computed from OG/FG."
+        },
+        {
+          "name": "ibu",
+          "type": "float",
+          "description": "Bitterness in IBU (0–120)."
+        },
+        {
+          "name": "fermenter_temp_c",
+          "type": "float",
+          "description": "Current fermentation temperature."
+        },
+        {
+          "name": "fermentation_hours_elapsed",
+          "type": "integer",
+          "description": "Hours since yeast pitched (0–500)."
+        },
+        {
+          "name": "yeast_count",
+          "type": "float",
+          "description": "Millions of viable yeast cells per mL. Observable via sample."
+        },
+        {
+          "name": "current_gravity",
+          "type": "float",
+          "description": "Specific gravity during fermentation. Observable via sample."
+        },
+        {
+          "name": "diacetyl_ppb",
+          "type": "float",
+          "description": "Current diacetyl level in ppb. Observable."
+        },
+        {
+          "name": "esters_ppm",
+          "type": "float",
+          "description": "Current total ester level in ppm. Observable."
+        },
+        {
+          "name": "fusels_ppm",
+          "type": "float",
+          "description": "Current fusel alcohol level in ppm. Observable."
+        },
+        {
+          "name": "acetaldehyde_ppm",
+          "type": "float",
+          "description": "Current acetaldehyde level in ppm. Observable."
+        },
+        {
+          "name": "conditioning_days",
+          "type": "integer",
+          "description": "Days spent cold conditioning (0–60)."
+        },
+        {
+          "name": "conditioning_temp_c",
+          "type": "float",
+          "description": "Conditioning temperature in °C (0–20)."
+        },
+        {
+          "name": "clarity_score",
+          "type": "float",
+          "description": "Post-conditioning clarity (0–10). Observable in evaluation."
+        },
+        {
+          "name": "maturity_score",
+          "type": "float",
+          "description": "Flavor maturity score (0–10). Observable in evaluation."
+        },
+        {
+          "name": "diacetyl_rest_done",
+          "type": "boolean",
+          "description": "Whether a diacetyl rest was detected."
+        },
+        {
+          "name": "diacetyl_rest_temp_c",
+          "type": "float",
+          "description": "Temperature used for rest, if performed."
+        },
+        {
+          "name": "diacetyl_rest_hours",
+          "type": "integer",
+          "description": "Duration of rest in hours, if performed."
+        },
+        {
+          "name": "diacetyl_rest_phase",
+          "type": "string",
+          "description": "When rest was done: early, peak, late."
+        },
+        {
+          "name": "pitch_rate",
+          "type": "float",
+          "description": "Million cells per mL pitched (0.5–20)."
+        },
+        {
+          "name": "aeration_level",
+          "type": "string",
+          "description": "Oxygenation at pitch: none, low, medium, high."
+        },
+        {
+          "name": "temp_history",
+          "type": "list",
+          "description": "List of {hour, temp_c} entries showing temperature profile."
+        },
+        {
+          "name": "failed",
+          "type": "boolean",
+          "description": "True if contamination or autolysis occurred."
+        },
+        {
+          "name": "failure_reason",
+          "type": "string",
+          "description": "Description of what went wrong if failed."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "view_catalog",
+      "description": "Returns the full ingredient reference data. If type is given ('malts', 'hops', or 'yeasts'), returns only that category; otherwise returns all three. No side effects. Always succeeds.",
+      "parameters": [
+        {
+          "name": "type",
+          "type": "string",
+          "description": "Optional filter: 'malts', 'hops', or 'yeasts'.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "view_target",
+      "description": "Returns the current episode's target style name and all target ranges (OG, FG, ABV, IBU, off-flavor thresholds). No side effects. Always succeeds.",
+      "parameters": []
+    },
+    {
+      "name": "formulate_recipe",
+      "description": "Creates a new Recipe on a fresh batch. The batch becomes the active batch; any prior incomplete batch data is discarded. grain_bill percentages must sum to 100±1%. Returns batch_id and recipe_summary. Fails if grain_bill does not sum to 100, any ingredient is unknown, or no batch credits remain.",
+      "parameters": [
+        {
+          "name": "grain_bill",
+          "type": "list",
+          "description": "List of {malt_id, percentage} dicts.",
+          "default": null
+        },
+        {
+          "name": "hop_additions",
+          "type": "list",
+          "description": "List of {hop_id, grams, boil_time_min} dicts.",
+          "default": null
+        },
+        {
+          "name": "yeast_strain",
+          "type": "string",
+          "description": "Valid strain_id from the catalog.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "execute_mash",
+      "description": "Executes the mash for the current batch's recipe. Mash temperature and duration determine conversion efficiency and wort fermentability (hidden enzyme activity curves). Advances batch phase to 'mash'. Returns mash parameters, estimated_og, and conversion_efficiency_pct label ('poor'/'partial'/'good'/'excellent'). Fails if no recipe formulated, temp/duration out of valid range, or batch already mashed.",
+      "parameters": [
+        {
+          "name": "temp_c",
+          "type": "float",
+          "description": "Mash temperature in °C (40–80).",
+          "default": null
+        },
+        {
+          "name": "duration_min",
+          "type": "integer",
+          "description": "Mash duration in minutes (30–120).",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "initiate_fermentation",
+      "description": "Pitches yeast and advances batch to 'fermentation' phase. Sets fermenter_temp_c, pitch_rate, aeration_level, initial yeast_count. Lag phase length depends on pitch rate and aeration (hidden). Returns batch_id, yeast_strain, pitch_rate, aeration_level, initial_temp_c, yeast_count_start. Fails if batch not in mash phase, invalid pitch_rate, invalid aeration_level, or initial_temp_c outside yeast's viable range (range not revealed).",
+      "parameters": [
+        {
+          "name": "pitch_rate",
+          "type": "float",
+          "description": "Million cells per mL (0.5–20).",
+          "default": null
+        },
+        {
+          "name": "aeration_level",
+          "type": "string",
+          "description": "'none', 'low', 'medium', or 'high'.",
+          "default": null
+        },
+        {
+          "name": "initial_temp_c",
+          "type": "float",
+          "description": "Initial fermentation temperature in °C.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "control_temperature",
+      "description": "Sets fermenter temperature for a given duration, advancing the fermentation simulation by that many hours. During this period yeast grows, gravity drops, and off-flavors evolve according to hidden rules (temperature, phase, strain). If temp is raised to 16–22°C during late-exponential-to-stationary transition, a diacetyl rest is detected. Returns hours_advanced and current snapshot of fermentation state. Fails if batch not in fermentation, hours would exceed 500 total, or temp outside 0–45°C.",
+      "parameters": [
+        {
+          "name": "temp_c",
+          "type": "float",
+          "description": "Target temperature in °C.",
+          "default": null
+        },
+        {
+          "name": "hours",
+          "type": "integer",
+          "description": "Duration to hold this temperature (1–72).",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "sample",
+      "description": "Returns a detailed readout of the current batch state without advancing time. Returned fields depend on phase: in mash (OG, conversion efficiency), in fermentation (current_gravity, yeast_count, off-flavor levels, phase), in conditioning (days elapsed, partial clarity/maturity, diacetyl), in evaluation (full quality panel). Fails if no batch exists.",
+      "parameters": []
+    },
+    {
+      "name": "start_conditioning",
+      "description": "Advances batch to 'conditioning' phase. Cold conditioning improves clarity and maturity over time. Very long conditioning (>30 days) risks autolysis depending on yeast flocculation. Returns conditioning_days and conditioning_temp_c. Fails if batch not in fermentation phase or days/temp out of valid range.",
+      "parameters": [
+        {
+          "name": "days",
+          "type": "integer",
+          "description": "Days of conditioning (1–60).",
+          "default": null
+        },
+        {
+          "name": "temp_c",
+          "type": "float",
+          "description": "Conditioning temperature in °C (0–20).",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "submit_batch",
+      "description": "Computes final batch metrics and quality scores. Checks for autolysis. If all targets met (style_match >= 80, off-flavors below thresholds, clarity >= 50, maturity >= 50), episode is won. Increments total_batches; deactivates episode if won or 10 batches used. Returns batch_id, success flag, scores, and final measurements. Fails if batch not in conditioning phase.",
+      "parameters": []
+    },
+    {
+      "name": "status",
+      "description": "Returns global BreweryState: is_active, total_batches, max_batches, current batch_id and phase, target_style name, and list of past batch summaries (success/failure and scores). No side effects. Always succeeds.",
+      "parameters": []
+    }
+  ]
+}

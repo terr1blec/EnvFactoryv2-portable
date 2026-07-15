@@ -1,0 +1,292 @@
+{
+  "name": "DoseWatch",
+  "description": "Clinical pharmacology simulation of a Phase I trial for Compound Z, a narrow-therapeutic-index investigational drug. The agent manages a cohort of 6 volunteers over up to 15 simulated days, discovering hidden CYP3A4-mediated drug–drug interactions, steady-state kinetics, food-effect bioavailability, and delayed safety signals. The goal is to identify the Recommended Phase II Dose (RP2D) — the highest dose that maintains trough concentrations (10–20 mg/L) without causing Grade ≥3 adverse events.",
+  "domain": "health",
+  "entities": [
+    {
+      "name": "TrialState",
+      "fields": [
+        {
+          "name": "trial_day",
+          "type": "integer",
+          "description": "Current day of the trial (0–15). Starts at 0. Advanced only by advance_time."
+        },
+        {
+          "name": "is_active",
+          "type": "boolean",
+          "description": "True while the trial can continue; set false after declare_rp2d succeeds or total_calls reaches call_limit."
+        },
+        {
+          "name": "total_calls",
+          "type": "integer",
+          "description": "Cumulative count of all tool calls made so far (starts at 0). Included in every tool response."
+        },
+        {
+          "name": "call_limit",
+          "type": "integer",
+          "description": "Hard cap on total_calls (250). After this, is_active becomes false."
+        },
+        {
+          "name": "phase",
+          "type": "string",
+          "description": "'sad' (single ascending dose) or 'mad' (multiple ascending dose). Starts 'sad'; flipped by initiate_mad."
+        },
+        {
+          "name": "sad_doses_completed",
+          "type": "integer",
+          "description": "Number of SAD cohorts dosed (0–4). Incremented after each SAD dose + 3-day washout."
+        },
+        {
+          "name": "mad_days_completed",
+          "type": "integer",
+          "description": "Days of MAD dosing completed (0–7). Incremented by advance_time while in mad phase."
+        },
+        {
+          "name": "rp2d_declared",
+          "type": "boolean",
+          "description": "True after a successful declare_rp2d call; ends the episode."
+        },
+        {
+          "name": "current_dose_mg",
+          "type": "integer",
+          "description": "Most recent dose of Compound Z administered (mg). Set by administer_dose."
+        },
+        {
+          "name": "safety_grade_max",
+          "type": "integer",
+          "description": "Highest adverse event grade observed (0–4). Updated by advance_time based on Cmax and duration above toxic threshold."
+        },
+        {
+          "name": "biomarker_mean",
+          "type": "float",
+          "description": "Mean therapeutic biomarker level across the cohort (0–100). Computed from mean trough concentration via a sigmoid function. Updated by draw_pk_sample."
+        },
+        {
+          "name": "food_condition",
+          "type": "string",
+          "description": "'fasted', 'fed', or 'none'. Set by set_food_condition. Modifies bioavailability for subsequent doses."
+        }
+      ]
+    },
+    {
+      "name": "SubjectCohort",
+      "fields": [
+        {
+          "name": "subject_ids",
+          "type": "list[string]",
+          "description": "Fixed list: ['S01','S02','S03','S04','S05','S06']."
+        },
+        {
+          "name": "doses_administered",
+          "type": "list[dict]",
+          "description": "Chronological list of {day, dose_mg, drug, food_condition} per administration event. Appended by administer_dose."
+        },
+        {
+          "name": "pk_samples",
+          "type": "list[dict]",
+          "description": "Chronological list of {day, hours_post_dose, drug_concentration_mg_per_L, drug_name} per PK draw. Appended by draw_pk_sample."
+        },
+        {
+          "name": "concomitant_drugs",
+          "type": "list[string]",
+          "description": "Currently active concomitant drug IDs. Modified by add_concomitant and remove_concomitant."
+        }
+      ]
+    },
+    {
+      "name": "DrugInfo",
+      "fields": [
+        {
+          "name": "drug_id",
+          "type": "string",
+          "description": "Unique identifier: 'compound_z', 'clarithromycin', 'rifampin', or 'fluconazole'."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Display name."
+        },
+        {
+          "name": "drug_type",
+          "type": "string",
+          "description": "Classification: 'investigational', 'inhibitor', or 'inducer'."
+        },
+        {
+          "name": "known_interactions",
+          "type": "string",
+          "description": "Human-readable hint about metabolic pathway and interaction potential, visible via inspect_drug."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "administer_dose",
+      "description": "Records a dose administration event for the specified subjects on the current trial_day. In SAD phase, this is a single dose with a 3-day washout required before the next cohort can be dosed. In MAD phase, this starts or continues a daily dosing regimen (the dose is administered automatically each subsequent day until the end of MAD). The food_condition set by set_food_condition is applied to this dose. If drug_id is a concomitant (clarithromycin, rifampin, fluconazole), the dose_mg parameter is ignored (fixed internal doses are used) and the drug is added to the cohort's concomitant_drugs list. Returns confirmation {drug_id, dose_mg, day, food_condition, subjects, message}. Fails (state unchanged) if: trial_day is 0; dose_mg not in [10,25,50,100,200,400]; drug_id unrecognized; phase is 'mad' and mad_days_completed ≥ 7; phase is 'sad' and sad_doses_completed ≥ 4; subjects list contains invalid IDs.",
+      "parameters": [
+        {
+          "name": "drug_id",
+          "type": "string",
+          "description": "Drug to administer. Default 'compound_z'. For concomitant drugs, dose_mg is ignored.",
+          "default": "compound_z"
+        },
+        {
+          "name": "dose_mg",
+          "type": "integer",
+          "description": "Dose in milligrams. Allowed values: 10, 25, 50, 100, 200, 400.",
+          "default": 50
+        },
+        {
+          "name": "subject_ids",
+          "type": "list[string]",
+          "description": "Subjects to dose. Defaults to all 6 subjects.",
+          "default": [
+            "S01",
+            "S02",
+            "S03",
+            "S04",
+            "S05",
+            "S06"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "draw_pk_sample",
+      "description": "Draws a PK blood sample from specified subjects at hours_post_dose relative to the most recent Compound Z dose. The environment computes the plasma concentration using a one-compartment model with first-order elimination, modulated by the current clearance multiplier (affected by active concomitant drugs with their onset/offset dynamics). Returns {subject_id, hours_post_dose, drug_concentration_mg_per_L (rounded to 0.1), drug_name, safety_grade_current, biomarker_current} per subject, plus summary statistics (mean, min, max across cohort). Fails (state unchanged) if: no dose has been administered yet; hours_post_dose not in [1,48]; subject_ids invalid.",
+      "parameters": [
+        {
+          "name": "hours_post_dose",
+          "type": "integer",
+          "description": "Hours after the most recent dose to draw the sample (1–48). Default 24 (trough).",
+          "default": 24
+        },
+        {
+          "name": "subject_ids",
+          "type": "list[string]",
+          "description": "Subjects to sample. Defaults to all subjects.",
+          "default": [
+            "S01",
+            "S02",
+            "S03",
+            "S04",
+            "S05",
+            "S06"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "advance_time",
+      "description": "Advances trial_day by the specified number of days. For each day advanced: in SAD phase, if sufficient days pass beyond the last dose, the next cohort can be dosed (washout period 3 days). In MAD phase, increments mad_days_completed. Computes PK decay for unmeasured doses based on elimination half-life. Progresses concomitant drug onset/offset effects. Evaluates adverse events probabilistically based on recent Cmax and updates safety_grade_max. Computes biomarker_mean from trough concentration. Returns {new_day, phase, safety_grade_max, biomarker_mean, mad_days_completed, sad_doses_completed, events}. Fails (state unchanged) if: days not in [1,7]; is_active is false; advancing would exceed trial_day 15; would exceed 7 MAD days when in MAD phase.",
+      "parameters": [
+        {
+          "name": "days",
+          "type": "integer",
+          "description": "Number of days to advance (1–7). Default 1.",
+          "default": 1
+        }
+      ]
+    },
+    {
+      "name": "set_food_condition",
+      "description": "Sets the food condition for the next dose administration. 'fasted' (default) yields lower bioavailability (70%); 'fed' increases bioavailability to 90% and delays Tmax. The condition persists until changed again. Returns {condition, message}. Fails (state unchanged) if: condition not in ['fasted','fed'].",
+      "parameters": [
+        {
+          "name": "condition",
+          "type": "string",
+          "description": "Either 'fasted' or 'fed'.",
+          "default": "fasted"
+        }
+      ]
+    },
+    {
+      "name": "initiate_mad",
+      "description": "Transitions the trial from SAD to MAD phase. Requires sad_doses_completed >= 2. Resets mad_days_completed to 0. After this call, the agent can start the 7-day multiple-ascending-dose regimen by calling administer_dose (sets the dose for all MAD days) followed by advance_time. Returns {phase, message}. Fails (state unchanged) if: already in MAD phase; fewer than 2 SAD cohorts completed; trial_day is 0.",
+      "parameters": []
+    },
+    {
+      "name": "add_concomitant",
+      "description": "Schedules a concomitant medication to be co-administered starting on start_day. The drug is added to concomitant_drugs and its effect on Compound Z clearance begins after its onset days (2 days for inhibitors, 3–5 for inducers) and washes out after offset days after discontinuation. Returns {drug_id, start_day, effect_description, message}. Fails (state unchanged) if: drug_id not one of ['clarithromycin','rifampin','fluconazole']; drug_id already in concomitant_drugs; start_day > 15 or start_day <= trial_day.",
+      "parameters": [
+        {
+          "name": "drug_id",
+          "type": "string",
+          "description": "Concomitant drug ID: 'clarithromycin', 'rifampin', or 'fluconazole'.",
+          "default": null
+        },
+        {
+          "name": "start_day",
+          "type": "integer",
+          "description": "Day to start co-administration. Defaults to trial_day + 1.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "remove_concomitant",
+      "description": "Discontinues the specified concomitant drug. Its effect on clearance begins to wash out according to its offset days (3 days for inhibitors, 5 for inducers). Removes drug_id from concomitant_drugs. Returns {drug_id, message}. Fails (state unchanged) if: drug_id not currently in concomitant_drugs.",
+      "parameters": [
+        {
+          "name": "drug_id",
+          "type": "string",
+          "description": "Concomitant drug ID to discontinue.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "inspect_pk_data",
+      "description": "Returns all PK samples matching the filters, plus the current dosing schedule and concomitant drug list. Returns {pk_samples, current_dose_mg, concomitant_drugs, food_condition, trial_day, phase}.",
+      "parameters": [
+        {
+          "name": "subject_ids",
+          "type": "list[string]",
+          "description": "Subjects to include. Defaults to all.",
+          "default": null
+        },
+        {
+          "name": "day_range",
+          "type": "list[int]",
+          "description": "Two-integer list [start, end] to filter by trial_day. Defaults to all days.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "inspect_drug",
+      "description": "Returns the DrugInfo entry for the specified drug, including its known_interactions field. Returns {drug_id, name, drug_type, known_interactions}. Fails (state unchanged) if: drug_id not found.",
+      "parameters": [
+        {
+          "name": "drug_id",
+          "type": "string",
+          "description": "Drug ID to inspect.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "view_trial_status",
+      "description": "Returns a comprehensive snapshot: trial_day, phase, safety_grade_max, biomarker_mean, current_dose_mg, concomitant_drugs, food_condition, mad_days_completed, sad_doses_completed, total_calls, and the last 5 PK data points.",
+      "parameters": []
+    },
+    {
+      "name": "declare_rp2d",
+      "description": "Submits the agent's Recommended Phase II Dose. Preconditions: must have completed at least 5 days of MAD phase and have at least 3 PK data points showing mean trough concentrations within 10–20 mg/L at that dose without safety_grade_max ≥ 3. Checks internal records for the declared dose_mg. If conditions met, sets is_active=False and returns success. Otherwise returns failure with explanation of which condition failed (e.g., 'Mean trough concentration was 8.2 mg/L — below therapeutic threshold of 10 mg/L'). Fails (state unchanged) if: MAD phase not completed for ≥5 days; insufficient PK data; dose_mg was never actually administered.",
+      "parameters": [
+        {
+          "name": "dose_mg",
+          "type": "integer",
+          "description": "The recommended Phase II dose in mg. Must have been administered during the trial.",
+          "default": null
+        },
+        {
+          "name": "justification",
+          "type": "string",
+          "description": "Optional text justification for the recommendation.",
+          "default": null
+        }
+      ]
+    }
+  ]
+}

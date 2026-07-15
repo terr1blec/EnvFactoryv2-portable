@@ -6,7 +6,7 @@ from dataclasses import asdict, dataclass, field
 from datetime import datetime
 from enum import Enum
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, List, Literal, Optional, Tuple
 from uuid import uuid4
 
 import random
@@ -27,15 +27,28 @@ from src.utils.sketch import load_sketch
 from src.utils.agent_tools import (
     search, batch_search, extract, get_sub_domains, read_sketch,
 )
-from src.gen.query_gen.instructions import get_seed_agent_instructions, get_solve_agent_instructions
+from src.gen.query_gen.instructions import (
+    get_judge_agent_instructions,
+    get_seed_agent_instructions,
+    get_solve_agent_instructions,
+)
 from src.gen.query_gen.query import Turn, Task, Attempt
+from src.gen.query_gen.judge_utils import (
+    DEFAULT_MAX_ASSISTANT_TEXT_LEN,
+    DEFAULT_MAX_SUMMARY_ENTRIES,
+    DEFAULT_MAX_TOOL_ARGUMENTS_LEN,
+    format_candidate_trajectory,
+    format_full_candidate_trajectory,
+)
 from src.gen.query_gen.prompts import (
     TOOL_PARSE_ERROR,
     PLAN_AGENT_PROMPT, PLAN_AGENT_USER_PROMPT,
     SEED_AGENT_USER_PROMPT,
     EVOLVE_AGENT_PROMPT, EVOLVE_PROPOSE_USER_PROMPT, EVOLVE_MUTATE_USER_PROMPT, EVOLVE_REPAIR_USER_PROMPT,
-    SOLVE_AGENT_PROMPT,
-    JUDGE_AGENT_PROMPT, JUDGE_AGENT_USER_PROMPT,
+    SOLVE_AGENT_PROMPT, SOLVE_FINALIZING_PROMPT,
+    JUDGE_AGENT_USER_PROMPT,
+    AGENT_JUDGE_TEACHER_PROMPT, AGENT_JUDGE_TEACHER_USER_PROMPT,
+    AGENT_JUDGE_TEACHER_FINALIZE_PROMPT,
     SELECT_AGENT_PROMPT, SELECT_AGENT_USER_PROMPT,
     GRADE_AGENT_PROMPT, GRADE_AGENT_USER_PROMPT, GRADE_AGENT_MUTATE_PROMPT
 )
@@ -75,20 +88,23 @@ class QueryGenConfig(GenConfig):
     max_envs: int = 4
     seed: int = 42
 
-    # Solve / Judge
+    # Solve
     pass_k: int = 8
     max_solve_turns: int = 8
     max_interaction_turns: int = 5
     max_tool_response_len: int = 1024
 
+    # Judge
+    max_judge_turns: int = 8
+    judge_backend: Literal["llm", "agent"] = "llm"
+    judge_trajectory_mode: Literal["full", "ajbench"] = "full"
+    judge_summary_max_entries: int = DEFAULT_MAX_SUMMARY_ENTRIES
+    judge_summary_assistant_text_len: int = DEFAULT_MAX_ASSISTANT_TEXT_LEN
+    judge_summary_tool_arguments_len: int = DEFAULT_MAX_TOOL_ARGUMENTS_LEN
+
     # Difficulty evolution
     max_evolve: int = 3
     accept_threshold: float = 0.5
-
-    # Judge and Grade Consistency
-    consistency_threshold: float = 0.6
-    leak_penalty: float = 1.5    # grade score > judge score
-    strict_penalty: float = 1.0  # grade score < judge score
 
     # File management
     environment_config_path: str = "config/environment_config.json"
@@ -97,6 +113,11 @@ class QueryGenConfig(GenConfig):
 
     def __post_init__(self):
         super().__post_init__()
+
+        if self.judge_backend not in ("llm", "agent"):
+            raise ValueError("judge_backend must be either 'llm' or 'agent'")
+        if self.judge_trajectory_mode not in ("full", "ajbench"):
+            raise ValueError("judge_trajectory_mode must be either 'full' or 'ajbench'")
 
         self.environment_config_path = Path(self.environment_config_path)
         self.sketch_folder = Path(self.sketch_folder)
@@ -115,6 +136,7 @@ class QueryGenContext:
     init_state: Dict[str, dict] = field(default_factory=dict)
     assistant_tools: List[dict] = field(default_factory=list)
     assistant_prompt: str = ""
+    agent_judge_teacher_prompt: str = ""
 
     # Turns
     turns: List[Turn] = field(default_factory=list)
@@ -122,6 +144,14 @@ class QueryGenContext:
 
     # Memory
     assistant_memory: List = field(default_factory=list)
+
+
+def _balanced_consistency(pairs: List[Tuple[bool, bool]]) -> Optional[float]:
+    """Judge/grade agreement averaged per judge-class, robust to class imbalance."""
+    correct = [g == j for j, g in pairs if j]
+    incorrect = [g == j for j, g in pairs if not j]
+    parts = [sum(s) / len(s) for s in (correct, incorrect) if s]
+    return sum(parts) / len(parts) if parts else None
 
 
 class QueryGen(Gen):
@@ -173,7 +203,13 @@ class QueryGen(Gen):
             name="JudgeAgent",
             model=self.judge_model,
             model_settings=self.model_settings,
-            instructions=JUDGE_AGENT_PROMPT,
+            instructions=get_judge_agent_instructions,
+        )
+        self.agent_judge_teacher_finalize_agent = Agent(
+            name="AgentJudgeTeacherFinalize",
+            model=self.judge_model,
+            model_settings=self.model_settings,
+            instructions=AGENT_JUDGE_TEACHER_FINALIZE_PROMPT,
         )
         self.select_agent = Agent(
             name="SelectAgent",
@@ -192,8 +228,8 @@ class QueryGen(Gen):
         """Get assistant tools and system prompt."""
         tools = self.tool_manager.filter_tools(context.envs)
         context.assistant_tools = tools
-        instruction = SOLVE_AGENT_PROMPT
-        context.assistant_prompt = self.template.build_system(instruction, tools)
+        context.assistant_prompt = self.template.build_system(SOLVE_AGENT_PROMPT, tools)
+        context.agent_judge_teacher_prompt = self.template.build_system(AGENT_JUDGE_TEACHER_PROMPT, tools)
 
     def _render_environments(self, env_names: List[str]) -> str:
         """Render the sampled environments (name, domain, description) for the PlanAgent."""
@@ -242,28 +278,29 @@ class QueryGen(Gen):
             lines.append(f"- {i+1}. [{role}] {content}")
         return "\n".join(lines)
 
-    def _render_attempts(self, task: Task, max_correct: int = 2, max_failed: int = 2) -> str:
+    def _render_attempts(self, task: Task, max_correct: int = 2, max_failed: int = 2, indices: Optional[List[int]] = None) -> str:
         """Render attempts preserving original order — beyond-limit attempts show heading only."""
         blocks = []
         correct = failed = 0
-        for i, attempt in enumerate(task.attempts):
-            if attempt.judge_decision:
+        indices = indices or list(range(len(task.attempts)))
+        for i, index in enumerate(indices):
+            attempt = task.attempts[index]
+            if attempt.judge.decision:
                 show_detail = correct < max_correct
                 correct += 1
             else:
                 show_detail = failed < max_failed
                 failed += 1
-            verdict = "Correct" if attempt.judge_decision else "Failed"
-            if show_detail:
-                blocks.append(
-                    f"## Attempt {i} (Judge: {verdict})\n"
-                    f"{self._format_trajectory(attempt.trajectory)}"
-                )
-            else:
-                blocks.append(
-                    f"## Attempt {i} (Judge: {verdict})\n"
-                    f"The attempt detail is hidden."
-                )
+            verdict = "Correct" if attempt.judge.decision else "Failed"
+            evidence = attempt.judge.evidence
+            if evidence and not isinstance(evidence, str):
+                evidence = json.dumps(evidence, ensure_ascii=False)
+            evidence_line = f"Judge Evidence: {evidence}\n" if evidence else ""
+            blocks.append(
+                f"## Attempt {i} (Judge: {verdict})\n"
+                f"{evidence_line}"
+                f"{self._format_trajectory(attempt.trajectory) if show_detail else "The attempt detail is hidden."}"
+            )
         return "\n\n".join(blocks) if blocks else "No trajectories."
 
     def _render_history(self, context: QueryGenContext) -> str:
@@ -446,23 +483,31 @@ class QueryGen(Gen):
                 trajectory=trajectory,
                 final_state=final_state,
                 state_diff=self._render_state_diff(turn.init_state, final_state),
+                termination_reason=termination_reason,
             )
-            for trajectory, final_state in results
+            for trajectory, final_state, termination_reason in results
         ]
 
-        # Judge each attempt
-        decisions = await asyncio.gather(
-            *(self._judge_one(context, k, sub_id=f"{self.judge_agent.name}:{turn_idx}:{task.evolve_step}:{k}")
-            for k in range(len(task.attempts))),
-            return_exceptions=True,
-        )
-        for attempt, decision in zip(task.attempts, decisions):
-            attempt.judge_decision = to_bool(decision)
+        # Use LLM-as-Judge
+        if self.config.judge_backend == "llm":
+            await asyncio.gather(
+                *(self._judge_one(context, k, sub_id=f"{self.judge_agent.name}:{turn_idx}:{task.evolve_step}:{k}")
+                for k in range(len(task.attempts))),
+                return_exceptions=True,
+            )
 
-        task.judge_acc = sum(a.judge_decision for a in task.attempts) / len(task.attempts) if task.attempts else 0.0
+        # Use Agent-as-Judge
+        elif self.config.judge_backend == "agent":
+            await asyncio.gather(
+                *(self._agent_judge_one(context, k, sub_id=f"{self.judge_agent.name}:{turn_idx}:{task.evolve_step}:{k}")
+                for k in range(len(task.attempts))),
+                return_exceptions=True,
+            )
+
+        task.judge_acc = sum(a.judge.decision for a in task.attempts) / len(task.attempts) if task.attempts else 0.0
         self.logger.logger.info(
-            "🎯 Accuracy: %.2f (%d/%d) | Evolve Step %d",
-            task.judge_acc, len(task.successful_attempts), len(task.attempts), task.evolve_step,
+            "🎯 [%s] Accuracy: %.2f (%d/%d) | Evolve Step %d",
+            self.config.judge_backend, task.judge_acc, len(task.successful_attempts), len(task.attempts), task.evolve_step,
         )
 
         if task.solvable:
@@ -473,7 +518,7 @@ class QueryGen(Gen):
             except Exception as e:
                 self.logger.logger.warning("⚠️ Select fell back to the first correct attempt: %s", e)
             if task.best_attempt is None:
-                task.best_attempt = next(a for a in task.attempts if a.judge_decision)
+                task.best_attempt = next(a for a in task.attempts if a.judge.decision)
             if turn.best_task is None or task.judge_acc < turn.best_task.judge_acc:
                 turn.best_task = task
 
@@ -515,17 +560,19 @@ class QueryGen(Gen):
 
         return QueryGenState.Terminated
 
-    async def _solve_one(self, context: QueryGenContext, k: int, *, sub_id: str) -> Tuple[List[dict], Dict[str, dict]]:
+    async def _solve_one(self, context: QueryGenContext, k: int, *, sub_id: str) -> Tuple[List[dict], Dict[str, dict], str]:
         """Solve the task with tool agentic loop."""
+        # Prepare
         agent = self.solve_agent
         parser = self.template.tool_parser
         session = self.context_manager.get_session(id=context.id, sub_id=sub_id)
         init_state = context.current_turn.init_state
         query = context.current_turn.current_task.query
-        prompt = query
         trajectory = [{"role": "user", "content": query}]
         client_ids = {}
         final_state = deepcopy(init_state)
+        solve_step = 0
+        termination_reason = "error"
 
         # Carry the assistant memory
         if context.assistant_memory:
@@ -541,7 +588,13 @@ class QueryGen(Gen):
 
         # Start the tool agentic loop
         try:
-            for _ in range(self.config.max_solve_turns):
+            while solve_step <= self.config.max_solve_turns:
+                if solve_step == 0:
+                    prompt = query
+                elif solve_step == self.config.max_solve_turns:
+                    prompt = f"{prompt}\n\n{SOLVE_FINALIZING_PROMPT}"
+                    termination_reason = "max_step"
+
                 history_steps = await self.context_manager.get_session_steps(context.id, sub_id)
                 output = await Runner.run(
                     agent, input=prompt, session=session, context=context, max_turns=self.config.max_agent_turns,
@@ -565,6 +618,7 @@ class QueryGen(Gen):
                         "content": tool_responses
                     })
                     prompt = parser.format_tool_responses(tool_responses)
+                    solve_step += 1
                 else:
                     trajectory.append({
                         "role": "assistant",
@@ -577,7 +631,9 @@ class QueryGen(Gen):
                             "content": TOOL_PARSE_ERROR,
                         })
                         prompt = TOOL_PARSE_ERROR
+                        solve_step += 1
                         continue
+                    termination_reason = "assistant_final"
                     break
         except Exception as e:
             self.logger.logger.warning("❌ Solve attempt %d failed: %s", k, e, exc_info=True)
@@ -585,11 +641,166 @@ class QueryGen(Gen):
             for env, client_id in client_ids.items():
                 final_state[env] = self.tool_manager.close_client(client_id)
 
-        return trajectory, final_state
+        return trajectory, final_state, termination_reason
 
     @retry("judge_agent")
-    async def _judge_one(self, context: QueryGenContext, k: int, *, sub_id: str) -> bool:
-        """Judge the k-th attempt of the current task."""
+    async def _agent_judge_one(self, context: QueryGenContext, k: int, *, sub_id: str) -> None:
+        """Judge the k-th attempt of the current task using Agent-as-Judge."""
+        task = context.current_turn.current_task
+        attempt = task.attempts[k]
+        agent = self.judge_agent
+        parser = self.template.tool_parser
+        session = self.context_manager.get_session(id=context.id, sub_id=sub_id)
+        init_state = deepcopy(attempt.final_state)
+        prompt = self.context_manager.get_prompt(id=context.id, sub_id=sub_id)
+        previous_trajectory = []
+        if prompt is None:
+            trajectory_mode = getattr(self.config, "judge_trajectory_mode", "full")
+            if trajectory_mode == "ajbench":
+                candidate_trajectory = format_candidate_trajectory(
+                    attempt.trajectory,
+                    max_entries=getattr(
+                        self.config,
+                        "judge_summary_max_entries",
+                        DEFAULT_MAX_SUMMARY_ENTRIES,
+                    ),
+                    max_assistant_text_len=getattr(
+                        self.config,
+                        "judge_summary_assistant_text_len",
+                        DEFAULT_MAX_ASSISTANT_TEXT_LEN,
+                    ),
+                    max_tool_arguments_len=getattr(
+                        self.config,
+                        "judge_summary_tool_arguments_len",
+                        DEFAULT_MAX_TOOL_ARGUMENTS_LEN,
+                    ),
+                )
+            else:
+                candidate_trajectory = format_full_candidate_trajectory(attempt.trajectory)
+            prompt = AGENT_JUDGE_TEACHER_USER_PROMPT.format(
+                query=task.query,
+                trajectory=candidate_trajectory,
+            )
+        else:
+            attempt.judge.retry_count += 1
+            previous_trajectory = deepcopy(attempt.judge.trajectory)
+
+        trajectory = previous_trajectory + [{"role": "user", "content": prompt}]
+        client_ids = {}
+        final_state = deepcopy(init_state)
+        output_json = {}
+        decision = None
+        evidence = ""
+        error = ""
+        tool_rounds = 0
+        malformed_tool_attempts = 0
+
+        def get_client(env: str) -> str:
+            client_id = client_ids.get(env)
+            if client_id is None:
+                client_id = f"{env}-{context.id}-agent-judge-teacher-{k}"
+                self.tool_manager.get_or_create_client(client_id, init_state[env])
+                client_ids[env] = client_id
+            return client_id
+
+        try:
+            while tool_rounds < self.config.max_judge_turns:
+                history_steps = await self.context_manager.get_session_steps(context.id, sub_id)
+                output = await Runner.run(
+                    agent, input=prompt, session=session, context=context, max_turns=self.config.max_agent_turns,
+                )
+                output_json = await self.log(id=context.id, sub_id=sub_id, agent=agent, output=output, history=history_steps)
+                reasoning_content = output_json["reasoning_content"]
+                tool_calls = parser.extract_tool_calls(output.final_output)
+
+                if tool_calls:
+                    trajectory.append({
+                        "role": "tool_call",
+                        "reasoning_content": reasoning_content,
+                        "content": [{"name": tc.name, "arguments": tc.arguments} for tc in tool_calls],
+                    })
+                    tool_responses = []
+                    for tc in tool_calls:
+                        server = self.tool_manager.resolve_server(tc.name)
+                        tool_responses.append(self.tool_manager.call_tool(get_client(server), tc.name, tc.arguments))
+                    trajectory.append({
+                        "role": "tool_response",
+                        "content": tool_responses,
+                    })
+                    prompt = parser.format_tool_responses(tool_responses)
+                    tool_rounds += 1
+                else:
+                    trajectory.append({
+                        "role": "assistant",
+                        "reasoning_content": reasoning_content,
+                        "content": output.final_output,
+                    })
+                    if parser.is_tool_call_attempt(output.final_output):
+                        malformed_tool_attempts += 1
+                        if malformed_tool_attempts >= self.config.max_agent_turns:
+                            raise RuntimeError(
+                                "AgentJudgeTeacher repeatedly emitted malformed tool calls"
+                            )
+                        trajectory.append({
+                            "role": "user",
+                            "content": TOOL_PARSE_ERROR,
+                        })
+                        prompt = TOOL_PARSE_ERROR
+                        continue
+                    break
+            else:
+                history_steps = await self.context_manager.get_session_steps(
+                    context.id, sub_id
+                )
+                output = await Runner.run(
+                    self.agent_judge_teacher_finalize_agent,
+                    input=prompt,
+                    session=session,
+                    context=context,
+                    max_turns=self.config.max_agent_turns,
+                )
+                output_json = await self.log(
+                    id=context.id,
+                    sub_id=sub_id,
+                    agent=self.agent_judge_teacher_finalize_agent,
+                    output=output,
+                    history=history_steps,
+                )
+                trajectory.append({
+                    "role": "assistant",
+                    "reasoning_content": output_json["reasoning_content"],
+                    "content": output.final_output,
+                })
+            assert "decision" in output_json, "Your final output must include the XML tag <decision></decision>."
+            assert "evidence" in output_json, "Your final output must include the XML tag <evidence></evidence>."
+            decision = to_bool(output_json["decision"])
+            evidence = output_json["evidence"]
+        except Exception as exc:
+            error = f"{type(exc).__name__}: {exc}"
+            attempt.judge.retry_errors.append(error)
+            raise
+        finally:
+            for env, client_id in client_ids.items():
+                final_state[env] = self.tool_manager.close_client(client_id)
+            attempt.judge.mode = "agent"
+            attempt.judge.trajectory = trajectory
+            state_diff = self._render_state_diff(init_state, final_state)
+            mutated = state_diff != "No environment state changed."
+            if mutated or not attempt.judge.mutated:
+                attempt.judge.state_diff = state_diff
+            attempt.judge.mutated = attempt.judge.mutated or mutated
+            attempt.judge.decision = decision if decision is not None else False
+            attempt.judge.evidence = evidence
+            attempt.judge.error = error
+            if attempt.judge.mutated:
+                self.logger.logger.warning(
+                    "AgentJudgeTeacher mutated environment while judging attempt %d: %s",
+                    k, attempt.judge.state_diff,
+                )
+
+    @retry("judge_agent")
+    async def _judge_one(self, context: QueryGenContext, k: int, *, sub_id: str) -> None:
+        """Judge the k-th attempt of the current task using LLM-as-Judge."""
         # Prepare session and prompt
         task = context.current_turn.current_task
         attempt = task.attempts[k]
@@ -616,13 +827,17 @@ class QueryGen(Gen):
 
         # Validate the agent output
         assert "decision" in output_json, "Your final output must include the XML tag <decision></decision>."
-        return output_json["decision"]
+        assert "evidence" in output_json, "Your final output must include the XML tag <evidence></evidence>."
+        evidence = output_json["evidence"]
+        attempt.judge.mode = "llm"
+        attempt.judge.decision = to_bool(output_json["decision"])
+        attempt.judge.evidence = evidence if isinstance(evidence, str) else json.dumps(evidence, ensure_ascii=False)
 
     @retry("select_agent")
     async def _select(self, context: QueryGenContext, *, sub_id: str) -> None:
         """Pick the gold attempt among the successful ones for the current task."""
         task = context.current_turn.current_task
-        correct_idx = [k for k, a in enumerate(task.attempts) if a.judge_decision]
+        correct_idx = [k for k, a in enumerate(task.attempts) if a.judge.decision]
 
         # Skip the failed task
         if len(correct_idx) <= 1:
@@ -661,9 +876,18 @@ class QueryGen(Gen):
 
     @retry("grade_agent")
     async def _grade(self, context: QueryGenContext, *, sub_id: str) -> None:
-        """Design a grade function (GATES + POINTS) for current task."""
+        """Design a grade function based on calibration and heldout attempts."""
         task = context.current_turn.current_task
         best_attempt = task.best_attempt
+
+        # Set calibration and heldout set
+        best_idx = next((k for k, a in enumerate(task.attempts) if a is best_attempt), None)
+        failed = [k for k, a in enumerate(task.attempts) if not a.judge.decision and k != best_idx]
+        passed = [k for k, a in enumerate(task.attempts) if a.judge.decision and k != best_idx]
+        heldout_indices = sorted([*failed[:2], *passed[:2]])
+        calibration_indices = [k for k in range(len(task.attempts)) if k not in heldout_indices]
+        task.grade_calibration_indices = calibration_indices
+        task.grade_heldout_indices = heldout_indices
 
         # Prepare session and prompt
         agent = self.grade_agent
@@ -675,7 +899,7 @@ class QueryGen(Gen):
                 query=task.query,
                 goals=task.goals,
                 answer=task.answer,
-                attempts=self._render_attempts(task, max_correct=3, max_failed=3),
+                attempts=self._render_attempts(task, indices=calibration_indices),
                 best_final_state=json.dumps(best_attempt.final_state, ensure_ascii=False, indent=2),
                 best_state_diff=best_attempt.state_diff,
             )
@@ -687,43 +911,71 @@ class QueryGen(Gen):
         output_json = await self.log(id=context.id, sub_id=sub_id, agent=agent, output=output, history=history_steps)
 
         # Compile the grade function
-        assert "grade" in output_json, "Your final output must include the XML tag <grade></grade>."
-        code = output_json["grade"]
+        if "grade" in output_json:
+            code = output_json["grade"]
+        else:
+            code = output.final_output
         grade_fcn = compile_grade_fcn(code)
 
         # Run the grade function
-        acc = penalty = 0.0
-        summary = []
+        total_reward = 0.0
+        calibration_pairs: List[Tuple[bool, bool]] = []
+        heldout_pairs: List[Tuple[bool, bool]] = []
+        calibration_summary = []
+        cal_correct_rewards = []
+        cal_incorrect_rewards = []
+
         for i, attempt in enumerate(task.attempts):
-            grade_score = grade_fcn.grade(attempt.trajectory, attempt.final_state)
-            attempt.grade_score = grade_score
-            judge_score = int(attempt.judge_decision)
-            if grade_score > judge_score:
-                kind, penalty = "LEAK", penalty + self.config.leak_penalty * (grade_score - judge_score)
-            elif grade_score < judge_score:
-                kind, penalty = "STRICT", penalty + self.config.strict_penalty * (judge_score - grade_score)
-            else:
-                kind = "Match"
-            acc += grade_score
-            summary.append(
-                f"Attempt {i} | Judge Decision {attempt.judge_decision} | Grade Score {grade_score} | {kind}"
+            grade_report = grade_fcn.evaluate(attempt.trajectory, attempt.final_state)
+            attempt.grade_score = grade_report.reward
+            attempt.grade_success = grade_report.success
+            attempt.grade_report = grade_report.to_dict()
+            total_reward += grade_report.reward
+            pair = (bool(attempt.judge.decision), bool(grade_report.success))
+
+            if i in heldout_indices:
+                heldout_pairs.append(pair)
+                continue
+
+            calibration_pairs.append(pair)
+            (cal_correct_rewards if attempt.judge.decision else cal_incorrect_rewards).append(grade_report.reward)
+            calibration_summary.append(
+                f"Attempt {len(calibration_summary)} | "
+                f"Judge Decision {attempt.judge.decision} | "
+                f"Grade Success {grade_report.success} | "
+                f"Grade Reward {grade_report.reward:.3f} | "
+                f"Failed Constraints {grade_report.failed_constraint_ids} | "
+                f"Failed Subgoals {grade_report.failed_subgoal_ids} | "
+                f"Report {json.dumps(grade_report.to_dict(), ensure_ascii=False)}"
             )
 
-        # Compute metrics
-        grade_acc = acc / len(task.attempts)
-        consistency = max(0.0, 1 - penalty / len(task.attempts))
+        # Class-balanced agreement so a grader that just fails everything cannot pass.
+        calibration_consistency = _balanced_consistency(calibration_pairs) or 0.0
+        heldout_consistency = _balanced_consistency(heldout_pairs)
 
-        if not task.grade_fcn or consistency > task.consistency:
+        # Calculate reward seperation
+        mean_correct = sum(cal_correct_rewards) / len(cal_correct_rewards) if cal_correct_rewards else float("nan")
+        mean_incorrect = sum(cal_incorrect_rewards) / len(cal_incorrect_rewards) if cal_incorrect_rewards else float("nan")
+
+        # Record the grade function
+        if not task.grade_fcn or calibration_consistency > (task.grade_calibration_consistency or 0.0):
             task.grade_fcn = code
-            task.grade_acc = grade_acc
-            task.consistency = consistency
+            task.grade_acc = total_reward / len(task.attempts)
+            task.grade_calibration_consistency = calibration_consistency
+            task.grade_heldout_consistency = heldout_consistency
+            task.consistency = heldout_consistency if heldout_consistency is not None else 0.0
 
-        self.logger.logger.info("🧮 Grade ACC = %.2f | Consistency = %.2f", task.grade_acc, task.consistency)
+        self.logger.logger.info(
+            "🧮 Grade ACC = %.2f | Calibration Consistency = %.2f | Held-out Consistency = %s",
+            task.grade_acc, task.grade_calibration_consistency, task.grade_heldout_consistency,
+        )
 
-        # Mutate the grade function
-        assert task.consistency > self.config.consistency_threshold, GRADE_AGENT_MUTATE_PROMPT.format(
-            consistency=task.consistency,
-            summary="\n".join(summary),
+        # Mutate the grade function when it disagrees with the judge on either class
+        assert calibration_consistency > 0.8, GRADE_AGENT_MUTATE_PROMPT.format(
+            consistency=f"{calibration_consistency:.3f}",
+            summary="\n".join(calibration_summary),
+            mean_correct_reward=f"{mean_correct:.3f}",
+            mean_incorrect_reward=f"{mean_incorrect:.3f}",
         )
 
     async def terminate(self, context: QueryGenContext, completed: bool = False, error: Optional[str] = None) -> None:

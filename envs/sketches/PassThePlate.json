@@ -1,0 +1,475 @@
+{
+  "name": "PassThePlate",
+  "description": "A restaurant kitchen expediter simulation where the agent, acting as expo, must discover hidden station routing dependencies, cook proficiency matrices, fire-by-prep-time coordination, equipment degradation, and ingredient depletion constraints by routing dishes, assigning cooks, and managing timing during a dinner service over 15 rounds, aiming for an average quality score ≥70 with no critical failures.",
+  "domain": "gaming",
+  "entities": [
+    {
+      "name": "KitchenState",
+      "fields": [
+        {
+          "name": "service_round",
+          "type": "integer",
+          "description": "Current round of the dinner service, 0-15. Incremented by advance_round."
+        },
+        {
+          "name": "is_active",
+          "type": "boolean",
+          "description": "True while the service is ongoing; set to false after success, critical failure, or call limit."
+        },
+        {
+          "name": "total_calls",
+          "type": "integer",
+          "description": "Cumulative number of tool calls made so far."
+        },
+        {
+          "name": "quality_score_avg",
+          "type": "float",
+          "description": "Rolling average quality score across all completed tickets."
+        },
+        {
+          "name": "consecutive_good_rounds",
+          "type": "integer",
+          "description": "Number of consecutive rounds where the average ticket quality >= 70. Win condition."
+        },
+        {
+          "name": "critical_failures",
+          "type": "list",
+          "description": "Log of critical failure events (allergen incidents, ticket timeouts, triple-86). Episode ends if any entry added."
+        },
+        {
+          "name": "total_tickets_completed",
+          "type": "integer",
+          "description": "Number of tickets fully served."
+        },
+        {
+          "name": "total_tickets_dropped",
+          "type": "integer",
+          "description": "Tickets that timed out or were voided due to 86'd items."
+        },
+        {
+          "name": "budget",
+          "type": "integer",
+          "description": "Budget units available for restocking ingredients and repairing equipment."
+        },
+        {
+          "name": "last_round_summary",
+          "type": "dict",
+          "description": "Summary of the most recent round: tickets_in, tickets_completed, avg_quality, events."
+        }
+      ]
+    },
+    {
+      "name": "Station",
+      "fields": [
+        {
+          "name": "station_id",
+          "type": "string",
+          "description": "Unique station identifier: 'grill', 'saute', 'fry', 'cold_prep', 'expo'."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Display name of the station."
+        },
+        {
+          "name": "equipment_condition",
+          "type": "float",
+          "description": "Condition of the station's primary equipment (1.0 full). Degrades per use. Affects quality."
+        },
+        {
+          "name": "contamination_flag",
+          "type": "string",
+          "description": "Tracks allergen group last present on surfaces: null or one of 'dairy','gluten','shellfish','peanut','soy'. Set when a dish containing that allergen passes through. Cleared by clean_station."
+        },
+        {
+          "name": "queue_depth",
+          "type": "integer",
+          "description": "Number of dishes waiting to be cooked at this station. Updated by fire_item."
+        },
+        {
+          "name": "is_clean",
+          "type": "boolean",
+          "description": "True if contamination_flag is null and surfaces are clean; false after contamination."
+        },
+        {
+          "name": "needs_maintenance",
+          "type": "boolean",
+          "description": "True when equipment_condition < 0.3. Repairs cost budget."
+        },
+        {
+          "name": "temperature_ok",
+          "type": "boolean",
+          "description": "True by default. After 4+ consecutive rounds of use without a rest round, becomes false, adding +50% cook time and -15 quality. Resets after a round with no dishes."
+        }
+      ]
+    },
+    {
+      "name": "Cook",
+      "fields": [
+        {
+          "name": "cook_id",
+          "type": "string",
+          "description": "Unique identifier: 'cook_01', 'cook_02', 'cook_03'."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Display name of the cook."
+        },
+        {
+          "name": "station_proficiency",
+          "type": "dict",
+          "description": "Hidden per-station skill (1-5). Affects prep speed and quality. Never returned by any read operation."
+        },
+        {
+          "name": "current_station",
+          "type": "string",
+          "description": "The station the cook is currently assigned to, or null."
+        },
+        {
+          "name": "fatigue",
+          "type": "float",
+          "description": "0.0-1.0. Increases by 0.05 per dish cooked. At >=0.8, speed halved and quality -15. Reset by rest_cook."
+        },
+        {
+          "name": "is_resting",
+          "type": "boolean",
+          "description": "True when the cook is resting (fatigue decreasing each round)."
+        },
+        {
+          "name": "dishes_completed",
+          "type": "integer",
+          "description": "Count of dishes this cook has completed."
+        }
+      ]
+    },
+    {
+      "name": "Dish",
+      "fields": [
+        {
+          "name": "dish_id",
+          "type": "string",
+          "description": "Unique key, e.g., 'classic_burger'."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Display name, e.g., 'Classic Burger'."
+        },
+        {
+          "name": "required_stations",
+          "type": "list",
+          "description": "Ordered list of station_ids the dish must pass through. Hidden from agent."
+        },
+        {
+          "name": "prep_time",
+          "type": "integer",
+          "description": "Base cook time in rounds at its primary station. Hidden from agent."
+        },
+        {
+          "name": "ingredients",
+          "type": "list",
+          "description": "List of ingredient_ids consumed when fired."
+        },
+        {
+          "name": "allergens",
+          "type": "list",
+          "description": "List of allergen groups this dish contains."
+        },
+        {
+          "name": "complexity",
+          "type": "string",
+          "description": "'simple', 'moderate', or 'complex'; affects equipment degradation rate."
+        }
+      ]
+    },
+    {
+      "name": "Ticket",
+      "fields": [
+        {
+          "name": "ticket_id",
+          "type": "string",
+          "description": "Unique identifier, e.g., 'TICKET_001'."
+        },
+        {
+          "name": "table_id",
+          "type": "string",
+          "description": "Dining table number."
+        },
+        {
+          "name": "dishes",
+          "type": "list",
+          "description": "List of {dish_id, modifier_notes} for the ticket."
+        },
+        {
+          "name": "seated_round",
+          "type": "integer",
+          "description": "Round when this ticket arrived."
+        },
+        {
+          "name": "fired_round",
+          "type": "integer",
+          "description": "Round when fire_ticket was called, or null."
+        },
+        {
+          "name": "completion_round",
+          "type": "integer",
+          "description": "Round when all dishes reached expo and serve_ticket called, or null."
+        },
+        {
+          "name": "patience_threshold",
+          "type": "integer",
+          "description": "Maximum rounds (simulated minutes) the table will wait before timing out. Hidden from agent."
+        },
+        {
+          "name": "quality_score",
+          "type": "float",
+          "description": "Computed on completion from routing, proficiency, timing, equipment, contamination. Range 0-100."
+        },
+        {
+          "name": "has_allergen_alert",
+          "type": "boolean",
+          "description": "True if a customer flagged an allergy on this ticket."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "'pending' -> 'fired' -> 'in_progress' -> 'ready' -> 'served' or 'failed'."
+        }
+      ]
+    },
+    {
+      "name": "Ingredient",
+      "fields": [
+        {
+          "name": "ingredient_id",
+          "type": "string",
+          "description": "Unique key, e.g., 'beef_patty'."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Display name, e.g., 'Beef Patty (8 oz)'."
+        },
+        {
+          "name": "current_stock",
+          "type": "integer",
+          "description": "Current units in inventory. Updated by firing dishes and restock."
+        },
+        {
+          "name": "par_level",
+          "type": "integer",
+          "description": "Minimum desired stock level (8-15). Hidden from agent. When stock drops below par, next order triggers a warning."
+        },
+        {
+          "name": "restock_cost",
+          "type": "integer",
+          "description": "Budget cost per unit to restock."
+        },
+        {
+          "name": "perishable",
+          "type": "boolean",
+          "description": "If true, stock that sits unused for 10+ rounds spoils (quality penalty if used)."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "view_menu",
+      "description": "Returns the full list of dishes with dish_id, name, ingredients, and complexity. Does not reveal required_stations, prep_time, or allergens. Always succeeds, no side effects.",
+      "parameters": []
+    },
+    {
+      "name": "view_tickets",
+      "description": "Returns all active (pending, fired, in_progress) tickets with dish list, table_id, status, and elapsed rounds since seated. Does not reveal patience_threshold. No side effects.",
+      "parameters": []
+    },
+    {
+      "name": "view_stations",
+      "description": "Returns snapshot of all stations: equipment_condition (qualitative: excellent >0.8, good 0.6-0.8, fair 0.4-0.6, poor 0.2-0.4, broken <0.2), queue_depth, is_clean, needs_maintenance, temperature_ok. Does not reveal contamination_flag.",
+      "parameters": []
+    },
+    {
+      "name": "view_cooks",
+      "description": "Returns list of cooks with cook_id, name, current_station, fatigue (qualitative: low <0.3, moderate 0.3-0.6, high 0.6-0.8, exhausted >=0.8), is_resting, dishes_completed. Does not reveal station_proficiency.",
+      "parameters": []
+    },
+    {
+      "name": "view_inventory",
+      "description": "Returns current stock levels for all ingredients as qualitative bands: full >80%, adequate 50-80%, running_low 25-50%, low 1-25%, empty =0. Does not reveal exact numbers or par_level.",
+      "parameters": []
+    },
+    {
+      "name": "fire_item",
+      "description": "Fires a single dish from a ticket to a specific station, assigning a cook. Validates dish exists on ticket, station exists and not broken, cook exists and not assigned/resting. If station is not the next required station in the dish's hidden required_stations sequence, returns error 'Dish cannot be prepared at [station] — it has not completed prior preparation steps.' and state unchanged. If station is valid but not the correct first station, dish proceeds but quality receives a hidden -10 penalty. Consumes ingredients from stock, adds to station queue, sets cook's current_station, marks dish as in_progress. If ingredient depleted, returns 'Cannot fire [dish] — [ingredient] is 86'd.' If cook fatigue >=0.8, warns but allows action. Returns result dict with status, warnings.",
+      "parameters": [
+        {
+          "name": "ticket_id",
+          "type": "string",
+          "description": "Ticket containing the dish.",
+          "default": null
+        },
+        {
+          "name": "dish_id",
+          "type": "string",
+          "description": "Dish to fire.",
+          "default": null
+        },
+        {
+          "name": "station_id",
+          "type": "string",
+          "description": "Station to send dish to.",
+          "default": null
+        },
+        {
+          "name": "cook_id",
+          "type": "string",
+          "description": "Cook to assign.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "fire_ticket",
+      "description": "Fires ALL dishes on a ticket at once with specified assignments. Validates each assignment individually using same logic as fire_item; if any fails, entire operation fails atomically. If all pass, sets ticket status to 'fired', records fired_round, consumes ingredients atomically. Returns ticket_id, status 'fired', fired_round, assignments.",
+      "parameters": [
+        {
+          "name": "ticket_id",
+          "type": "string",
+          "description": "Ticket to fire.",
+          "default": null
+        },
+        {
+          "name": "assignments",
+          "type": "list",
+          "description": "List of {dish_id, station_id, cook_id} for each dish.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "advance_round",
+      "description": "Advances the simulation by one service round. Processes station queues (dishes move based on cook proficiency), degrades equipment, increases fatigue, checks temperature_ok, completes tickets when all dishes through all stations, computes quality scores, checks patience thresholds, checks ingredient spoilage, decrements station queues. Returns new_round, tickets_completed (with quality_score, completion_round, timeouts), tickets_arrived, events, equipment_changes, fatigue_warnings, 86_events, avg_quality, is_active. Fails if is_active is False.",
+      "parameters": []
+    },
+    {
+      "name": "assign_cook",
+      "description": "Assigns a cook to a station for the current round (or reassigns). Updates cook's current_station. If cook was assigned elsewhere, switch happens at start of next round. Fails if cook is resting or station is broken. Returns confirmation.",
+      "parameters": [
+        {
+          "name": "cook_id",
+          "type": "string",
+          "description": "Cook to assign.",
+          "default": null
+        },
+        {
+          "name": "station_id",
+          "type": "string",
+          "description": "Station to assign to, or null to unassign.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "rest_cook",
+      "description": "Sends a cook to rest, resetting fatigue over time. Cook must be unassigned (current_station null). Sets is_resting=true. Each subsequent advance_round reduces fatigue by 0.2 until 0. Cook cannot be assigned while resting. Returns confirmation. Fails if already resting or currently assigned.",
+      "parameters": [
+        {
+          "name": "cook_id",
+          "type": "string",
+          "description": "Cook to rest.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "end_rest",
+      "description": "Brings a resting cook back to active duty. Sets is_resting=false. Cook becomes available for assignment next round. Fails if cook not resting.",
+      "parameters": [
+        {
+          "name": "cook_id",
+          "type": "string",
+          "description": "Cook to recall.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "clean_station",
+      "description": "Cleans a station's surfaces, resetting contamination_flag to null and is_clean to true. Station queue must be empty. Takes one round to complete (cleaning finishes at end of next advance_round). During cleaning, station cannot accept new dishes. Returns station_id, status 'cleaning', estimated_completion_round. Fails if queue not empty.",
+      "parameters": [
+        {
+          "name": "station_id",
+          "type": "string",
+          "description": "Station to clean.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "restock_ingredient",
+      "description": "Orders more of an ingredient, spending budget. Checks budget >= units * restock_cost, deducts cost, adds units to current_stock immediately. Returns ingredient_id, new_stock, cost, budget_remaining. Fails if insufficient budget or unknown ingredient.",
+      "parameters": [
+        {
+          "name": "ingredient_id",
+          "type": "string",
+          "description": "Ingredient to restock.",
+          "default": null
+        },
+        {
+          "name": "units",
+          "type": "integer",
+          "description": "Number of units to order (1-20).",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "repair_equipment",
+      "description": "Repairs a station's equipment, restoring condition to 1.0. Station queue must be empty. Costs 20 budget. Returns confirmation. Fails if queue not empty or budget insufficient.",
+      "parameters": [
+        {
+          "name": "station_id",
+          "type": "string",
+          "description": "Station whose equipment to repair.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "serve_ticket",
+      "description": "Completes a ticket that has all dishes marked 'ready' at the expo station. Checks all dishes completed routing. Computes final quality score from routing efficiency, cook suitability, timing coordination, equipment condition, contamination, ingredient freshness. Sets status 'served'. Returns ticket_id, quality_score, table_id, allergen_incident (bool). Fails if ticket not ready. If allergen incident detected and has_allergen_alert true, adds critical failure and ends episode.",
+      "parameters": [
+        {
+          "name": "ticket_id",
+          "type": "string",
+          "description": "Ticket to serve.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "inspect_ticket",
+      "description": "Returns detailed state of a specific ticket: dishes with current station, cook assigned, status per dish, elapsed rounds, warnings. Does not reveal patience_threshold, quality_score, or required_stations. Fails if ticket_id not found.",
+      "parameters": [
+        {
+          "name": "ticket_id",
+          "type": "string",
+          "description": "Ticket to inspect.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "read_quality_history",
+      "description": "Returns log of completed tickets with quality_score, table_id, completion_round, notes (timing, equipment, contamination flags).",
+      "parameters": []
+    },
+    {
+      "name": "declare_success",
+      "description": "Ends the episode with a win. Checks service_round >= 15, consecutive_good_rounds >= 3, no critical_failures, quality_score_avg >= 70. If all met, sets is_active=false and returns success. Otherwise returns explanation of what's missing.",
+      "parameters": []
+    }
+  ]
+}

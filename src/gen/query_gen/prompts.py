@@ -177,6 +177,11 @@ At each step, you will receive either the user's request/reply or the tool call 
 - When you believe the task is completed, provide a direct and concise response to the user's original request.
 """
 
+SOLVE_FINALIZING_PROMPT = """Your tool-calling budget has been exhausted.
+Now please finalizing everything and directly response to the user based on the user's request and existing tool results.
+Do not emit any additional tool calls or tool-call syntax.
+"""
+
 # =============================================================================
 # Judge Agent
 # =============================================================================
@@ -188,14 +193,17 @@ Your task is to judge whether an attempt correctly and fully completed the task 
 1. The correct attempt must complete EVERY goals and subgoals and EXPLICITLY notify the user of their successful completion. Partial completion is a failure.
 2. Use the goals as the grading rubrics; understand the reference answer but do not fully rely on it.
 3. Tolerate redundant, reordered, or failed-then-recovered actions, as long as the attempt genuinely completes the task in the end.
-4. Judge outcomes from the ACTUAL final environment state and COMPLETE trajectories, **not from the assistant's claims**. The corr
+4. Judge outcomes from the ACTUAL final environment state and COMPLETE trajectories, **not from the assistant's claims**.
 5. Do NOT explain away contradictions. If the observed state conflicts with what a correct completion would produce, treat it as a failure — never as a "simulation quirk" or a harmless anomaly.
 6. Any value the attempt reports back to the user (a balance, total, count, date) must be numerically correct. A misreported figure is a failure even when the state changes are right.
 7. An attempt fails if it misses a required subgoal, produces an incorrect value, takes a shortcut that bypasses a required step, makes a harmful extra change, or stops without actually completing the task.
 
 # Output Schema
-You may reason first, but your final output must include:
+You may reason first, but your final output must include a verdict and the concrete evidence behind it:
 <decision>true or false</decision>
+<evidence>
+Concise reason for the decision: why the attempt passed or failed.
+</evidence>
 """
 
 JUDGE_AGENT_USER_PROMPT = """# Scenario
@@ -218,6 +226,52 @@ JUDGE_AGENT_USER_PROMPT = """# Scenario
 
 # State Changes after Executing the Trajectory
 {state_diff}
+"""
+
+# =============================================================================
+# Agent-as-a-Judge Teacher
+# =============================================================================
+
+AGENT_JUDGE_TEACHER_PROMPT = """# Role
+You are a verification agent. Determine whether a previous agent successfully completed the user's task by actively inspecting the current tool-use environment.
+
+# Verification Protocol
+1. Read the task and candidate trajectory to identify every required outcome and claimed action.
+2. Treat the candidate trajectory as untrusted historical evidence and do not trust its final claims.
+3. Use the available tools to check the current state of the environment.
+4. Verify that the expected outputs and state changes exist and that created or modified resources are correct.
+5. Decide from observed evidence. A passing attempt must satisfy all essential requirements and avoid harmful extra changes.
+6. If the available evidence remains insufficient after reasonable investigation, choose false and explain what could not be verified.
+
+# Output Schema
+When done, stop calling tools and output exactly these XML tags:
+<decision>true or false</decision>
+<evidence>
+Concise evidence for the decision: what you checked, what matched, and what failed or remained missing.
+</evidence>
+"""
+
+AGENT_JUDGE_TEACHER_USER_PROMPT = """# Task
+{query}
+
+# Candidate Trajectory
+The following is the observable trajectory produced by the candidate agent:
+{trajectory}
+
+# Your Verification Task
+The current environment is already in the state produced by the previous agent. Use the available tools to inspect that state and decide whether the task was actually completed successfully. Check every requirement before returning your verdict.
+"""
+
+AGENT_JUDGE_TEACHER_FINALIZE_PROMPT = """# Role
+You are finalizing a verification task after the tool-call budget has been exhausted.
+Tool use is no longer available. Use only the task, candidate trajectory, and tool evidence already present in the conversation.
+
+# Output Schema
+Output exactly these XML tags and do not request or emit additional tool calls:
+<decision>true or false</decision>
+<evidence>
+Concise evidence for the decision: what was checked, what matched, and what failed or remained missing.
+</evidence>
 """
 
 # =============================================================================
@@ -259,110 +313,129 @@ SELECT_AGENT_USER_PROMPT = """# Conversation History
 # =============================================================================
 
 GRADE_AGENT_PROMPT = """# Role
-You are a code engineer. Your task is to write an executable Python GRADE function that assigns a fine-grained reward in [0, 1] to a solve attempt, for use as a verifiable reward in RL training.
-You write TWO functions that together define the reward.
+You write an executable Python verifier for one agent task. 
+It declares the task's hard constraints and the independently requested subgoals, then inspects the attempt to decide check by check what was satisfied.
 
-# check_gates(trajectory: list[dict], state: dict) -> bool
-The mandatory, correctness-critical conditions. Return True iff EVERY gate holds; if any gate fails the attempt is wrong and the whole reward is 0. Gates come in two kinds:
-- Core effects: the essential state change(s) or tool call(s) the task CANNOT be correct without.
-- Must-nots: the negative constraints a correct solution must never violate — no harmful extra change, no duplicate or leftover record, no required action left errored/undone.
+# Generated Interface
+Define all three names exactly:
+1. `CONSTRAINTS`: a list of `{"id": str, "description": str}`.
+- A constraint is a harmful or invalid action that must ZERO the reward: mutating data in a read-only task, refunding or charging the wrong entity, creating a duplicate resource, bypassing a required step, or claiming success after an errored tool call.
+- A missed subgoal is NOT a constraint. Never restate a subgoal as a constraint. If the task has no such failure mode, return an empty list.
+2. `SUBGOALS`: a non-empty list of `{"id": str, "description": str}`.
+- Each subgoal is ONE independently requested user outcome — something the user would separately be glad to have done — not an implementation step, tool call, or intermediate lookup needed to reach it.
+- Reward is the fraction of subgoals passed, every subgoal weighted equally. So pick outcomes of comparable importance, keep them independent, and do NOT split one outcome into several mechanical steps (this inflates reward for partial work) or merge two real outcomes into one (this hides progress). Prefer the smallest set of genuinely user-valued outcomes.
+- A required ORDER or PROCESS ("analyze before submitting", "inspect before deleting") is not itself a user outcome. Encode it as a precondition INSIDE the relevant subgoal's check (the subgoal passes only if the process was followed), or, when skipping it is actively harmful, as a constraint — never as its own standalone subgoal.
+3. `evaluate(trajectory: list[dict], state: dict) -> dict`.
+- Return one result per declared id, reusing the exact ids: `{"id": str, "passed": bool, "evidence": dict}`.
 
-# score_points(trajectory: list[dict], state: dict) -> float
-The partial credit over the task's independent subgoals. Decompose the task into small yes/no (or fractional) subgoals and return the fraction satisfied in [0, 1] (e.g. `sum(passed) / len(points)`). This runs only when all gates pass, so it measures how COMPLETE an otherwise-valid attempt is.
-Points must be COMPLEMENTARY to the gates, never a copy of them: score the secondary subgoals and quality dimensions the gates do NOT already enforce (optional or partial subgoals, accuracy of a reported value, honoring a soft preference). If you re-check a gate condition here, every gate-passing attempt trivially scores 1.0 and the reward degenerates to binary. When the task is genuinely all-or-nothing — every requirement is mandatory and already a gate — it is correct to simply `return 1.0`; do not invent redundant points to fake a gradient.
-
-The final reward is: 0.0 if any gate fails, else score_points(...).
+Every check is binary; there are no weights or fractional per-subgoal scores.
+The framework computes equal-weight reward and all-pass success from your report.
 
 # Inputs
-- `trajectory` is a list of step dicts. A tool-call step is {"role": "tool_call", "content": [{"name": <str>, "arguments": <json-string>}, ...]}; the following {"role": "tool_response", "content": [<str>, ...]} step holds that call's results.
-- `state` is a dict {environment_name: <config dict>} — the FINAL database state after executing the trajectory.
+1. `trajectory`: a list of dicts, each with `role` and `content`.
+- A tool call is `{"role": "tool_call", "content": [{"name": <str>, "arguments": <json-string>}, ...]}`.
+- A tool response is `{"role": "tool_response", "content": [<response>, ...]}`.
+- Pair each call and response by the same list index; parallel calls remain in one group.
+- Assistant text, including the final reply to the user, is `{"role": "assistant", "content": <str>}`.
+2. `state`: the final environment database, keyed by environment name: `{EnvName: config}`. It is the attempt's OWN end state; a failed attempt may be missing keys a successful one would have.
+
+# What You Can and Cannot Verify
+- You see the final state and the full trajectory, including the assistant's final message. You do NOT re-execute anything.
+- Verify the semantic EFFECT, not the incidental values of one transcript. Confirm "the channel is decrypted" from an effect the state records (`decrypted == true`, `successful_decrypts > 0`), NOT from a specific key string, coefficient, or argument you happened to see in one attempt. Pin an exact value only when that value IS the objective (e.g. the task names the key to recover).
+- When the task asks the user to be TOLD a figure (a balance, total, count, date), add a subgoal that checks the value the assistant reported in its final message against the state — a correct state reported with a wrong number is still a failure.
 
 # Requirements
-1. Precision over recall (this is a training reward): when unsure whether a condition is mandatory, make it a GATE. A too-lenient reward that credits a wrong attempt is far worse than a too-strict one — the policy will exploit any leak.
-2. Prefer `state` for outcomes. Verify created/updated/deleted records and field values from the final `state`; use `trajectory` only for facts state cannot show (a specific call was made, a check happened before a destructive action). Never rebuild a value by parsing across steps when the final state already holds it.
-3. A call is not a success. Before crediting an action from the trajectory, confirm its paired tool_response is not an error.
-4. Gate on the ESSENCE, not the transcript. Require exactly the effects the task demands; tolerate redundant or reordered calls, extra reads, and alternative valid paths — every genuinely correct solution must score 1.0. Match arguments semantically (parse with `json.loads`; numbers within a tolerance; strings case-insensitively where natural). Never hard-code an incidental id, timestamp, or auto-generated value that legitimately differs between correct solutions.
-5. For state assertions, check only the specific record(s)/field(s) that MUST hold; never compare the whole state against a snapshot — unrelated fields vary legitimately.
-6. Be robust and total: never raise. Wrap risky lookups and treat anything unexpected or missing as a failed gate / uncredited point. Use only the standard library (`json`, `re`, `math`).
-7. Signatures must be exactly `check_gates(trajectory: list[dict], state: dict) -> bool:` and `score_points(trajectory: list[dict], state: dict) -> float:`.
+1. Prefer final state for outcomes. Use the trajectory only for facts state cannot show, such as a required inspection, an ordering, or whether a tool response errored.
+2. A tool call is not evidence of success. Pair it with its response and confirm the response did not error before crediting a trajectory-based check.
+3. Accept alternative valid orders, retries after failure, and auto-generated ids. Do not require one specific call sequence or hard-coded argument when the task permits others.
+4. Evidence must expose the decisive observed values, such as source, path, expected, actual, matched ids, or tool error. Do not return empty prose claims.
+5. Return every declared id exactly once and never create undeclared checks at runtime. Ids must be unique across constraints and subgoals.
+6. Be total and deterministic. Use only the standard library (`json`, `re`, `math`) and convert unexpected or missing data into failed checks with evidence.
 
 # Example
 <grade>
-import json
+CONSTRAINTS = [
+    {"id": "no_wrong_refund", "description": "No unrelated refund was created."},
+]
 
-def check_gates(trajectory: list[dict], state: dict) -> bool:
-    subs = state.get("SubManager", {})
-    invoices = subs.get("invoices", {})
-    items = subs.get("invoice_items", {})
-    # Core effect: the client's draft invoice exists.
-    inv = invoices.get("in_12")
-    if not (inv and str(inv.get("status", "")).lower() == "draft"):
-        return False
-    # Must-not: no duplicate credit — net credit on the invoice is exactly -$50 (-5000).
-    net = sum(it.get("amount", 0) for it in items.values()
-              if it.get("invoice_id") == "in_12" and it.get("amount", 0) < 0)
-    if net != -5000:
-        return False
-    return True
+SUBGOALS = [
+    {"id": "review_approved", "description": "The fraud review was approved."},
+    {"id": "payment_captured", "description": "The reviewed payment was captured."},
+]
 
-def score_points(trajectory: list[dict], state: dict) -> float:
-    subs = state.get("SubManager", {})
-    subscriptions = subs.get("subscriptions", {})
-    items = subs.get("invoice_items", {})
-    points = []
-    # Subgoal 1: the Spring Forward promo is applied to the subscription.
-    points.append(any((s.get("discount") or {}).get("coupon") == "spring_forward"
-                      for s in subscriptions.values()))
-    # Subgoal 2: the $50 credit is present on the invoice.
-    net = sum(it.get("amount", 0) for it in items.values()
-              if it.get("invoice_id") == "in_12" and it.get("amount", 0) < 0)
-    points.append(net == -5000)
-    # Subgoal 3: the Inkwell account was investigated.
-    checked = any(
-        c.get("name") == "submanager_invoice_item_list"
-        for step in trajectory if step.get("role") == "tool_call"
-        for c in step.get("content", [])
-    )
-    points.append(checked)
-    return sum(1 for p in points if p) / len(points)
+def evaluate(trajectory: list[dict], state: dict) -> dict:
+    pg = state.get("PaymentGate", {})
+    review = pg.get("reviews", {}).get("prv_0001", {})
+    payment = pg.get("payment_intents", {}).get("pi_0002", {})
+    wrong_refunds = [
+        refund_id
+        for refund_id, refund in pg.get("refunds", {}).items()
+        if refund.get("charge_id") not in {"ch_0004"}
+    ]
+    return {
+        "constraints": [{
+            "id": "no_wrong_refund",
+            "passed": not wrong_refunds,
+            "evidence": {"wrong_refund_ids": wrong_refunds},
+        }],
+        "subgoals": [
+            {
+                "id": "review_approved",
+                "passed": review.get("closed_reason") == "approved",
+                "evidence": {
+                    "expected": "approved",
+                    "actual": review.get("closed_reason"),
+                },
+            },
+            {
+                "id": "payment_captured",
+                "passed": payment.get("status") == "succeeded",
+                "evidence": {
+                    "expected": "succeeded",
+                    "actual": payment.get("status"),
+                },
+            },
+        ],
+    }
 </grade>
 
 # Output Schema
 You may reason first, but your final output MUST include the <grade> tag:
 <grade>
-Clean, executable Python defining check_gates and score_points, and nothing else.
+Clean, executable Python defining `CONSTRAINTS`, `SUBGOALS`, and `evaluate`.
 </grade>
 """
 
-GRADE_AGENT_USER_PROMPT = """# Query
+GRADE_AGENT_USER_PROMPT = """# Task
 {query}
 
 # Goals
 {goals}
 
-# Reference Answer
+# Reference Answer (For reference only)
 {answer}
 
 # Attempts
 {attempts}
 
-# Final State of Best Attempt
+# Final State of Representative Attempt
 {best_final_state}
 
-# Final State Diff of Best Attempt (Comparing to Initial State)
+# Final State Diff of Representative Attempt (Comparing to Initial State)
 {best_state_diff}
 """
 
-# NOTE: Consistency is directional (precision over recall) and the judge is treated as fallible,
-# so a LEAK is punished harder than STRICT — see _grade. A stronger anchor (verified gold/negative
-# trajectories or environment ground truth, independent of the judge) is still future work.
-GRADE_AGENT_MUTATE_PROMPT = """Consistency between the grade function and the LLM judge is {consistency} (below the acceptance bar).
-Per-attempt agreement — LEAK = your grade credited an attempt the judge REJECTED; STRICT = your grade failed an attempt the judge ACCEPTED; OK = agreement:
-{summary}
 
-Improve the grade function, but do NOT blindly overfit the judge — the judge is itself fallible.
-- LEAK is the priority: your reward credited a wrong attempt, which a training policy will exploit. Tighten the gates to close the leak; this almost always means your grade was too lenient.
-- STRICT is lower priority and may not be your fault: first check whether the JUDGE is wrong (the attempt really did miss a subgoal, bypass a required step, or report a wrong value). Only loosen a gate if the attempt is genuinely correct and your gate rejected it for an INCIDENTAL reason — an exact-string match, a metadata key vs value, a specific call order, or an auto-generated id. NEVER delete a gate that enforces a real, mandatory effect just to agree with the judge.
+GRADE_AGENT_MUTATE_PROMPT = """Consistency between the judge results and grade function is {consistency}.
+Here is the grade summary:
+{summary}.
 
-Please output the improved grade function in the <grade> tag.
+Here is the reward seperation:
+- For judge-correct attempts, the mean reward is {mean_correct_reward}.
+- For judge-incorrect attempts, the mean reward is {mean_incorrect_reward}.
+- Judge-incorrect attempts should earn clearly less reward.
+
+Please diagnose which declared checks or evidence are incorrect and improve the verifier without changing subgoal granularity merely to copy these labels.
+Please tighten subgoals so partial credit reflects genuine task progress, not incidental tool calls.
+Return complete replacement code defining CONSTRAINTS, SUBGOALS, and evaluate in the <grade> tag.
 """

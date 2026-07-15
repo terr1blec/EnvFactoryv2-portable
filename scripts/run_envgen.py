@@ -9,8 +9,8 @@ from src.gen.env_gen import EnvGen, EnvGenConfig
 
 logger = logging.getLogger(__name__)
 
-CONCURRENCY = 3
-NUM_ENVS = 3
+CONCURRENCY = 4
+NUM_ENVS = 8
 
 
 def build_config(research_guidance: str = None) -> EnvGenConfig:

@@ -137,10 +137,10 @@ class DeepSeek_V4ToolParser(ToolParser):
                     try:
                         parsed = json.loads(stripped)
                         if not isinstance(parsed, dict):
-                            raise ValueError("tool call body is not a JSON object")
+                            raise ValueError("Tool call body is not a JSON object")
                         arguments = parsed
                     except Exception as e:
-                        logger.error(f"⚠️ Failed to parse DeepSeek tool call body: {e}")
+                        logger.error(f"⚠️ Failed to parse tool call: {e}")
                         continue
             tool_calls.append(ToolCall(name=name, arguments=json.dumps(arguments, ensure_ascii=False)))
 

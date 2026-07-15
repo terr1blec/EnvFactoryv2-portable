@@ -1,0 +1,216 @@
+{
+  "name": "PatternForge",
+  "description": "A cellular automaton rule-discovery environment where the agent experiments with a hidden B/S rule on a 32×32 toroidal grid, discovers the birth and survival conditions, declares the rule, then constructs a seed that evolves into a target pattern at a specified generation.",
+  "domain": "gaming",
+  "entities": [
+    {
+      "name": "PatternForgeState",
+      "fields": [
+        {
+          "name": "grid",
+          "type": "list[list[int]]",
+          "description": "32×32 grid of 0 (dead) and 1 (alive) cells. Indexed by grid[row][col]."
+        },
+        {
+          "name": "generation",
+          "type": "integer",
+          "description": "Current generation count, reset to 0 by set_cells or clear_grid. Range 0–10000."
+        },
+        {
+          "name": "phase",
+          "type": "string",
+          "description": "Current episode phase: 'discovery' or 'construction'. Set to 'construction' on successful declare_rule."
+        },
+        {
+          "name": "is_active",
+          "type": "boolean",
+          "description": "True while episode is running. Set to False on success, failure, or reaching the 250-call limit."
+        },
+        {
+          "name": "total_calls",
+          "type": "integer",
+          "description": "Cumulative count of tool calls since episode start; used to enforce the 250-call limit."
+        },
+        {
+          "name": "hidden_b_set",
+          "type": "list[int]",
+          "description": "The birth conditions (neighbor counts 0–8 that cause a dead cell to become alive). NEVER returned by any tool."
+        },
+        {
+          "name": "hidden_s_set",
+          "type": "list[int]",
+          "description": "The survival conditions (neighbor counts 0–8 that allow a live cell to stay alive). NEVER returned by any tool."
+        },
+        {
+          "name": "rule_declared",
+          "type": "boolean",
+          "description": "True after a successful declare_rule call."
+        },
+        {
+          "name": "target_pattern",
+          "type": "list[list[int]]",
+          "description": "List of [row, col] coordinates of live cells the grid must match at target_generation (with tolerance). Revealed only after rule declared."
+        },
+        {
+          "name": "target_generation",
+          "type": "integer",
+          "description": "The generation at which the grid must match target_pattern. Set after rule declared."
+        },
+        {
+          "name": "target_tolerance",
+          "type": "integer",
+          "description": "Manhattan distance tolerance for matching each target cell (default 1)."
+        },
+        {
+          "name": "discovery_count_b",
+          "type": "integer",
+          "description": "Internal count of empirically verified birth conditions (0–9). Not exposed to the agent."
+        },
+        {
+          "name": "discovery_count_s",
+          "type": "integer",
+          "description": "Internal count of empirically verified survival conditions (0–9). Not exposed to the agent."
+        }
+      ]
+    },
+    {
+      "name": "ExperimentNote",
+      "fields": [
+        {
+          "name": "entry_id",
+          "type": "integer",
+          "description": "Auto-incremented unique identifier for each step call's tracked observations."
+        },
+        {
+          "name": "center_cell_state_before",
+          "type": "string",
+          "description": "State of the tracked cell before the step: 'alive' or 'dead'."
+        },
+        {
+          "name": "live_neighbor_count",
+          "type": "integer",
+          "description": "Count of alive Moore neighbors around the tracked cell before the step (0–8)."
+        },
+        {
+          "name": "center_cell_state_after",
+          "type": "string",
+          "description": "State of the tracked cell after the first generation of the step: 'alive' or 'dead'."
+        },
+        {
+          "name": "generation_recorded",
+          "type": "integer",
+          "description": "The generation number at which the observation was recorded."
+        },
+        {
+          "name": "rule_hypothesis_b",
+          "type": "string",
+          "description": "Optional tag provided by the agent (via declare_rule? No, not provided; this is a placeholder in the report; left empty in actual environment)."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "set_cells",
+      "description": "Sets specified cells to given states (0 or 1). Does NOT clear other cells. Resets generation to 0. Out-of-bounds coordinates are silently ignored. Returns number of cells set, current generation (0), and total live count.",
+      "parameters": [
+        {
+          "name": "cells",
+          "type": "list",
+          "description": "List of [row, col, state] triples. Each state is 0 (dead) or 1 (alive). Row and col in 0..31.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "clear_grid",
+      "description": "Sets all cells to 0 (dead). Resets generation to 0. Does not change phase. Returns generation and live_count (0).",
+      "parameters": []
+    },
+    {
+      "name": "step",
+      "description": "Advances the grid by the specified number of generations according to the hidden B/S rule. All updates are simultaneous. Returns: generations_advanced, new_generation, live_count, births (cells that became alive in the first generation only), deaths (cells that died in the first generation only), and bounding_box of live cells after all steps. If is_active is False, returns error message.",
+      "parameters": [
+        {
+          "name": "generations",
+          "type": "integer",
+          "description": "Number of generations to advance (1–100).",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "read_grid",
+      "description": "Returns the full 32×32 grid as a list of 32 rows (each a list of 32 ints), plus generation and live_count. Always succeeds when is_active.",
+      "parameters": []
+    },
+    {
+      "name": "read_region",
+      "description": "Returns a subgrid defined by top_row, left_col, bottom_row, right_col. Coordinates are clamped to [0,31]. If bottom_row < top_row or right_col < left_col, they are swapped. Returns region, and the actual coordinates used.",
+      "parameters": [
+        {
+          "name": "top_row",
+          "type": "integer",
+          "description": "Top row of the subgrid (0–31).",
+          "default": null
+        },
+        {
+          "name": "left_col",
+          "type": "integer",
+          "description": "Left column of the subgrid (0–31).",
+          "default": null
+        },
+        {
+          "name": "bottom_row",
+          "type": "integer",
+          "description": "Bottom row of the subgrid (0–31).",
+          "default": null
+        },
+        {
+          "name": "right_col",
+          "type": "integer",
+          "description": "Right column of the subgrid (0–31).",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "get_statistics",
+      "description": "Returns aggregate grid statistics: live_count, bounding_box (min/max row/col of live cells), density (float 0–1), and clusters (number of 8-connected components of live cells).",
+      "parameters": []
+    },
+    {
+      "name": "declare_rule",
+      "description": "Submits a guessed birth set and survival set (both sorted 0–8). If both match the hidden rule exactly, sets phase to 'construction', sets rule_declared to True, and reveals a target pattern with target_generation and tolerance. On mismatch, returns a non-revealing failure. Can be called multiple times; each wrong guess consumes a call. If phase already 'construction', returns 'Rule already declared.' If sets contain values outside 0–8, returns 'Invalid condition set — values must be 0–8.'",
+      "parameters": [
+        {
+          "name": "birth_set",
+          "type": "list[int]",
+          "description": "Sorted list of neighbor counts (0–8) that cause a dead cell to become alive.",
+          "default": null
+        },
+        {
+          "name": "survival_set",
+          "type": "list[int]",
+          "description": "Sorted list of neighbor counts (0–8) that allow a live cell to survive.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "verify_construction",
+      "description": "Checks if the current grid at current generation matches the target pattern with tolerance. Only valid when phase is 'construction'. On success sets is_active to False. On failure returns a message with live counts but no details on which cells are wrong. If phase is not 'construction', returns 'Cannot verify — rule not yet declared.'",
+      "parameters": []
+    },
+    {
+      "name": "get_experiment_log",
+      "description": "Returns the environment's internal log of observations from the first generation of each step call. Each entry includes: live_neighbor_count, was_birth, was_death, cell coordinates, generation. Always succeeds.",
+      "parameters": []
+    },
+    {
+      "name": "status",
+      "description": "Returns a compact snapshot: phase, generation, live_count, total_calls, is_active, rule_declared, call_limit (250), and target_generation if in construction phase. Always succeeds.",
+      "parameters": []
+    }
+  ]
+}
