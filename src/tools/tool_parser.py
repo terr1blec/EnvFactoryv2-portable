@@ -80,27 +80,27 @@ class DeepSeek_V4ToolParser(ToolParser):
 
     Example:
         Input text::
-            <｜DSML｜tool_calls>
-            <｜DSML｜invoke name="get_weather">
-            <｜DSML｜parameter name="location" string="true">Beijing</｜DSML｜parameter>
-            <｜DSML｜parameter name="days" string="false">5</｜DSML｜parameter>
-            </｜DSML｜invoke>
-            </｜DSML｜tool_calls>
+            <tool_calls>
+            <invoke name="get_weather">
+            <parameter name="location" string="true">Beijing</parameter>
+            <parameter name="days" string="false">5</parameter>
+            </invoke>
+            </tool_calls>
 
         Extracted::
             ToolCall(name="get_weather", arguments='{"location": "Beijing", "days": 5}')
     """
 
     def __init__(self):
-        self.tool_call_start_token: str = "<｜DSML｜tool_calls>"
-        self.tool_call_end_token: str = "</｜DSML｜tool_calls>"
+        self.tool_call_start_token: str = "<tool_calls>"
+        self.tool_call_end_token: str = "</tool_calls>"
         self.invoke_regex = re.compile(
-            r"<｜DSML｜invoke\s+name=\"(?P<name>[^\"]+)\"\s*>(?P<body>.*?)</｜DSML｜invoke>",
+            r"<invoke\s+name=\"(?P<name>[^\"]+)\"\s*>(?P<body>.*?)</invoke>",
             re.DOTALL,
         )
         self.parameter_regex = re.compile(
-            r"<｜DSML｜parameter\s+name=\"(?P<key>[^\"]+)\"\s+string=\"(?P<is_str>true|false)\"\s*>"
-            r"(?P<value>.*?)</｜DSML｜parameter>",
+            r"<parameter\s+name=\"(?P<key>[^\"]+)\"\s+string=\"(?P<is_str>true|false)\"\s*>"
+            r"(?P<value>.*?)</parameter>",
             re.DOTALL,
         )
 
@@ -128,8 +128,8 @@ class DeepSeek_V4ToolParser(ToolParser):
                             logger.error(f"⚠️ Parameter '{key}' is not valid JSON, keeping raw string")
                             arguments[key] = raw
             else:
-                # No <｜DSML｜parameter> tags: either a parameter-less call (empty body
-                # -> {}) or the direct-JSON body variant <｜DSML｜invoke ...>{...}</...>.
+                # No <parameter> tags: either a parameter-less call (empty body
+                # -> {}) or the direct-JSON body variant <invoke ...>{...}</...>.
                 stripped = body.strip()
                 if not stripped:
                     arguments = {}
