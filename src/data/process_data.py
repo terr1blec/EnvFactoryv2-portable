@@ -3,30 +3,18 @@ import json
 import random
 from pathlib import Path
 
+from src.utils.parser import to_JSON
 
-DEFAULT_SYSTEM_PROMPT = """You are a helpful assistant fulfilling the user's request in a tool-use environment.
+
+INSTRUCTION = """You are a helpful assistant fulfilling the user's request in a tool-use environment.
 At each step, you will receive either the user's request/reply or the tool call results.
 - If you can proceed with the current information, select proper tools from the tool set and provide complete, valid parameters.
 - When you believe the task is completed, provide a direct and concise response to the user's original request.
 """
 
 
-def _load_json(obj):
-    """Parse a JSON string to dict/list; pass anything else through."""
-    if isinstance(obj, str):
-        try:
-            return json.loads(obj)
-        except Exception:
-            return {}
-    return obj
-
-
 def _trajectory_to_messages(trajectory: list) -> list:
-    """Render a QueryGen trajectory as OpenAI chat messages (for frozen history).
-
-    tool_call step -> one assistant message with parallel ``tool_calls``;
-    tool_response step -> one ``tool`` message per response (index-aligned).
-    """
+    """Render a QueryGen trajectory as OpenAI chat messages for use as frozen history."""
     messages = []
     for step in trajectory:
         role, content = step.get("role"), step.get("content")
@@ -51,19 +39,19 @@ def _trajectory_to_messages(trajectory: list) -> list:
 
 
 def _gold_tool_calls(trajectory: list) -> list:
-    """Flatten every tool call into gold ``[{name, arguments}]`` (arguments as dict)."""
+    """Flatten a trajectory's tool calls into gold ``[{name, arguments}]`` targets."""
     calls = []
     for step in trajectory:
         if step.get("role") != "tool_call":
             continue
         for call in step.get("content") or []:
-            args = _load_json(call.get("arguments", {}))
+            args = to_JSON(call.get("arguments", {}))
             calls.append({"name": call.get("name", ""), "arguments": args if isinstance(args, dict) else {}})
     return calls
 
 
 def load_raw_data(raw_data_folder) -> list:
-    """Load QueryGen sample files from a folder -> ``[(path, sample_dict)]``."""
+    """Load QueryGen sample files from a folder as ``[(path, sample)]``."""
     folder = Path(raw_data_folder)
     files = sorted(folder.glob("*.json")) if folder.is_dir() else []
     if not files:
@@ -84,11 +72,7 @@ def load_raw_data(raw_data_folder) -> list:
 
 
 def split_raw_data(samples: list, train_val_split_ratio: float = 0.9, shuffle: bool = False, seed: int = 42):
-    """File-level train/val split (whole scenarios stay together to avoid leakage).
-
-    ``train_val_split_ratio`` is the *train* fraction: the first ``ratio`` of files go to
-    train, the rest to val. Files are only reordered when ``shuffle`` is set.
-    """
+    """Split samples into train/val at the file level, keeping whole scenarios together."""
     samples = list(samples)
     if not samples:
         return [], []
@@ -101,23 +85,10 @@ def split_raw_data(samples: list, train_val_split_ratio: float = 0.9, shuffle: b
     return train, val
 
 
-def convert_to_verl_format(
-    sample: dict,
-    system_prompt: str = DEFAULT_SYSTEM_PROMPT,
-    data_source: str = "toolagent",
-    agent_name: str = "tool_agent",
-) -> list:
-    """Convert one QueryGen sample into verl RL rows: one row per solvable task (turn).
-
-    The prompt for turn N carries the prior turns' gold conversation as frozen history.
-
-    Each row is reward-agnostic: ``reward_model.ground_truth`` holds the gold tool
-    calls for the rule reward (``compute_tool_reward``), while ``extra_info.grade_fcn``
-    holds the generated grade function source for the fcn reward
-    (``compute_tool_reward_fcn``). Which one is used is a launch-time choice.
-    """
+def convert_to_verl_format(sample: dict, data_source: str = "tool_agent", agent_name: str = "tool_agent") -> list:
+    """Convert one sample into verl RL rows, one per solvable task, with prior turns as frozen history."""
     rows = []
-    history = []  # accumulated prior-turn gold conversation
+    history = []
     for turn in sample.get("turns") or []:
         init_state = turn.get("init_state") or {}
         initial_state = json.dumps(init_state, ensure_ascii=False)
@@ -130,7 +101,7 @@ def convert_to_verl_format(
             gold_calls = _gold_tool_calls(best.get("trajectory") or [])
             query = task.get("query", "")
 
-            prompt = [{"role": "system", "content": system_prompt}]
+            prompt = [{"role": "system", "content": INSTRUCTION}]
             prompt.extend(history)
             prompt.append({"role": "user", "content": query})
 
@@ -145,7 +116,6 @@ def convert_to_verl_format(
                     "need_tools_kwargs": False,
                     "initial_state": initial_state,
                     "final_state": json.dumps(best.get("final_state") or {}, ensure_ascii=False),
-                    # Grade function for the fcn reward (empty when the task has no grader).
                     "grade_fcn": task.get("grade_fcn") or "",
                     "consistency": task.get("consistency") or 0.0,
                     "grade_acc": task.get("grade_acc") or 0.0,
@@ -160,8 +130,8 @@ def convert_to_verl_format(
     return rows
 
 
-def convert_to_rl_data(samples: list, output_path, shuffle: bool = False, seed: int = 42) -> None:
-    """Convert one split of QueryGen samples to verl RL rows and write JSONL to ``output_path``."""
+def convert_to_rl_data(samples: list, output_path, shuffle: bool = False, seed: int = 42) -> list:
+    """Convert a split to verl RL rows, write them as JSONL, and return them."""
     rows = []
     for path, sample in samples:
         try:
@@ -177,43 +147,73 @@ def convert_to_rl_data(samples: list, output_path, shuffle: bool = False, seed: 
     output_path = Path(output_path)
     output_path.parent.mkdir(parents=True, exist_ok=True)
     _write_jsonl(output_path, rows)
-    _print_stats(output_path, len(samples), rows)
+    return rows
 
 
 def _write_jsonl(path: Path, rows: list) -> None:
+    """Serialize rows to a JSON Lines file."""
     with open(path, "w", encoding="utf-8") as f:
         for row in rows:
             f.write(json.dumps(row, ensure_ascii=False) + "\n")
+    print(f"✅ Saved {len(rows)} rows -> {path}")
 
 
-def _print_stats(path: Path, n_files: int, rows: list) -> None:
+def _count_steps(trajectory: list) -> int:
+    """Count agent decision steps (tool-call rounds plus the final answer) in a trajectory."""
+    return sum(1 for step in trajectory or [] if step.get("role") in ("tool_call", "assistant"))
+
+
+def print_stats(path, samples: list, rows: list) -> None:
+    """Report structural and reward statistics for a converted split."""
+    path = Path(path)
+    n_files = len(samples)
     if not rows:
-        print(f"⚠️ Saved 0 rows from {n_files} file(s) -> {path} (empty split)")
+        print(f"⚠️ No rows produced from {n_files} file(s) -> {path} (empty split)")
         return
-    n_calls = [len(_load_json(r["reward_model"]["ground_truth"])) for r in rows]
+
+    # Conversation structure, measured on the raw samples.
+    n_turns = n_tasks = 0
+    gold_steps = []
+    for _, sample in samples:
+        turns = sample.get("turns") or []
+        n_turns += len(turns)
+        for turn in turns:
+            tasks = turn.get("tasks") or []
+            n_tasks += len(tasks)
+            for task in tasks:
+                best = task.get("best_attempt")
+                if best:  # a solvable task -> one training row
+                    gold_steps.append(_count_steps(best.get("trajectory") or []))
+
+    n_solvable = len(gold_steps)  # tasks that become rows
+    avg_turns = n_turns / n_files if n_files else 0.0
+    avg_tasks = n_tasks / n_turns if n_turns else 0.0
+    avg_steps = sum(gold_steps) / n_solvable if gold_steps else 0.0
+    solvable_rate = n_solvable / n_tasks if n_tasks else 0.0
+
+    # Reward signal, measured on the produced rows.
+    n_calls = [len(to_JSON(r["reward_model"]["ground_truth"])) for r in rows]
     zero_call = sum(1 for n in n_calls if n == 0)
     acc = sum(r["extra_info"]["accuracy"] for r in rows) / len(rows)
     graded = sum(1 for r in rows if r["extra_info"].get("grade_fcn"))
+
     print(
-        f"✅ Saved {len(rows)} rows from {n_files} file(s) -> {path}\n"
-        f"        avg gold calls {sum(n_calls) / len(rows):.1f} | "
-        f"zero-call rows {zero_call} | graded rows {graded} | mean acc {acc:.2f}"
+        f"📊 Stats for {path.name}: {len(rows)} rows from {n_files} file(s)\n"
+        f"        avg turns/sample {avg_turns:.1f} | avg tasks/turn {avg_tasks:.1f} "
+        f"| solvable {solvable_rate:.0%} ({n_solvable}/{n_tasks}) | avg steps/task {avg_steps:.1f}\n"
+        f"        avg gold calls {sum(n_calls) / len(rows):.1f} | zero-call rows {zero_call} | "
+        f"graded rows {graded} | mean acc {acc:.2f}"
     )
 
 
 def parse_args():
-    parser = argparse.ArgumentParser(description="Convert QueryGen samples to verl RL JSONL.")
-    parser.add_argument("--raw_data_folder", type=str, default="data/queries",
-                        help="Folder of QueryGen sample JSON files.")
-    parser.add_argument("--rl_output_train_path", type=str, default="data/rl/toolagent_train.jsonl",
-                        help="Output JSONL path for the train split.")
-    parser.add_argument("--rl_output_val_path", type=str, default="data/rl/toolagent_val.jsonl",
-                        help="Output JSONL path for the val split.")
-    parser.add_argument("--train_val_split_ratio", type=float, default=0.9,
-                        help="Fraction of files used for training (rest go to val).")
-    parser.add_argument("--shuffle", action="store_true", default=False,
-                        help="Shuffle files before the split and rows before saving.")
-    parser.add_argument("--seed", type=int, default=42, help="Shuffle seed.")
+    parser = argparse.ArgumentParser(description="Process raw data samples into training samples.")
+    parser.add_argument("--raw_data_folder", type=str, default="data/queries")
+    parser.add_argument("--rl_output_train_path", type=str, default="data/rl/toolagent_train.jsonl")
+    parser.add_argument("--rl_output_val_path", type=str, default="data/rl/toolagent_val.jsonl")
+    parser.add_argument("--train_val_split_ratio", type=float, default=0.9)
+    parser.add_argument("--shuffle", action="store_true", default=False)
+    parser.add_argument("--seed", type=int, default=42)
     return parser.parse_args()
 
 
@@ -221,11 +221,14 @@ def main():
     args = parse_args()
 
     samples = load_raw_data(args.raw_data_folder)
-    print(f"✅ Loaded {len(samples)} sample file(s)")
+    print(f"✅ Load {len(samples)} raw data samples.")
 
-    train, val = split_raw_data(samples, args.train_val_split_ratio, shuffle=args.shuffle, seed=args.seed)
-    convert_to_rl_data(train, args.rl_output_train_path, shuffle=args.shuffle, seed=args.seed)
-    convert_to_rl_data(val, args.rl_output_val_path, shuffle=args.shuffle, seed=args.seed)
+    if args.rl_output_train_path:
+        train, val = split_raw_data(samples, args.train_val_split_ratio, shuffle=args.shuffle, seed=args.seed)
+        train_rows = convert_to_rl_data(train, args.rl_output_train_path, shuffle=args.shuffle, seed=args.seed)
+        val_rows = convert_to_rl_data(val, args.rl_output_val_path, shuffle=args.shuffle, seed=args.seed)
+        print_stats(args.rl_output_train_path, train, train_rows)
+        print_stats(args.rl_output_val_path, val, val_rows)
 
 
 if __name__ == "__main__":

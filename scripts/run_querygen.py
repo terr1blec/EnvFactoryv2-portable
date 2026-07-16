@@ -10,8 +10,8 @@ from src.gen.query_gen import QueryGen, QueryGenConfig
 logger = logging.getLogger(__name__)
 
 # Batch configuration
-CONCURRENCY = 4
-SEEDS = range(100, 110)
+CONCURRENCY = 3
+SEEDS = range(120, 123)
 CKPT_PATH = None
 JUDGE_BACKEND = "llm"
 JUDGE_TRAJECTORY_MODE = "full"
@@ -43,9 +43,7 @@ def build_config(seed: int) -> QueryGenConfig:
 
         # Solve / Judge
         pass_k=8,
-        max_solve_turns=20,
-        max_judge_turns=20,
-        max_interaction_turns=5,
+        max_interaction_steps=20,
         judge_backend=JUDGE_BACKEND,
         judge_trajectory_mode=JUDGE_TRAJECTORY_MODE,
 
@@ -63,8 +61,7 @@ def build_config(seed: int) -> QueryGenConfig:
         log_folder="log/QueryGen",
 
         # Tool Configuration
-        # model_family="DeepSeek-V4",
-        model_family="Qwen3.5",
+        model_family="DeepSeek-V4",
 
         # File Management
         save_folder="data/queries_v1",

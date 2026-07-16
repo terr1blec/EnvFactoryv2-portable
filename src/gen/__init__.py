@@ -295,8 +295,7 @@ class Gen(ABC):
         # Parse the structured output and attach the latest reasoning content
         structured_output = parse_structured_output(output.final_output)
         structured_output["reasoning_content"] = next(
-            (m["reasoning_content"] for m in reversed(messages) if "reasoning_content" in m),
-            "",
+            (m["reasoning_content"] for m in reversed(messages) if "reasoning_content" in m), ""
         )
 
         return structured_output

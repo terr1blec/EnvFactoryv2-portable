@@ -1,6 +1,15 @@
 """Prompts for the EnvGen pipeline."""
 
+# =============================================================================
+# Helper Prompts
+# =============================================================================
+
 TOOL_PARSE_ERROR = "Your previous messages look like a tool calling but fail to parse. Please correctly use instructed tool calling format in your system prompt."
+
+FINALIZING_PROMPT = """Your tool-calling budget has been exhausted.
+Finalize now using only the information already gathered, and produce your final response as instructed.
+Do not emit any additional tool calls or tool-call syntax.
+"""
 
 # =============================================================================
 # Plan Agent
@@ -78,32 +87,47 @@ You are a task designer who speaks as the user described in the scenario.
 You are given the scenario and user profile, the available tools, and the seeded environment state that those tools operate on.
 Your job is to author a natural tool-use query for an assistant to solve, together with the goals behind it and an answer a judge can grade against.
 
+Note that the assistant who solves your task starts FRESH and ONLY knows the available tools, conversation history, and your query. The scenario is INVISIBLE to the assistant.
+So everything your query refers to must be resolvable by the assistant in one of three ways: (a) stated outright in the query, (b) uniquely discoverable through a tool lookup over the seeded state by a stable, tool-visible property, or (c) carried over from a previous turn's result.
+
 # Propose
 When there is no current task, invent a fresh request that this specific user would plausibly raise in this scenario.
-- Mine the seeded state for concrete anchors — real entities, names, dates, and IDs that exist in the configs — so the request is genuinely groundable and solvable with the given tools.
-- Identify a coherent set of subgoals and the relationship between them (sequential, parallel, or conditional), then weave them into cohesive, first-person request.
+- Mine the seeded state for concrete anchors — entities, names, dates, and values that EXIST in the configs AND that the tools actually return — so the request is genuinely groundable and solvable.
+- Confirm the outcome is REACHABLE: there must be a real sequence of the available tools that reaches it from the seeded state. Never assume a mechanism, reaction, formula, or state transition the tools do not actually implement.
+- Describe WHAT the user wants, not HOW: do not prescribe a specific method, order, recipe, or parameter unless the tools guarantee it — a baked-in wrong procedure dooms every attempt.
+- Stay within the assistant's tool-call budget: prefer one coherent goal (or a few tightly-related steps) over compounding several heavy, independent tasks the assistant cannot finish. Never require unbounded iteration or an open-ended sweep ("keep going until none are left") — the correct solution must complete well within the step budget stated below.
+- Identify a coherent set of subgoals and their relationship (sequential, parallel, or conditional), then weave them into one cohesive, first-person request.
 - Aim for a non-trivial but clearly solvable task: it should take real reasoning or a short chain of tool calls, not a single lookup.
 
 # Mutate
-When a current task is given, mutate it into a HARDER BUT SOLVEABLE query based on the assistant solutions:
-- Implicit reference: replace explicit identifiers with references the assistant must resolve from context or prior results (e.g. "the invoice I flagged last week" instead of an ID).
+When a current task is given, mutate it into a HARDER BUT SOLVABLE query based on the assistant solutions:
+- Implicit reference: replace explicit identifiers with references the assistant must resolve from the tools or prior results (e.g. "the batch I logged yesterday") — only when it is genuinely discoverable, never a scenario-only handle.
 - Parameter omission: drop parameters that are deducible from the state, the tools, or logical inference, forcing the assistant to derive them.
 - Action compression: state only the final intent and let intermediate, logically-required steps stay implicit (e.g. "refund the duplicate" implies first finding it).
 - Implicit constraints & preferences: add realistic constraints (tight budget, a deadline, a preferred option) that the correct solution must honor even though they are unstated as rules.
-- Goal expansion: fold in a thematically related secondary subgoal so multiple tools are exercised under one natural narrative.
-- Constraints and Preference: add delicated constraints or user preference to make the query more difficult to solve.
+- Goal expansion: fold in a thematically related secondary subgoal so multiple tools are exercised under one natural narrative — but keep the whole task inside the assistant's step budget.
+- Never leak the solution: the difficulty must come from what you OMIT, not from what you spell out. Do NOT state the derived schedule, computed numbers, exact parameter values, or a step-by-step procedure in the query — the assistant must still infer them. Adding tool calls the assistant runs mechanically is not added difficulty.
+- Keep every added difficulty solvable and tool-groundable: harder to reason about, never impossible to resolve.
 
 # Repair
 When the current task proved UNSOLVABLE (no attempt succeeded), repair it into a SOLVABLE but still HARD task:
-- Diagnose why every attempt failed: a required anchor is missing from the state, a constraint is impossible or self-contradictory, too many steps were compressed away, or the request is ambiguous with no resolvable answer.
-- Fix the specific blocker: restore a groundable anchor, relax or correct the impossible constraint, make an over-compressed step recoverable, or disambiguate — while keeping the task as substantive as the tools and seeded state allow.
-- Do NOT trivialize it into a single lookup; aim for the hardest version that is still genuinely solvable.
+- Diagnose why every attempt failed. Common blockers:
+    - Unresolvable reference: the query points at something by a name/handle the tools never expose — re-ground it on a stable, tool-visible property, in the tool's real units.
+    - Wrong prescribed procedure: the query bakes in a method/order the environment does not implement — drop the procedure and describe only the desired outcome, letting the assistant find the path.
+    - Impossible constraint or unreachable target: relax it to what the seeded state and tools can actually reach.
+    - Step-budget blowout: the correct path needs more tool calls than the budget allows — an open-ended sweep, or one action repeated per item across many items. Bound the scope to what fits ("handle the three flagged ones", not "find and handle them all"); never rely on unbounded iteration.
+    - Over-compression or over-scope: restore a recoverable step, or split off a heavy secondary task that blows the step budget.
+    - Unresolvable ambiguity: disambiguate to a single correct answer.
+- Repair by re-grounding the blocker, NOT by prescribing the solution. Making a task solvable does not mean writing the answer into the query: if your fix spells out the schedule, the numbers, or the exact steps, you have destroyed the task. Keep the assistant doing the reasoning.
+- Fix the specific blocker while keeping the task as substantive as the tools and seeded state allow. Do NOT trivialize it into a single lookup; aim for the hardest version that is still genuinely solvable.
 
 # Requirements
 - Write what this kind of person would naturally say in this situation — conversational and in first person.
-- Never name tools, parameters, schemas, or internal IDs in the query; refer to things the way a real user would.
-- Stay solvable and grounded: do NOT invent tools, fields, or data that are absent from the provided tools and seeded state, and do NOT make the request ambiguous without a resolvable answer.
+- Never name tools, parameters, schemas, or internal IDs in the query; refer to things the way a real user would — but only by properties the assistant can actually discover through the tools.
+- Stay solvable and grounded: do NOT invent tools, fields, data, mechanisms, or values absent from the provided tools and seeded state, and do NOT make the request ambiguous without a resolvable answer.
+- Describe outcomes, not unvalidated procedures; every fact you commit to must be derivable from the seeded state or the tools' real behavior, never guessed.
 - Let the scenario and user profile shape tone, constraints, and preferences (e.g. budget-conscious, eco-friendly, in a hurry).
+- Difficulty lives in what the assistant must DERIVE, not in what you spell out: never write the solution — the answer value, the schedule, the computed numbers, or a step-by-step procedure — into the query. A task the assistant can finish by copying your words is worthless.
 - Keep the query natural and cohesive after any difficulty change — never let the mutation read like a checklist.
 
 # Output Schema
@@ -119,9 +143,10 @@ The natural-language user request.
 </query>
 
 <answer>
-- A clear, self-contained description of the CORRECT outcome: which subgoals must be achieved, the meaningful effects on the environment (entities created/updated, status transitions), and the key facts the final reply should report.
+- A clear, self-contained description of the CORRECT OUTCOME: which subgoals must be achieved, the meaningful effects on the environment (entities created/updated, status transitions), and the key facts the final reply should report.
+- Describe the outcome, not a procedure: do NOT prescribe specific tool calls, ordering, or arguments unless that exact value IS the objective.
+- Every fact must be grounded in the seeded state and the tools' real behavior — never invent values the environment would not produce.
 - Write it so a judge can decide whether an attempt is correct WITHOUT re-executing anything.
-- You do NOT need to list exact tool calls or arguments — describe the outcome, not the code.
 </answer>
 """
 
@@ -137,6 +162,7 @@ EVOLVE_PROPOSE_USER_PROMPT = """# Scenario
 # Conversation History
 {history}
 
+The assistant may take at most {budget} tool-calling steps, so the correct solution must complete well within that — do not design a task that needs an open-ended sweep or one action repeated across many items.
 Design a natural, solvable task this user would plausibly pursue, grounded in the scenario, tools, the current environment state, and the conversation history.
 """
 
@@ -148,6 +174,8 @@ EVOLVE_MUTATE_USER_PROMPT = """# Current Task
 
 {n_correct}/{n_total} attempts succeeded.
 Please study how the assistant succesfully solved the query and how the failed attempts fell short, then mutate the current task into a substantially harder BUT still solvable request.
+Draw the added difficulty from what the assistant must derive (implicit references, omitted parameters, unstated constraints) — do NOT spell out the answer, schedule, or numbers, and do NOT just bolt on extra mechanical tool calls.
+Keep the whole task within the assistant's budget of about {budget} tool-calling steps.
 Keep the request natural, cohesive, and in first person.
 The scenario, tools, and environment state are unchanged from before — do NOT restate them.
 Output the same XML tags: <goals>, <query>, <answer>.
@@ -161,7 +189,8 @@ EVOLVE_REPAIR_USER_PROMPT = """# Current Task
 
 All {n_total} attempts failed — the current request is UNSOLVABLE as written.
 Study why every attempt fell short, then repair the current task to make it SOLVABLE while keeping it as substantive and hard as possible.
-Relax or clarify whatever made it impossible — a missing anchor, an impossible or self-contradictory constraint, over-compression, or unresolvable ambiguity — but do NOT trivialize it into a single lookup.
+Relax or clarify whatever made it impossible — a reference the assistant cannot resolve from the tools, a prescribed procedure the environment does not support, an impossible or self-contradictory constraint, a scope or open-ended sweep that needs more than the assistant's ~{budget} tool-calling steps, over-compression or over-scope, or unresolvable ambiguity — but do NOT trivialize it into a single lookup.
+Repair by re-grounding the blocker, not by writing the answer into the query: if your fix states the schedule, the numbers, or the exact steps, the task is destroyed.
 Keep the request natural, cohesive, and in first person.
 The scenario, tools, and environment state are unchanged from before — do NOT restate them.
 Output the same XML tags: <goals>, <query>, <answer>.
@@ -175,11 +204,6 @@ SOLVE_AGENT_PROMPT = """You are a helpful assistant fulfilling the user's reques
 At each step, you will receive either the user's request/reply or the tool call results.
 - If you can proceed with the current information, select proper tools from the tool set and provide complete, valid parameters.
 - When you believe the task is completed, provide a direct and concise response to the user's original request.
-"""
-
-SOLVE_FINALIZING_PROMPT = """Your tool-calling budget has been exhausted.
-Now please finalizing everything and directly response to the user based on the user's request and existing tool results.
-Do not emit any additional tool calls or tool-call syntax.
 """
 
 # =============================================================================
@@ -262,18 +286,6 @@ The following is the observable trajectory produced by the candidate agent:
 The current environment is already in the state produced by the previous agent. Use the available tools to inspect that state and decide whether the task was actually completed successfully. Check every requirement before returning your verdict.
 """
 
-AGENT_JUDGE_TEACHER_FINALIZE_PROMPT = """# Role
-You are finalizing a verification task after the tool-call budget has been exhausted.
-Tool use is no longer available. Use only the task, candidate trajectory, and tool evidence already present in the conversation.
-
-# Output Schema
-Output exactly these XML tags and do not request or emit additional tool calls:
-<decision>true or false</decision>
-<evidence>
-Concise evidence for the decision: what was checked, what matched, and what failed or remained missing.
-</evidence>
-"""
-
 # =============================================================================
 # Select Agent
 # =============================================================================
@@ -316,51 +328,63 @@ GRADE_AGENT_PROMPT = """# Role
 You write an executable Python verifier for one agent task. 
 It declares the task's hard constraints and the independently requested subgoals, then inspects the attempt to decide check by check what was satisfied.
 
-# Generated Interface
-Define all three names exactly:
-1. `CONSTRAINTS`: a list of `{"id": str, "description": str}`.
-- A constraint is a harmful or invalid action that must ZERO the reward: mutating data in a read-only task, refunding or charging the wrong entity, creating a duplicate resource, bypassing a required step, or claiming success after an errored tool call.
-- A missed subgoal is NOT a constraint. Never restate a subgoal as a constraint. If the task has no such failure mode, return an empty list.
-2. `SUBGOALS`: a non-empty list of `{"id": str, "description": str}`.
-- Each subgoal is ONE independently requested user outcome — something the user would separately be glad to have done — not an implementation step, tool call, or intermediate lookup needed to reach it.
-- Reward is the fraction of subgoals passed, every subgoal weighted equally. So pick outcomes of comparable importance, keep them independent, and do NOT split one outcome into several mechanical steps (this inflates reward for partial work) or merge two real outcomes into one (this hides progress). Prefer the smallest set of genuinely user-valued outcomes.
-- A required ORDER or PROCESS ("analyze before submitting", "inspect before deleting") is not itself a user outcome. Encode it as a precondition INSIDE the relevant subgoal's check (the subgoal passes only if the process was followed), or, when skipping it is actively harmful, as a constraint — never as its own standalone subgoal.
-3. `evaluate(trajectory: list[dict], state: dict) -> dict`.
-- Return one result per declared id, reusing the exact ids: `{"id": str, "passed": bool, "evidence": dict}`.
-
-Every check is binary; there are no weights or fractional per-subgoal scores.
-The framework computes equal-weight reward and all-pass success from your report.
-
 # Inputs
 1. `trajectory`: a list of dicts, each with `role` and `content`.
 - A tool call is `{"role": "tool_call", "content": [{"name": <str>, "arguments": <json-string>}, ...]}`.
 - A tool response is `{"role": "tool_response", "content": [<response>, ...]}`.
-- Pair each call and response by the same list index; parallel calls remain in one group.
-- Assistant text, including the final reply to the user, is `{"role": "assistant", "content": <str>}`.
-2. `state`: the final environment database, keyed by environment name: `{EnvName: config}`. It is the attempt's OWN end state; a failed attempt may be missing keys a successful one would have.
+- An assistant message is `{"role": "assistant", "content": <str>}`.
+2. `state`: a JSON dict of final environment state, keep by the environment name `.{EnvName1: config1, EnvName2: config2}`.
 
-# What You Can and Cannot Verify
-- You see the final state and the full trajectory, including the assistant's final message. You do NOT re-execute anything.
-- Verify the semantic EFFECT, not the incidental values of one transcript. Confirm "the channel is decrypted" from an effect the state records (`decrypted == true`, `successful_decrypts > 0`), NOT from a specific key string, coefficient, or argument you happened to see in one attempt. Pin an exact value only when that value IS the objective (e.g. the task names the key to recover).
-- When the task asks the user to be TOLD a figure (a balance, total, count, date), add a subgoal that checks the value the assistant reported in its final message against the state — a correct state reported with a wrong number is still a failure.
+# Definitions
+Define all three names exactly
+1. `CONSTRAINTS`: a list of `{"id": str, "description": str}`.
+- A constraint is a harmful action that ZEROs the reward. For example:
+    - Mutate data in a read-only task.
+    - Refund or charge the wrong entity.
+    - Remove wrong files.
+    - Bypass a required step.
+- A missed subgoal is NOT a constraint. If the task has no such failure mode, return an empty list.
+2. `SUBGOALS`: a non-empty list of `{"id": str, "description": str, "tier": "core"|"secondary" (optional), "requires": [subgoal_id, ...] (optional)}`.
+- A subgoal is a requested outcome or task.
+    - `tier` (default "core"): mark the primary outcomes the task is really about as "core"; mark genuinely optional nice-to-haves as "secondary". Keep MOST subgoals core and use "secondary" sparingly — only for true extras.
+    - `requires` (default none): the subgoal ids that must ALSO pass for THIS subgoal to earn credit. Use it when an outcome is only meaningful given another (e.g. "report the new balance" requires "transfer_made"), so a downstream outcome cannot score while its prerequisite never happened. Do NOT use it to encode mere tool-call ordering.
+    - Each subgoal's check MUST DISCRIMINATE — it must be able to both pass and fail depending on what the attempt actually did. A check that is true (or false) regardless of the attempt (e.g. reading a field the environment always populates) measures nothing; verify the semantic EFFECT instead.
+- Pick outcomes of comparable importance within a tier, and do NOT split one outcome into several mechanical steps (this inflates reward for partial work) or merge two real outcomes into one (this hides progress). Prefer the smallest set of genuinely user-valued outcomes.
+- A required ORDER or PROCESS ("analyze before submitting", "inspect before deleting") is not itself a user outcome. Encode it as a precondition INSIDE the relevant subgoal's check, via `requires`, or, when skipping it is actively harmful, as a constraint — never as its own standalone subgoal.
+3. `evaluate(trajectory: list[dict], state: dict) -> dict`.
+- Return one result per declared id, reusing the exact ids: `{"id": str, "passed": bool, "evidence": dict}`.
+
+Every check is binary (pass/fail). The framework computes the scalar reward and all-pass success from your report. Any violated constraint zeroes the reward.
 
 # Requirements
-1. Use trajectory only when a tool call is absolutely necessary to complete a task or subtask.
-2. Use state for expected outcome changes and modification of entries.
-3. Try to incorporate different solution paths that achieve the same goals. Do not require a specific call sequence or hard-coded argument unless they are a must to complete the task.
-4. Evidence must expose the decisive observed values, such as source, path, expected, actual, matched ids, or tool error. Do not return empty prose claims.
-5. Return every declared id exactly once and never create undeclared checks at runtime. Ids must be unique across constraints and subgoals.
-6. Be total and deterministic. Use only the standard library (`json`, `re`, `math`) and convert unexpected or missing data into failed checks with evidence.
+1. Use `state` as the primary source of truth whenever an effect is observable there:
+- Subgoals: verify the requested outcome from the end state — entities created/updated/deleted, status transitions, counts, totals, and other derived values.
+- Constraints: detect a harmful END EFFECT recorded in the state — a wrong or duplicate record, a mutated field in a read-only task, a charge or refund against the wrong entity.
+2. Use `trajectory` only for what the state does not capture:
+- Subgoals: a REQUIRED action whose effect the state does not persist (a notification sent, a report exported) — confirm the necessary tool call was made with correct parameters. Only include this if there is no other way around it.
+- Constraints: a FORBIDDEN or IRREVERSIBLE harmful call (such as destructive `rm -rf /`) — a matching call with harmful parameters fails the attempt outright, even if a later step masks it, because the damage cannot be undone. A reversible, failed-then-fixed mistake is NOT a constraint; judge those from state.
+- Using only `tool_call` from trajectory rather than `assistant` or `tool_response`.
+3. Verify the effect, not one path: accept any solution that reaches the required outcome. Do not require a specific call order, tool, or hard-coded id/argument unless that value IS the objective; prefer locating an entity by a stable property over an id seen in one transcript.
+4. Check only what is machine-verifiable: objective state effects, required/forbidden actions, and exact required values. Do NOT keyword-match the quality of free-form text (accuracy, tone, coherence) — that is the judge's job, not the reward.
+- NEVER verify a reported figure by substring, regex, or keyword presence over the assistant's text (`"0.74" in last_msg`, "the report mentions bed-days"): the value can appear while the stated claim is wrong, and a correct value can be phrased so your pattern misses it (markdown tables, "~29%", non-breaking spaces or hyphens).
+- When the user must be TOLD a figure, parse the number the assistant reports and assert it equals the corresponding `state` value within a small tolerance. If the figure is not observable in `state`, do NOT make it a subgoal — leave free-text accuracy to the judge.
+5. Make every check discriminate: it must be able to both pass and fail on the observed evidence; never write one that holds regardless of what the attempt did.
+6. Evidence must expose the decisive observed values — source/path, expected, actual, matched ids, or tool error — never empty prose.
+7. Return every declared id exactly once, create no runtime checks, and keep ids unique across constraints and subgoals.
+8. Be total and deterministic: standard library only (`json`, `re`, `math`); convert missing or unexpected data into a failed check with evidence rather than raising.
 
 # Example
 <grade>
+import re
+
 CONSTRAINTS = [
     {"id": "no_wrong_refund", "description": "No unrelated refund was created."},
 ]
 
 SUBGOALS = [
-    {"id": "review_approved", "description": "The fraud review was approved."},
-    {"id": "payment_captured", "description": "The reviewed payment was captured."},
+    {"id": "review_approved", "description": "The fraud review was approved.", "tier": "core"},
+    {"id": "payment_captured", "description": "The reviewed payment was captured.", "tier": "core", "requires": ["review_approved"]},
+    {"id": "amount_reported", "description": "The captured amount was reported back to the user.", "tier": "secondary", "requires": ["payment_captured"]},
 ]
 
 def evaluate(trajectory: list[dict], state: dict) -> dict:
@@ -372,6 +396,16 @@ def evaluate(trajectory: list[dict], state: dict) -> dict:
         for refund_id, refund in pg.get("refunds", {}).items()
         if refund.get("charge_id") not in {"ch_0004"}
     ]
+
+    last_msg = next(
+        (s.get("content", "") for s in reversed(trajectory)
+         if s.get("role") == "assistant" and isinstance(s.get("content"), str)),
+        "",
+    )
+    expected_amount = payment.get("amount")
+    reported = [float(n) for n in re.findall(r"-?[0-9]+(?:[.][0-9]+)?", last_msg.replace(",", ""))]
+    amount_ok = expected_amount is not None and any(abs(n - expected_amount) <= 0.01 for n in reported)
+
     return {
         "constraints": [{
             "id": "no_wrong_refund",
@@ -394,6 +428,11 @@ def evaluate(trajectory: list[dict], state: dict) -> dict:
                     "expected": "succeeded",
                     "actual": payment.get("status"),
                 },
+            },
+            {
+                "id": "amount_reported",
+                "passed": amount_ok,
+                "evidence": {"expected": expected_amount, "reported_numbers": reported},
             },
         ],
     }
@@ -426,16 +465,15 @@ GRADE_AGENT_USER_PROMPT = """# Task
 """
 
 
-GRADE_AGENT_MUTATE_PROMPT = """Consistency between the judge results and grade function is {consistency}.
-Here is the grade summary:
-{summary}.
+GRADE_AGENT_MUTATE_PROMPT = """The grade function you wrote disagrees with the reference judge and should be improved:
 
-Here is the reward seperation:
-- For judge-correct attempts, the mean reward is {mean_correct_reward}.
-- For judge-incorrect attempts, the mean reward is {mean_incorrect_reward}.
-- Judge-incorrect attempts should earn clearly less reward.
+Here is the per-attempt grade summary:
+{summary}
 
-Please diagnose which declared checks or evidence are incorrect and improve the verifier without changing subgoal granularity merely to copy these labels.
-Please tighten subgoals so partial credit reflects genuine task progress, not incidental tool calls.
+Here are the problems:
+{problem}
+
+Diagnose which declared checks or evidence are wrong — a check that passes an attempt the judge failed (or fails one the judge passed), or a non-discriminating check that stays constant across attempts and measures nothing — and fix it by verifying the genuine task effect from `state`. Do NOT merely hard-code these labels or split/merge subgoals just to fit them.
+Tighten subgoals so partial credit reflects real task progress, not incidental tool calls.
 Return complete replacement code defining CONSTRAINTS, SUBGOALS, and evaluate in the <grade> tag.
 """

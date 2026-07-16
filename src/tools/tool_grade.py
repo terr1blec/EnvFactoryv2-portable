@@ -30,17 +30,18 @@ class GradeReport:
         }
 
 
-def _validate_definitions(value: object, label: str, *, required: bool) -> List[dict]:
+def _validate_definitions(value: object, label: str, *, required: bool, subgoal: bool = False) -> List[dict]:
     if not isinstance(value, list):
         raise ValueError(f"{label} must be a list")
     if required and not value:
         raise ValueError(f"{label} must define at least one item")
 
+    allowed = {"id", "description"} | ({"tier", "requires"} if subgoal else set())
     definitions = []
     for index, item in enumerate(value):
         if not isinstance(item, dict):
             raise ValueError(f"{label}[{index}] must be a dictionary")
-        unsupported = set(item) - {"id", "description"}
+        unsupported = set(item) - allowed
         if unsupported:
             raise ValueError(
                 f"{label}[{index}] contains unsupported fields: {sorted(unsupported)}"
@@ -51,12 +52,46 @@ def _validate_definitions(value: object, label: str, *, required: bool) -> List[
             raise ValueError(f"{label}[{index}].id must be a non-empty string")
         if not isinstance(description, str) or not description.strip():
             raise ValueError(f"{label}[{index}].description must be a non-empty string")
-        definitions.append({"id": item_id, "description": description})
+        definition = {"id": item_id, "description": description}
+        if subgoal:
+            # Optional reward-shaping metadata; absent -> legacy equal-weight independent subgoals.
+            tier = item.get("tier", "core")
+            if tier not in ("core", "secondary"):
+                raise ValueError(f"{label}[{index}].tier must be 'core' or 'secondary'")
+            requires = item.get("requires", [])
+            if not isinstance(requires, list) or not all(
+                isinstance(r, str) and r.strip() for r in requires
+            ):
+                raise ValueError(
+                    f"{label}[{index}].requires must be a list of subgoal id strings"
+                )
+            definition["tier"] = tier
+            definition["requires"] = list(requires)
+        definitions.append(definition)
 
     ids = [item["id"] for item in definitions]
     if len(ids) != len(set(ids)):
         raise ValueError(f"{label} ids must be unique")
     return definitions
+
+
+def _effective_passed(raw_pass: Dict[str, bool], requires: Dict[str, List[str]]) -> Dict[str, bool]:
+    """Dependency-gate subgoals: one counts only if it and all its (transitive) prerequisites passed; cycles resolve to False."""
+    memo: Dict[str, bool] = {}
+
+    def eff(sid: str, stack: frozenset) -> bool:
+        if sid in memo:
+            return memo[sid]
+        if sid in stack:  # dependency cycle -> unsatisfiable
+            return False
+        if not raw_pass.get(sid, False):
+            memo[sid] = False
+            return False
+        ok = all(eff(dep, stack | {sid}) for dep in requires.get(sid, []))
+        memo[sid] = ok
+        return ok
+
+    return {sid: eff(sid, frozenset()) for sid in raw_pass}
 
 
 def _normalize_results(value: object, definitions: List[dict], label: str) -> List[dict]:
@@ -91,15 +126,21 @@ def _normalize_results(value: object, definitions: List[dict], label: str) -> Li
             f"expected {expected_ids}, got {list(by_id)}"
         )
 
-    return [
-        {
+    results = []
+    for definition in definitions:
+        item = {
             "id": definition["id"],
             "description": definition["description"],
             "passed": by_id[definition["id"]]["passed"],
             "evidence": by_id[definition["id"]]["evidence"],
         }
-        for definition in definitions
-    ]
+        # Preserve reward-shaping metadata so evaluate() can gate on it.
+        if "tier" in definition:
+            item["tier"] = definition["tier"]
+        if "requires" in definition:
+            item["requires"] = definition["requires"]
+        results.append(item)
+    return results
 
 
 @dataclass
@@ -120,9 +161,30 @@ class GradeFCN:
                 raw.get("subgoals"), self.subgoals, "SUBGOALS"
             )
             constraints_ok = all(item["passed"] for item in constraints)
-            passed_subgoals = sum(item["passed"] for item in subgoals)
-            reward = passed_subgoals / len(subgoals) if constraints_ok else 0.0
-            success = constraints_ok and passed_subgoals == len(subgoals)
+
+            # Dependency-gate then tier-weight; `counted` is the effective pass used for reward, `passed` stays the raw result.
+            raw_pass = {s["id"]: bool(s["passed"]) for s in subgoals}
+            requires = {s["id"]: s.get("requires", []) for s in subgoals}
+            effective = _effective_passed(raw_pass, requires)
+            for s in subgoals:
+                s["counted"] = effective[s["id"]]
+
+            core = [s for s in subgoals if s.get("tier", "core") == "core"]
+            secondary = [s for s in subgoals if s.get("tier", "core") == "secondary"]
+            core_pass = sum(effective[s["id"]] for s in core)
+            sec_pass = sum(effective[s["id"]] for s in secondary)
+
+            if not constraints_ok:
+                reward = 0.0
+            elif core and secondary:
+                # Gate the bulk of the reward on core outcomes; secondary can only top it up.
+                reward = 0.8 * (core_pass / len(core)) + 0.2 * (sec_pass / len(secondary))
+            elif core:  # all-core: identical to legacy equal-weight fraction
+                reward = core_pass / len(core)
+            else:  # only secondary declared (unusual) — weight equally
+                reward = sec_pass / len(secondary) if secondary else 0.0
+
+            success = constraints_ok and core_pass == len(core) and sec_pass == len(secondary)
             return GradeReport(
                 constraints=constraints,
                 subgoals=subgoals,
@@ -144,11 +206,22 @@ def compile_grade_fcn(code: str) -> GradeFCN:
         namespace.get("CONSTRAINTS"), "CONSTRAINTS", required=False
     )
     subgoals = _validate_definitions(
-        namespace.get("SUBGOALS"), "SUBGOALS", required=True
+        namespace.get("SUBGOALS"), "SUBGOALS", required=True, subgoal=True
     )
     all_ids = [item["id"] for item in constraints + subgoals]
     if len(all_ids) != len(set(all_ids)):
         raise ValueError("CONSTRAINTS and SUBGOALS ids must be globally unique")
+
+    # `requires` must reference declared subgoals (never a constraint or itself).
+    subgoal_ids = {item["id"] for item in subgoals}
+    for item in subgoals:
+        for dep in item.get("requires", []):
+            if dep == item["id"]:
+                raise ValueError(f"SUBGOALS '{item['id']}' cannot require itself")
+            if dep not in subgoal_ids:
+                raise ValueError(
+                    f"SUBGOALS '{item['id']}' requires unknown subgoal id '{dep}'"
+                )
 
     evaluate_fn = namespace.get("evaluate")
     if not callable(evaluate_fn):
