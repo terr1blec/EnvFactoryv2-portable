@@ -625,14 +625,14 @@ class QueryGen(Gen):
                         "reasoning_content": reasoning_content,
                         "content": output.final_output,
                     })
-                    if parser.is_tool_call_attempt(output.final_output):
-                        trajectory.append({
-                            "role": "user",
-                            "content": TOOL_PARSE_ERROR,
-                        })
-                        prompt = TOOL_PARSE_ERROR
-                        solve_step += 1
-                        continue
+                    # if parser.is_tool_call_attempt(output.final_output):
+                    #     trajectory.append({
+                    #         "role": "user",
+                    #         "content": TOOL_PARSE_ERROR,
+                    #     })
+                    #     prompt = TOOL_PARSE_ERROR
+                    #     solve_step += 1
+                    #     continue
                     termination_reason = "assistant_final"
                     break
         except Exception as e:
