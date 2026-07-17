@@ -17,27 +17,31 @@ PROJECT_DIR="$PWD"
 export PYTHONPATH="$PROJECT_DIR:$PROJECT_DIR/verl:${PYTHONPATH:-}"
 
 # model / experiment
-MODEL_PATH=/data/user/mxubh/models/Qwen3/Qwen3-8B
+MODEL_PATH=/data/user/mxubh/models/Qwen3/Qwen3-4B
 CRITIC_MODEL_PATH=${CRITIC_MODEL_PATH:-$MODEL_PATH}
-project_name=ToolAgent-8B
+project_name=ToolAgent-4B
 experiment_name=${project_name}-RL-ppo
 ckpt_dir=/data/user/mxubh/verl/checkpoints
+
+# reward path
+reward_path=src/rewards/tool_reward_fcn.py
+reward_name=compute_tool_reward_fcn
 
 NNODES=1
 NGPUS_PER_NODE=8
 
 # data
-train_files=data/rl/toolagent_train.jsonl
-val_files=data/rl/toolagent_val.jsonl
-env_config=configs/environment_config.json
+train_files=data/rl/toolagent_train_v1.jsonl
+val_files=data/rl/toolagent_val_v1.jsonl
+env_config=configs/environment_config_v1.json
 
 # sequence lengths
-max_prompt_length=16384
+max_prompt_length=24567
 max_response_length=8192
 
 # batching / parallelism
-train_batch_size=256
-ppo_mini_batch_size=64
+train_batch_size=8
+ppo_mini_batch_size=8
 use_dynamic_bsz=True
 max_token_len_per_gpu=32768
 ppo_micro_batch_size_per_gpu=1
@@ -95,8 +99,8 @@ DATA=(
 )
 
 REWARD=(
-    reward.custom_reward_function.path=src/rewards/tool_reward_rule.py
-    reward.custom_reward_function.name=compute_tool_reward_rule
+    reward.custom_reward_function.path=${reward_path}
+    reward.custom_reward_function.name=${reward_name}
     +reward.custom_reward_function.reward_kwargs.tool_format=${tool_format}
     +reward.custom_reward_function.reward_kwargs.trace_weight=0.5
     +reward.custom_reward_function.reward_kwargs.state_weight=0.5

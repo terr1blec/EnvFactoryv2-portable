@@ -11,7 +11,7 @@ logger = logging.getLogger(__name__)
 
 # Batch configuration
 CONCURRENCY = 3
-SEEDS = range(120, 123)
+SEEDS = range(123, 170)
 CKPT_PATH = None
 JUDGE_BACKEND = "llm"
 JUDGE_TRAJECTORY_MODE = "full"
