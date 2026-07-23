@@ -421,7 +421,8 @@ async def execute_python_file(
 
 _TOOL_BUDGET = {
     "write_code": 1,
-    "edit_code": 4,
+    "edit_code": 5,
+    "read_code": 3,
     "read_test": 3,
     "write_test": 1,
     "edit_test": 4,
@@ -430,41 +431,46 @@ _TOOL_BUDGET = {
 def _env_paths(ctx: RunContextWrapper) -> tuple[Path, Path]:
     """Resolve the (code, test) file paths for the env under construction."""
     context = ctx.context
-    temp_folder = context.config.temp_folder
-    env_name = context.extra_info["env_name"]
     return (
-        temp_folder / f"{env_name}_code.py",
-        temp_folder / f"{env_name}_test.py",
+        context.config.temp_folder / f"{context.env_name}_code.py",
+        context.config.temp_folder / f"{context.env_name}_test.py",
     )
 
 def _over_budget(ctx: RunContextWrapper, tool: str, guidance: str) -> Optional[str]:
-    """Return a refusal message if `tool`'s per-round budget is spent, else None.
-
-    Does NOT record the call — call `_record_call` once the tool actually succeeds,
-    so a rejected edit or a syntax-failed write never burns the budget.
-    """
+    """Return a refusal message if `tool`'s per-round budget is spent, else None (never records the call itself)."""
     limit = _TOOL_BUDGET.get(tool)
     if limit is None:
         return None
-    used = ctx.context.extra_info.get("_tool_calls", {}).get(tool, 0)
+    used = ctx.context.tool_calls.get(tool, 0)
     if used >= limit:
-        return f"Budget reached: `{tool}` may be used at most {limit} time(s) this round. {guidance}"
+        return f"The budget for {tool} has been reached. {guidance}"
     return None
 
-def _record_call(ctx: RunContextWrapper, tool: str) -> None:
-    """Count one successful use of `tool` against its per-round budget."""
-    counts = ctx.context.extra_info.setdefault("_tool_calls", {})
+# Tool budgets shown together in the footer, keyed by agent family.
+_BUDGET_GROUPS = {
+    "code": ["read_code", "write_code", "edit_code"],
+    "test": ["read_test", "write_test", "edit_test"],
+}
+
+def _record_call(ctx: RunContextWrapper, tool: str) -> str:
+    """Count one use of `tool` and return the caller family's `[Budget]: name: left/limit, ...` footer."""
+    counts = ctx.context.tool_calls
     counts[tool] = counts.get(tool, 0) + 1
+    if tool not in _TOOL_BUDGET:
+        return ""
+    group = _BUDGET_GROUPS["test"] if tool.endswith("_test") else _BUDGET_GROUPS["code"]
+    remaining = ", ".join(
+        f"{name}: {max(0, _TOOL_BUDGET[name] - counts.get(name, 0))}/{_TOOL_BUDGET[name]}"
+        for name in group
+    )
+    return f"\n\n[Remaining Budget]: {remaining} left this round."
 
 def _normalize_newlines(text: str) -> str:
     """Collapse CRLF/CR to LF so on-disk content and edit matches never disagree."""
     return text.replace("\r\n", "\n").replace("\r", "\n")
 
 def _read_numbered(path: Path, offset: int, limit: int, missing_hint: str, label: str) -> str:
-    """Return a line-numbered slice of the file (1-based `offset`, up to `limit` lines).
-
-    Numbers are display-only, formatted `NNNN: ` to match the edit prefix guard.
-    """
+    """Return a display-only `NNNN: ` line-numbered slice of the file (1-based `offset`, up to `limit` lines)."""
     if not path.exists():
         return f"No {label} yet. {missing_hint}"
     try:
@@ -488,11 +494,7 @@ def _read_numbered(path: Path, offset: int, limit: int, missing_hint: str, label
 
 
 def _render_after_edit(new_text: str, placements: list[tuple[int, int]], context: int = 3) -> str:
-    """Line-numbered view of each edited region (±context lines), merged when adjacent.
-
-    Numbers are display-only, formatted `NNNN: ` to match the edit prefix guard, so the
-    agent sees the applied result and correct line numbers without a separate read.
-    """
+    """Return a `NNNN: ` line-numbered view of each edited region (±`context` lines), merged when adjacent."""
     lines = new_text.splitlines()
     total = len(lines)
     if total == 0:
@@ -535,29 +537,31 @@ def _find_all(haystack: str, needle: str) -> list[tuple[int, int]]:
         i = haystack.find(needle, i + n)
     return spans
 
-def _not_found_hint(code: str, old_code: str) -> str:
-    """Best-effort hint for why an edit's old_code failed to match."""
+def _not_found_hint(code: str, old_code: str, read_tool: str) -> str:
+    """Hint for a failed old_code match, echoing the file's actual text near the miss for verbatim copying."""
     first = next((ln for ln in old_code.splitlines() if ln.strip()), "").strip()
-    if first and first in code:
-        return (" Its first line is present but the full block doesn't match verbatim — "
-                "whitespace or an earlier edit likely shifted it; copy the exact current text.")
-    return " Check exact whitespace/indentation, or whether a prior edit already changed this text."
+    idx = code.find(first) if first else -1
+    if idx != -1:
+        lines = code.splitlines()
+        start = code.count("\n", 0, idx)
+        end = min(len(lines), start + len(old_code.splitlines()) + 3)
+        actual = "\n".join(lines[start:end])
+        return (
+            " Its first line is present but the full block doesn't match verbatim. "
+            f"The file ACTUALLY reads:\n```\n{actual}\n```\nCopy old_code exactly from this text."
+        )
+    return (" old_code's first line does not appear anywhere in the file — a prior edit likely "
+            f"already changed this text. Use `{read_tool}` to see the current text before retrying.")
 
 
-def _apply_edits(path: Path, edits: Any, missing_hint: str, *, syntax_check: bool = False) -> tuple[bool, str]:
-    """Validate then atomically apply exact replacements to the file.
-
-    Returns (changed, report). Every edit is validated BEFORE anything is written,
-    so on any error nothing changes and `changed` is False. Matching is
-    newline-normalized (LF), so a CRLF file never silently fails an LF match.
-    Each edit is a dict of `old_code`, `new_code`, and optional `replace_all`.
-    When `syntax_check` is set, the spliced result must parse as valid Python or
-    nothing is written.
-    """
+def _apply_edits(
+    path: Path, edits: Any, missing_hint: str, *, syntax_check: bool = False, read_tool: str = "read_code"
+) -> tuple[bool, str]:
+    """Validate every edit then atomically apply; returns (changed, report) and writes nothing on any error."""
     if not path.exists():
         return False, f"Nothing to edit. {missing_hint}"
     if not isinstance(edits, list) or not edits:
-        return False, "Error: edits must be a non-empty list."
+        return False, "Error: edits must be a non-empty list of {old_code, new_code} objects. No changes were written."
 
     try:
         code = _normalize_newlines(path.read_text(encoding="utf-8"))
@@ -567,7 +571,7 @@ def _apply_edits(path: Path, edits: Any, missing_hint: str, *, syntax_check: boo
     spans: list[dict] = []
     for idx, edit in enumerate(edits, 1):
         if not isinstance(edit, dict):
-            return False, f"Error: edit {idx} must be an object with old_code and new_code."
+            return False, f"Error: edit {idx} must be an object with old_code and new_code. No changes were written."
 
         old_code = edit.get("old_code")
         new_code = edit.get("new_code")
@@ -591,7 +595,7 @@ def _apply_edits(path: Path, edits: Any, missing_hint: str, *, syntax_check: boo
         if not occ:
             return False, (
                 f"Error: edit {idx} old_code was not found. No changes were written."
-                + _not_found_hint(code, old_code)
+                + _not_found_hint(code, old_code, read_tool)
             )
         if len(occ) > 1 and not replace_all:
             return False, (
@@ -639,7 +643,7 @@ def _apply_edits(path: Path, edits: Any, missing_hint: str, *, syntax_check: boo
     except Exception as e:
         return False, f"Error writing the file: {e}"
 
-    header = f"Applied {len(edits)} edit(s) at {len(spans)} location(s). Updated region(s), current line numbers:"
+    header = f"Applied {len(edits)} edit(s) at {len(spans)} location(s). Updated region(s), shown with their current line numbers:"
     return True, f"{header}\n{_render_after_edit(new_text, placements)}"
 
 async def _run_combined_test(code_path: Path, test_path: Path) -> str:
@@ -675,18 +679,7 @@ async def write_code(
     ctx: RunContextWrapper,
     code: Annotated[str, Field(description="The complete Python implementation — the database schema and the tool class — as one self-contained module.")],
 ) -> str:
-    """Save the complete environment implementation, replacing any previous version.
-
-    The code is checked for valid Python syntax before saving: on a syntax error nothing is
-    written and the error is returned. The code is stored only — it is not executed. Pass the
-    entire module in one call: the schema models and the tool class together.
-
-    Args:
-        code: The full implementation source.
-
-    Returns:
-        Confirmation that the implementation was saved, or the syntax error that blocked it.
-    """
+    """Write and save the complete Python implementation, replacing any previous version."""
     guard = _over_budget(ctx, "write_code", "The implementation is already saved this round; make further changes with a targeted edit, or finalize your output.")
     if guard:
         return guard
@@ -694,14 +687,34 @@ async def write_code(
     try:
         check_syntax(code)
     except SyntaxError as e:
-        return f"Not saved — the implementation has a syntax error: {e}"
+        return f"Not saved — the implementation has a syntax error: {e}. Fix it and call `write_code` again (a blocked save does not spend the budget)."
     code_path, _ = _env_paths(ctx)
     try:
         code_path.write_text(code, encoding="utf-8")
     except Exception as e:
         return f"Error saving implementation: {e}"
-    _record_call(ctx, "write_code")
-    return "Implementation saved; syntax is valid."
+    return "Implementation saved; syntax is valid." + _record_call(ctx, "write_code")
+
+@function_tool(timeout=10.0)
+async def read_code(
+    ctx: RunContextWrapper,
+    offset: Annotated[int, Field(description="The line number to start reading from.", ge=1)] = 1,
+    limit: Annotated[int, Field(description="Maximum number of lines to read.", ge=1, le=2000)] = 2000,
+) -> str:
+    """Read the saved implementation, each line prefixed with a display-only `NNNN: ` number.
+
+    Use this ONLY when unsure of the file's exact current text before an `edit_code`.
+    """
+    guard = _over_budget(
+        ctx, "read_code",
+        "0 reads left this round — do NOT call read_code again. Proceed now from the code text "
+        "already visible in this conversation (the saved file matches your last accepted write/edit).",
+    )
+    if guard:
+        return guard
+    code_path, _ = _env_paths(ctx)
+    return _read_numbered(code_path, offset, limit, "No implementation has been saved yet — call `write_code` first.", "implementation") + _record_call(ctx, "read_code")
+
 
 @function_tool(timeout=10.0, strict_mode=False)
 async def edit_code(
@@ -713,35 +726,23 @@ async def edit_code(
                     "default false). Do not prepend `NNNN: ` line-number markers to old_code."
     )],
 ) -> str:
-    """Change the saved implementation by exact-text replacement, all-or-nothing.
+    """Edit the saved implementation by exact-text replacement, all-or-nothing.
+    Efficiently batch multiple fixes into a single tool call.
 
-    Each edit finds `old_code` verbatim in the current file and replaces it with `new_code`.
-    Every edit is validated first; if any one does not apply, nothing is written and the file
-    is left unchanged. The spliced result is syntax-checked — if it would not be valid Python,
-    nothing is written. The code is not executed.
-
-    Each edit object:
-    - `old_code`: the exact text to find. Copy it verbatim from the current file, including
-      indentation. It must match exactly one place — add surrounding context to make it unique,
-      or set `replace_all` to change every occurrence. Do not prepend `NNNN: ` line markers.
-    - `new_code`: the replacement text (use an empty string to delete the matched text).
+    Each `old_code` must match the current file verbatim; if any edit fails, nothing is written.
+    - `old_code`: the exact text to find. Do not prepend `NNNN: ` line markers.
+    - `new_code`: the replacement text or empty string to delete.
     - `replace_all` (optional, default false): replace every occurrence of `old_code`.
-
-    Args:
-        edits: The list of replacement objects described above.
-
-    Returns:
-        The changed regions with their current line numbers, so you can see the applied result
-        without re-reading — or an error explaining why nothing changed.
     """
     guard = _over_budget(ctx, "edit_code", "Batch all remaining fixes into fewer edits, or finalize your output.")
     if guard:
         return guard
     code_path, _ = _env_paths(ctx)
-    changed, report = _apply_edits(code_path, edits, "No implementation has been saved yet — call `write_code` first to create it.", syntax_check=True)
-    if changed:
-        _record_call(ctx, "edit_code")
-    return report
+    changed, report = _apply_edits(code_path, edits, "No implementation has been saved yet. Please call `write_code` first to create it.", syntax_check=True)
+    footer = _record_call(ctx, "edit_code")
+    if not changed:
+        report += " (This failed attempt still counted against your edit_code budget.)"
+    return report + footer
 
 # ═══════════════════════════════════════════════════════════════════════════
 # Test Agent Tools
@@ -753,21 +754,17 @@ async def read_test(
     offset: Annotated[int, Field(description="1-based line number to start reading from.", ge=1)] = 1,
     limit: Annotated[int, Field(description="Maximum number of lines to read.", ge=1, le=2000)] = 2000,
 ) -> str:
-    """Return the current test script, each line prefixed with its line number.
+    """Read the saved test script, each line prefixed with a display-only `NNNN: ` number.
 
-    The `NNNN: ` prefixes are display only — they are not part of the file's text. Use
-    `offset` and `limit` to page through a long script.
-
-    Args:
-        offset: 1-based line to start from.
-        limit: Maximum number of lines to return.
+    Use this when unsure of the script's exact current text before an `edit_test`; never include
+    the prefixes in `old_code`. Reads are budgeted per round, so prefer text already visible in
+    the conversation.
     """
     guard = _over_budget(ctx, "read_test", "Work from what you have already seen, or finalize your output.")
     if guard:
         return guard
-    _record_call(ctx, "read_test")
     _, test_path = _env_paths(ctx)
-    return _read_numbered(test_path, offset, limit, "No test script has been saved yet.", "test script")
+    return _read_numbered(test_path, offset, limit, "No test script has been saved yet.", "test script") + _record_call(ctx, "read_test")
 
 @function_tool(timeout=60.0)
 async def write_test(
@@ -776,16 +773,9 @@ async def write_test(
 ) -> str:
     """Save the complete test script, replacing any previous version, then run it.
 
-    The saved script is combined with the implementation under test and executed together, so
-    reference `TOOL_CLASS`, `DATABASE_SCHEMA`, and the model classes directly — no imports are
-    needed. The combined run's stdout, stderr, and exit code are returned. Pass the whole test
-    script in one call.
-
-    Args:
-        code: The full test script.
-
-    Returns:
-        Confirmation that the script was saved, followed by the execution output.
+    The script executes combined with the implementation under test — reference `TOOL_CLASS`,
+    `DATABASE_SCHEMA`, and the model classes directly, no imports needed — and the run output is
+    returned. Usable once per round — write the full script here, then refine with `edit_test`.
     """
     guard = _over_budget(ctx, "write_test", "The test script is already saved this round; refine it with a targeted edit, or finalize your output.")
     if guard:
@@ -796,9 +786,9 @@ async def write_test(
     except Exception as e:
         return f"Error saving test script: {e}"
 
-    _record_call(ctx, "write_test")
+    footer = _record_call(ctx, "write_test")
     execution = await _run_combined_test(code_path, test_path)
-    return f"Test script saved and executed against the implementation:\n{execution}"
+    return f"Test script saved and executed against the implementation:\n{execution}{footer}"
 
 @function_tool(timeout=60.0, strict_mode=False)
 async def edit_test(
@@ -810,35 +800,20 @@ async def edit_test(
                     "default false). Do not prepend `NNNN: ` line-number markers to old_code."
     )],
 ) -> str:
-    """Change the test script by exact-text replacement, all-or-nothing, then re-run it.
+    """Edit the test script by exact-text replacement, all-or-nothing, then re-run it.
 
-    Each edit finds `old_code` verbatim in the current script and replaces it with `new_code`.
-    Every edit is validated first; if any one does not apply, nothing is written and the script
-    is not re-run. On success the script is combined with the implementation under test,
-    executed, and the run output is returned.
-
-    Each edit object:
-    - `old_code`: the exact text to find. Copy it verbatim from the current script, including
-      indentation. It must match exactly one place — add surrounding context to make it unique,
-      or set `replace_all` to change every occurrence. Do not prepend `NNNN: ` line markers.
-    - `new_code`: the replacement text (use an empty string to delete the matched text).
-    - `replace_all` (optional, default false): replace every occurrence of `old_code`.
-
-    Args:
-        edits: The list of replacement objects described above.
-
-    Returns:
-        The changed regions with their current line numbers, followed by the execution output —
-        or an error if nothing changed.
+    Each `old_code` must match the current script verbatim; if any edit fails, nothing is written
+    and the script is not re-run. Only successful calls spend budget, but a failed match wastes a
+    turn — copy `old_code` exactly from the current script.
     """
     guard = _over_budget(ctx, "edit_test", "Finalize your validation output.")
     if guard:
         return guard
     code_path, test_path = _env_paths(ctx)
-    changed, report = _apply_edits(test_path, edits, "No test script has been saved yet — call `write_test` first to create it.")
+    changed, report = _apply_edits(test_path, edits, "No test script has been saved yet — call `write_test` first to create it.", read_tool="read_test")
     if not changed:
         return report
 
-    _record_call(ctx, "edit_test")
+    footer = _record_call(ctx, "edit_test")
     execution = await _run_combined_test(code_path, test_path)
-    return f"{report}\nRe-executed against the implementation:\n{execution}"
+    return f"{report}\nRe-executed against the implementation:\n{execution}{footer}"

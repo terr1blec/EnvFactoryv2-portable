@@ -1,1125 +1,1181 @@
 """
-DNS Manager Environment — modeled on AWS Route 53.
-Full implementation with renamed parameters to avoid @tool decorator keyword conflicts.
+DnsManager - A DNS management environment modeled after Amazon Route53.
+Domain: ip
 """
 
-import re
 import ipaddress
-import uuid
-import time
-import random
-from datetime import datetime, timezone
-from typing import Dict, List, Optional, Any
-from pydantic import BaseModel, Field, field_validator
+import re
+from datetime import datetime, timedelta
+from typing import Dict, List, Optional, Tuple
+
+from pydantic import BaseModel, Field
 from src.utils.decorator import tool
 
-# ---------------------------------------------------------------------------
-# Constants
-# ---------------------------------------------------------------------------
-
-VALID_RECORD_TYPES = [
-    "A", "AAAA", "CAA", "CNAME", "DS", "HTTPS", "MX", "NAPTR",
-    "NS", "PTR", "SOA", "SPF", "SRV", "SSHFP", "SVCB", "TLSA", "TXT"
-]
-VALID_HEALTH_CHECK_TYPES = [
-    "HTTP", "HTTPS", "HTTP_STR_MATCH", "HTTPS_STR_MATCH",
-    "TCP", "CLOUDWATCH_METRIC", "CALCULATED"
-]
-VALID_ROUTING_POLICIES = [
-    "simple", "weighted", "failover", "geolocation",
-    "latency", "multivalue", "ip_based", "geoproximity"
-]
-VALID_CONTINENT_CODES = ["AF", "AN", "AS", "EU", "NA", "OC", "SA"]
-VALID_HEALTH_STATUS = ["Healthy", "Unhealthy", "LastKnownStatus"]
-ZONE_ID_PATTERN = re.compile(r"^Z[0-9A-Z]{13}$")
-VPC_ID_PATTERN = re.compile(r"^vpc-[0-9a-f]{8}$")
-
-MAX_HEALTH_CHECKS = 200
-MAX_CIDR_COLLECTIONS = 5
-MAX_CIDR_BLOCKS_PER_COLLECTION = 1000
-MAX_KSKS_PER_ZONE = 2
-MAX_VPCS_PER_ZONE = 300
-MAX_RECORDS_PER_BATCH = 1000
-MAX_CHARS_PER_BATCH = 32000
-ACCOUNT_THROTTLE_RPS = 5
-HC_CREATE_COOLDOWN_SEC = 2
-
-# ---------------------------------------------------------------------------
-# Pydantic Models
-# ---------------------------------------------------------------------------
-
-class HostedZone(BaseModel):
-    hosted_zone_id: str = Field(default="")
-    domain_name: str = Field(..., alias="domain_name")
-    caller_reference: str = Field(...)
-    description: str = Field(default="")
-    is_private: bool = Field(default=False)
-    vpc_id: Optional[str] = Field(default=None)
-    rrs_count: int = Field(default=0, ge=2)
-    zone_state: str = Field(default="pending")
-    dnssec_enabled: bool = Field(default=False)
-    name_servers: List[str] = Field(default=[])
-    created_at: str = Field(default="")
-
-    @field_validator("domain_name")
-    @classmethod
-    def validate_domain_name(cls, v):
-        if not v.endswith("."):
-            v += "."
-        for label in v.rstrip(".").split("."):
-            if len(label) > 63:
-                raise ValueError("Label exceeds 63 characters")
-        if len(v.rstrip(".")) > 253:
-            raise ValueError("FQDN exceeds 253 characters")
-        return v
-
-    @field_validator("description")
-    @classmethod
-    def validate_description(cls, v):
-        if len(v) > 256:
-            raise ValueError("Description exceeds 256 characters")
-        return v
-
-
-class RRS(BaseModel):
-    record_set_id: str = Field(default="")
-    zone_id: str = Field(...)
-    record_name: str = Field(...)
-    record_type: str = Field(...)
-    ttl: int = Field(default=300, ge=0, le=2147483647)
-    values: List[str] = Field(default=[])
-    set_identifier: Optional[str] = Field(default=None)
-    routing_policy: str = Field(default="simple")
-    weight: Optional[int] = Field(default=None, ge=0, le=255)
-    failover_mode: Optional[str] = Field(default=None)
-    geo_continent: Optional[str] = Field(default=None)
-    geo_country: Optional[str] = Field(default=None)
-    geo_subdivision: Optional[str] = Field(default=None)
-    geo_region: Optional[str] = Field(default=None)
-    geo_bias: Optional[int] = Field(default=None, ge=-99, le=99)
-    geo_coordinates: Optional[str] = Field(default=None)
-    cidr_collection_id: Optional[str] = Field(default=None)
-    cidr_location_name: Optional[str] = Field(default=None)
-    is_alias: bool = Field(default=False)
-    alias_target_zone_id: Optional[str] = Field(default=None)
-    alias_target_dns_name: Optional[str] = Field(default=None)
-    evaluate_target_health: bool = Field(default=False)
-    multi_value_answer: bool = Field(default=False)
-    hc_ref_id: Optional[str] = Field(default=None)
-    created_at: str = Field(default="")
-
-    @field_validator("record_name")
-    @classmethod
-    def validate_record_name(cls, v):
-        if not v.endswith("."):
-            v += "."
-        for label in v.rstrip(".").split("."):
-            if len(label) > 63:
-                raise ValueError("Label exceeds 63 characters")
-        if len(v.rstrip(".")) > 253:
-            raise ValueError("FQDN exceeds 253 characters")
-        return v
-
-    @field_validator("record_type")
-    @classmethod
-    def validate_record_type(cls, v):
-        if v not in VALID_RECORD_TYPES:
-            raise ValueError(f"Invalid type '{v}'")
-        return v
-
-    @field_validator("routing_policy")
-    @classmethod
-    def validate_routing_policy(cls, v):
-        if v not in VALID_ROUTING_POLICIES:
-            raise ValueError(f"Invalid policy '{v}'")
-        return v
-
-    @field_validator("failover_mode")
-    @classmethod
-    def validate_failover_mode(cls, v):
-        if v is not None and v not in ("PRIMARY", "SECONDARY"):
-            raise ValueError("Must be PRIMARY/SECONDARY")
-        return v
-
-
-class HealthCheck(BaseModel):
-    check_id: str = Field(default="")
-    caller_reference: str = Field(...)
-    check_type: str = Field(...)
-    ip_address: Optional[str] = Field(default=None)
-    fqdn: Optional[str] = Field(default=None)
-    port: Optional[int] = Field(default=None, ge=1, le=65535)
-    resource_path: str = Field(default="/")
-    search_string: Optional[str] = Field(default=None)
-    request_interval: int = Field(default=30)
-    failure_threshold: int = Field(default=3, ge=1, le=10)
-    measure_latency: bool = Field(default=False)
-    inverted: bool = Field(default=False)
-    disabled: bool = Field(default=False)
-    enable_sni: bool = Field(default=True)
-    regions: List[str] = Field(default=[])
-    insufficient_data_health_status: str = Field(default="LastKnownStatus")
-    health_threshold: Optional[int] = Field(default=None, ge=1, le=255)
-    child_checks: List[str] = Field(default=[])
-    cw_alarm_name: Optional[str] = Field(default=None)
-    cw_alarm_region: Optional[str] = Field(default=None)
-    version: int = Field(default=1, ge=1)
-    created_at: str = Field(default="")
-
-    @field_validator("check_type")
-    @classmethod
-    def validate_check_type(cls, v):
-        if v not in VALID_HEALTH_CHECK_TYPES:
-            raise ValueError(f"Invalid type '{v}'")
-        return v
-
-    @field_validator("resource_path")
-    @classmethod
-    def validate_resource_path(cls, v):
-        if v and not v.startswith("/"):
-            raise ValueError("Must start with /")
-        if len(v) > 255:
-            raise ValueError("Max 255 characters")
-        return v
-
-    @field_validator("request_interval")
-    @classmethod
-    def validate_request_interval(cls, v):
-        if v not in (10, 30):
-            raise ValueError("Must be 10 or 30")
-        return v
-
-    @field_validator("insufficient_data_health_status")
-    @classmethod
-    def validate_insufficient_status(cls, v):
-        if v not in VALID_HEALTH_STATUS:
-            raise ValueError(f"Bad status '{v}'")
-        return v
-
-    @field_validator("caller_reference")
-    @classmethod
-    def validate_caller_reference(cls, v):
-        if len(v) < 1 or len(v) > 64:
-            raise ValueError("Must be 1-64 characters")
-        return v
-
-    @field_validator("regions")
-    @classmethod
-    def validate_regions(cls, v):
-        if len(v) > 8:
-            raise ValueError("Max 8 regions")
-        return v
-
-
-class KSK(BaseModel):
-    ksk_id: str = Field(default="")
-    zone_id: str = Field(...)
-    ksk_name: str = Field(...)
-    ksk_status: str = Field(default="active")
-    key_algorithm: int = Field(default=13)
-    created_at: str = Field(default="")
-
-    @field_validator("ksk_name")
-    @classmethod
-    def validate_ksk_name(cls, v):
-        if len(v) < 3 or len(v) > 128:
-            raise ValueError("Must be 3-128 characters")
-        if not re.match(r"^[a-zA-Z0-9\-]+$", v):
-            raise ValueError("Alphanumeric and hyphens only")
-        return v
-
-    @field_validator("key_algorithm")
-    @classmethod
-    def validate_key_algorithm(cls, v):
-        if v not in (8, 13):
-            raise ValueError("Must be 8 or 13")
-        return v
-
-    @field_validator("ksk_status")
-    @classmethod
-    def validate_ksk_status(cls, v):
-        allowed = {"active", "inactive", "action_needed", "internal_failure"}
-        if v not in allowed:
-            raise ValueError(f"Bad status '{v}'")
-        return v
-
-
-class CidrCollection(BaseModel):
-    coll_id: str = Field(default="")
-    coll_name: str = Field(...)
-    created_at: str = Field(default="")
-
-    @field_validator("coll_name")
-    @classmethod
-    def validate_coll_name(cls, v):
-        if len(v) < 1 or len(v) > 64:
-            raise ValueError("Must be 1-64 characters")
-        return v
-
-
-class CidrBlock(BaseModel):
-    block_id: str = Field(default="")
-    coll_id: str = Field(...)
-    location_name: str = Field(...)
-    cidr: str = Field(...)
-
-    @field_validator("cidr")
-    @classmethod
-    def validate_cidr(cls, v):
-        try:
-            ipaddress.IPv4Network(v, strict=False)
-        except ValueError as e:
-            raise ValueError(f"Bad CIDR: {e}")
-        return v
-
-    @field_validator("location_name")
-    @classmethod
-    def validate_location_name(cls, v):
-        if len(v) < 1 or len(v) > 64:
-            raise ValueError("Must be 1-64 characters")
-        return v
-
-
-class DelegationSet(BaseModel):
-    ds_id: str = Field(default="")
-    caller_reference: str = Field(...)
-    name_servers: List[str] = Field(default=[])
-    associated_zones: int = Field(default=0, ge=0)
-    created_at: str = Field(default="")
+# ============================================================
+# Pydantic Models — Database Schema
+# ============================================================
 
 
 class ChangeInfo(BaseModel):
-    change_id: str = Field(default="")
-    status: str = Field(default="pending")
-    description: str = Field(default="")
-    submitted_at: str = Field(default="")
+    """Tracks propagation status of a change operation."""
+    change_id: str = Field(..., description="Change ID, format /change/C...")
+    status: str = Field(default="pending", pattern=r"^(pending|insync)$", description="Propagation status")
+    comment: str = Field(default="", max_length=256, description="Optional comment")
+    submitted_at: str = Field(..., description="ISO 8601 timestamp")
 
 
-class Scenario(BaseModel):
-    current_time: str = Field(default="2024-01-01T00:00:00Z")
-    hosted_zones: Dict[str, HostedZone] = Field(default={})
-    record_sets: Dict[str, RRS] = Field(default={})
-    health_checks: Dict[str, HealthCheck] = Field(default={})
-    key_signing_keys: Dict[str, KSK] = Field(default={})
-    cidr_collections: Dict[str, CidrCollection] = Field(default={})
-    cidr_blocks: Dict[str, CidrBlock] = Field(default={})
-    delegation_sets: Dict[str, DelegationSet] = Field(default={})
-    changes: Dict[str, ChangeInfo] = Field(default={})
-    last_hc_create_time: float = Field(default=0.0)
-    api_request_times: List[float] = Field(default=[])
-    zone_change_in_progress: Dict[str, str] = Field(default={})
-    zone_caller_refs: Dict[str, str] = Field(default={})
-    hc_caller_refs: Dict[str, str] = Field(default={})
-    ds_caller_refs: Dict[str, str] = Field(default={})
+class CidrBlock(BaseModel):
+    """A CIDR block within a collection location."""
+    block_id: str = Field(..., description="Auto-generated unique identifier")
+    collection_id: str = Field(..., description="Parent CidrCollection ID")
+    location_name: str = Field(..., max_length=64, description="Location name within collection")
+    cidr: str = Field(..., description="CIDR notation, e.g. 203.0.113.0/24")
+
+
+class CidrCollection(BaseModel):
+    """Groups CIDR blocks for IP-based routing."""
+    collection_id: str = Field(..., description="Auto-generated unique identifier")
+    name: str = Field(..., max_length=64, description="Collection name")
+    created_at: str = Field(..., description="ISO 8601 timestamp")
+
+
+class KeySigningKey(BaseModel):
+    """Used for DNSSEC signing of a hosted zone."""
+    key_signing_key_id: str = Field(..., description="Auto-generated unique identifier")
+    hosted_zone_id: str = Field(..., description="Parent HostedZone ID")
+    name: str = Field(..., description="KSK name, 3-128 chars, alphanumeric + hyphens")
+    status: str = Field(default="active", pattern=r"^(active|inactive|action_needed|internal_failure)$", description="KSK status")
+    key_algorithm: int = Field(default=13, description="DNSSEC algorithm: 13 (ECC) or 8 (RSA)")
+    created_at: str = Field(..., description="ISO 8601 timestamp")
+
+
+class HealthCheck(BaseModel):
+    """Monitors endpoint health for use with routing policies."""
+    health_check_id: str = Field(..., description="Unique identifier")
+    caller_reference: str = Field(..., max_length=64, description="Idempotency token")
+    type: str = Field(..., pattern=r"^(HTTP|HTTPS|HTTP_STR_MATCH|HTTPS_STR_MATCH|TCP|CLOUDWATCH_METRIC|CALCULATED)$", description="Health check type")
+    ip_address: Optional[str] = Field(default=None, description="Endpoint IPv4 address")
+    fully_qualified_domain_name: Optional[str] = Field(default=None, max_length=255, description="Endpoint domain name")
+    port: Optional[int] = Field(default=None, ge=1, le=65535, description="Endpoint port")
+    resource_path: str = Field(default="/", max_length=255, description="Path for HTTP/HTTPS checks")
+    search_string: Optional[str] = Field(default=None, max_length=255, description="String to search in response body")
+    request_interval: int = Field(default=30, description="Seconds between checks: 10 or 30")
+    failure_threshold: int = Field(default=3, ge=1, le=10, description="Consecutive failures to mark unhealthy")
+    measure_latency: bool = Field(default=False, description="Record latency data")
+    inverted: bool = Field(default=False, description="Invert pass/fail")
+    disabled: bool = Field(default=False, description="Disable the health check")
+    enable_sni: bool = Field(default=True, description="Enable SNI for HTTPS")
+    regions: List[str] = Field(default=[], description="Health checker regions (max 8)")
+    insufficient_data_health_status: str = Field(default="LastKnownStatus", pattern=r"^(Healthy|Unhealthy|LastKnownStatus)$", description="Status when insufficient data")
+    health_threshold: Optional[int] = Field(default=None, ge=1, le=255, description="For CALCULATED: children that must be healthy")
+    child_health_checks: List[str] = Field(default=[], description="For CALCULATED: child health check IDs")
+    cloudwatch_alarm_name: Optional[str] = Field(default=None, description="For CLOUDWATCH_METRIC: alarm name")
+    cloudwatch_alarm_region: Optional[str] = Field(default=None, description="For CLOUDWATCH_METRIC: alarm region")
+    version: int = Field(default=1, ge=1, description="Health check version, incremented on update")
+    created_at: str = Field(..., description="ISO 8601 timestamp")
+
+
+class ResourceRecordSet(BaseModel):
+    """A DNS record that defines how traffic is routed for a domain/subdomain."""
+    record_set_id: str = Field(..., description="Auto-generated unique identifier")
+    hosted_zone_id: str = Field(..., description="Parent HostedZone ID")
+    name: str = Field(..., max_length=1024, description="Domain/subdomain name")
+    type: str = Field(..., pattern=r"^(A|AAAA|CAA|CNAME|DS|HTTPS|MX|NAPTR|NS|PTR|SOA|SPF|SRV|SSHFP|SVCB|TLSA|TXT)$", description="DNS record type")
+    ttl: int = Field(default=300, ge=0, le=2147483647, description="Time-to-live in seconds")
+    values: List[str] = Field(default=[], description="Record values (max 400)")
+    set_identifier: Optional[str] = Field(default=None, max_length=128, description="Unique identifier within name+type group for non-simple routing")
+    routing_policy: str = Field(default="simple", pattern=r"^(simple|weighted|failover|geolocation|latency|multivalue|ip_based|geoproximity)$", description="Routing policy")
+    weight: Optional[int] = Field(default=None, ge=0, le=255, description="Weight for weighted routing")
+    failover_mode: Optional[str] = Field(default=None, pattern=r"^(PRIMARY|SECONDARY)$", description="Failover mode")
+    geo_continent: Optional[str] = Field(default=None, description="Continent code for geolocation")
+    geo_country: Optional[str] = Field(default=None, description="Country code for geolocation")
+    geo_subdivision: Optional[str] = Field(default=None, description="Subdivision code for geolocation")
+    geo_region: Optional[str] = Field(default=None, description="AWS region for latency routing")
+    geo_bias: int = Field(default=0, ge=-99, le=99, description="Bias for geoproximity")
+    geo_coordinates: Optional[str] = Field(default=None, description="Lat,lon for geoproximity")
+    cidr_collection_id: Optional[str] = Field(default=None, description="CIDR collection for IP-based routing")
+    cidr_location_name: Optional[str] = Field(default=None, description="Location in CIDR collection")
+    is_alias: bool = Field(default=False, description="Whether this is an alias record")
+    alias_target_hosted_zone_id: Optional[str] = Field(default=None, description="Target hosted zone ID for alias")
+    alias_target_dns_name: Optional[str] = Field(default=None, description="Target DNS name for alias")
+    evaluate_target_health: bool = Field(default=False, description="Evaluate target health for alias")
+    multi_value_answer: bool = Field(default=False, description="Enable multivalue answer")
+    health_check_id: Optional[str] = Field(default=None, description="Associated health check ID")
+    created_at: str = Field(..., description="ISO 8601 timestamp")
+
+
+class HostedZone(BaseModel):
+    """Container for DNS records for a domain."""
+    hosted_zone_id: str = Field(..., description="Unique identifier, format Z[0-9A-Z]{13}")
+    name: str = Field(..., max_length=1024, description="Fully qualified domain name")
+    caller_reference: str = Field(..., max_length=128, description="Idempotency token")
+    comment: str = Field(default="", max_length=256, description="Optional description")
+    is_private: bool = Field(default=False, description="Whether this is a private hosted zone")
+    vpc_id: Optional[str] = Field(default=None, description="Associated VPC for private zones")
+    resource_record_set_count: int = Field(default=2, ge=2, description="Number of record sets in zone")
+    state: str = Field(default="pending", pattern=r"^(pending|insync)$", description="Propagation status")
+    dnssec_enabled: bool = Field(default=False, description="Whether DNSSEC signing is active")
+    name_servers: List[str] = Field(default=[], description="Authoritative name servers")
+    created_at: str = Field(..., description="ISO 8601 timestamp")
+
+
+class DnsManagerState(BaseModel):
+    """Top-level scenario model holding the full DNS manager state."""
+    current_time: str = Field(default="2024-01-01T00:00:00Z", description="Current simulation time")
+    hosted_zones: Dict[str, HostedZone] = Field(default={}, description="Hosted zones keyed by zone ID")
+    record_sets: Dict[str, ResourceRecordSet] = Field(default={}, description="Record sets keyed by record set ID")
+    health_checks: Dict[str, HealthCheck] = Field(default={}, description="Health checks keyed by health check ID")
+    key_signing_keys: Dict[str, KeySigningKey] = Field(default={}, description="KSKs keyed by KSK ID")
+    cidr_collections: Dict[str, CidrCollection] = Field(default={}, description="CIDR collections keyed by collection ID")
+    cidr_blocks: Dict[str, CidrBlock] = Field(default={}, description="CIDR blocks keyed by block ID")
+    changes: Dict[str, ChangeInfo] = Field(default={}, description="Change info keyed by change ID")
+    next_zone_counter: int = Field(default=1, ge=1, description="Counter for deterministic zone ID generation")
+    next_record_counter: int = Field(default=1, ge=1, description="Counter for deterministic record set ID generation")
+    next_health_check_counter: int = Field(default=1, ge=1, description="Counter for health check ID generation")
+    next_change_counter: int = Field(default=1, ge=1, description="Counter for change ID generation")
+    next_ksk_counter: int = Field(default=1, ge=1, description="Counter for KSK ID generation")
+    next_cidr_collection_counter: int = Field(default=1, ge=1, description="Counter for CIDR collection ID generation")
+    next_cidr_block_counter: int = Field(default=1, ge=1, description="Counter for CIDR block ID generation")
+    request_counts: Dict[str, int] = Field(default={}, description="Request count per timestamp for rate limiting")
+    health_check_creation_times: List[str] = Field(default=[], description="Timestamps of health check creations")
+    pending_zone_changes: Dict[str, str] = Field(default={}, description="Map zone_id -> change_id for pending changes")
+    caller_references: Dict[str, str] = Field(default={}, description="Map caller_reference -> resource type for idempotency")
 
 
 DATABASE_SCHEMA = [
-    HostedZone, RRS, HealthCheck, KSK,
-    CidrCollection, CidrBlock, DelegationSet,
-    ChangeInfo, Scenario
+    ChangeInfo, CidrBlock, CidrCollection, KeySigningKey,
+    HealthCheck, ResourceRecordSet, HostedZone, DnsManagerState
 ]
 
-# ---------------------------------------------------------------------------
-# Helpers
-# ---------------------------------------------------------------------------
+# ============================================================
+# Helper functions
+# ============================================================
 
-def _gid(prefix=""):
-    return prefix + uuid.uuid4().hex[:16]
+_NAME_SERVERS = [
+    "ns-2048.awsdns-64.com",
+    "ns-2049.awsdns-65.net",
+    "ns-2050.awsdns-66.org",
+    "ns-2051.awsdns-67.co.uk",
+    "ns-100.awsdns-12.com",
+    "ns-101.awsdns-13.net",
+    "ns-102.awsdns-14.org",
+    "ns-103.awsdns-15.co.uk",
+]
+
+_VALID_HEALTH_CHECK_REGIONS = [
+    "us-west-1", "us-west-2", "us-east-1", "eu-west-1",
+    "eu-central-1", "ap-southeast-1", "ap-southeast-2",
+    "ap-northeast-1", "ap-south-1", "sa-east-1",
+    "ap-northeast-2", "ap-northeast-3", "eu-west-2",
+    "eu-west-3", "eu-north-1", "ca-central-1",
+]
+
+_CONTINENT_CODES = {"AF", "AN", "AS", "EU", "NA", "OC", "SA"}
+
+_GEO_COUNTRY_TO_CONTINENT = {
+    "US": "NA", "CA": "NA", "DE": "EU", "FR": "EU", "GB": "EU",
+    "JP": "AS", "AU": "OC", "BR": "SA", "IN": "AS", "ZA": "AF",
+}
 
 
-def _generate_zone_id():
+def _base36(num: int, length: int) -> str:
+    """Encode an integer as a base-36 string of exactly `length` chars, left-padded with zeros."""
     chars = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ"
-    return "Z" + "".join(random.choice(chars) for _ in range(13))
+    result = []
+    for _ in range(length):
+        result.append(chars[num % 36])
+        num //= 36
+    return "".join(reversed(result))
 
 
-def _generate_hc_id():
-    return uuid.uuid4().hex[:16]
+def _normalize_name(name: str) -> str:
+    """Ensure a domain name ends with a trailing dot."""
+    name = name.strip()
+    if not name.endswith("."):
+        name += "."
+    return name
 
 
-def _generate_change_id():
-    return "/change/C" + uuid.uuid4().hex[:13].upper()
+def _parse_iso(ts: str) -> datetime:
+    """Parse an ISO-8601 timestamp string (with optional Z suffix)."""
+    s = ts.replace("Z", "+00:00")
+    return datetime.fromisoformat(s)
 
 
-def _now():
-    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+def _format_iso(dt: datetime) -> str:
+    """Format a datetime as ISO-8601 with Z suffix, including millisecond precision."""
+    return dt.strftime("%Y-%m-%dT%H:%M:%S.") + f"{dt.microsecond // 1000:03d}Z"
 
 
-def _is_zone_apex(rec_name, zone_name):
-    return rec_name.lower().rstrip(".") == zone_name.lower().rstrip(".")
+def _advance_time(current: str, seconds: float = 1.0) -> str:
+    """Advance a timestamp by a given number of seconds."""
+    dt = _parse_iso(current)
+    dt += timedelta(seconds=seconds)
+    return _format_iso(dt)
 
 
-def _check_throttle(cfg):
-    now = time.time()
-    cutoff = now - 1.0
-    cfg.api_request_times = [t for t in cfg.api_request_times if t > cutoff]
-    if len(cfg.api_request_times) >= ACCOUNT_THROTTLE_RPS:
-        raise RuntimeError("ThrottlingException: Rate exceeded.")
-    cfg.api_request_times.append(now)
+def _time_diff_seconds(later: str, earlier: str) -> float:
+    """Return the difference in seconds between two timestamps (later - earlier)."""
+    return (_parse_iso(later) - _parse_iso(earlier)).total_seconds()
 
 
-# ---------------------------------------------------------------------------
-# Environment class
-# ---------------------------------------------------------------------------
+def _is_valid_ipv4(value: str) -> bool:
+    """Check if a string is a valid IPv4 address."""
+    try:
+        ipaddress.IPv4Address(value)
+        return True
+    except (ipaddress.AddressValueError, ValueError):
+        return False
+
+
+def _is_valid_ipv6(value: str) -> bool:
+    """Check if a string is a valid IPv6 address."""
+    try:
+        ipaddress.IPv6Address(value)
+        return True
+    except (ipaddress.AddressValueError, ValueError):
+        return False
+
+
+def _is_valid_cidr(value: str) -> bool:
+    """Check if a string is a valid CIDR notation."""
+    try:
+        ipaddress.IPv4Network(value, strict=False)
+        return True
+    except (ipaddress.NetmaskValueError, ipaddress.AddressValueError, ValueError):
+        return False
+
+
+def _validate_record_value(record_type: str, value: str) -> Optional[str]:
+    """Validate a single record value against the expected format for the type.
+    Returns an error message string, or None if valid."""
+    if record_type == "A":
+        if not _is_valid_ipv4(value):
+            return f"Invalid IPv4 address: {value}"
+    elif record_type == "AAAA":
+        if not _is_valid_ipv6(value):
+            return f"Invalid IPv6 address: {value}"
+    elif record_type == "MX":
+        parts = value.split()
+        if len(parts) != 2:
+            return f"MX value must be '<priority> <hostname>', got: {value}"
+        try:
+            prio = int(parts[0])
+            if not 0 <= prio <= 65535:
+                return f"MX priority must be 0-65535, got: {prio}"
+        except ValueError:
+            return f"MX priority must be an integer, got: {parts[0]}"
+    elif record_type == "TXT":
+        if not (value.startswith('"') and value.endswith('"')):
+            return f"TXT value must be a quoted string, got: {value}"
+        inner = value[1:-1]
+        if len(inner) > 255:
+            return f"TXT string exceeds 255 characters: {len(inner)}"
+    elif record_type == "SRV":
+        parts = value.split()
+        if len(parts) != 4:
+            return f"SRV value must be '<priority> <weight> <port> <target>', got: {value}"
+        try:
+            int(parts[0])
+            int(parts[1])
+            port = int(parts[2])
+            if not 0 <= port <= 65535:
+                return f"SRV port must be 0-65535, got: {port}"
+        except ValueError:
+            return f"SRV numeric fields must be integers, got: {value}"
+    elif record_type == "CAA":
+        parts = value.split(None, 2)
+        if len(parts) != 3:
+            return f"CAA value must be '<flags> <tag> <value>', got: {value}"
+        try:
+            flags = int(parts[0])
+            if flags not in (0, 128):
+                return f"CAA flags must be 0 or 128, got: {flags}"
+        except ValueError:
+            return f"CAA flags must be an integer, got: {parts[0]}"
+        if parts[1] not in ("issue", "issuewild", "iodef"):
+            return f"CAA tag must be issue, issuewild, or iodef, got: {parts[1]}"
+    elif record_type == "SOA":
+        parts = value.split()
+        if len(parts) != 7:
+            return f"SOA value must have 7 parts, got {len(parts)}"
+    return None
+
+
+# ============================================================
+# Environment Class — DnsManager
+# ============================================================
+
 
 class DnsManager:
-    """A DNS management environment modeled on AWS Route 53."""
+    """A DNS management environment modeled after Amazon Route53.
+
+    Manages hosted zones, resource record sets, health checks,
+    DNSSEC signing, CIDR collections for IP-based routing,
+    and change batches with transactional semantics.
+    """
 
     def __init__(self, config: dict):
-        self.config = Scenario(**config)
+        """Initialize the DNS manager; ALL state lives in self.config."""
+        self.config = DnsManagerState(**config)
+        # If the state is fresh (no hosted zones), populate seed data
+        if not self.config.hosted_zones:
+            self._init_seed_data()
 
-    # ---- internal helpers ----
+    # ----------------------------------------------------------
+    # Change propagation
+    # ----------------------------------------------------------
 
-    def _get_zone(self, zone_id):
-        z = self.config.hosted_zones.get(zone_id)
-        if z is None:
-            raise RuntimeError(f"NoSuchHostedZone: '{zone_id}' not found")
-        return z
+    def _propagate_changes(self) -> None:
+        """Advance pending changes that have had enough time to propagate.
+        A change becomes 'insync' after 1 second of simulation time.
+        """
+        now = self.config.current_time
+        completed = []
+        for zone_id, change_id in list(self.config.pending_zone_changes.items()):
+            change = self.config.changes.get(change_id)
+            if change and change.status == "pending":
+                if _time_diff_seconds(now, change.submitted_at) >= 1.0:
+                    change.status = "insync"
+                    if zone_id in self.config.hosted_zones:
+                        self.config.hosted_zones[zone_id].state = "insync"
+                    completed.append(zone_id)
+            else:
+                # Clean up stale entries
+                completed.append(zone_id)
+        for zone_id in completed:
+            self.config.pending_zone_changes.pop(zone_id, None)
 
-    def _get_hc(self, check_id):
-        h = self.config.health_checks.get(check_id)
-        if h is None:
-            raise RuntimeError(f"NoSuchHealthCheck: '{check_id}' not found")
-        return h
+    # ----------------------------------------------------------
+    # ID Generation
+    # ----------------------------------------------------------
 
-    def _get_coll(self, coll_id):
-        c = self.config.cidr_collections.get(coll_id)
-        if c is None:
-            raise RuntimeError(f"NoSuchCidrCollection: '{coll_id}' not found")
-        return c
+    def _gen_zone_id(self) -> str:
+        c = self.config.next_zone_counter
+        self.config.next_zone_counter = c + 1
+        return "Z" + _base36(c, 13)
 
-    def _get_ds(self, ds_id):
-        d = self.config.delegation_sets.get(ds_id)
-        if d is None:
-            raise RuntimeError(f"NoSuchDelegationSet: '{ds_id}' not found")
-        return d
+    def _gen_record_id(self) -> str:
+        c = self.config.next_record_counter
+        self.config.next_record_counter = c + 1
+        return "RS" + _base36(c, 10)
 
-    def _records_in_zone(self, zone_id):
-        return [r for r in self.config.record_sets.values() if r.zone_id == zone_id]
+    def _gen_health_check_id(self) -> str:
+        c = self.config.next_health_check_counter
+        self.config.next_health_check_counter = c + 1
+        return f"{c:012x}"
 
-    def _auto_records(self, zone_id):
-        return [r for r in self._records_in_zone(zone_id) if r.record_type in ("NS", "SOA")]
+    def _gen_change_id(self) -> str:
+        c = self.config.next_change_counter
+        self.config.next_change_counter = c + 1
+        return "/change/C" + _base36(c, 13)
 
-    def _user_records(self, zone_id):
-        return [r for r in self._records_in_zone(zone_id) if r.record_type not in ("NS", "SOA")]
+    def _gen_ksk_id(self) -> str:
+        c = self.config.next_ksk_counter
+        self.config.next_ksk_counter = c + 1
+        return "KSK" + _base36(c, 10)
 
-    def _records_by_name_type(self, zone_id, rec_name, rec_type):
-        nl = rec_name.lower()
-        return [r for r in self._records_in_zone(zone_id) if r.record_name.lower() == nl and r.record_type == rec_type]
+    def _gen_collection_id(self) -> str:
+        c = self.config.next_cidr_collection_counter
+        self.config.next_cidr_collection_counter = c + 1
+        return "CIDRCOL" + _base36(c, 8)
 
-    def _validate_record_values(self, rec_type, values):
-        """Validate record values for all 17 DNS types."""
-        if rec_type == "A":
-            for v in values:
-                try:
-                    ipaddress.IPv4Address(v)
-                except:
-                    raise RuntimeError(f"InvalidChangeBatch: '{v}' not valid IPv4")
-        elif rec_type == "AAAA":
-            for v in values:
-                try:
-                    ipaddress.IPv6Address(v)
-                except:
-                    raise RuntimeError(f"InvalidChangeBatch: '{v}' not valid IPv6")
-        elif rec_type == "MX":
-            for v in values:
-                parts = v.strip().split()
-                if len(parts) < 2:
-                    raise RuntimeError("MX needs priority + hostname")
-                try:
-                    pri = int(parts[0])
-                    if pri < 0 or pri > 65535:
-                        raise RuntimeError("MX priority 0-65535")
-                except:
-                    raise RuntimeError("Invalid MX priority")
-        elif rec_type == "SRV":
-            for v in values:
-                parts = v.strip().split()
-                if len(parts) < 4:
-                    raise RuntimeError("SRV needs priority, weight, port, hostname")
-                try:
-                    p, w, po = int(parts[0]), int(parts[1]), int(parts[2])
-                    if p < 0 or p > 65535:
-                        raise RuntimeError("SRV priority 0-65535")
-                    if w < 0 or w > 65535:
-                        raise RuntimeError("SRV weight 0-65535")
-                    if po < 0 or po > 65535:
-                        raise RuntimeError("SRV port 0-65535")
-                except:
-                    raise RuntimeError("SRV bad numeric fields")
-        elif rec_type == "TXT":
-            total = 0
-            for v in values:
-                if len(v) > 255:
-                    raise RuntimeError("TXT value > 255 chars")
-                total += len(v)
-            if total > 4000:
-                raise RuntimeError("Total TXT chars > 4000")
-        elif rec_type == "CAA":
-            for v in values:
-                parts = v.strip().split(maxsplit=2)
-                if len(parts) < 3:
-                    raise RuntimeError("CAA needs flags, tag, value")
-                try:
-                    f = int(parts[0])
-                    if f not in (0, 128):
-                        raise RuntimeError("CAA flags must be 0 or 128")
-                except:
-                    raise RuntimeError("CAA flags must be 0 or 128")
-                if parts[1] not in ("issue", "issuewild", "iodef"):
-                    raise RuntimeError(f"Invalid CAA tag '{parts[1]}'")
-                if not (parts[2].startswith('"') and parts[2].endswith('"')):
-                    raise RuntimeError("CAA value must be quoted")
-        elif rec_type == "NS":
-            for v in values:
-                v2 = v if v.endswith(".") else v + "."
-                for label in v2.rstrip(".").split("."):
-                    if len(label) > 63:
-                        raise RuntimeError("NS label > 63 chars")
-                if len(v2.rstrip(".")) > 253:
-                    raise RuntimeError("NS value > 253 chars")
-        elif rec_type == "SOA":
-            for v in values:
-                parts = v.strip().split()
-                if len(parts) < 7:
-                    raise RuntimeError(f"SOA needs 7+ fields, got {len(parts)}")
-                try:
-                    for i in range(2, 7):
-                        int(parts[i])
-                except:
-                    raise RuntimeError("SOA bad numeric fields")
-        elif rec_type == "PTR":
-            for v in values:
-                v2 = v if v.endswith(".") else v + "."
-                for label in v2.rstrip(".").split("."):
-                    if len(label) > 63:
-                        raise RuntimeError("PTR label > 63 chars")
-        elif rec_type == "SPF":
-            total = 0
-            for v in values:
-                if len(v) > 255:
-                    raise RuntimeError("SPF value > 255 chars")
-                total += len(v)
-            if total > 4000:
-                raise RuntimeError("Total SPF chars > 4000")
-        elif rec_type == "CNAME":
-            for v in values:
-                v2 = v if v.endswith(".") else v + "."
-                for label in v2.rstrip(".").split("."):
-                    if len(label) > 63:
-                        raise RuntimeError("CNAME label > 63 chars")
-                if len(v2.rstrip(".")) > 253:
-                    raise RuntimeError("CNAME target > 253 chars")
-        elif rec_type == "DS":
-            for v in values:
-                parts = v.strip().split()
-                if len(parts) < 4:
-                    raise RuntimeError("DS needs key-tag, algorithm, digest-type, digest")
-                try:
-                    kt, al, dt = int(parts[0]), int(parts[1]), int(parts[2])
-                    if kt < 0 or kt > 65535:
-                        raise RuntimeError("DS key-tag 0-65535")
-                    if al < 0 or al > 255:
-                        raise RuntimeError("DS algorithm 0-255")
-                    if dt < 0 or dt > 255:
-                        raise RuntimeError("DS digest-type 0-255")
-                except:
-                    raise RuntimeError("DS bad numeric fields")
-                if not re.match(r'^[0-9a-fA-F]+$', parts[3]):
-                    raise RuntimeError("DS digest must be hex")
-        elif rec_type == "HTTPS":
-            for v in values:
-                parts = v.strip().split()
-                if len(parts) < 1:
-                    raise RuntimeError("HTTPS value required")
-                try:
-                    sp = int(parts[0])
-                    if sp < 0 or sp > 65535:
-                        raise RuntimeError("HTTPS svc-priority 0-65535")
-                except:
-                    raise RuntimeError("HTTPS bad svc-priority")
-        elif rec_type == "SSHFP":
-            for v in values:
-                parts = v.strip().split()
-                if len(parts) < 3:
-                    raise RuntimeError("SSHFP needs algorithm, fp-type, fingerprint")
-                try:
-                    al, ft = int(parts[0]), int(parts[1])
-                    if al < 0 or al > 255:
-                        raise RuntimeError("SSHFP algorithm 0-255")
-                    if ft < 0 or ft > 255:
-                        raise RuntimeError("SSHFP fp-type 0-255")
-                except:
-                    raise RuntimeError("SSHFP bad numeric fields")
-                if not re.match(r'^[0-9a-fA-F]+$', parts[2]):
-                    raise RuntimeError("SSHFP fingerprint must be hex")
-        elif rec_type == "TLSA":
-            for v in values:
-                parts = v.strip().split()
-                if len(parts) < 4:
-                    raise RuntimeError("TLSA needs usage, selector, mtype, data")
-                try:
-                    u, s, m = int(parts[0]), int(parts[1]), int(parts[2])
-                    if u < 0 or u > 255:
-                        raise RuntimeError("TLSA usage 0-255")
-                    if s < 0 or s > 255:
-                        raise RuntimeError("TLSA selector 0-255")
-                    if m < 0 or m > 255:
-                        raise RuntimeError("TLSA mtype 0-255")
-                except:
-                    raise RuntimeError("TLSA bad numeric fields")
-        elif rec_type == "NAPTR":
-            for v in values:
-                parts = v.strip().split()
-                if len(parts) < 6:
-                    raise RuntimeError("NAPTR needs 6+ fields")
-                try:
-                    o, pr = int(parts[0]), int(parts[1])
-                    if o < 0 or o > 65535:
-                        raise RuntimeError("NAPTR order 0-65535")
-                    if pr < 0 or pr > 65535:
-                        raise RuntimeError("NAPTR preference 0-65535")
-                except:
-                    raise RuntimeError("NAPTR bad numeric fields")
-        elif rec_type == "SVCB":
-            for v in values:
-                parts = v.strip().split()
-                if len(parts) < 1:
-                    raise RuntimeError("SVCB value required")
-                try:
-                    sp = int(parts[0])
-                    if sp < 0 or sp > 65535:
-                        raise RuntimeError("SVCB svc-priority 0-65535")
-                except:
-                    raise RuntimeError("SVCB bad svc-priority")
-        for v in values:
-            if not v.strip():
-                raise RuntimeError(f"Empty value for {rec_type}")
+    def _gen_block_id(self) -> str:
+        c = self.config.next_cidr_block_counter
+        self.config.next_cidr_block_counter = c + 1
+        return "CIDRBLK" + _base36(c, 8)
 
-    def _validate_routing_policy(self, rec, rants, pending=None, deleting=None):
-        rp = rec.routing_policy
-        deleting = deleting or set()
-        if rp != "simple" and not rec.set_identifier:
-            raise RuntimeError(f"SetIdentifier required for {rp}")
-        if rp != "simple" and rec.set_identifier:
-            for e in rants:
-                if e.record_set_id == rec.record_set_id or e.record_set_id in deleting:
-                    continue
-                if e.set_identifier == rec.set_identifier:
-                    raise RuntimeError(f"SetIdentifier '{rec.set_identifier}' in use")
-            if pending:
-                for a, s, r in pending:
-                    if r.record_set_id == rec.record_set_id or r.record_set_id in deleting:
-                        continue
-                    if r.record_name.lower() == rec.record_name.lower() and r.record_type == rec.record_type and r.set_identifier == rec.set_identifier:
-                        raise RuntimeError(f"SetIdentifier '{rec.set_identifier}' in same batch")
-        if rp == "weighted" and rec.weight is None:
-            raise RuntimeError("Weight required for weighted")
-        if rp == "failover" and rec.failover_mode not in ("PRIMARY", "SECONDARY"):
-            raise RuntimeError("failover_mode must be PRIMARY/SECONDARY")
-        if rp == "geolocation":
-            if rec.geo_continent and rec.geo_continent not in VALID_CONTINENT_CODES:
-                raise RuntimeError(f"Invalid continent '{rec.geo_continent}'")
-            if rec.geo_country and len(rec.geo_country) != 2:
-                raise RuntimeError("geo_country must be 2-letter code")
-            for e in rants:
-                if e.record_set_id == rec.record_set_id or e.routing_policy != "geolocation":
-                    continue
-                if self._geo_overlaps(rec, e):
-                    raise RuntimeError(f"Geolocation overlaps with '{e.set_identifier}'")
-            if pending:
-                for a, s, r in pending:
-                    if r.record_set_id == rec.record_set_id or r.routing_policy != "geolocation":
-                        continue
-                    if self._geo_overlaps(rec, r):
-                        raise RuntimeError(f"Geolocation overlaps with batch '{r.set_identifier}'")
-        if rp == "latency" and not rec.geo_region:
-            raise RuntimeError("geo_region required for latency")
-        if rp == "ip_based":
-            if not rec.cidr_collection_id or not rec.cidr_location_name:
-                raise RuntimeError("cidr_collection_id and cidr_location_name required")
-            if not self.config.cidr_collections.get(rec.cidr_collection_id):
-                raise RuntimeError(f"CIDR collection '{rec.cidr_collection_id}' not found")
-            if not any(
-                b.coll_id == rec.cidr_collection_id and b.location_name == rec.cidr_location_name
-                for b in self.config.cidr_blocks.values()
-            ):
-                raise RuntimeError(f"No CIDR blocks for location '{rec.cidr_location_name}'")
-        if rp == "multivalue" and not rec.multi_value_answer:
-            rec.multi_value_answer = True
+    # ----------------------------------------------------------
+    # Time helpers
+    # ----------------------------------------------------------
 
-    def _geo_overlaps(self, a, b):
-        """Check geolocation overlap."""
-        def contains(outer, inner):
-            if not outer.geo_continent and not outer.geo_country and not outer.geo_subdivision:
-                return False
-            if not inner.geo_continent and not inner.geo_country and not inner.geo_subdivision:
-                return False
-            if outer.geo_continent and inner.geo_continent and outer.geo_continent != inner.geo_continent:
-                return False
-            if outer.geo_continent and not outer.geo_country and not outer.geo_subdivision:
-                return inner.geo_continent == outer.geo_continent
-            if outer.geo_country and not outer.geo_subdivision:
-                return inner.geo_continent == outer.geo_continent and inner.geo_country == outer.geo_country
-            if outer.geo_subdivision:
-                return inner.geo_continent == outer.geo_continent and inner.geo_country == outer.geo_country and inner.geo_subdivision == outer.geo_subdivision
-            return False
-        if contains(a, b) or contains(b, a):
-            return True
-        return a.geo_continent == b.geo_continent and a.geo_country == b.geo_country and a.geo_subdivision == b.geo_subdivision
+    def _current_iso(self) -> str:
+        return self.config.current_time
 
-    def _validate_cname(self, rec, zone, records_at_name, pending=None, deleting=None):
-        deleting = deleting or set()
-        rname = rec.record_name.lower()
-        if rec.record_type == "CNAME" and _is_zone_apex(rec.record_name, zone.domain_name):
-            raise RuntimeError("CNAME cannot be at zone apex")
-        all_at = [r for r in records_at_name if r.record_set_id not in deleting]
-        if pending:
-            for a, s, r in pending:
-                if r.record_set_id in deleting or r.record_set_id == rec.record_set_id:
-                    continue
-                if r.record_name.lower() == rname:
-                    all_at.append(r)
-        if rec.record_type == "CNAME":
-            non_cname = [r for r in all_at if r.record_type != "CNAME"]
-            if non_cname:
-                raise RuntimeError(
-                    f"CNAME conflicts with {', '.join(set(r.record_type for r in non_cname))}"
-                )
-        else:
-            cnames = [r for r in all_at if r.record_type == "CNAME"]
-            if cnames:
-                raise RuntimeError(f"CNAME exists at '{rname}', cannot create '{rec.record_type}'")
+    def _tick(self, seconds: float = 0.1) -> str:
+        """Advance simulation time and return the new timestamp."""
+        self.config.current_time = _advance_time(self.config.current_time, seconds)
+        return self.config.current_time
 
-    def _validate_alias_apex(self, rec, zone):
-        if rec.is_alias and _is_zone_apex(rec.record_name, zone.domain_name) and not rec.alias_target_zone_id:
-            raise RuntimeError("Alias at apex needs alias_target_zone_id")
+    # ----------------------------------------------------------
+    # Name helpers
+    # ----------------------------------------------------------
 
-    def _validate_hc_ref(self, hc_ref_id, rec):
-        if hc_ref_id is not None:
-            if hc_ref_id not in self.config.health_checks:
-                raise RuntimeError(f"Health check '{hc_ref_id}' not found")
-            if rec.routing_policy == "simple":
-                raise RuntimeError("Health check only for non-simple routing")
+    def _zone_name(self, zone_id: str) -> str:
+        """Get the normalized domain name for a hosted zone."""
+        return self.config.hosted_zones[zone_id].name
 
-    def _create_change(self, description=""):
-        ch = ChangeInfo(
-            change_id=_generate_change_id(),
-            status="pending",
-            description=description,
-            submitted_at=_now()
+    def _resolve_name(self, name: str, zone_name: str) -> str:
+        """Resolve a possibly-relative name to a fully qualified name within the zone."""
+        name = name.strip()
+        if name.endswith("."):
+            return name
+        # If name is the zone apex without trailing dot, add it
+        if name == zone_name.rstrip("."):
+            return zone_name
+        return name + "." + zone_name
+
+    def _is_apex(self, name: str, zone_name: str) -> bool:
+        """Check if a name is the zone apex."""
+        name = _normalize_name(name)
+        return name == zone_name
+
+    def _get_zone(self, zone_id: str) -> HostedZone:
+        """Get a hosted zone or raise an error."""
+        zone = self.config.hosted_zones.get(zone_id)
+        if zone is None:
+            raise ValueError(f"NoSuchHostedZone: hosted zone '{zone_id}' not found")
+        return zone
+
+    # ----------------------------------------------------------
+    # Rate limiting
+    # ----------------------------------------------------------
+
+    def _check_api_rate_limit(self) -> None:
+        """Enforce 5 requests per second per account."""
+        t = self.config.current_time
+        counts = self.config.request_counts
+        current_count = counts.get(t, 0)
+        if current_count >= 5:
+            raise ValueError("Throttling: Rate exceeded (5 req/s per account)")
+        counts[t] = current_count + 1
+
+    def _check_health_check_rate(self) -> None:
+        """Enforce 1 create_health_check per 2 seconds."""
+        now = self.config.current_time
+        for t in self.config.health_check_creation_times:
+            if _time_diff_seconds(now, t) < 2.0:
+                raise ValueError("Throttling: CreateHealthCheck rate exceeded (1 per 2 seconds)")
+
+    def _record_health_check_creation(self) -> None:
+        """Record a health check creation timestamp."""
+        self.config.health_check_creation_times.append(self.config.current_time)
+
+    # ----------------------------------------------------------
+    # Auto-creation helpers
+    # ----------------------------------------------------------
+
+    def _auto_create_ns_soa(self, zone: HostedZone) -> List[str]:
+        """Auto-create NS and SOA record sets for a public zone.
+        Returns the list of created record set IDs."""
+        created = []
+        zone_name = zone.name
+
+        # Assign 4 name servers deterministically based on counter
+        idx = (self.config.next_zone_counter - 1) % 8
+        ns_list = _NAME_SERVERS[idx:idx + 4]
+        if len(ns_list) < 4:
+            ns_list += _NAME_SERVERS[:4 - len(ns_list)]
+        zone.name_servers = list(ns_list)
+
+        # Create NS record
+        ns_id = self._gen_record_id()
+        ns_record = ResourceRecordSet(
+            record_set_id=ns_id,
+            hosted_zone_id=zone.hosted_zone_id,
+            name=zone_name,
+            type="NS",
+            ttl=172800,
+            values=ns_list,
+            created_at=self._current_iso(),
         )
-        self.config.changes[ch.change_id] = ch
-        return ch
+        self.config.record_sets[ns_id] = ns_record
+        created.append(ns_id)
 
-    def _set_zone_pending(self, zone_id, change_id):
-        self.config.zone_change_in_progress[zone_id] = change_id
-        if zone_id in self.config.hosted_zones:
-            self.config.hosted_zones[zone_id].zone_state = "pending"
+        # Create SOA record
+        soa_id = self._gen_record_id()
+        soa_value = f"{ns_list[0]} hostmaster.{zone_name} 1 7200 900 1209600 86400"
+        soa_record = ResourceRecordSet(
+            record_set_id=soa_id,
+            hosted_zone_id=zone.hosted_zone_id,
+            name=zone_name,
+            type="SOA",
+            ttl=900,
+            values=[soa_value],
+            created_at=self._current_iso(),
+        )
+        self.config.record_sets[soa_id] = soa_record
+        created.append(soa_id)
 
-    def _clear_zone_pending(self, zone_id):
-        self.config.zone_change_in_progress.pop(zone_id, None)
+        zone.resource_record_set_count = 2
+        return created
 
-    def _detect_circular_dep(self, hc_id, child_ids, visited=None):
-        if visited is None:
-            visited = set()
-        if hc_id in visited:
-            raise RuntimeError("Circular dependency in CALCULATED health checks")
-        visited.add(hc_id)
-        for cid in child_ids:
-            h = self.config.health_checks.get(cid)
-            if h and h.check_type == "CALCULATED":
-                self._detect_circular_dep(cid, h.child_checks, visited)
+    def _change_zone_state(self, zone_id: str, new_state: str) -> None:
+        """Update a zone's state."""
+        zone = self.config.hosted_zones[zone_id]
+        zone.state = new_state
 
-    def _auto_complete(self):
-        for cid, c in list(self.config.changes.items()):
-            if c.status == "pending":
-                c.status = "insync"
-                for zid, chid in list(self.config.zone_change_in_progress.items()):
-                    if chid == cid:
-                        self._clear_zone_pending(zid)
-                        if zid in self.config.hosted_zones:
-                            self.config.hosted_zones[zid].zone_state = "insync"
+    # ----------------------------------------------------------
+    # Validation helpers
+    # ----------------------------------------------------------
 
-    # ------------------------------------------------------------------
+    def _find_records_for_zone(self, zone_id: str) -> List[ResourceRecordSet]:
+        """Get all record sets in a zone."""
+        return [rs for rs in self.config.record_sets.values() if rs.hosted_zone_id == zone_id]
+
+    def _find_records_by_name_type(self, zone_id: str, name: str, rec_type: str) -> List[ResourceRecordSet]:
+        """Find record sets matching a given name and type in a zone."""
+        return [
+            rs for rs in self.config.record_sets.values()
+            if rs.hosted_zone_id == zone_id and rs.name == name and rs.type == rec_type
+        ]
+
+    def _find_record_by_name_type_identifier(self, zone_id: str, name: str, rec_type: str, identifier: Optional[str]) -> Optional[ResourceRecordSet]:
+        """Find a record set by its unique key (name + type + set_identifier)."""
+        for rs in self.config.record_sets.values():
+            if rs.hosted_zone_id == zone_id and rs.name == name and rs.type == rec_type and rs.set_identifier == identifier:
+                return rs
+        return None
+
+    def _validate_record_set_spec(
+        self,
+        spec: dict,
+        zone: HostedZone,
+        existing_records: List[ResourceRecordSet],
+        new_records: List[dict],
+        batch_new_names: set,
+    ) -> Optional[str]:
+        """Validate a resource record set spec against all constraints.
+        Returns an error message string, or None if valid.
+
+        Args:
+            spec: The record set dict to validate.
+            zone: The parent hosted zone.
+            existing_records: All existing records in the zone.
+            new_records: All new record specs in the current batch (including this one).
+            batch_new_names: Set of (name, type) tuples being created/upserted in the batch.
+        """
+        name = spec.get("name", "")
+        rec_type = spec.get("type", "")
+        values = spec.get("values", [])
+        routing_policy = spec.get("routing_policy", "simple")
+        set_identifier = spec.get("set_identifier")
+        health_check_id = spec.get("health_check_id")
+        is_alias = spec.get("is_alias", False)
+        weight = spec.get("weight")
+        ttl = spec.get("ttl", 300)
+        cidr_collection_id = spec.get("cidr_collection_id")
+        cidr_location_name = spec.get("cidr_location_name")
+
+        zone_name = zone.name
+
+        # Resolve name
+        fq_name = _normalize_name(name)
+
+        # --- Basic field validation ---
+
+        # TTL range
+        if not isinstance(ttl, int) or ttl < 0 or ttl > 2147483647:
+            return "InvalidChangeBatch: TTL must be 0-2147483647"
+
+        # Type must be valid
+        valid_types = {"A", "AAAA", "CAA", "CNAME", "DS", "HTTPS", "MX", "NAPTR", "NS", "PTR", "SOA", "SPF", "SRV", "SSHFP", "SVCB", "TLSA", "TXT"}
+        if rec_type not in valid_types:
+            return f"InvalidChangeBatch: Unsupported record type: {rec_type}"
+
+        # CNAME at apex (G6)
+        if rec_type == "CNAME" and self._is_apex(fq_name, zone_name):
+            return "InvalidChangeBatch: CNAME record at zone apex is not allowed"
+
+        # CNAME exclusivity (G7, G8)
+        cname_exists = any(
+            rs.name == fq_name and rs.type == "CNAME"
+            for rs in existing_records
+        )
+        cname_in_batch = (fq_name, "CNAME") in batch_new_names
+
+        if rec_type == "CNAME":
+            # Check if any other type exists at this name
+            other_exists = any(
+                rs.name == fq_name and rs.type != "CNAME"
+                for rs in existing_records
+            )
+            other_in_batch = any(
+                n == fq_name and t != "CNAME"
+                for n, t in batch_new_names
+            )
+            if other_exists or other_in_batch:
+                return f"InvalidChangeBatch: Cannot create CNAME at '{fq_name}' — other record types exist"
+        else:
+            # Check if CNAME exists at this name
+            if cname_exists or cname_in_batch:
+                return f"InvalidChangeBatch: Cannot create {rec_type} record at '{fq_name}' — CNAME already exists"
+
+        # SetIdentifier requirement for non-simple (G9)
+        non_simple_policies = {"weighted", "failover", "geolocation", "latency", "multivalue", "ip_based", "geoproximity"}
+        if routing_policy in non_simple_policies and not set_identifier:
+            return "InvalidChangeBatch: Non-simple routing policy requires set_identifier"
+
+        # Health check association (G10, G11)
+        if health_check_id:
+            if routing_policy == "simple":
+                return "InvalidChangeBatch: Health check cannot be associated with simple routing policy"
+            hc = self.config.health_checks.get(health_check_id)
+            if hc is None:
+                raise ValueError(f"NoSuchHealthCheck: health check '{health_check_id}' not found")
+            # Health check must have a set_identifier (implied by G10)
+
+        # Weight range (G31)
+        if routing_policy == "weighted" and weight is not None:
+            if not isinstance(weight, int) or weight < 0 or weight > 255:
+                return "InvalidChangeBatch: Weight must be 0-255"
+
+        # Alias record validation (G39)
+        if is_alias:
+            alias_zone_id = spec.get("alias_target_hosted_zone_id")
+            alias_dns = spec.get("alias_target_dns_name")
+            if not alias_zone_id or not alias_dns:
+                return "InvalidChangeBatch: Alias records require both alias_target_hosted_zone_id and alias_target_dns_name"
+
+        # IP-based routing requires CIDR collection (G30)
+        if routing_policy == "ip_based":
+            if not cidr_collection_id or not cidr_location_name:
+                return "InvalidChangeBatch: IP-based routing requires cidr_collection_id and cidr_location_name"
+            collection = self.config.cidr_collections.get(cidr_collection_id)
+            if collection is None:
+                return f"InvalidChangeBatch: CIDR collection '{cidr_collection_id}' not found"
+            # Check that at least one CIDR block exists in this collection+location
+            block_exists = any(
+                b.collection_id == cidr_collection_id and b.location_name == cidr_location_name
+                for b in self.config.cidr_blocks.values()
+            )
+            if not block_exists:
+                return f"InvalidChangeBatch: No CIDR blocks in collection '{cidr_collection_id}' at location '{cidr_location_name}'"
+
+        # --- Value validation ---
+        for val in values:
+            err = _validate_record_value(rec_type, val)
+            if err:
+                return f"InvalidChangeBatch: {err}"
+
+        # TXT total length check (G36)
+        if rec_type == "TXT":
+            total = sum(len(v[1:-1]) for v in values if v.startswith('"') and v.endswith('"'))
+            if total > 4000:
+                return f"InvalidChangeBatch: Total TXT value length exceeds 4000 characters ({total})"
+
+        # Check MX target not a CNAME (Rule 8)
+        if rec_type == "MX":
+            for val in values:
+                parts = val.split()
+                if len(parts) == 2:
+                    target = _normalize_name(parts[1])
+                    # Check existing records and batch records
+                    target_is_cname = any(
+                        rs.name == target and rs.type == "CNAME"
+                        for rs in existing_records
+                    )
+                    target_is_cname_batch = (target, "CNAME") in batch_new_names
+                    if target_is_cname or target_is_cname_batch:
+                        return f"InvalidChangeBatch: MX target '{parts[1]}' is a CNAME (RFC 2181 prohibits this)"
+
+        return None
+
+    # ----------------------------------------------------------
+    # Seed data initialization
+    # ----------------------------------------------------------
+
+    def _init_seed_data(self) -> None:
+        """Initialize the seed data: three predefined hosted zones."""
+        now = self._current_iso()
+
+        # 1. example.com. (public)
+        zone1_id = self._gen_zone_id()
+        zone1 = HostedZone(
+            hosted_zone_id=zone1_id,
+            name="example.com.",
+            caller_reference="seed-example-com",
+            comment="Default root domain",
+            is_private=False,
+            created_at=now,
+        )
+        self.config.hosted_zones[zone1_id] = zone1
+        self._auto_create_ns_soa(zone1)
+        zone1.state = "insync"
+
+        # 2. test.example.com. (public)
+        zone2_id = self._gen_zone_id()
+        zone2 = HostedZone(
+            hosted_zone_id=zone2_id,
+            name="test.example.com.",
+            caller_reference="seed-test-example-com",
+            comment="Subdomain test zone",
+            is_private=False,
+            created_at=now,
+        )
+        self.config.hosted_zones[zone2_id] = zone2
+        self._auto_create_ns_soa(zone2)
+        zone2.state = "insync"
+
+        # 3. internal.example.com. (private)
+        zone3_id = self._gen_zone_id()
+        zone3 = HostedZone(
+            hosted_zone_id=zone3_id,
+            name="internal.example.com.",
+            caller_reference="seed-internal-example-com",
+            comment="Internal services",
+            is_private=True,
+            vpc_id="vpc-default",
+            created_at=now,
+        )
+        self.config.hosted_zones[zone3_id] = zone3
+        self._auto_create_ns_soa(zone3)
+        zone3.state = "insync"
+
+        # Record caller references
+        self.config.caller_references["seed-example-com"] = "hosted_zone"
+        self.config.caller_references["seed-test-example-com"] = "hosted_zone"
+        self.config.caller_references["seed-internal-example-com"] = "hosted_zone"
+
+    # ==========================================================
     # TOOLS
-    # ------------------------------------------------------------------
+    # ==========================================================
+
+    # ---------- Zone Operations ----------
 
     @tool
     def create_hosted_zone(
         self,
-        domain_name: str,
+        name: str,
         caller_reference: str,
-        description: str = "",
+        comment: str = "",
         is_private: bool = False,
         vpc_id: Optional[str] = None,
         delegation_set_id: Optional[str] = None,
     ) -> dict:
-        """Creates a hosted zone.
+        """Creates a new hosted zone for a domain.
+
+        For public zones, auto-creates NS (4 name servers) and SOA records.
+        Zone starts in 'pending' state and transitions to 'insync' after propagation.
 
         Args:
-            domain_name: Domain name, e.g. example.com.
-            caller_reference: Unique idempotency token.
-            description: Optional description.
-            is_private: Whether private hosted zone.
-            vpc_id: VPC ID for private zones.
-            delegation_set_id: Optional delegation set.
+            name: Domain name, e.g. 'example.com'. Max 1024 chars. Cannot be a TLD.
+            caller_reference: Unique idempotency token. 1-128 chars.
+            comment: Optional description. Max 256 chars.
+            is_private: Whether to create a private hosted zone. Default false.
+            vpc_id: VPC identifier for private zones. Required if is_private is true.
+            delegation_set_id: Optional reusable delegation set ID.
 
         Returns:
-            Dictionary with hosted_zone, change_info, name_servers.
+            Dict with 'hosted_zone', 'change_info', and 'delegation_set' keys.
+
+        Raises:
+            ValueError: HostedZoneAlreadyExists, InvalidDomainName, TooManyHostedZones,
+                       DelegationSetNotReusable, or InvalidInput.
         """
-        _check_throttle(self.config)
-        if caller_reference in self.config.zone_caller_refs:
-            raise RuntimeError(
-                f"HostedZoneAlreadyExists: caller_reference '{caller_reference}' used"
-            )
-        if not domain_name.endswith("."):
-            domain_name += "."
+        self._propagate_changes()
+        self._check_api_rate_limit()
+
+        # Validate caller_reference uniqueness
+        if caller_reference in self.config.caller_references:
+            raise ValueError(f"HostedZoneAlreadyExists: caller_reference '{caller_reference}' already used")
+
+        # Validate name
+        name = name.strip()
+        if not name.endswith("."):
+            name += "."
+        if len(name) > 1024:
+            raise ValueError("InvalidDomainName: Domain name exceeds 1024 characters")
+
+        # Check for TLD
+        labels = name.rstrip(".").split(".")
+        if len(labels) <= 1:
+            raise ValueError("InvalidDomainName: Cannot create hosted zone for a TLD")
+
+        # Validate label lengths per RFC 1035
+        for label in labels:
+            if len(label) > 63:
+                raise ValueError(f"InvalidDomainName: Label '{label}' exceeds 63 characters")
+
+        # Check zone limit (500)
+        if len(self.config.hosted_zones) >= 500:
+            raise ValueError("TooManyHostedZones: Account limit of 500 hosted zones reached")
+
+        # Private zone requires vpc_id
         if is_private and not vpc_id:
-            raise RuntimeError("VPC ID required for private zone")
-        if vpc_id and not VPC_ID_PATTERN.match(vpc_id):
-            raise RuntimeError("Invalid VPC ID format")
+            raise ValueError("InvalidInput: Private hosted zones require vpc_id")
+
+        # Check delegation_set_id if provided
         if delegation_set_id is not None:
-            ds = self._get_ds(delegation_set_id)
-            if ds.associated_zones >= 100:
-                raise RuntimeError("Delegation set at 100 zone limit")
-        if is_private and vpc_id:
-            for ez in self.config.hosted_zones.values():
-                if ez.is_private and ez.vpc_id == vpc_id and ez.domain_name.lower() == domain_name.lower():
-                    raise RuntimeError(f"VPC '{vpc_id}' already used for same domain")
-        zone_id = _generate_zone_id()
-        while zone_id in self.config.hosted_zones:
-            zone_id = _generate_zone_id()
-        name_servers = []
-        if delegation_set_id:
-            name_servers = self.config.delegation_sets[delegation_set_id].name_servers
-        elif not is_private:
-            name_servers = [
-                "ns-768.awsdns-32.net",
-                "ns-1568.awsdns-03.co.uk",
-                "ns-123.awsdns-15.com",
-                "ns-456.awsdns-57.org",
-            ]
-        now = _now()
+            # For simplicity, check if delegation set exists (we don't actually model them,
+            # so any non-None value that doesn't match a known set is an error)
+            if delegation_set_id not in self.config.caller_references:
+                raise ValueError(f"DelegationSetNotReusable: delegation set '{delegation_set_id}' not found")
+
+        now = self._current_iso()
+
+        # Create the zone
+        zone_id = self._gen_zone_id()
         zone = HostedZone(
             hosted_zone_id=zone_id,
-            domain_name=domain_name,
+            name=name,
             caller_reference=caller_reference,
-            description=description[:256] if description else "",
+            comment=comment,
             is_private=is_private,
-            vpc_id=vpc_id if is_private else None,
-            rrs_count=2,
-            zone_state="pending",
-            dnssec_enabled=False,
-            name_servers=name_servers,
+            vpc_id=vpc_id,
+            state="pending",
             created_at=now,
         )
         self.config.hosted_zones[zone_id] = zone
-        self.config.zone_caller_refs[caller_reference] = zone_id
-        if delegation_set_id is not None:
-            self.config.delegation_sets[delegation_set_id].associated_zones += 1
-        ns_rid = _gid("rrs-")
-        self.config.record_sets[ns_rid] = RRS(
-            record_set_id=ns_rid,
-            zone_id=zone_id,
-            record_name=domain_name,
-            record_type="NS",
-            ttl=172800,
-            values=name_servers,
-            routing_policy="simple",
-            created_at=now,
-        )
-        soa_rid = _gid("rrs-")
-        primary_ns = name_servers[0] if name_servers else f"ns-1.{domain_name}"
-        self.config.record_sets[soa_rid] = RRS(
-            record_set_id=soa_rid,
-            zone_id=zone_id,
-            record_name=domain_name,
-            record_type="SOA",
-            ttl=900,
-            values=[f"{primary_ns} awsdns-hostmaster.amazon.com. 1 7200 900 1209600 86400"],
-            routing_policy="simple",
-            created_at=now,
-        )
+        self.config.caller_references[caller_reference] = "hosted_zone"
+
+        # Auto-create NS and SOA for public zones
+        if not is_private:
+            self._auto_create_ns_soa(zone)
+
+        # Create change info
+        change_id = self._gen_change_id()
         change = ChangeInfo(
-            change_id=_generate_change_id(),
+            change_id=change_id,
             status="pending",
-            description=f"Created {domain_name}",
+            comment=f"Created hosted zone {name}",
             submitted_at=now,
         )
-        self.config.changes[change.change_id] = change
-        self._set_zone_pending(zone_id, change.change_id)
-        return {
+        self.config.changes[change_id] = change
+        self.config.pending_zone_changes[zone_id] = change_id
+
+        # Build response
+        result = {
             "hosted_zone": zone.model_dump(),
             "change_info": change.model_dump(),
-            "name_servers": name_servers,
+            "delegation_set": {
+                "name_servers": list(zone.name_servers),
+            },
         }
 
+        self._tick()
+        return result
+
     @tool
-    def delete_hosted_zone(self, zone_id: str) -> dict:
+    def delete_hosted_zone(self, hosted_zone_id: str) -> dict:
         """Deletes a hosted zone.
 
         Args:
-            zone_id: The ID of the hosted zone to delete.
+            hosted_zone_id: ID of the hosted zone to delete.
 
         Returns:
-            Dictionary with change_info.
+            Dict with 'change_info' key.
+
+        Raises:
+            ValueError: NoSuchHostedZone, HostedZoneNotEmpty, PriorRequestNotComplete.
         """
-        _check_throttle(self.config)
-        self._auto_complete()
-        zone = self._get_zone(zone_id)
-        if self._user_records(zone_id):
-            raise RuntimeError(f"HostedZoneNotEmpty: zone has user records")
-        for r in self._auto_records(zone_id):
-            self.config.record_sets.pop(r.record_set_id, None)
-        for k in [k for k in self.config.key_signing_keys.values() if k.zone_id == zone_id]:
-            self.config.key_signing_keys.pop(k.ksk_id, None)
-        self.config.hosted_zones.pop(zone_id, None)
-        self.config.zone_caller_refs.pop(zone.caller_reference, None)
-        ch = ChangeInfo(
-            change_id=_generate_change_id(),
+        self._propagate_changes()
+        self._check_api_rate_limit()
+
+        zone = self._get_zone(hosted_zone_id)
+
+        # Check for pending changes
+        if hosted_zone_id in self.config.pending_zone_changes:
+            raise ValueError(f"PriorRequestNotComplete: Another operation is pending for zone '{hosted_zone_id}'")
+
+        # Check that only NS and SOA records exist
+        zone_records = self._find_records_for_zone(hosted_zone_id)
+        user_records = [rs for rs in zone_records if rs.type not in ("NS", "SOA")]
+        if user_records:
+            raise ValueError(f"HostedZoneNotEmpty: Zone '{hosted_zone_id}' contains non-NS/SOA records")
+
+        now = self._current_iso()
+
+        # Delete NS and SOA records
+        for rs in zone_records:
+            del self.config.record_sets[rs.record_set_id]
+
+        # Delete the zone
+        del self.config.hosted_zones[hosted_zone_id]
+
+        # Create change info
+        change_id = self._gen_change_id()
+        change = ChangeInfo(
+            change_id=change_id,
             status="insync",
-            description=f"Deleted {zone.domain_name}",
-            submitted_at=_now(),
+            comment=f"Deleted hosted zone {zone.name}",
+            submitted_at=now,
         )
-        self.config.changes[ch.change_id] = ch
-        return {"change_info": ch.model_dump()}
+        self.config.changes[change_id] = change
+
+        self._tick()
+        return {"change_info": change.model_dump()}
 
     @tool
-    def get_hosted_zone(self, zone_id: str) -> dict:
-        """Retrieves full details of a hosted zone.
+    def get_hosted_zone(self, hosted_zone_id: str) -> dict:
+        """Retrieves details of a hosted zone.
 
         Args:
-            zone_id: The ID of the hosted zone to retrieve.
+            hosted_zone_id: ID of the hosted zone.
 
         Returns:
-            Dictionary with hosted_zone details.
+            Dict with 'hosted_zone', 'name_servers', and optionally 'vpc'.
+
+        Raises:
+            ValueError: NoSuchHostedZone.
         """
-        _check_throttle(self.config)
-        self._auto_complete()
-        return {"hosted_zone": self._get_zone(zone_id).model_dump()}
+        self._propagate_changes()
+        self._check_api_rate_limit()
+
+        zone = self._get_zone(hosted_zone_id)
+
+        result = {
+            "hosted_zone": zone.model_dump(),
+            "name_servers": list(zone.name_servers),
+        }
+        if zone.is_private and zone.vpc_id:
+            result["vpc"] = {"vpc_id": zone.vpc_id}
+
+        self._tick()
+        return result
 
     @tool
     def list_hosted_zones(self, max_items: int = 100, marker: Optional[str] = None) -> dict:
-        """Lists hosted zones.
+        """Lists hosted zones for the account.
 
         Args:
-            max_items: Maximum zones to return.
-            marker: Pagination marker.
+            max_items: Maximum number of zones to return. Default 100.
+            marker: Pagination marker from previous response.
 
         Returns:
-            Dictionary with hosted_zones and pagination info.
+            Dict with 'hosted_zones' list, 'is_truncated' bool, and optionally 'next_marker'.
         """
-        _check_throttle(self.config)
-        self._auto_complete()
-        all_zones = sorted(self.config.hosted_zones.values(), key=lambda z: z.hosted_zone_id)
-        si = 0
+        self._propagate_changes()
+        self._check_api_rate_limit()
+
+        # Sort zones by ID deterministically
+        sorted_zones = sorted(self.config.hosted_zones.values(), key=lambda z: z.hosted_zone_id)
+
+        start_idx = 0
         if marker:
-            for i, z in enumerate(all_zones):
+            for i, z in enumerate(sorted_zones):
                 if z.hosted_zone_id == marker:
-                    si = i + 1
+                    start_idx = i + 1
                     break
-        sel = all_zones[si: si + max_items]
-        truncated = (si + max_items) < len(all_zones)
-        return {
-            "hosted_zones": [z.model_dump() for z in sel],
-            "is_truncated": truncated,
-            "marker": marker,
-            "next_marker": sel[-1].hosted_zone_id if truncated else None,
-            "max_items": max_items,
+
+        end_idx = start_idx + max_items
+        page = sorted_zones[start_idx:end_idx]
+        is_truncated = end_idx < len(sorted_zones)
+
+        result = {
+            "hosted_zones": [z.model_dump() for z in page],
+            "is_truncated": is_truncated,
         }
+        if is_truncated:
+            result["next_marker"] = page[-1].hosted_zone_id if page else sorted_zones[end_idx].hosted_zone_id
+
+        self._tick()
+        return result
+
+    # ---------- Record Set Operations ----------
 
     @tool
     def change_resource_record_sets(
         self,
-        zone_id: str,
-        changes: List[dict],
-        description: str = "",
+        hosted_zone_id: str,
+        changes: list,
+        comment: str = "",
     ) -> dict:
-        """Submits a transactional batch of changes.
+        """Performs a transactional batch of changes (CREATE, DELETE, UPSERT)
+        to resource record sets in a hosted zone. All changes succeed or none.
 
         Args:
-            zone_id: The ID of the hosted zone.
-            changes: List of change objects.
-            description: Optional comment.
+            hosted_zone_id: ID of the hosted zone.
+            changes: List of change dicts, each with 'action' (CREATE, DELETE, UPSERT)
+                    and 'record_set' (dict with record fields).
+            comment: Optional batch comment. Max 256 chars.
 
         Returns:
-            Dictionary with change_info.
+            Dict with 'change_info' key.
+
+        Raises:
+            ValueError: NoSuchHostedZone, InvalidChangeBatch, NoSuchHealthCheck,
+                       PriorRequestNotComplete, InvalidInput.
         """
-        _check_throttle(self.config)
-        zone = self._get_zone(zone_id)
-        self._auto_complete()
-        if zone.zone_state != "insync":
-            raise RuntimeError(
-                f"PriorRequestNotComplete: Zone '{zone_id}' in '{zone.zone_state}' state"
-            )
-        # Batch size limits
+        self._propagate_changes()
+        self._check_api_rate_limit()
+
+        zone = self._get_zone(hosted_zone_id)
+
+        # Check for pending changes on this zone (G21, G29)
+        if hosted_zone_id in self.config.pending_zone_changes:
+            pending_change_id = self.config.pending_zone_changes[hosted_zone_id]
+            pending = self.config.changes.get(pending_change_id)
+            if pending and pending.status == "pending":
+                raise ValueError(f"PriorRequestNotComplete: Another change is pending for zone '{hosted_zone_id}'")
+            else:
+                # Clean up stale pending entry
+                del self.config.pending_zone_changes[hosted_zone_id]
+
+        # Check zone state (G29)
+        if zone.state == "pending":
+            raise ValueError(f"PriorRequestNotComplete: Zone '{hosted_zone_id}' is still pending propagation")
+
+        # Validate batch size limits (G25, G26)
         total_elements = 0
         total_chars = 0
-        for cs in changes:
-            action = cs.get("action", "CREATE")
-            vals = cs.get("record_set", {}).get("values", [])
-            mult = 2 if action == "UPSERT" else 1
-            total_elements += len(vals) * mult
-            for v in vals:
-                total_chars += len(v) * mult
-        if total_elements > MAX_RECORDS_PER_BATCH:
-            raise RuntimeError(
-                f"Batch exceeds {MAX_RECORDS_PER_BATCH} elements (got {total_elements})"
-            )
-        if total_chars > MAX_CHARS_PER_BATCH:
-            raise RuntimeError(
-                f"Batch exceeds {MAX_CHARS_PER_BATCH} chars (got {total_chars})"
-            )
-        # Collect deleting IDs
-        deleting = set()
-        for cs in changes:
-            if cs.get("action", "CREATE").upper() == "DELETE":
-                nm = cs.get("record_set", {}).get("name", "")
-                if not nm.endswith("."):
-                    nm += "."
-                rt = cs.get("record_set", {}).get("type", "")
-                si = cs.get("record_set", {}).get("set_identifier")
-                tg = self._records_by_name_type(zone_id, nm, rt)
-                if si:
-                    tg = [t for t in tg if t.set_identifier == si]
-                for t in tg:
-                    deleting.add(t.record_set_id)
-        valid = []
-        for cs in changes:
-            action = cs.get("action", "CREATE").upper()
-            if action not in ("CREATE", "DELETE", "UPSERT"):
-                raise RuntimeError(f"Invalid action '{action}'")
-            rs = cs.get("record_set", {})
-            nm = rs.get("name", "")
-            rt = rs.get("type", "")
+        for chg in changes:
+            action = chg.get("action", "").upper()
+            rs = chg.get("record_set", {})
             vals = rs.get("values", [])
-            si = rs.get("set_identifier")
-            rp = rs.get("routing_policy", "simple")
-            if not nm.endswith("."):
-                nm += "."
-                rs["name"] = nm
-            records_at_name = [
-                r for r in self._records_in_zone(zone_id) if r.record_name.lower() == nm.lower()
-            ]
-            records_at_name_type = [r for r in records_at_name if r.record_type == rt]
+            multiplier = 2 if action == "UPSERT" else 1
+            total_elements += multiplier * max(len(vals), 1)
+            for v in vals:
+                total_chars += multiplier * len(v)
+        if total_elements > 1000:
+            raise ValueError(f"InvalidChangeBatch: Batch exceeds 1000 ResourceRecord elements ({total_elements})")
+        if total_chars > 32000:
+            raise ValueError(f"InvalidChangeBatch: Batch exceeds 32000 total Value characters ({total_chars})")
+
+        # --- Phase 1: Validate all changes independently ---
+        existing_records = self._find_records_for_zone(hosted_zone_id)
+        zone_name = zone.name
+
+        # Build batch_new_names set for cross-record validation
+        batch_new_names = set()
+        for chg in changes:
+            action = chg.get("action", "").upper()
+            rs = chg.get("record_set", {})
+            rname = _normalize_name(rs.get("name", ""))
+            rtype = rs.get("type", "")
+            if action in ("CREATE", "UPSERT"):
+                batch_new_names.add((rname, rtype))
+
+        errors = []
+        for i, chg in enumerate(changes):
+            action = chg.get("action", "").upper()
+            if action not in ("CREATE", "DELETE", "UPSERT"):
+                errors.append(f"Invalid action '{action}' at index {i}")
+                continue
+            rs = chg.get("record_set", {})
+            if not isinstance(rs, dict):
+                errors.append(f"Invalid record_set at index {i}")
+                continue
+
+            rname = _normalize_name(rs.get("name", ""))
+            rtype = rs.get("type", "")
+            sid = rs.get("set_identifier")
+            rpolicy = rs.get("routing_policy", "simple")
+
+            # Validate the spec
+            spec_err = self._validate_record_set_spec(rs, zone, existing_records, changes, batch_new_names)
+            if spec_err:
+                errors.append(spec_err)
+                continue
+
+            # Check for duplicates within the batch
+            if action == "CREATE":
+                existing = self._find_record_by_name_type_identifier(hosted_zone_id, rname, rtype, sid)
+                if existing:
+                    errors.append(f"InvalidChangeBatch: Record '{rname}' type '{rtype}' already exists (set_identifier='{sid}')")
+                    continue
+
+            if action == "DELETE":
+                existing = self._find_record_by_name_type_identifier(hosted_zone_id, rname, rtype, sid)
+                if not existing:
+                    errors.append(f"InvalidChangeBatch: Record '{rname}' type '{rtype}' (set_identifier='{sid}') not found")
+                    continue
+
+        if errors:
+            raise ValueError("InvalidChangeBatch: " + "; ".join(errors))
+
+        # --- Phase 2: Apply all changes transactionally ---
+        now = self._current_iso()
+        affected_record_ids = []
+
+        for chg in changes:
+            action = chg["action"].upper()
+            rs = chg["record_set"]
+            rname = _normalize_name(rs.get("name", ""))
+            rtype = rs.get("type", "")
+            sid = rs.get("set_identifier")
+            rpolicy = rs.get("routing_policy", "simple")
 
             if action in ("CREATE", "UPSERT"):
-                if rt not in VALID_RECORD_TYPES:
-                    raise RuntimeError(f"Invalid record type '{rt}'")
-                self._validate_record_values(rt, vals)
-                if len(vals) > 400:
-                    raise RuntimeError("Max 400 values per record set")
-                now = _now()
-                rid = _gid("rrs-")
-                existing = None
-                if action == "UPSERT":
-                    for r in records_at_name_type:
-                        if si and r.set_identifier == si:
-                            existing = r
-                            break
-                        elif not si:
-                            existing = r
-                            break
-                    if existing:
-                        rid = existing.record_set_id
-                nr = RRS(
-                    record_set_id=rid,
-                    zone_id=zone_id,
-                    record_name=nm,
-                    record_type=rt,
-                    ttl=rs.get("ttl", 300),
-                    values=vals,
-                    set_identifier=si,
-                    routing_policy=rp,
-                    weight=rs.get("weight"),
-                    failover_mode=rs.get("failover_mode"),
-                    geo_continent=rs.get("geo_continent"),
-                    geo_country=rs.get("geo_country"),
-                    geo_subdivision=rs.get("geo_subdivision"),
-                    geo_region=rs.get("geo_region"),
-                    geo_bias=rs.get("geo_bias"),
-                    geo_coordinates=rs.get("geo_coordinates"),
-                    cidr_collection_id=rs.get("cidr_collection_id"),
-                    cidr_location_name=rs.get("cidr_location_name"),
-                    is_alias=rs.get("is_alias", False),
-                    alias_target_zone_id=rs.get("alias_target_hosted_zone_id"),
-                    alias_target_dns_name=rs.get("alias_target_dns_name"),
-                    evaluate_target_health=rs.get("evaluate_target_health", False),
-                    multi_value_answer=rs.get("multi_value_answer", False),
-                    hc_ref_id=rs.get("health_check_id"),
-                    created_at=now,
-                )
-                self._validate_cname(nr, zone, records_at_name, valid, deleting)
-                self._validate_routing_policy(nr, records_at_name_type, valid, deleting)
-                self._validate_alias_apex(nr, zone)
-                self._validate_hc_ref(nr.hc_ref_id, nr)
-                # Failover PRIMARY requires SECONDARY
-                if rp == "failover" and nr.failover_mode == "PRIMARY":
-                    has_sec = False
-                    for r in self._records_by_name_type(zone_id, nm, rt):
-                        if r.record_set_id == rid or r.record_set_id in deleting:
-                            continue
-                        if r.routing_policy == "failover" and r.failover_mode == "SECONDARY":
-                            has_sec = True
-                            break
-                    if not has_sec and valid:
-                        for pa, ps, pr in valid:
-                            if pr.record_set_id == rid:
-                                continue
-                            if pr.record_name.lower() == nm.lower() and pr.record_type == rt and pr.routing_policy == "failover" and pr.failover_mode == "SECONDARY":
-                                has_sec = True
-                                break
-                    if not has_sec and action == "CREATE" and not existing:
-                        raise RuntimeError("Failover PRIMARY requires a SECONDARY")
-                # All-zero weighted group detection
-                if rp == "weighted" and nr.weight is not None and nr.weight == 0:
-                    wr = [
-                        r for r in self._records_by_name_type(zone_id, nm, rt)
-                        if r.record_set_id not in deleting and r.routing_policy == "weighted"
-                    ]
-                    pw = []
-                    if valid:
-                        for pa, ps, pr in valid:
-                            if pr.record_set_id == rid:
-                                continue
-                            if pr.record_name.lower() == nm.lower() and pr.record_type == rt and pr.routing_policy == "weighted":
-                                pw.append(pr)
-                    if len(wr) + len(pw) > 0:
-                        all_zero = (
-                            all(r.weight is not None and r.weight == 0 for r in wr)
-                            and all(pr.weight is not None and pr.weight == 0 for pr in pw)
-                        )
-                        if all_zero:
-                            raise RuntimeError(
-                                f"All weighted records for '{nm}' type '{rt}' have weight zero"
-                            )
-                valid.append((action, rs, nr))
+                existing = self._find_record_by_name_type_identifier(hosted_zone_id, rname, rtype, sid)
+                if existing and action == "UPSERT":
+                    # Update existing record
+                    if "ttl" in rs:
+                        existing.ttl = rs["ttl"]
+                    if "values" in rs:
+                        existing.values = rs["values"]
+                    if "weight" in rs:
+                        existing.weight = rs.get("weight")
+                    if "health_check_id" in rs:
+                        existing.health_check_id = rs.get("health_check_id")
+                    # Update other mutable fields
+                    for field in ("set_identifier", "routing_policy", "failover_mode",
+                                  "geo_continent", "geo_country", "geo_subdivision",
+                                  "geo_region", "geo_bias", "geo_coordinates",
+                                  "cidr_collection_id", "cidr_location_name",
+                                  "is_alias", "alias_target_hosted_zone_id",
+                                  "alias_target_dns_name", "evaluate_target_health",
+                                  "multi_value_answer"):
+                        if field in rs:
+                            setattr(existing, field, rs[field])
+                    affected_record_ids.append(existing.record_set_id)
+                elif existing and action == "CREATE":
+                    # Should not happen due to validation, but safety check
+                    pass
+                else:
+                    # Create new record
+                    rid = self._gen_record_id()
+                    new_record = ResourceRecordSet(
+                        record_set_id=rid,
+                        hosted_zone_id=hosted_zone_id,
+                        name=rname,
+                        type=rtype,
+                        ttl=rs.get("ttl", 300),
+                        values=rs.get("values", []),
+                        set_identifier=sid,
+                        routing_policy=rpolicy,
+                        weight=rs.get("weight"),
+                        failover_mode=rs.get("failover_mode"),
+                        geo_continent=rs.get("geo_continent"),
+                        geo_country=rs.get("geo_country"),
+                        geo_subdivision=rs.get("geo_subdivision"),
+                        geo_region=rs.get("geo_region"),
+                        geo_bias=rs.get("geo_bias", 0),
+                        geo_coordinates=rs.get("geo_coordinates"),
+                        cidr_collection_id=rs.get("cidr_collection_id"),
+                        cidr_location_name=rs.get("cidr_location_name"),
+                        is_alias=rs.get("is_alias", False),
+                        alias_target_hosted_zone_id=rs.get("alias_target_hosted_zone_id"),
+                        alias_target_dns_name=rs.get("alias_target_dns_name"),
+                        evaluate_target_health=rs.get("evaluate_target_health", False),
+                        multi_value_answer=rs.get("multi_value_answer", False),
+                        health_check_id=rs.get("health_check_id"),
+                        created_at=now,
+                    )
+                    self.config.record_sets[rid] = new_record
+                    affected_record_ids.append(rid)
+
             elif action == "DELETE":
-                tg = records_at_name_type
-                if si:
-                    tg = [t for t in tg if t.set_identifier == si]
-                if not tg:
-                    raise RuntimeError(f"No matching record at '{nm}' type '{rt}' for deletion")
-                t = tg[0]
-                if t.record_type == "SOA":
-                    raise RuntimeError("Cannot delete auto-created SOA")
-                if t.record_type == "NS":
-                    raise RuntimeError("Cannot delete auto-created NS")
-                valid.append((action, rs, t))
-        for a, rs, ro in valid:
-            if a in ("CREATE", "UPSERT"):
-                self.config.record_sets[ro.record_set_id] = ro
-            elif a == "DELETE":
-                self.config.record_sets.pop(ro.record_set_id, None)
-        zone.rrs_count = len(self._records_in_zone(zone_id))
-        ch = self._create_change(description)
-        self._set_zone_pending(zone_id, ch.change_id)
-        return {"change_info": ch.model_dump()}
+                existing = self._find_record_by_name_type_identifier(hosted_zone_id, rname, rtype, sid)
+                if existing:
+                    # Cannot delete NS or SOA records
+                    if existing.type in ("NS", "SOA"):
+                        raise ValueError(f"InvalidChangeBatch: Cannot delete {existing.type} record")
+                    del self.config.record_sets[existing.record_set_id]
+                    affected_record_ids.append(existing.record_set_id)
+
+        # Update record set count on zone
+        zone_records = self._find_records_for_zone(hosted_zone_id)
+        zone.resource_record_set_count = len(zone_records)
+
+        # Create change info
+        change_id = self._gen_change_id()
+        change = ChangeInfo(
+            change_id=change_id,
+            status="pending",
+            comment=comment[:256] if comment else "",
+            submitted_at=now,
+        )
+        self.config.changes[change_id] = change
+        self.config.pending_zone_changes[hosted_zone_id] = change_id
+
+        self._tick()
+        return {"change_info": change.model_dump()}
 
     @tool
     def list_resource_record_sets(
         self,
-        zone_id: str,
+        hosted_zone_id: str,
         max_items: int = 100,
         start_record_name: Optional[str] = None,
         start_record_type: Optional[str] = None,
@@ -1128,48 +1184,62 @@ class DnsManager:
         """Lists resource record sets in a hosted zone.
 
         Args:
-            zone_id: The ID of the hosted zone.
-            max_items: Maximum records to return.
-            start_record_name: Pagination by name.
-            start_record_type: Pagination by type.
-            start_record_identifier: Pagination by identifier.
+            hosted_zone_id: ID of the hosted zone.
+            max_items: Maximum number of records to return. Default 100.
+            start_record_name: Record name to start from for pagination.
+            start_record_type: Record type to start from.
+            start_record_identifier: SetIdentifier to start from.
 
         Returns:
-            Dictionary with resource_record_sets and pagination info.
+            Dict with 'resource_record_sets' list, 'is_truncated' bool, and optionally 'next_marker'.
         """
-        _check_throttle(self.config)
-        self._auto_complete()
-        zone = self._get_zone(zone_id)
-        recs = sorted(
-            self._records_in_zone(zone_id),
-            key=lambda r: (r.record_name.lower(), r.record_type, r.set_identifier or ""),
-        )
-        si = 0
+        self._propagate_changes()
+        self._check_api_rate_limit()
+
+        zone = self._get_zone(hosted_zone_id)
+        records = self._find_records_for_zone(hosted_zone_id)
+
+        # Sort deterministically by name, type, set_identifier, then ID
+        def sort_key(rs):
+            return (rs.name, rs.type, rs.set_identifier or "", rs.record_set_id)
+
+        records.sort(key=sort_key)
+
+        start_idx = 0
         if start_record_name:
-            for i, r in enumerate(recs):
-                if r.record_name.lower() == start_record_name.lower():
-                    if start_record_type and r.record_type != start_record_type:
+            for i, rs in enumerate(records):
+                if rs.name == start_record_name:
+                    if start_record_type and rs.type != start_record_type:
                         continue
-                    if start_record_identifier and r.set_identifier != start_record_identifier:
+                    if start_record_identifier and rs.set_identifier != start_record_identifier:
                         continue
-                    si = i
+                    start_idx = i + 1
                     break
-        sel = recs[si: si + max_items]
-        truncated = (si + max_items) < len(recs)
-        return {
-            "resource_record_sets": [r.model_dump() for r in sel],
-            "is_truncated": truncated,
-            "next_record_name": sel[-1].record_name if truncated else None,
-            "next_record_type": sel[-1].record_type if truncated else None,
-            "next_record_identifier": sel[-1].set_identifier if truncated else None,
-            "max_items": max_items,
+
+        end_idx = start_idx + max_items
+        page = records[start_idx:end_idx]
+        is_truncated = end_idx < len(records)
+
+        result = {
+            "resource_record_sets": [rs.model_dump() for rs in page],
+            "is_truncated": is_truncated,
         }
+        if is_truncated and page:
+            result["next_record_name"] = page[-1].name
+            result["next_record_type"] = page[-1].type
+            if page[-1].set_identifier:
+                result["next_record_identifier"] = page[-1].set_identifier
+
+        self._tick()
+        return result
+
+    # ---------- Health Check Operations ----------
 
     @tool
     def create_health_check(
         self,
         caller_reference: str,
-        check_type: str,
+        type: str,
         ip_address: Optional[str] = None,
         fully_qualified_domain_name: Optional[str] = None,
         port: Optional[int] = None,
@@ -1181,80 +1251,120 @@ class DnsManager:
         inverted: bool = False,
         disabled: bool = False,
         enable_sni: bool = True,
-        regions: Optional[List[str]] = None,
+        regions: Optional[list] = None,
         insufficient_data_health_status: str = "LastKnownStatus",
         health_threshold: Optional[int] = None,
-        child_health_checks: Optional[List[str]] = None,
+        child_health_checks: Optional[list] = None,
         cloudwatch_alarm_name: Optional[str] = None,
         cloudwatch_alarm_region: Optional[str] = None,
     ) -> dict:
         """Creates a health check.
 
         Args:
-            caller_reference: Unique idempotency token.
-            check_type: Health check type (HTTP, HTTPS, etc.).
-            ip_address: Endpoint IPv4 address.
-            fully_qualified_domain_name: Endpoint domain name.
-            port: Endpoint port.
-            resource_path: Path for HTTP/HTTPS checks.
-            search_string: String to search in response body.
-            request_interval: Seconds between checks, 10 or 30.
-            failure_threshold: Consecutive failures to mark unhealthy.
-            measure_latency: Whether to record latency data.
-            inverted: Invert pass/fail status.
-            disabled: Whether disabled.
-            enable_sni: Enable SNI for HTTPS.
-            regions: Health checker regions, max 8.
-            insufficient_data_health_status: Fallback status.
-            health_threshold: Threshold for CALCULATED.
-            child_health_checks: Child HC IDs for CALCULATED.
-            cloudwatch_alarm_name: CloudWatch alarm name.
-            cloudwatch_alarm_region: CloudWatch alarm region.
+            caller_reference: Unique idempotency token. 1-64 chars.
+            type: Health check type: HTTP, HTTPS, HTTP_STR_MATCH, HTTPS_STR_MATCH,
+                  TCP, CLOUDWATCH_METRIC, or CALCULATED.
+            ip_address: IPv4 address of endpoint.
+            fully_qualified_domain_name: Domain name of endpoint. Max 255 chars.
+            port: Endpoint port. Default depends on type (80 for HTTP, 443 for HTTPS).
+            resource_path: Path for HTTP/HTTPS checks. Must start with '/'. Default '/'.
+            search_string: String to search in response body for HTTP[S]_STR_MATCH types.
+            request_interval: Seconds between checks: 10 or 30. Default 30.
+            failure_threshold: Consecutive failures to mark unhealthy. 1-10. Default 3.
+            measure_latency: Record latency data. Default false.
+            inverted: Invert pass/fail. Default false.
+            disabled: Start disabled. Default false.
+            enable_sni: Enable SNI for HTTPS. Default true.
+            regions: Health checker regions (max 8).
+            insufficient_data_health_status: Fallback status: Healthy, Unhealthy, LastKnownStatus.
+            health_threshold: For CALCULATED type: number of children that must be healthy.
+            child_health_checks: For CALCULATED type: list of child health check IDs.
+            cloudwatch_alarm_name: For CLOUDWATCH_METRIC type: CloudWatch alarm name.
+            cloudwatch_alarm_region: For CLOUDWATCH_METRIC type: CloudWatch alarm region.
 
         Returns:
-            Dictionary with health_check.
+            Dict with 'health_check' key containing the created HealthCheck.
+
+        Raises:
+            ValueError: HealthCheckAlreadyExists, TooManyHealthChecks, InvalidInput.
         """
-        _check_throttle(self.config)
-        self._auto_complete()
-        now_time = time.time()
-        if now_time - self.config.last_hc_create_time < HC_CREATE_COOLDOWN_SEC:
-            raise RuntimeError(
-                f"Health check creation limited to 1 per {HC_CREATE_COOLDOWN_SEC}s"
-            )
-        if len(self.config.health_checks) >= MAX_HEALTH_CHECKS:
-            raise RuntimeError(f"Account limit of {MAX_HEALTH_CHECKS} health checks")
-        if caller_reference in self.config.hc_caller_refs:
-            raise RuntimeError(f"Health check caller_reference '{caller_reference}' exists")
-        rg = regions or []
-        chc = child_health_checks or []
-        if len(rg) > 8:
-            raise RuntimeError("Max 8 regions")
-        ct = check_type
-        if ct in ("HTTP", "HTTPS", "HTTP_STR_MATCH", "HTTPS_STR_MATCH", "TCP") and not ip_address and not fully_qualified_domain_name:
-            raise RuntimeError(f"ip_address or FQDN required for {ct}")
-        if ct in ("HTTP_STR_MATCH", "HTTPS_STR_MATCH") and not search_string:
-            raise RuntimeError(f"search_string required for {ct}")
-        if ct == "CLOUDWATCH_METRIC" and (not cloudwatch_alarm_name or not cloudwatch_alarm_region):
-            raise RuntimeError("cloudwatch_alarm_name and region required for CLOUDWATCH_METRIC")
-        if ct == "CALCULATED":
-            if not chc:
-                raise RuntimeError("child_health_checks required for CALCULATED")
-            if health_threshold is None:
-                health_threshold = len(chc)
-            for c in chc:
-                if c not in self.config.health_checks:
-                    raise RuntimeError(f"Child health check '{c}' not found")
-            self._detect_circular_dep("_new_hc", chc)
+        self._propagate_changes()
+        self._check_api_rate_limit()
+        self._check_health_check_rate()
+
+        # Check caller_reference uniqueness
+        if caller_reference in self.config.caller_references:
+            raise ValueError(f"HealthCheckAlreadyExists: caller_reference '{caller_reference}' already used")
+
+        # Check account limit (200)
+        if len(self.config.health_checks) >= 200:
+            raise ValueError("TooManyHealthChecks: Account limit of 200 health checks reached")
+
+        if regions is None:
+            regions = []
+        if child_health_checks is None:
+            child_health_checks = []
+
+        # Validate health check type
+        valid_types = {"HTTP", "HTTPS", "HTTP_STR_MATCH", "HTTPS_STR_MATCH", "TCP", "CLOUDWATCH_METRIC", "CALCULATED"}
+        if type not in valid_types:
+            raise ValueError(f"InvalidInput: Unsupported health check type '{type}'")
+
+        # Validate request_interval
+        if request_interval not in (10, 30):
+            raise ValueError("InvalidInput: request_interval must be 10 or 30")
+
+        # Validate regions
+        if len(regions) > 8:
+            raise ValueError("InvalidInput: At most 8 health checker regions allowed")
+        for r in regions:
+            if r not in _VALID_HEALTH_CHECK_REGIONS:
+                raise ValueError(f"InvalidInput: Invalid health checker region '{r}'")
+
+        # Validate port defaults
         if port is None:
-            port = 80 if ct in ("HTTP", "HTTP_STR_MATCH") else 443 if ct in ("HTTPS", "HTTPS_STR_MATCH") else 80
-        hc_id = _generate_hc_id()
-        now = _now()
-        hc = HealthCheck(
-            check_id=hc_id,
+            if type in ("HTTP", "HTTP_STR_MATCH"):
+                port = 80
+            elif type in ("HTTPS", "HTTPS_STR_MATCH"):
+                port = 443
+            # TCP, CLOUDWATCH_METRIC, CALCULATED may have port null
+
+        # IP/FQDN validation for HTTP/HTTPS/TCP types
+        http_types = {"HTTP", "HTTPS", "HTTP_STR_MATCH", "HTTPS_STR_MATCH", "TCP"}
+        if type in http_types:
+            if not ip_address and not fully_qualified_domain_name:
+                raise ValueError("InvalidInput: HTTP/HTTPS/TCP health checks require ip_address or fully_qualified_domain_name")
+
+        # CLOUDWATCH_METRIC validation
+        if type == "CLOUDWATCH_METRIC":
+            if not cloudwatch_alarm_name or not cloudwatch_alarm_region:
+                raise ValueError("InvalidInput: CLOUDWATCH_METRIC health checks require cloudwatch_alarm_name and cloudwatch_alarm_region")
+
+        # CALCULATED validation (G22)
+        if type == "CALCULATED":
+            if not child_health_checks:
+                raise ValueError("InvalidInput: CALCULATED health checks require child_health_checks")
+            if len(child_health_checks) > 255:
+                raise ValueError("InvalidInput: At most 255 child health checks allowed")
+            if health_threshold is None:
+                health_threshold = len(child_health_checks)
+            # Validate all children exist
+            for child_id in child_health_checks:
+                if child_id not in self.config.health_checks:
+                    raise ValueError(f"InvalidInput: Child health check '{child_id}' not found")
+            # Check circular dependencies (G22)
+            if self._has_circular_dependency(child_health_checks):
+                raise ValueError("InvalidInput: Circular dependency detected in CALCULATED health checks")
+
+        now = self._current_iso()
+        hc_id = self._gen_health_check_id()
+
+        health_check = HealthCheck(
+            health_check_id=hc_id,
             caller_reference=caller_reference,
-            check_type=ct,
+            type=type,
             ip_address=ip_address,
-            fqdn=fully_qualified_domain_name,
+            fully_qualified_domain_name=fully_qualified_domain_name,
             port=port,
             resource_path=resource_path,
             search_string=search_string,
@@ -1264,24 +1374,41 @@ class DnsManager:
             inverted=inverted,
             disabled=disabled,
             enable_sni=enable_sni,
-            regions=rg,
+            regions=regions,
             insufficient_data_health_status=insufficient_data_health_status,
             health_threshold=health_threshold,
-            child_checks=chc,
-            cw_alarm_name=cloudwatch_alarm_name,
-            cw_alarm_region=cloudwatch_alarm_region,
+            child_health_checks=child_health_checks,
+            cloudwatch_alarm_name=cloudwatch_alarm_name,
+            cloudwatch_alarm_region=cloudwatch_alarm_region,
             version=1,
             created_at=now,
         )
-        self.config.health_checks[hc_id] = hc
-        self.config.hc_caller_refs[caller_reference] = hc_id
-        self.config.last_hc_create_time = now_time
-        return {"health_check": hc.model_dump()}
+        self.config.health_checks[hc_id] = health_check
+        self.config.caller_references[caller_reference] = "health_check"
+        self._record_health_check_creation()
+
+        self._tick()
+        return {"health_check": health_check.model_dump()}
+
+    def _has_circular_dependency(self, child_ids: List[str], visited: Optional[set] = None) -> bool:
+        """Check if there's a circular dependency in CALCULATED health checks."""
+        if visited is None:
+            visited = set()
+        for child_id in child_ids:
+            child = self.config.health_checks.get(child_id)
+            if child and child.type == "CALCULATED":
+                for grandchild_id in child.child_health_checks:
+                    if grandchild_id in visited:
+                        return True
+                    visited.add(grandchild_id)
+                    if self._has_circular_dependency(child.child_health_checks, visited):
+                        return True
+        return False
 
     @tool
     def update_health_check(
         self,
-        check_id: str,
+        health_check_id: str,
         ip_address: Optional[str] = None,
         fully_qualified_domain_name: Optional[str] = None,
         port: Optional[int] = None,
@@ -1293,358 +1420,604 @@ class DnsManager:
         inverted: Optional[bool] = None,
         disabled: Optional[bool] = None,
         enable_sni: Optional[bool] = None,
-        regions: Optional[List[str]] = None,
+        regions: Optional[list] = None,
         insufficient_data_health_status: Optional[str] = None,
         health_threshold: Optional[int] = None,
-        child_health_checks: Optional[List[str]] = None,
+        child_health_checks: Optional[list] = None,
+        cloudwatch_alarm_name: Optional[str] = None,
+        cloudwatch_alarm_region: Optional[str] = None,
     ) -> dict:
-        """Updates mutable settings of a health check.
+        """Updates mutable settings of an existing health check.
+
+        Only provided fields are updated. Increments version.
+        Cannot change the 'type' field.
 
         Args:
-            check_id: The ID of the health check to update.
-            ip_address: Endpoint IPv4 address.
-            fully_qualified_domain_name: Endpoint domain name.
-            port: Endpoint port.
-            resource_path: Path for HTTP/HTTPS checks.
-            search_string: String to search in response body.
-            request_interval: Seconds between checks, 10 or 30.
-            failure_threshold: Consecutive failures to mark unhealthy.
+            health_check_id: ID of health check to update.
+            ip_address: Updated IPv4 address of the endpoint.
+            fully_qualified_domain_name: Updated domain name of the endpoint.
+            port: Updated endpoint port (1-65535).
+            resource_path: Updated path for HTTP/HTTPS checks (starts with '/').
+            search_string: Updated string to search in response body.
+            request_interval: Updated interval in seconds (10 or 30).
+            failure_threshold: Updated consecutive failures threshold (1-10).
             measure_latency: Whether to record latency data.
-            inverted: Invert pass/fail status.
-            disabled: Whether disabled.
-            enable_sni: Enable SNI for HTTPS.
-            regions: Health checker regions, max 8.
-            insufficient_data_health_status: Fallback status.
-            health_threshold: Threshold for CALCULATED.
-            child_health_checks: Child HC IDs for CALCULATED.
+            inverted: Whether to invert pass/fail status.
+            disabled: Whether to disable the health check.
+            enable_sni: Whether to enable SNI for HTTPS checks.
+            regions: Updated list of health checker regions (max 8).
+            insufficient_data_health_status: Fallback status when insufficient data.
+            health_threshold: For CALCULATED type: number of children that must be healthy.
+            child_health_checks: For CALCULATED type: updated list of child health check IDs.
+            cloudwatch_alarm_name: For CLOUDWATCH_METRIC type: updated alarm name.
+            cloudwatch_alarm_region: For CLOUDWATCH_METRIC type: updated alarm region.
 
         Returns:
-            Dictionary with updated health_check.
+            Dict with 'health_check' key containing the updated HealthCheck.
+
+        Raises:
+            ValueError: NoSuchHealthCheck, InvalidInput.
         """
-        _check_throttle(self.config)
-        self._auto_complete()
-        hc = self._get_hc(check_id)
-        if regions is not None and len(regions) > 8:
-            raise RuntimeError("Max 8 regions")
-        um = {
-            "ip_address": ip_address,
-            "fqdn": fully_qualified_domain_name,
-            "port": port,
-            "resource_path": resource_path,
-            "search_string": search_string,
-            "request_interval": request_interval,
-            "failure_threshold": failure_threshold,
-            "measure_latency": measure_latency,
-            "inverted": inverted,
-            "disabled": disabled,
-            "enable_sni": enable_sni,
-            "regions": regions,
-            "insufficient_data_health_status": insufficient_data_health_status,
-            "health_threshold": health_threshold,
-            "child_checks": child_health_checks,
-        }
-        nhc = child_health_checks if child_health_checks is not None else hc.child_checks
-        if (hc.check_type == "CALCULATED") != bool(nhc):
-            raise RuntimeError("Cannot switch between CALCULATED and non-CALCULATED")
-        if child_health_checks is not None and len(child_health_checks) > 0:
-            for c in child_health_checks:
-                if c not in self.config.health_checks:
-                    raise RuntimeError(f"Child health check '{c}' not found")
-        for field, value in um.items():
-            if value is not None:
-                setattr(hc, field, value)
+        self._propagate_changes()
+        self._check_api_rate_limit()
+
+        hc = self.config.health_checks.get(health_check_id)
+        if hc is None:
+            raise ValueError(f"NoSuchHealthCheck: health check '{health_check_id}' not found")
+
+        # Cannot change type (G38)
+        # We don't allow type to be passed, so it's implicitly preserved
+
+        updates = {}
+        if ip_address is not None:
+            updates["ip_address"] = ip_address
+        if fully_qualified_domain_name is not None:
+            updates["fully_qualified_domain_name"] = fully_qualified_domain_name
+        if port is not None:
+            if not 1 <= port <= 65535:
+                raise ValueError("InvalidInput: Port must be 1-65535")
+            updates["port"] = port
+        if resource_path is not None:
+            if not resource_path.startswith("/"):
+                raise ValueError("InvalidInput: resource_path must start with '/'")
+            updates["resource_path"] = resource_path
+        if search_string is not None:
+            updates["search_string"] = search_string
+        if request_interval is not None:
+            if request_interval not in (10, 30):
+                raise ValueError("InvalidInput: request_interval must be 10 or 30")
+            updates["request_interval"] = request_interval
+        if failure_threshold is not None:
+            if not 1 <= failure_threshold <= 10:
+                raise ValueError("InvalidInput: failure_threshold must be 1-10")
+            updates["failure_threshold"] = failure_threshold
+        if measure_latency is not None:
+            updates["measure_latency"] = measure_latency
+        if inverted is not None:
+            updates["inverted"] = inverted
+        if disabled is not None:
+            updates["disabled"] = disabled
+        if enable_sni is not None:
+            updates["enable_sni"] = enable_sni
+        if regions is not None:
+            if len(regions) > 8:
+                raise ValueError("InvalidInput: At most 8 health checker regions allowed")
+            for r in regions:
+                if r not in _VALID_HEALTH_CHECK_REGIONS:
+                    raise ValueError(f"InvalidInput: Invalid health checker region '{r}'")
+            updates["regions"] = regions
+        if insufficient_data_health_status is not None:
+            if insufficient_data_health_status not in ("Healthy", "Unhealthy", "LastKnownStatus"):
+                raise ValueError("InvalidInput: insufficient_data_health_status must be Healthy, Unhealthy, or LastKnownStatus")
+            updates["insufficient_data_health_status"] = insufficient_data_health_status
+        if health_threshold is not None:
+            updates["health_threshold"] = health_threshold
+        if child_health_checks is not None:
+            if len(child_health_checks) > 255:
+                raise ValueError("InvalidInput: At most 255 child health checks allowed")
+            for child_id in child_health_checks:
+                if child_id not in self.config.health_checks:
+                    raise ValueError(f"InvalidInput: Child health check '{child_id}' not found")
+            updates["child_health_checks"] = child_health_checks
+            if self._has_circular_dependency(child_health_checks):
+                raise ValueError("InvalidInput: Circular dependency detected in CALCULATED health checks")
+        if cloudwatch_alarm_name is not None:
+            updates["cloudwatch_alarm_name"] = cloudwatch_alarm_name
+        if cloudwatch_alarm_region is not None:
+            updates["cloudwatch_alarm_region"] = cloudwatch_alarm_region
+
+        for key, val in updates.items():
+            setattr(hc, key, val)
         hc.version += 1
+
+        self._tick()
         return {"health_check": hc.model_dump()}
 
     @tool
-    def delete_health_check(self, check_id: str) -> dict:
+    def delete_health_check(self, health_check_id: str) -> dict:
         """Deletes a health check.
 
         Args:
-            check_id: The ID of the health check to delete.
+            health_check_id: ID of health check to delete.
 
         Returns:
-            Dictionary with success confirmation.
+            Empty dict on success.
+
+        Raises:
+            ValueError: NoSuchHealthCheck, HealthCheckInUse.
         """
-        _check_throttle(self.config)
-        self._auto_complete()
-        hc = self._get_hc(check_id)
-        for r in self.config.record_sets.values():
-            if r.hc_ref_id == check_id:
-                raise RuntimeError(f"Health check referenced by record '{r.record_set_id}'")
-        for oh in self.config.health_checks.values():
-            if oh.check_id != check_id and check_id in oh.child_checks:
-                raise RuntimeError(f"Health check referenced as child")
-        self.config.health_checks.pop(check_id, None)
-        self.config.hc_caller_refs.pop(hc.caller_reference, None)
-        return {"status": "SUCCESS", "health_check_id": check_id}
+        self._propagate_changes()
+        self._check_api_rate_limit()
+
+        hc = self.config.health_checks.get(health_check_id)
+        if hc is None:
+            raise ValueError(f"NoSuchHealthCheck: health check '{health_check_id}' not found")
+
+        # Check if referenced by any record set (G20)
+        for rs in self.config.record_sets.values():
+            if rs.health_check_id == health_check_id:
+                raise ValueError(f"HealthCheckInUse: health check '{health_check_id}' is referenced by record set '{rs.record_set_id}'")
+
+        del self.config.health_checks[health_check_id]
+
+        self._tick()
+        return {}
 
     @tool
-    def get_health_check_status(self, check_id: str) -> dict:
-        """Gets health check status.
+    def get_health_check_status(self, health_check_id: str) -> dict:
+        """Returns health check status observations per health checker region.
 
         Args:
-            check_id: The ID of the health check.
+            health_check_id: ID of health check.
 
         Returns:
-            Dictionary with observations.
+            Dict with 'health_check_observations' list.
+
+        Raises:
+            ValueError: NoSuchHealthCheck, InvalidInput (if CALCULATED type).
         """
-        _check_throttle(self.config)
-        self._auto_complete()
-        hc = self._get_hc(check_id)
-        if hc.check_type == "CALCULATED":
-            raise RuntimeError("get_health_check_status not supported for CALCULATED")
-        obs = []
-        for r in (hc.regions if hc.regions else ["us-east-1"]):
-            obs.append({
+        self._propagate_changes()
+        self._check_api_rate_limit()
+
+        hc = self.config.health_checks.get(health_check_id)
+        if hc is None:
+            raise ValueError(f"NoSuchHealthCheck: health check '{health_check_id}' not found")
+
+        if hc.type == "CALCULATED":
+            raise ValueError("InvalidInput: get_health_check_status is not supported for CALCULATED health checks")
+
+        # Return simulated observations
+        now = self._current_iso()
+        obs_regions = hc.regions if hc.regions else ["us-east-1"]
+        observations = []
+        for region in obs_regions:
+            observations.append({
                 "ip_address": hc.ip_address or "0.0.0.0",
-                "region": r,
-                "status": "Healthy" if not hc.disabled else "Unhealthy",
-                "check_time": _now(),
+                "region": region,
+                "status": "Success" if not hc.disabled else "Failure",
+                "checked_time": now,
             })
-        return {"observations": obs}
+
+        self._tick()
+        return {"health_check_observations": observations}
 
     @tool
     def list_health_checks(self, max_items: int = 100, marker: Optional[str] = None) -> dict:
-        """Lists health checks.
+        """Lists health checks for the account.
 
         Args:
-            max_items: Maximum health checks to return.
+            max_items: Maximum results. Default 100.
             marker: Pagination marker.
 
         Returns:
-            Dictionary with health_checks and pagination info.
+            Dict with 'health_checks' list, 'is_truncated' bool, and optionally 'next_marker'.
         """
-        _check_throttle(self.config)
-        self._auto_complete()
-        all_hcs = sorted(self.config.health_checks.values(), key=lambda h: h.check_id)
-        si = 0
+        self._propagate_changes()
+        self._check_api_rate_limit()
+
+        sorted_hcs = sorted(self.config.health_checks.values(), key=lambda h: h.health_check_id)
+
+        start_idx = 0
         if marker:
-            for i, h in enumerate(all_hcs):
-                if h.check_id == marker:
-                    si = i + 1
+            for i, h in enumerate(sorted_hcs):
+                if h.health_check_id == marker:
+                    start_idx = i + 1
                     break
-        sel = all_hcs[si: si + max_items]
-        truncated = (si + max_items) < len(all_hcs)
-        return {
-            "health_checks": [h.model_dump() for h in sel],
-            "is_truncated": truncated,
-            "marker": marker,
-            "next_marker": sel[-1].check_id if truncated else None,
-            "max_items": max_items,
+
+        end_idx = start_idx + max_items
+        page = sorted_hcs[start_idx:end_idx]
+        is_truncated = end_idx < len(sorted_hcs)
+
+        result = {
+            "health_checks": [h.model_dump() for h in page],
+            "is_truncated": is_truncated,
         }
+        if is_truncated and page:
+            result["next_marker"] = page[-1].health_check_id
+
+        self._tick()
+        return result
+
+    # ---------- DNSSEC Operations ----------
 
     @tool
-    def enable_hosted_zone_dnssec(self, zone_id: str) -> dict:
-        """Enables DNSSEC.
+    def enable_hosted_zone_dnssec(self, hosted_zone_id: str) -> dict:
+        """Enables DNSSEC signing on a hosted zone.
 
         Args:
-            zone_id: The ID of the hosted zone.
+            hosted_zone_id: ID of the hosted zone.
 
         Returns:
-            Dictionary with change_info.
+            Dict with 'change_info' key.
+
+        Raises:
+            ValueError: NoSuchHostedZone, DNSSECNotFound,
+                       KeySigningKeyWithActiveStatusNotFound,
+                       HostedZonePartiallyDelegated, InvalidKeySigningKeyStatus.
         """
-        _check_throttle(self.config)
-        self._auto_complete()
-        z = self._get_zone(zone_id)
-        aks = [k for k in self.config.key_signing_keys.values() if k.zone_id == zone_id and k.ksk_status == "active"]
-        if not aks:
-            any_ksks = [k for k in self.config.key_signing_keys.values() if k.zone_id == zone_id]
-            if not any_ksks:
-                raise RuntimeError(f"No KSKs for zone '{zone_id}'")
-            raise RuntimeError(f"No active KSK for zone '{zone_id}'")
-        z.dnssec_enabled = True
-        ch = self._create_change(f"Enabled DNSSEC")
-        self._set_zone_pending(zone_id, ch.change_id)
-        return {"change_info": ch.model_dump()}
+        self._propagate_changes()
+        self._check_api_rate_limit()
+
+        zone = self._get_zone(hosted_zone_id)
+
+        # Check for KSKs (G17)
+        zone_ksks = [k for k in self.config.key_signing_keys.values() if k.hosted_zone_id == hosted_zone_id]
+        if not zone_ksks:
+            raise ValueError("DNSSECNotFound: No key signing keys found for this hosted zone")
+
+        # Check for active KSK (G18)
+        has_active = any(k.status == "active" for k in zone_ksks)
+        if not has_active:
+            raise ValueError("KeySigningKeyWithActiveStatusNotFound: No active key signing key found")
+
+        # Check for failed KSKs
+        has_failed = any(k.status == "internal_failure" for k in zone_ksks)
+        if has_failed:
+            raise ValueError("InvalidKeySigningKeyStatus: A key signing key is in internal_failure state")
+
+        # Check name servers (G19)
+        if zone.name_servers:
+            # Check that name servers are Route53 name servers
+            for ns in zone.name_servers:
+                if not any(route53_ns in ns for route53_ns in ["awsdns-"]):
+                    raise ValueError("HostedZonePartiallyDelegated: Zone uses non-Route53 name servers")
+
+        now = self._current_iso()
+        zone.dnssec_enabled = True
+
+        change_id = self._gen_change_id()
+        change = ChangeInfo(
+            change_id=change_id,
+            status="pending",
+            comment=f"Enabled DNSSEC for zone {zone.name}",
+            submitted_at=now,
+        )
+        self.config.changes[change_id] = change
+
+        self._tick()
+        return {"change_info": change.model_dump()}
 
     @tool
-    def disable_hosted_zone_dnssec(self, zone_id: str) -> dict:
-        """Disables DNSSEC.
+    def disable_hosted_zone_dnssec(self, hosted_zone_id: str) -> dict:
+        """Disables DNSSEC signing on a hosted zone. Does not delete KSKs.
 
         Args:
-            zone_id: The ID of the hosted zone.
+            hosted_zone_id: ID of the hosted zone.
 
         Returns:
-            Dictionary with change_info.
+            Dict with 'change_info' key.
+
+        Raises:
+            ValueError: NoSuchHostedZone.
         """
-        _check_throttle(self.config)
-        self._auto_complete()
-        z = self._get_zone(zone_id)
-        z.dnssec_enabled = False
-        ch = self._create_change(f"Disabled DNSSEC")
-        self._set_zone_pending(zone_id, ch.change_id)
-        return {"change_info": ch.model_dump()}
+        self._propagate_changes()
+        self._check_api_rate_limit()
+
+        zone = self._get_zone(hosted_zone_id)
+
+        now = self._current_iso()
+        zone.dnssec_enabled = False
+
+        change_id = self._gen_change_id()
+        change = ChangeInfo(
+            change_id=change_id,
+            status="pending",
+            comment=f"Disabled DNSSEC for zone {zone.name}",
+            submitted_at=now,
+        )
+        self.config.changes[change_id] = change
+
+        self._tick()
+        return {"change_info": change.model_dump()}
 
     @tool
-    def create_key_signing_key(self, zone_id: str, ksk_name: str, key_algorithm: int = 13) -> dict:
-        """Creates a KeySigningKey.
+    def create_key_signing_key(
+        self,
+        hosted_zone_id: str,
+        name: str,
+        key_algorithm: int = 13,
+    ) -> dict:
+        """Creates a new Key Signing Key (KSK) for DNSSEC in a hosted zone.
 
         Args:
-            zone_id: The ID of the hosted zone.
-            ksk_name: KSK name, 3-128 chars.
-            key_algorithm: 13 for ECC, 8 for RSA.
+            hosted_zone_id: ID of the hosted zone.
+            name: KSK name. 3-128 chars, alphanumeric + hyphens.
+            key_algorithm: DNSSEC algorithm: 13 (ECC) or 8 (RSA). Default 13.
 
         Returns:
-            Dictionary with key_signing_key and change_info.
+            Dict with 'key_signing_key' and 'change_info' keys.
+
+        Raises:
+            ValueError: TooManyKeySigningKeys, InvalidArgument, NoSuchHostedZone.
         """
-        _check_throttle(self.config)
-        self._auto_complete()
-        self._get_zone(zone_id)
-        existing = [k for k in self.config.key_signing_keys.values() if k.zone_id == zone_id]
-        if len(existing) >= MAX_KSKS_PER_ZONE:
-            raise RuntimeError(f"Max {MAX_KSKS_PER_ZONE} KSKs per zone")
-        ksk_id = _gid("ksk-")
-        now = _now()
-        ksk_obj = KSK(
-            ksk_id=ksk_id,
-            zone_id=zone_id,
-            ksk_name=ksk_name,
-            ksk_status="active",
+        self._propagate_changes()
+        self._check_api_rate_limit()
+
+        zone = self._get_zone(hosted_zone_id)
+
+        # Validate name
+        if len(name) < 3 or len(name) > 128:
+            raise ValueError("InvalidArgument: KSK name must be 3-128 characters")
+        if not re.match(r'^[a-zA-Z0-9\-]+$', name):
+            raise ValueError("InvalidArgument: KSK name must be alphanumeric with hyphens")
+
+        # Validate algorithm
+        if key_algorithm not in (8, 13):
+            raise ValueError("InvalidArgument: key_algorithm must be 8 (RSA) or 13 (ECC)")
+
+        # Max 2 KSKs per zone (G14)
+        zone_ksks = [k for k in self.config.key_signing_keys.values() if k.hosted_zone_id == hosted_zone_id]
+        if len(zone_ksks) >= 2:
+            raise ValueError("TooManyKeySigningKeys: Maximum of 2 key signing keys per hosted zone")
+
+        now = self._current_iso()
+        ksk_id = self._gen_ksk_id()
+
+        ksk = KeySigningKey(
+            key_signing_key_id=ksk_id,
+            hosted_zone_id=hosted_zone_id,
+            name=name,
+            status="active",
             key_algorithm=key_algorithm,
             created_at=now,
         )
-        self.config.key_signing_keys[ksk_id] = ksk_obj
-        ch = self._create_change(f"Created KSK {ksk_name}")
-        return {"key_signing_key": ksk_obj.model_dump(), "change_info": ch.model_dump()}
+        self.config.key_signing_keys[ksk_id] = ksk
+
+        change_id = self._gen_change_id()
+        change = ChangeInfo(
+            change_id=change_id,
+            status="pending",
+            comment=f"Created KSK '{name}' for zone {zone.name}",
+            submitted_at=now,
+        )
+        self.config.changes[change_id] = change
+
+        self._tick()
+        return {
+            "key_signing_key": ksk.model_dump(),
+            "change_info": change.model_dump(),
+        }
 
     @tool
-    def deactivate_key_signing_key(self, zone_id: str, ksk_id: str) -> dict:
-        """Deactivates a KeySigningKey.
+    def deactivate_key_signing_key(
+        self,
+        hosted_zone_id: str,
+        key_signing_key_id: str,
+    ) -> dict:
+        """Deactivates a KSK: changes status from 'active' to 'inactive'.
 
         Args:
-            zone_id: The ID of the hosted zone.
-            ksk_id: The ID of the KSK to deactivate.
+            hosted_zone_id: ID of the hosted zone.
+            key_signing_key_id: ID of the KSK to deactivate.
 
         Returns:
-            Dictionary with change_info.
+            Empty dict on success.
+
+        Raises:
+            ValueError: InvalidKeySigningKeyStatus if not active.
         """
-        _check_throttle(self.config)
-        self._auto_complete()
-        self._get_zone(zone_id)
-        k = self.config.key_signing_keys.get(ksk_id)
-        if k is None:
-            raise RuntimeError(f"KSK '{ksk_id}' not found")
-        if k.zone_id != zone_id:
-            raise RuntimeError("KSK does not belong to zone")
-        if k.ksk_status != "active":
-            raise RuntimeError(f"KSK is '{k.ksk_status}', only ACTIVE can be deactivated")
-        k.ksk_status = "inactive"
-        return {"change_info": self._create_change(f"Deactivated KSK").model_dump()}
+        self._propagate_changes()
+        self._check_api_rate_limit()
+
+        ksk = self.config.key_signing_keys.get(key_signing_key_id)
+        if ksk is None:
+            raise ValueError(f"NoSuchKeySigningKey: KSK '{key_signing_key_id}' not found")
+
+        if ksk.hosted_zone_id != hosted_zone_id:
+            raise ValueError(f"InvalidInput: KSK '{key_signing_key_id}' does not belong to zone '{hosted_zone_id}'")
+
+        if ksk.status != "active":
+            raise ValueError(f"InvalidKeySigningKeyStatus: KSK '{key_signing_key_id}' is not active (status: {ksk.status})")
+
+        ksk.status = "inactive"
+
+        self._tick()
+        return {}
 
     @tool
-    def delete_key_signing_key(self, zone_id: str, ksk_id: str) -> dict:
-        """Deletes a KeySigningKey.
+    def delete_key_signing_key(
+        self,
+        hosted_zone_id: str,
+        key_signing_key_id: str,
+    ) -> dict:
+        """Deletes a KSK. Must be in 'inactive' status first.
 
         Args:
-            zone_id: The ID of the hosted zone.
-            ksk_id: The ID of the KSK to delete.
+            hosted_zone_id: ID of the hosted zone.
+            key_signing_key_id: ID of the KSK to delete.
 
         Returns:
-            Dictionary with change_info.
+            Empty dict on success.
+
+        Raises:
+            ValueError: InvalidKeySigningKeyStatus if active (G15, G16).
         """
-        _check_throttle(self.config)
-        self._auto_complete()
-        self._get_zone(zone_id)
-        k = self.config.key_signing_keys.get(ksk_id)
-        if k is None:
-            raise RuntimeError(f"KSK '{ksk_id}' not found")
-        if k.zone_id != zone_id:
-            raise RuntimeError("KSK does not belong to zone")
-        if k.ksk_status != "inactive":
-            raise RuntimeError(f"KSK is '{k.ksk_status}', must be deactivated first")
-        self.config.key_signing_keys.pop(ksk_id, None)
-        return {"change_info": self._create_change(f"Deleted KSK").model_dump()}
+        self._propagate_changes()
+        self._check_api_rate_limit()
+
+        ksk = self.config.key_signing_keys.get(key_signing_key_id)
+        if ksk is None:
+            raise ValueError(f"NoSuchKeySigningKey: KSK '{key_signing_key_id}' not found")
+
+        if ksk.hosted_zone_id != hosted_zone_id:
+            raise ValueError(f"InvalidInput: KSK '{key_signing_key_id}' does not belong to zone '{hosted_zone_id}'")
+
+        if ksk.status == "active":
+            raise ValueError(f"InvalidKeySigningKeyStatus: KSK '{key_signing_key_id}' is still active; deactivate it first")
+
+        if ksk.status == "inactive":
+            del self.config.key_signing_keys[key_signing_key_id]
+            self._tick()
+            return {}
+
+        # Other statuses can't be deleted
+        raise ValueError(f"InvalidKeySigningKeyStatus: KSK '{key_signing_key_id}' cannot be deleted (status: {ksk.status})")
+
+    # ---------- CIDR Collection Operations ----------
 
     @tool
-    def create_cidr_collection(self, collection_name: str) -> dict:
-        """Creates a CIDR collection.
+    def create_cidr_collection(self, name: str) -> dict:
+        """Creates a CIDR collection for IP-based routing.
 
         Args:
-            collection_name: Collection name, 1-64 chars.
+            name: Collection name. 1-64 characters.
 
         Returns:
-            Dictionary with cidr_collection.
+            Dict with 'cidr_collection' key.
+
+        Raises:
+            ValueError: TooManyCidrCollections (limit 5).
         """
-        _check_throttle(self.config)
-        self._auto_complete()
-        if len(self.config.cidr_collections) >= MAX_CIDR_COLLECTIONS:
-            raise RuntimeError(f"Max {MAX_CIDR_COLLECTIONS} collections")
-        cid = _gid("coll-")
-        c = CidrCollection(coll_id=cid, coll_name=collection_name, created_at=_now())
-        self.config.cidr_collections[cid] = c
-        return {"cidr_collection": c.model_dump()}
+        self._propagate_changes()
+        self._check_api_rate_limit()
+
+        if len(self.config.cidr_collections) >= 5:
+            raise ValueError("TooManyCidrCollections: Account limit of 5 CIDR collections reached")
+
+        if len(name) < 1 or len(name) > 64:
+            raise ValueError("InvalidInput: Collection name must be 1-64 characters")
+
+        now = self._current_iso()
+        col_id = self._gen_collection_id()
+
+        collection = CidrCollection(
+            collection_id=col_id,
+            name=name,
+            created_at=now,
+        )
+        self.config.cidr_collections[col_id] = collection
+
+        self._tick()
+        return {"cidr_collection": collection.model_dump()}
 
     @tool
-    def change_cidr_collection(self, cidr_coll_id: str, changes: List[dict]) -> dict:
-        """Adds or removes CIDR blocks.
+    def change_cidr_collection(
+        self,
+        collection_id: str,
+        changes: list,
+    ) -> dict:
+        """Adds or removes CIDR blocks in a CIDR collection.
 
         Args:
-            cidr_coll_id: The ID of the collection.
-            changes: List of changes with action, location_name, cidr_list.
+            collection_id: ID of the collection to modify.
+            changes: List of change dicts, each with:
+                    - action (str): 'PUT' or 'DELETE_IF_EXISTS'
+                    - location_name (str): Location name
+                    - cidr_list (list): List of CIDR strings
 
         Returns:
-            Dictionary with updated collection state.
+            Dict with 'cidr_collection' key.
+
+        Raises:
+            ValueError: CidrCollectionVersionMismatch, TooManyCidrBlocks, InvalidInput.
         """
-        _check_throttle(self.config)
-        self._auto_complete()
-        c = self._get_coll(cidr_coll_id)
-        for cs in changes:
-            action = cs.get("action", "PUT").upper()
-            if action not in ("PUT", "DELETE_IF_EXISTS"):
-                raise RuntimeError(f"Invalid action '{action}'")
-            ln = cs.get("location_name", "")
-            cl = cs.get("cidr_list", [])
+        self._propagate_changes()
+        self._check_api_rate_limit()
+
+        collection = self.config.cidr_collections.get(collection_id)
+        if collection is None:
+            raise ValueError(f"NoSuchCidrCollection: CIDR collection '{collection_id}' not found")
+
+        current_blocks = [b for b in self.config.cidr_blocks.values() if b.collection_id == collection_id]
+
+        for chg in changes:
+            action = chg.get("action", "").upper()
+            location_name = chg.get("location_name", "")
+            cidr_list = chg.get("cidr_list", [])
+
             if action == "PUT":
-                for cidr in cl:
-                    try:
-                        ipaddress.IPv4Network(cidr, strict=False)
-                    except ValueError as e:
-                        raise RuntimeError(f"Invalid CIDR '{cidr}': {e}")
-                    num_blocks = len(
-                        [b for b in self.config.cidr_blocks.values() if b.coll_id == cidr_coll_id]
-                    )
-                    if num_blocks >= MAX_CIDR_BLOCKS_PER_COLLECTION:
-                        raise RuntimeError(
-                            f"Max {MAX_CIDR_BLOCKS_PER_COLLECTION} blocks per collection"
-                        )
-                    bid = _gid("cblk-")
-                    self.config.cidr_blocks[bid] = CidrBlock(
-                        block_id=bid,
-                        coll_id=cidr_coll_id,
-                        location_name=ln,
+                for cidr in cidr_list:
+                    if not _is_valid_cidr(cidr):
+                        raise ValueError(f"InvalidInput: Invalid CIDR notation: {cidr}")
+                    # Check max 1000 blocks
+                    if len([b for b in self.config.cidr_blocks.values() if b.collection_id == collection_id]) >= 1000:
+                        raise ValueError("TooManyCidrBlocks: Maximum of 1000 CIDR blocks per collection")
+                    block_id = self._gen_block_id()
+                    block = CidrBlock(
+                        block_id=block_id,
+                        collection_id=collection_id,
+                        location_name=location_name,
                         cidr=cidr,
                     )
+                    self.config.cidr_blocks[block_id] = block
+
             elif action == "DELETE_IF_EXISTS":
-                for cidr in cl:
-                    to_remove = [
+                for cidr in cidr_list:
+                    to_delete = [
                         b for b in self.config.cidr_blocks.values()
-                        if b.coll_id == cidr_coll_id and b.location_name == ln and b.cidr == cidr
+                        if b.collection_id == collection_id
+                        and b.location_name == location_name
+                        and b.cidr == cidr
                     ]
-                    for br in to_remove:
-                        self.config.cidr_blocks.pop(br.block_id, None)
-        ub = [b for b in self.config.cidr_blocks.values() if b.coll_id == cidr_coll_id]
-        return {"collection": c.model_dump(), "blocks": [b.model_dump() for b in ub]}
+                    for b in to_delete:
+                        del self.config.cidr_blocks[b.block_id]
+
+            else:
+                raise ValueError(f"InvalidInput: Unsupported action '{action}'")
+
+        self._tick()
+        return {"cidr_collection": collection.model_dump()}
 
     @tool
     def list_cidr_collections(self, max_items: int = 100) -> dict:
-        """Lists CIDR collections.
+        """Lists CIDR collections for the account.
 
         Args:
-            max_items: Maximum collections to return.
+            max_items: Maximum results. Default 100.
 
         Returns:
-            Dictionary with cidr_collections and pagination info.
+            Dict with 'cidr_collections' list.
         """
-        _check_throttle(self.config)
-        self._auto_complete()
-        all_colls = sorted(self.config.cidr_collections.values(), key=lambda c: c.coll_id)
-        sel = all_colls[:max_items]
-        return {
-            "cidr_collections": [c.model_dump() for c in sel],
-            "is_truncated": len(all_colls) > max_items,
-            "max_items": max_items,
-        }
+        self._propagate_changes()
+        self._check_api_rate_limit()
+
+        sorted_cols = sorted(self.config.cidr_collections.values(), key=lambda c: c.collection_id)
+        page = sorted_cols[:max_items]
+
+        self._tick()
+        return {"cidr_collections": [c.model_dump() for c in page]}
+
+    # ---------- Change/Status Operations ----------
+
+    @tool
+    def get_change(self, change_id: str) -> dict:
+        """Retrieves the status of a change batch.
+
+        Args:
+            change_id: Change ID (format '/change/C1PA6795UKMFR9').
+
+        Returns:
+            Dict with 'change_info' key.
+        """
+        self._propagate_changes()
+        self._check_api_rate_limit()
+
+        change = self.config.changes.get(change_id)
+        if change is None:
+            raise ValueError(f"NoSuchChange: change '{change_id}' not found")
+
+        self._tick()
+        return {"change_info": change.model_dump()}
 
 
 TOOL_CLASS = DnsManager

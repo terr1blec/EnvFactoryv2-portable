@@ -1,5 +1,6 @@
 import json
 import os
+import re
 import sys
 import time
 
@@ -7,7 +8,7 @@ _BASE_DIR = os.path.dirname(os.path.dirname(os.path.dirname(__file__)))
 if _BASE_DIR not in sys.path:
     sys.path.insert(0, _BASE_DIR)
 
-from flask import Flask, render_template, request, jsonify
+from flask import Blueprint, render_template, request, jsonify
 
 from src.data.judge_sft import (
     DEFAULT_SYSTEM_PROMPT as DEFAULT_JUDGE_SYSTEM_PROMPT,
@@ -16,17 +17,31 @@ from src.data.judge_sft import (
     trajectory_to_sft_messages,
 )
 
-app = Flask(__name__)
+# Mounted at /data by viewer.py, which is the single entry point for both the
+# log viewer and the data viewer.
+data_bp = Blueprint('data', __name__)
 
 SAMPLE_FILE_EXTENSION = ".json"
 _DATA_ROOT = os.path.join(_BASE_DIR, "data")
 
-# Caches: a short-lived directory scan and an mtime-validated per-file parse cache.
-_scan_cache = None            # {'_key': cache_key, 'files': [paths], 'ts': float}
+# A sample is identified by its filename (minus extension); QueryGen writes the
+# sample and its GenLogger log under the same ``YYYYMMDD_HHMMSS``-prefixed
+# basename, which is also how log↔sample counterparts are matched. Requiring the
+# prefix keeps sample ids unique and skips foreign JSON that happens to live
+# under ``data/`` (mirrors the same guard in log_viewer).
+_SAMPLE_FILENAME_RE = re.compile(r'\d{8}_\d{6}')
+
+# Caches: short-lived directory scans (one per selection), an mtime-validated
+# per-file parse cache for the heavy full parse, and a much larger meta cache
+# holding only the tiny per-file header the dropdown catalog needs.
+_scan_cache = {}              # cache_key -> {'files': [paths], 'ts': float}
 _SCAN_CACHE_TTL_SECONDS = 10
 
 _sample_cache = {}            # file_path -> {'mtime', 'data', 'ts'}
 _MAX_SAMPLE_CACHE_SIZE = 64
+
+_meta_cache = {}              # file_path -> {'mtime', 'meta', 'ts'} (meta may be None)
+_MAX_META_CACHE_SIZE = 4096
 
 
 # ---------- Data directory discovery ----------
@@ -68,30 +83,31 @@ def _selected_data_folders(selected_dirs):
 
 # ---------- Scanning & loading ----------
 def scan_sample_folders(force_refresh=False, selected_dirs=None):
-    """Return sample JSON file paths under the selected dirs, newest first (cached)."""
-    global _scan_cache
+    """Return sample JSON file paths under the selected dirs, newest first.
 
+    Cached per directory-selection key, so switching selections back and forth
+    doesn't rescan. ``force_refresh`` drops every cached scan.
+    """
     now = time.time()
     cache_key = 'all' if selected_dirs is None else tuple(sorted(selected_dirs))
-    folders = _selected_data_folders(selected_dirs)
-
-    if (not force_refresh and _scan_cache is not None
-            and _scan_cache['_key'] == cache_key
-            and now - _scan_cache['ts'] < _SCAN_CACHE_TTL_SECONDS):
-        return _scan_cache['files']
+    if force_refresh:
+        _scan_cache.clear()
+    entry = _scan_cache.get(cache_key)
+    if entry is not None and now - entry['ts'] < _SCAN_CACHE_TTL_SECONDS:
+        return entry['files']
 
     files = []
-    for folder in folders:
+    for folder in _selected_data_folders(selected_dirs):
         for root, _dirs, names in os.walk(folder):
             for name in names:
-                if name.endswith(SAMPLE_FILE_EXTENSION):
+                if name.endswith(SAMPLE_FILE_EXTENSION) and _SAMPLE_FILENAME_RE.match(name):
                     files.append(os.path.join(root, name))
 
     # Newest first: the zero-padded YYYYMMDD_HHMMSS filename prefix makes
     # reverse-alphabetical order the same as reverse-chronological.
     files.sort(key=os.path.basename, reverse=True)
 
-    _scan_cache = {'_key': cache_key, 'files': files, 'ts': now}
+    _scan_cache[cache_key] = {'files': files, 'ts': now}
     return files
 
 
@@ -339,28 +355,84 @@ def _judge_sft_preview(attempt, judge_config):
 
 
 # ---------- Cross-sample index (for the Environment / Sample dropdowns) ----------
-def build_sample_catalog(indices):
-    """Load each sample's lightweight meta once, for the sample/env dropdowns.
+def _extract_meta(raw, file_path):
+    """Lightweight catalog header from a raw sample dict, or None if not a sample."""
+    if not isinstance(raw, dict) or 'turns' not in raw:
+        return None
+    n_turns = len(raw.get('turns') or []) + (1 if isinstance(raw.get('current_turn'), dict) else 0)
+    return {
+        'id': os.path.splitext(os.path.basename(file_path))[0],
+        'file_path': file_path,
+        'envs': raw.get('envs', []) or [],
+        'mode': raw.get('mode', ''),
+        'completed': bool(raw.get('completed')),
+        'error': raw.get('error'),
+        'n_turns': n_turns,
+    }
 
-    Returns ``(catalog, environments)`` where catalog is ``[{id, envs, mode,
-    completed, error, n_turns}]`` in newest-first order and environments is the
-    sorted union of every sample's envs.
+
+def load_sample_meta(file_path):
+    """Catalog header for one sample, without keeping the heavy parse around.
+
+    The dropdown catalog touches every listed file on each page load, and the
+    full-parse cache is far too small to hold them all — so metas get their own
+    mtime-validated cache. A file is re-read only when it changes; non-sample
+    JSON caches as None so junk files aren't re-read either. A current full
+    parse is reused when available.
     """
-    catalog, env_set = [], set()
-    for idx in indices:
-        data = load_sample_by_file(idx['file_path'])
-        if data is None:
-            continue
-        env_set.update(data['envs'])
-        catalog.append({
+    try:
+        mtime = os.path.getmtime(file_path)
+    except OSError:
+        return None
+    cached = _meta_cache.get(file_path)
+    if cached and cached['mtime'] == mtime:
+        cached['ts'] = time.time()
+        return cached['meta']
+
+    full = _sample_cache.get(file_path)
+    if full and full['mtime'] == mtime:
+        data = full['data']
+        meta = {
             'id': data['sample_id'],
-            'file_path': idx['file_path'],
+            'file_path': file_path,
             'envs': data['envs'],
             'mode': data['mode'],
             'completed': data['completed'],
             'error': data['error'],
             'n_turns': data['n_turns'],
-        })
+        }
+    else:
+        try:
+            with open(file_path, 'r', encoding='utf-8') as f:
+                meta = _extract_meta(json.load(f), file_path)
+        except (OSError, json.JSONDecodeError) as e:
+            print(f"Error reading file {file_path}: {e}")
+            return None
+
+    _meta_cache[file_path] = {'mtime': mtime, 'meta': meta, 'ts': time.time()}
+    if len(_meta_cache) > _MAX_META_CACHE_SIZE:
+        keep = int(_MAX_META_CACHE_SIZE * 0.8)
+        newest = dict(sorted(_meta_cache.items(), key=lambda kv: kv[1]['ts'])[-keep:])
+        _meta_cache.clear()
+        _meta_cache.update(newest)
+    return meta
+
+
+def build_sample_catalog(indices):
+    """Collect each sample's lightweight meta, for the sample/env dropdowns.
+
+    Returns ``(catalog, environments)`` where catalog is ``[{id, envs, mode,
+    completed, error, n_turns}]`` in newest-first order and environments is the
+    sorted union of every sample's envs. Only the meta cache is touched; no
+    sample is fully parsed here.
+    """
+    catalog, env_set = [], set()
+    for idx in indices:
+        meta = load_sample_meta(idx['file_path'])
+        if meta is None:
+            continue
+        env_set.update(meta['envs'])
+        catalog.append(meta)
     return catalog, sorted(env_set)
 
 
@@ -370,6 +442,22 @@ def samples_for_env(catalog, selected_env):
         entry['id'] for entry in catalog
         if selected_env == 'All' or selected_env in entry['envs']
     ]
+
+
+def find_run_counterpart(sample_id):
+    """Log-viewer run id matching this sample, or None.
+
+    QueryGen writes the query sample and the GenLogger log under the same
+    timestamped basename (data/<dir>/X.json ↔ log/<dir>/X.json), so an exact
+    id match identifies the counterpart. Imported lazily to avoid a circular
+    import (log_viewer looks up samples here the same way).
+    """
+    import log_viewer
+    try:
+        indices = log_viewer.get_run_indices()
+    except OSError:
+        return None
+    return next((idx['id'] for idx in indices if idx['id'] == sample_id), None)
 
 
 # ---------- Outline & summary for one selected sample ----------
@@ -450,7 +538,7 @@ def _pretty_init_state(init_state):
 
 
 # ---------- Routes ----------
-@app.route('/')
+@data_bp.route('/')
 def index():
     """Main page: render filters and a lightweight outline for one selected sample."""
     selected_sample = request.args.get('sample', 'All')
@@ -478,7 +566,9 @@ def index():
     sample_meta, scenario, init_state_json = None, '', {}
     turn_options, step_options, attempt_options = [], [], []
     turns_outline, summary_rows, summary_total = [], [], {}
+    run_counterpart = None
     if selected_sample is not None:
+        run_counterpart = find_run_counterpart(selected_sample)
         idx = find_sample_index(selected_sample, indices)
         sample_data = load_sample_by_file(idx['file_path']) if idx else None
         if sample_data:
@@ -543,11 +633,12 @@ def index():
                            init_state_json=init_state_json,
                            turns_outline=turns_outline,
                            summary_rows=summary_rows,
-                           summary_total=summary_total)
+                           summary_total=summary_total,
+                           run_counterpart=run_counterpart)
 
 
 # ---------- API endpoints ----------
-@app.route('/api/samples')
+@data_bp.route('/api/samples')
 def api_samples():
     """Paginated list of available samples."""
     page = request.args.get('page', 1, type=int)
@@ -569,7 +660,7 @@ def api_samples():
     })
 
 
-@app.route('/api/sample/<sample_id>/task/<int:turn_idx>/<int:task_idx>')
+@data_bp.route('/api/sample/<sample_id>/task/<int:turn_idx>/<int:task_idx>')
 def api_sample_task(sample_id, turn_idx, task_idx):
     """Return one task's spec and all its attempts for lazy loading."""
     idx = find_sample_index(sample_id, get_sample_indices())
@@ -613,7 +704,7 @@ def api_sample_task(sample_id, turn_idx, task_idx):
             'is_best': best_sig is not None and _attempt_sig(attempt) == best_sig,
         })
 
-    return jsonify({
+    resp = jsonify({
         'sample_id': sample_id,
         'turn_idx': turn_idx,
         'task_idx': task_idx,
@@ -629,14 +720,18 @@ def api_sample_task(sample_id, turn_idx, task_idx):
         **grade_split,
         'attempts': attempts,
     })
+    # Conditional GET: reopening an unchanged task revalidates to a 304 instead
+    # of re-shipping every attempt trajectory.
+    try:
+        resp.set_etag(f"{os.path.getmtime(idx['file_path'])}-{attempt_filter}")
+    except OSError:
+        return resp
+    resp.cache_control.no_cache = True
+    return resp.make_conditional(request)
 
 
-@app.route('/api/data-directories')
+@data_bp.route('/api/data-directories')
 def api_data_directories():
     """List available data directories."""
     dirs = get_available_data_directories()
     return jsonify({'data_directories': dirs, 'total': len(dirs)})
-
-
-if __name__ == '__main__':
-    app.run(debug=True, host='0.0.0.0', port=5003)

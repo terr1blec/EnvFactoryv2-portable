@@ -1,176 +1,278 @@
 from pydantic import BaseModel, Field
-from typing import Dict, List
-import random
+from typing import Dict, List, Optional
 import math
 
 from src.utils.decorator import tool
 
-
-# ---------------------------------------------------------------------------
+# ============================================================
 # Database Schema — Pydantic v2 models
-# ---------------------------------------------------------------------------
+# ============================================================
+
+class PipelineEntry(BaseModel):
+    """A single shipment in transit between echelons."""
+    qty: int = Field(..., ge=0, description="Quantity of units in this shipment")
+    weeks_remaining: int = Field(..., ge=0, le=2, description="Weeks until this shipment arrives (0 = arriving now)")
 
 class Echelon(BaseModel):
-    """A single echelon in the supply chain (retailer, wholesaler, distributor, or factory)."""
-    echelon_id: str = Field(
-        description="Unique identifier: 'retailer', 'wholesaler', 'distributor', or 'factory'"
-    )
-    inventory: int = Field(
-        default=12, ge=0,
-        description="Current on-hand inventory at the end of the week"
-    )
-    backlog: int = Field(
-        default=0, ge=0,
-        description="Cumulative unfilled orders from the downstream echelon; never negative"
-    )
-    pipeline: List[dict] = Field(
-        default_factory=lambda: [
-            {"qty": 4, "weeks_remaining": 2},
-            {"qty": 4, "weeks_remaining": 1},
-        ],
-        description="In-transit goods en route from the upstream supplier. "
-                    "Each entry: {'qty': int, 'weeks_remaining': int}. "
-                    "Entries with weeks_remaining == 0 have arrived and are summed into goods_received."
-    )
-    order_placed: int = Field(
-        default=0, ge=0,
-        description="Order quantity the agent set for this echelon this week "
-                    "(after possible rounding or capping)"
-    )
-    goods_received: int = Field(
-        default=0, ge=0,
-        description="Units received from the upstream supplier this week "
-                    "(sum of pipeline entries that arrived)"
-    )
-    goods_shipped: int = Field(
-        default=0, ge=0,
-        description="Units shipped downstream this week "
-                    "(min of available inventory and total demand)"
-    )
+    """A single echelon in the 4-tier supply chain."""
+    echelon_id: str = Field(..., description="One of 'retailer', 'wholesaler', 'distributor', 'factory'")
+    inventory: int = Field(default=12, ge=0, description="Units on hand at the start of the week")
+    backlog: int = Field(default=0, ge=0, description="Cumulative unfilled orders from downstream")
+    pipeline: List[PipelineEntry] = Field(default_factory=list, description="In-transit goods en route to this echelon (FIFO)")
+    order_placed: int = Field(default=0, ge=0, le=50, description="Units ordered by this echelon from upstream this week")
+    goods_received: int = Field(default=0, ge=0, description="Units arriving this week from pipeline")
+    goods_shipped: int = Field(default=0, ge=0, description="Units shipped downstream this week")
+    holding_cost_rate: float = Field(default=1.0, ge=0.0, description="Cost per unit per week held")
+    backlog_cost_rate: float = Field(default=2.0, ge=0.0, description="Cost per unit per week backlogged")
 
+class WeekHistory(BaseModel):
+    """A single week's record for one echelon."""
+    week: int = Field(..., ge=1, description="Week number")
+    inventory_start: int = Field(..., ge=0, description="Inventory at start of the week before processing")
+    goods_received: int = Field(..., ge=0, description="Units received from pipeline this week")
+    demand_faced: int = Field(..., ge=0, description="Total demand faced this week (customer demand for retailer, downstream order + backlog for others)")
+    goods_shipped: int = Field(..., ge=0, description="Units shipped downstream this week")
+    backlog: int = Field(..., ge=0, description="Backlog remaining after fulfillment")
+    inventory_end: int = Field(..., ge=0, description="Inventory after all processing (before spoilage)")
+    order_placed: int = Field(..., ge=0, description="Units ordered by this echelon in this week")
+    holding_cost: float = Field(..., ge=0.0, description="Holding cost incurred this week")
+    backlog_cost: float = Field(..., ge=0.0, description="Backlog cost incurred this week")
 
 class PipelinePulseState(BaseModel):
-    """Top-level scenario model holding the full supply-chain state."""
+    """Top-level state holding the complete simulation state."""
+    current_week: int = Field(default=1, ge=1, le=35, description="Current simulation week index")
+    is_active: bool = Field(default=True, description="Whether the episode is still running")
+    total_calls: int = Field(default=0, ge=0, le=250, description="Number of tool calls made so far")
+    call_limit: int = Field(default=250, ge=1, description="Maximum allowed tool calls")
+    cumulative_cost: float = Field(default=0.0, ge=0.0, description="Total accumulated holding + backlog costs")
+    win_threshold: float = Field(default=2000.0, ge=0.0, description="Hidden threshold cumulative_cost must be below to win")
+    episode_seed: int = Field(default=42, ge=0, description="Random seed for variations (demand step week, win threshold)")
+    step_change_week: int = Field(default=5, ge=4, le=6, description="Week when customer demand steps from 4 to 8")
+    echelons: Dict[str, Echelon] = Field(default_factory=dict, description="Four echelons keyed by id")
+    history: Dict[str, List[WeekHistory]] = Field(default_factory=dict, description="Per-echelon weekly history logs")
+    events: List[str] = Field(default_factory=list, description="Events generated during the most recent week processing")
 
-    current_week: int = Field(
-        default=1, ge=1, le=35,
-        description="Current simulation week; starts at 1, increments by 1 after each successful place_orders."
-    )
-    is_active: bool = Field(
-        default=True,
-        description="True while the episode is ongoing; set to False when declare_success succeeds "
-                    "or when total_calls reaches call_limit."
-    )
-    total_calls: int = Field(
-        default=0, ge=0,
-        description="Accumulated number of tool calls made this episode."
-    )
-    call_limit: int = Field(
-        default=250, ge=0,
-        description="Hard cap on total tool calls per episode."
-    )
-    customer_demand: int = Field(
-        default=4, ge=0,
-        description="Customer demand at the Retailer for the current week. "
-                    "Changes stepwise from 4 to 8 between weeks 4-6."
-    )
-    cumulative_cost: float = Field(
-        default=0.0, ge=0.0,
-        description="Sum of all holding and backlog costs incurred so far."
-    )
-    win_threshold: float = Field(
-        default=2000.0, ge=0.0, exclude=True,
-        description="Hidden cost threshold for success (~$1800–$2500)."
-    )
-    episode_seed: int = Field(
-        default=42, ge=0,
-        description="Seed used for deterministic RNG (demand step week, win threshold)."
-    )
-    demand_step_week: int = Field(
-        default=5, ge=4, le=6, exclude=True,
-        description="Week when customer demand steps from 4 to 8."
-    )
-    events: List[str] = Field(
-        default_factory=list,
-        description="Events logged during the current week's processing (cleared each week)."
-    )
+    class Config:
+        # Ensure that model_dump() returns a clean dict matching the schema
+        pass
 
-    # The four echelons
-    retailer: Echelon = Field(
-        default_factory=lambda: Echelon(echelon_id="retailer")
-    )
-    wholesaler: Echelon = Field(
-        default_factory=lambda: Echelon(echelon_id="wholesaler")
-    )
-    distributor: Echelon = Field(
-        default_factory=lambda: Echelon(echelon_id="distributor")
-    )
-    factory: Echelon = Field(
-        default_factory=lambda: Echelon(echelon_id="factory")
-    )
+DATABASE_SCHEMA = [PipelineEntry, Echelon, WeekHistory, PipelinePulseState]
 
-    # Per-echelon historical logs
-    retailer_history: List[dict] = Field(default_factory=list)
-    wholesaler_history: List[dict] = Field(default_factory=list)
-    distributor_history: List[dict] = Field(default_factory=list)
-    factory_history: List[dict] = Field(default_factory=list)
-
-
-DATABASE_SCHEMA = [Echelon, PipelinePulseState]
-
-
-# ---------------------------------------------------------------------------
+# ============================================================
 # Environment Class
-# ---------------------------------------------------------------------------
+# ============================================================
 
 class PipelinePulse:
-    """A 4-echelon serial supply chain simulation over 35 weeks.
+    """Multi-echelon supply chain simulation over 35 weeks.
 
-    The agent places weekly orders for each echelon, managing inventory, backlog,
-    and pipeline flows while discovering hidden lead times, demand patterns, batch
-    constraints, capacity limits, and spoilage caps.
+    The agent manages orders for Retailer, Wholesaler, Distributor, and Factory.
+    Goods flow downstream through hidden 2-week lead times. Hidden mechanics
+    include batch-ordering constraints, capacity limits, spoilage, and a
+    step-change customer demand pattern.
     """
 
+    ECHELON_ORDER = ["retailer", "wholesaler", "distributor", "factory"]
+    DOWNSTREAM_MAP = {
+        "wholesaler": "retailer",
+        "distributor": "wholesaler",
+        "factory": "distributor",
+    }
+
     def __init__(self, config: dict):
-        """Initialize the environment; ALL state lives in self.config."""
+        """Initialize environment; ALL state lives in self.config."""
+        # Build default echelons if not provided
+        if "echelons" not in config or not config.get("echelons"):
+            config["echelons"] = self._default_echelons()
+
+        if "history" not in config or not config.get("history"):
+            config["history"] = {eid: [] for eid in self.ECHELON_ORDER}
+
+        # Derive step_change_week and win_threshold from episode_seed if not explicitly set
+        if "episode_seed" in config and "step_change_week" not in config:
+            config["step_change_week"] = self._derive_step_change_week(config["episode_seed"])
+        if "episode_seed" in config and "win_threshold" not in config:
+            config["win_threshold"] = self._derive_win_threshold(config["episode_seed"])
+
         self.config = PipelinePulseState(**config)
 
-        # Ensure customer_demand matches the starting week
-        self.config.customer_demand = self._demand_for_week(self.config.current_week)
+    # ----- helpers --------------------------------------------------
 
-    # -----------------------------------------------------------------------
-    # Private helpers
-    # -----------------------------------------------------------------------
+    @staticmethod
+    def _default_echelons() -> Dict[str, Echelon]:
+        """Return the four echelons with initial inventory and pipeline."""
+        def _make(ident: str) -> Echelon:
+            return Echelon(
+                echelon_id=ident,
+                inventory=12,
+                backlog=0,
+                pipeline=[
+                    PipelineEntry(qty=4, weeks_remaining=2),
+                    PipelineEntry(qty=4, weeks_remaining=1),
+                ],
+                order_placed=0,
+                goods_received=0,
+                goods_shipped=0,
+                holding_cost_rate=1.0,
+                backlog_cost_rate=2.0,
+            )
+        return {
+            "retailer": _make("retailer"),
+            "wholesaler": _make("wholesaler"),
+            "distributor": _make("distributor"),
+            "factory": _make("factory"),
+        }
 
-    def _demand_for_week(self, week: int) -> int:
-        """Return the customer demand for a given week (deterministic step function)."""
-        return 4 if week < self.config.demand_step_week else 8
+    @staticmethod
+    def _derive_step_change_week(seed: int) -> int:
+        """Derive the demand step-change week (4, 5, or 6) from the seed."""
+        return 4 + (seed % 3)
 
-    def _get_echelon(self, eid: str):
-        """Return the Echelon instance by its id string."""
-        return getattr(self.config, eid)
+    @staticmethod
+    def _derive_win_threshold(seed: int) -> float:
+        """Derive the hidden win threshold ($1800–$2500) from the seed."""
+        return 1800.0 + float(seed % 701)
 
-    def _build_echelon_dict(self) -> dict:
-        """Build the 'echelons' portion of the output dict from current state."""
-        result = {}
-        for eid in ("retailer", "wholesaler", "distributor", "factory"):
-            e = self._get_echelon(eid)
-            result[eid] = {
-                "inventory": e.inventory,
-                "backlog": e.backlog,
-                "goods_received": e.goods_received,
-                "goods_shipped": e.goods_shipped,
-                "pipeline": list(e.pipeline),
-            }
-        return result
+    def _get_customer_demand(self, week: int) -> int:
+        """Return the customer demand for the given week."""
+        if week < self.config.step_change_week:
+            return 4
+        return 8
 
-    def _record_history(self, eid: str, entry: dict):
-        """Append a history entry for the given echelon."""
-        getattr(self.config, f"{eid}_history").append(entry)
+    def _echelon_snapshot(self, eid: str) -> dict:
+        """Return a dict snapshot of one echelon's key fields."""
+        e = self.config.echelons[eid]
+        return {
+            "inventory": e.inventory,
+            "backlog": e.backlog,
+            "goods_received": e.goods_received,
+            "goods_shipped": e.goods_shipped,
+            "pipeline": [{"qty": p.qty, "weeks_remaining": p.weeks_remaining} for p in e.pipeline],
+        }
 
-    # -----------------------------------------------------------------------
-    # Agent tools
-    # -----------------------------------------------------------------------
+    def _all_echelons_snapshot(self) -> dict:
+        """Return snapshot dict for all echelons."""
+        return {eid: self._echelon_snapshot(eid) for eid in self.ECHELON_ORDER}
+
+    # ----- internal week processing --------------------------------
+
+    def _process_week(self, week: int) -> float:
+        """Run the internal week-processing routine.
+
+        Steps: A) Advance pipelines, B) Fulfill customer demand,
+        C) Fulfill internal orders, D) Process factory production,
+        E) Accrue costs, F) Check spoilage.
+
+        Returns the week cost.
+        """
+        echs = self.config.echelons
+        events = []
+        # Record inventory_start for history
+        inv_start = {eid: echs[eid].inventory for eid in self.ECHELON_ORDER}
+
+        # Reset goods_received and goods_shipped for the new week
+        for eid in self.ECHELON_ORDER:
+            echs[eid].goods_received = 0
+            echs[eid].goods_shipped = 0
+
+        # ---- Step A: Advance pipelines (all echelons simultaneously) ----
+        for eid in self.ECHELON_ORDER:
+            e = echs[eid]
+            arrived_qty = 0
+            remaining = []
+            for entry in e.pipeline:
+                new_wr = entry.weeks_remaining - 1
+                if new_wr == 0:
+                    arrived_qty += entry.qty
+                else:
+                    remaining.append(PipelineEntry(qty=entry.qty, weeks_remaining=new_wr))
+            e.pipeline = remaining
+            e.goods_received = arrived_qty
+            e.inventory += arrived_qty
+
+        # ---- Step B: Fulfill customer demand at Retailer ----
+        demand = self._get_customer_demand(week)
+        ret = echs["retailer"]
+        total_demand_retailer = demand + ret.backlog
+        shipped_retailer = min(ret.inventory, total_demand_retailer)
+        ret.goods_shipped = shipped_retailer
+        ret.inventory -= shipped_retailer
+        ret.backlog = total_demand_retailer - shipped_retailer
+
+        # ---- Step C: Fulfill internal orders ----
+        # Process in order: wholesaler, distributor, factory
+        for eid in ["wholesaler", "distributor", "factory"]:
+            e = echs[eid]
+            downstream_id = self.DOWNSTREAM_MAP[eid]
+            downstream_order = echs[downstream_id].order_placed
+            total_demand = downstream_order + e.backlog
+            shipped = min(e.inventory, total_demand)
+            e.goods_shipped = shipped
+            e.inventory -= shipped
+            e.backlog = total_demand - shipped
+            # Shipped goods go into the downstream echelon's pipeline (2-week lead time)
+            if shipped > 0:
+                echs[downstream_id].pipeline.append(
+                    PipelineEntry(qty=shipped, weeks_remaining=2)
+                )
+
+        # ---- Step D: Factory production ----
+        fac = echs["factory"]
+        prod_qty = fac.order_placed
+        if prod_qty > 0:
+            fac.pipeline.append(
+                PipelineEntry(qty=prod_qty, weeks_remaining=2)
+            )
+
+        # ---- Step E: Accrue costs ----
+        week_cost = 0.0
+        cost_details = {}  # Store per-echelon costs for history (pre-spoilage)
+        for eid in self.ECHELON_ORDER:
+            e = echs[eid]
+            holding = e.inventory * e.holding_cost_rate
+            backlog = e.backlog * e.backlog_cost_rate
+            week_cost += holding + backlog
+            cost_details[eid] = {"holding": holding, "backlog": backlog}
+        self.config.cumulative_cost += week_cost
+
+        # ---- Step F: Spoilage check ----
+        for eid in self.ECHELON_ORDER:
+            e = echs[eid]
+            if e.inventory > 30:
+                excess = e.inventory - 30
+                e.inventory = 30
+                events.append(
+                    f"Inventory capacity exceeded at {eid}. {excess} units discarded as spoilage."
+                )
+
+        # ---- Record history ----
+        for eid in self.ECHELON_ORDER:
+            e = echs[eid]
+            # Demand faced: for retailer it's customer demand; for others it's downstream's order_placed
+            if eid == "retailer":
+                demand_faced = demand
+            else:
+                downstream_id = self.DOWNSTREAM_MAP[eid]
+                demand_faced = echs[downstream_id].order_placed
+            # Use costs accrued in Step E (pre-spoilage) for accurate history
+            hist_entry = WeekHistory(
+                week=week,
+                inventory_start=inv_start[eid],
+                goods_received=e.goods_received,
+                demand_faced=demand_faced,
+                goods_shipped=e.goods_shipped,
+                backlog=e.backlog,
+                inventory_end=e.inventory,
+                order_placed=e.order_placed,
+                holding_cost=cost_details[eid]["holding"],
+                backlog_cost=cost_details[eid]["backlog"],
+            )
+            self.config.history[eid].append(hist_entry)
+
+        # Store events
+        self.config.events = events
+        return week_cost
+
+    # ----- Agent-facing tools --------------------------------------
 
     @tool
     def place_orders(
@@ -180,365 +282,230 @@ class PipelinePulse:
         distributor_order: int,
         factory_order: int,
     ) -> dict:
-        """Advance the simulation by one week.
+        """Submit weekly order quantities and advance the simulation by one week.
 
-        Validates inputs, applies hidden batch and capacity constraints, then
-        runs the week-processing routine: advance pipelines, fulfill demand,
-        produce, accrue costs, and check spoilage.
+        Validates all orders are integers 0–50. Applies hidden constraints:
+        factory_order must be a multiple of 4 (rounded up if not) and cannot exceed 12 (capped silently).
+        Then runs the week-processing routine: advance pipelines, fulfill demand,
+        accrue costs, check spoilage. Increments current_week and total_calls.
 
         Args:
             retailer_order: Units ordered by Retailer from Wholesaler (0–50).
             wholesaler_order: Units ordered by Wholesaler from Distributor (0–50).
             distributor_order: Units ordered by Distributor from Factory (0–50).
-            factory_order: Production starts at Factory (0–50). Hidden constraints:
-                           must be multiple of 4 (rounded up) and ≤ 12 (capped).
+            factory_order: Production quantity at Factory (0–50); subject to batch multiple-of-4 and capacity 12.
 
         Returns:
-            Dictionary with the completed week's state, costs, and events.
+            A dictionary with the completed week summary: week_completed, customer_demand,
+            echelons snapshot, week_cost, cumulative_cost, and events.
         """
-        # --- preconditions ---
+        # Check if active
         if not self.config.is_active:
-            return {"error": "Episode is not active. Call reset to start a new episode."}
+            return {"error": "Episode is not active. Call reset() to start a new episode."}
 
-        if self.config.current_week > 35:
-            return {"error": "All 35 weeks have been completed. Call declare_success or reset."}
-
-        if self.config.total_calls >= self.config.call_limit:
-            self.config.is_active = False
-            return {"error": "Call limit reached. Episode terminated."}
-
-        # --- input validation ---
-        orders = [
+        # Validate types (basic Python validation)
+        for name, val in [
             ("retailer_order", retailer_order),
             ("wholesaler_order", wholesaler_order),
             ("distributor_order", distributor_order),
             ("factory_order", factory_order),
-        ]
-        for name, val in orders:
-            if not isinstance(val, int):
+        ]:
+            if not isinstance(val, int) or isinstance(val, bool):
                 return {"error": f"{name} must be an integer, got {type(val).__name__}."}
             if val < 0 or val > 50:
                 return {"error": f"{name} must be between 0 and 50, got {val}."}
 
-        week_num = self.config.current_week
+        events = []
+        factory_original = factory_order
 
-        # --- apply hidden factory constraints ---
-        # Batch constraint (must be multiple of 4)
-        if factory_order % 4 != 0:
-            rounded = math.ceil(factory_order / 4) * 4
-            self.config.events.append(
-                f"Factory production orders must be in batches of 4 units. "
-                f"Your order of {factory_order} has been rounded up to {rounded}."
-            )
-            factory_order = rounded
-
-        # Capacity constraint (max 12)
+        # -- Factory capacity constraint (cap to 12) --
         if factory_order > 12:
-            self.config.events.append(
-                f"Factory production capacity is limited. Your order of {factory_order} "
-                f"exceeds maximum. Order capped at 12."
+            events.append(
+                f"Factory production capacity is limited. Your order of {factory_order} exceeds maximum. Order capped at 12."
             )
             factory_order = 12
 
-        # --- store orders ---
-        self.config.retailer.order_placed = retailer_order
-        self.config.wholesaler.order_placed = wholesaler_order
-        self.config.distributor.order_placed = distributor_order
-        self.config.factory.order_placed = factory_order
-
-        # --- snapshot pre-week state for history ---
-        pre_state = {}
-        for eid in ("retailer", "wholesaler", "distributor", "factory"):
-            e = self._get_echelon(eid)
-            pre_state[eid] = {
-                "inventory_start": e.inventory,
-                "order_placed": e.order_placed,
-            }
-
-        # ----------------------------------------------------------------
-        # STEP A — Advance pipelines (all echelons simultaneously)
-        # ----------------------------------------------------------------
-        for eid in ("retailer", "wholesaler", "distributor", "factory"):
-            e = self._get_echelon(eid)
-            received = 0
-            remaining = []
-            for entry in e.pipeline:
-                entry["weeks_remaining"] -= 1
-                if entry["weeks_remaining"] == 0:
-                    received += entry["qty"]
-                else:
-                    remaining.append(entry)
-            e.pipeline = remaining
-            e.goods_received = received
-            e.inventory += received
-
-        # ----------------------------------------------------------------
-        # STEP B — Reveal and fulfill customer demand at Retailer
-        # ----------------------------------------------------------------
-        demand = self._demand_for_week(week_num)
-        self.config.customer_demand = demand
-
-        ret = self.config.retailer
-        total_demand_ret = demand + ret.backlog
-        shipped_ret = min(ret.inventory, total_demand_ret)
-        ret.goods_shipped = shipped_ret
-        ret.inventory -= shipped_ret
-        ret.backlog = total_demand_ret - shipped_ret
-
-        # ----------------------------------------------------------------
-        # STEP C — Fulfill internal orders (Wholesaler → Retailer,
-        #          Distributor → Wholesaler, Factory → Distributor)
-        # ----------------------------------------------------------------
-        # (supplier_eid, downstream_eid)
-        fulfillment_chain = [
-            ("wholesaler", "retailer"),
-            ("distributor", "wholesaler"),
-            ("factory", "distributor"),
-        ]
-        for supplier_eid, downstream_eid in fulfillment_chain:
-            sup = self._get_echelon(supplier_eid)
-            dwn = self._get_echelon(downstream_eid)
-
-            downstream_order = dwn.order_placed
-            total_demand_sup = downstream_order + sup.backlog
-            shipped_sup = min(sup.inventory, total_demand_sup)
-            sup.goods_shipped = shipped_sup
-            sup.inventory -= shipped_sup
-            sup.backlog = total_demand_sup - shipped_sup
-
-            # Enqueue shipped goods into downstream's pipeline (2-week lead time)
-            if shipped_sup > 0:
-                dwn.pipeline.append({"qty": shipped_sup, "weeks_remaining": 2})
-
-        # ----------------------------------------------------------------
-        # STEP D — Factory production pipeline
-        # ----------------------------------------------------------------
-        fac = self.config.factory
-        if fac.order_placed > 0:
-            fac.pipeline.append({"qty": fac.order_placed, "weeks_remaining": 2})
-
-        # ----------------------------------------------------------------
-        # STEP E — Accrue costs
-        # ----------------------------------------------------------------
-        week_cost = 0.0
-        for eid in ("retailer", "wholesaler", "distributor", "factory"):
-            e = self._get_echelon(eid)
-            holding_cost = e.inventory * 1.0
-            backlog_cost = e.backlog * 2.0
-            week_cost += holding_cost + backlog_cost
-            pre_state[eid]["holding_cost"] = holding_cost
-            pre_state[eid]["backlog_cost"] = backlog_cost
-            pre_state[eid]["inventory_end"] = e.inventory
-
-        self.config.cumulative_cost = round(
-            self.config.cumulative_cost + week_cost, 2
-        )
-
-        # ----------------------------------------------------------------
-        # STEP F — Spoilage (inventory capacity limit of 30)
-        # ----------------------------------------------------------------
-        for eid in ("retailer", "wholesaler", "distributor", "factory"):
-            e = self._get_echelon(eid)
-            if e.inventory > 30:
-                excess = e.inventory - 30
-                self.config.events.append(
-                    f"Inventory capacity exceeded at {eid}. {excess} units discarded as spoilage."
-                )
-                e.inventory = 30
-
-        # ----------------------------------------------------------------
-        # Record history for each echelon
-        # ----------------------------------------------------------------
-        downstream_map = {
-            "wholesaler": "retailer",
-            "distributor": "wholesaler",
-            "factory": "distributor",
-        }
-        for eid in ("retailer", "wholesaler", "distributor", "factory"):
-            e = self._get_echelon(eid)
-            snap = pre_state[eid]
-            entry = {
-                "week": week_num,
-                "inventory_start": snap["inventory_start"],
-                "goods_received": e.goods_received,
-                "goods_shipped": e.goods_shipped,
-                "backlog": e.backlog,
-                "inventory_end": e.inventory,
-                "order_placed": snap["order_placed"],
-                "holding_cost": snap["holding_cost"],
-                "backlog_cost": snap["backlog_cost"],
-            }
-            if eid == "retailer":
-                entry["customer_demand"] = demand
-            else:
-                entry["downstream_order"] = self._get_echelon(
-                    downstream_map[eid]
-                ).order_placed
-            self._record_history(eid, entry)
-
-        # ----------------------------------------------------------------
-        # Advance week and counters
-        # ----------------------------------------------------------------
-        self.config.current_week += 1
-        if self.config.current_week <= 35:
-            self.config.customer_demand = self._demand_for_week(
-                self.config.current_week
+        # -- Factory batch constraint (round up to multiple of 4) --
+        if factory_order % 4 != 0:
+            rounded = math.ceil(factory_order / 4) * 4
+            events.append(
+                f"Factory production orders must be in batches of 4 units. Your order of {factory_original} has been rounded up to {rounded}."
             )
+            factory_order = rounded
 
+        # Store the orders
+        self.config.echelons["retailer"].order_placed = retailer_order
+        self.config.echelons["wholesaler"].order_placed = wholesaler_order
+        self.config.echelons["distributor"].order_placed = distributor_order
+        self.config.echelons["factory"].order_placed = factory_order
+
+        week = self.config.current_week
+        week_cost = self._process_week(week)
+
+        # Prepend any factory constraint events to the week's events
+        self.config.events = events + self.config.events
+
+        # Advance week and calls
+        self.config.current_week += 1
         self.config.total_calls += 1
 
-        # --- build response ---
-        result = {
-            "week_completed": week_num,
-            "customer_demand": demand,
-            "echelons": self._build_echelon_dict(),
+        return {
+            "week_completed": week,
+            "customer_demand": self._get_customer_demand(week),
+            "echelons": self._all_echelons_snapshot(),
             "week_cost": round(week_cost, 2),
-            "cumulative_cost": self.config.cumulative_cost,
-            "events": list(self.config.events),
+            "cumulative_cost": round(self.config.cumulative_cost, 2),
+            "events": self.config.events,
         }
-        self.config.events.clear()
-        return result
-
-    # -----------------------------------------------------------------------
 
     @tool
     def get_snapshot(self) -> dict:
-        """Return the complete current state without advancing the simulation.
+        """Return a complete view of the current state without advancing the simulation.
 
-        No side effects. Returns the same structure as place_orders but
-        reflecting the state before any orders are placed for the current week.
-        The customer_demand field shows the demand that will apply in the
-        upcoming week.
+        Shows the current week, active status, cumulative cost, total calls,
+        the customer demand for the upcoming week, and full echelon data.
 
         Returns:
-            Dictionary with current week, demand, echelon states, and running totals.
+            A dictionary containing the current state snapshot.
         """
         return {
             "current_week": self.config.current_week,
-            "customer_demand": self.config.customer_demand,
-            "echelons": self._build_echelon_dict(),
-            "cumulative_cost": self.config.cumulative_cost,
-            "total_calls": self.config.total_calls,
             "is_active": self.config.is_active,
+            "total_calls": self.config.total_calls,
+            "call_limit": self.config.call_limit,
+            "cumulative_cost": round(self.config.cumulative_cost, 2),
+            "customer_demand": self._get_customer_demand(self.config.current_week),
+            "echelons": self._all_echelons_snapshot(),
         }
-
-    # -----------------------------------------------------------------------
 
     @tool
     def get_history(self, echelon_id: str) -> dict:
-        """Return a chronological log of the specified echelon's activity.
+        """Return the chronological activity log for a specific echelon.
 
         Args:
-            echelon_id: One of 'retailer', 'wholesaler', 'distributor', 'factory'.
+            echelon_id: One of "retailer", "wholesaler", "distributor", "factory".
 
         Returns:
-            Dictionary with echelon_id and a list of per-week history entries.
+            A dictionary with echelon_id and a list of weekly history entries.
         """
-        valid = {"retailer", "wholesaler", "distributor", "factory"}
-        if echelon_id not in valid:
+        valid_ids = {"retailer", "wholesaler", "distributor", "factory"}
+        if echelon_id not in valid_ids:
             return {
-                "error": f"Invalid echelon_id '{echelon_id}'. "
-                         f"Must be one of: {', '.join(sorted(valid))}."
+                "error": f"Invalid echelon_id '{echelon_id}'. Must be one of: {', '.join(sorted(valid_ids))}."
             }
+        history_list = self.config.history.get(echelon_id, [])
         return {
             "echelon_id": echelon_id,
-            "history": list(getattr(self.config, f"{echelon_id}_history")),
+            "history": [
+                {
+                    "week": h.week,
+                    "inventory_start": h.inventory_start,
+                    "goods_received": h.goods_received,
+                    "customer_demand": h.demand_faced,
+                    "goods_shipped": h.goods_shipped,
+                    "backlog": h.backlog,
+                    "inventory_end": h.inventory_end,
+                    "order_placed": h.order_placed,
+                    "holding_cost": round(h.holding_cost, 2),
+                    "backlog_cost": round(h.backlog_cost, 2),
+                }
+                for h in history_list
+            ],
         }
-
-    # -----------------------------------------------------------------------
 
     @tool
     def get_pipeline_graph(self) -> dict:
-        """Return a human-readable ASCII table of the current pipeline state.
+        """Return an ASCII table visualization of the current pipeline state for all echelons.
 
-        No side effects.
+        Shows units in transit with 2 weeks remaining, 1 week remaining, and just arrived.
 
         Returns:
-            Dictionary with a 'graph' string field containing the table.
+            A dictionary containing the pipeline graph as a string.
         """
-        lines = [
-            f"Pipeline Status (Week {self.config.current_week}):",
-            f"{'':20} {'In Transit (2 wk)':>18} | {'In Transit (1 wk)':>18} | {'Just Arrived':>12}",
-        ]
-        for eid in ("retailer", "wholesaler", "distributor", "factory"):
-            e = self._get_echelon(eid)
-            in_2 = sum(
-                entry["qty"] for entry in e.pipeline if entry["weeks_remaining"] == 2
-            )
-            in_1 = sum(
-                entry["qty"] for entry in e.pipeline if entry["weeks_remaining"] == 1
-            )
+        lines = [f"Pipeline Status (Week {self.config.current_week}):"]
+        header = f"{'':>20} | {'In Transit (2 wk)':>17} | {'In Transit (1 wk)':>17} | {'Just Arrived':>12}"
+        lines.append(header)
+        lines.append("-" * len(header))
+        for eid in self.ECHELON_ORDER:
+            e = self.config.echelons[eid]
+            wr2 = sum(p.qty for p in e.pipeline if p.weeks_remaining == 2)
+            wr1 = sum(p.qty for p in e.pipeline if p.weeks_remaining == 1)
             arrived = e.goods_received
-            label = (
-                f"{eid.capitalize()}:{'':8}"
-                if eid != "factory"
-                else f"{eid.capitalize()} (Prod):"
-            )
-            lines.append(f"{label:20} {in_2:>18} | {in_1:>18} | {arrived:>12}")
+            label = eid.capitalize()
+            if eid == "factory":
+                label = "Factory (Prod)"
+            lines.append(f"{label:>20} | {wr2:>17} | {wr1:>17} | {arrived:>12}")
         return {"graph": "\n".join(lines)}
-
-    # -----------------------------------------------------------------------
 
     @tool
     def declare_success(self) -> dict:
-        """Check win condition and declare success if met.
+        """Check whether the win condition has been met.
 
-        Conditions: cumulative_cost < hidden win_threshold AND all 35 weeks
-        completed (current_week > 35).
+        Requires cumulative_cost < win_threshold AND current_week > 35.
+        If both conditions are met, sets is_active=False and returns a success message.
+        Otherwise returns a descriptive failure message without modifying state.
 
         Returns:
-            Dictionary with a message describing the result.
+            A dictionary with a message indicating success or the reason for failure.
         """
         if self.config.current_week <= 35:
             return {
-                "message": (
-                    f"Cannot declare success yet. Only {self.config.current_week} "
-                    f"of 35 weeks completed."
-                )
+                "success": False,
+                "message": f"Cannot declare success yet. Only {self.config.current_week - 1} of 35 weeks completed."
             }
         if self.config.cumulative_cost >= self.config.win_threshold:
             return {
-                "message": (
-                    f"Cumulative cost ${self.config.cumulative_cost:.2f} exceeds "
-                    f"the required threshold. Improve your strategy."
-                )
+                "success": False,
+                "message": f"Cumulative cost ${self.config.cumulative_cost:.2f} exceeds the required threshold. Improve your strategy."
             }
+        # Success!
         self.config.is_active = False
         return {
-            "message": (
-                f"Success! Cumulative cost ${self.config.cumulative_cost:.2f} "
-                f"is below the threshold."
-            ),
             "success": True,
+            "message": f"Success! Cumulative cost ${self.config.cumulative_cost:.2f} is below the threshold."
         }
-
-    # -----------------------------------------------------------------------
 
     @tool
     def reset(self) -> dict:
         """Reinitialize the environment with a fresh random seed.
 
-        All state reset to defaults with a new demand step week and win threshold.
+        Generates a new episode_seed, step_change_week (4–6), and win_threshold ($1800–$2500).
+        All state is reset to defaults.
 
         Returns:
-            Dictionary with confirmation message and initial state snapshot.
+            A confirmation with the initial state snapshot.
         """
-        new_seed = self.config.episode_seed + 1
-        rng = random.Random(new_seed)
-        step_week = rng.choice([4, 5, 6])
-        threshold = round(rng.uniform(1800.0, 2500.0), 2)
+        # Generate a new seed deterministically from the current seed
+        new_seed = (self.config.episode_seed * 7 + 13) % 1000000
+        step_change = self._derive_step_change_week(new_seed)
+        threshold = self._derive_win_threshold(new_seed)
 
-        self.config = PipelinePulseState(
-            episode_seed=new_seed,
-            demand_step_week=step_week,
-            win_threshold=threshold,
-        )
-        # Ensure customer_demand is correct for week 1 with the new step_week
-        self.config.customer_demand = self._demand_for_week(self.config.current_week)
+        # Build fresh state
+        new_config = {
+            "current_week": 1,
+            "is_active": True,
+            "total_calls": 0,
+            "call_limit": 250,
+            "cumulative_cost": 0.0,
+            "win_threshold": threshold,
+            "episode_seed": new_seed,
+            "step_change_week": step_change,
+            "echelons": self._default_echelons(),
+            "history": {eid: [] for eid in self.ECHELON_ORDER},
+            "events": [],
+        }
+        self.config = PipelinePulseState(**new_config)
 
         return {
             "message": "Environment reset successfully.",
-            "initial_state": self.get_snapshot(),
+            "state": {
+                "current_week": self.config.current_week,
+                "is_active": self.config.is_active,
+                "cumulative_cost": round(self.config.cumulative_cost, 2),
+                "total_calls": self.config.total_calls,
+                "customer_demand": self._get_customer_demand(1),
+                "echelons": self._all_echelons_snapshot(),
+            },
         }
 
 

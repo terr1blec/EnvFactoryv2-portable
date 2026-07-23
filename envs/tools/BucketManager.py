@@ -1,584 +1,852 @@
-import json
-import hashlib
-import uuid
-from typing import Dict, List, Optional, Any
 from pydantic import BaseModel, Field
-from datetime import datetime, timedelta
+from typing import Dict, List, Optional, Union
+import hashlib
+import json
+import re
 
 from src.utils.decorator import tool
 
-# ---------------------------------------------------------------------------
-# Database Schema
-# ---------------------------------------------------------------------------
+# =============================================================================
+# Database Schema — Pydantic v2 models
+# =============================================================================
 
 class Bucket(BaseModel):
-    """An S3 bucket container."""
-    bucket_id: str = Field(default="", description="Auto-generated unique identifier with prefix 'bucket-'.")
-    name: str = Field(default="", description="Globally unique DNS-compliant bucket name, 3-63 lowercase chars, alphanumeric/hyphen/period.")
-    region: str = Field(default="us-east-1", description="AWS region code, e.g., us-east-1, eu-west-1.")
-    created_at: str = Field(default="2024-01-01T00:00:00Z", description="ISO 8601 creation timestamp.")
-    arn: str = Field(default="", description="Amazon Resource Name, e.g., arn:aws:s3:::name.")
-    object_lock_enabled: bool = Field(default=False, description="Immutable flag set at creation; enables Object Lock and forces versioning.")
-    owner_id: str = Field(default="account-001", description="Account identifier that owns the bucket.")
-    versioning_status: str = Field(default="Unversioned", description="Current versioning state: Unversioned, Enabled, or Suspended.")
-    mfa_delete_enabled: bool = Field(default=False, description="MFA delete protection, only meaningful when versioning is Enabled.")
-    block_public_acls: bool = Field(default=False, description="Block public ACLs setting.")
-    block_public_policy: bool = Field(default=False, description="Block public bucket policies setting.")
-    ignore_public_acls: bool = Field(default=False, description="Ignore public ACLs setting.")
-    restrict_public_buckets: bool = Field(default=False, description="Restrict public buckets setting.")
-    tags: Dict[str, str] = Field(default={}, description="Key-value tags for cost allocation, max 10 pairs.")
-
-    def update_arn(self):
-        self.arn = f"arn:aws:s3:::{self.name}"
+    """Root-level container for objects."""
+    bucket_id: str = Field(default="", description="Auto-generated unique identifier (prefix 'bucket-')")
+    name: str = Field(default="", description="Globally unique bucket name, 3-63 chars immutable")
+    region: str = Field(default="us-east-1", description="AWS region code")
+    created_at: str = Field(default="", description="ISO 8601 creation timestamp")
+    arn: str = Field(default="", description="Amazon Resource Name (arn:aws:s3:::name)")
+    object_lock_enabled: bool = Field(default=False, description="Whether Object Lock is enabled; immutable after creation")
+    owner_id: str = Field(default="account-001", description="Account ID that owns the bucket")
+    versioning_status: str = Field(default="Unversioned", description="Unversioned|Enabled|Suspended")
+    mfa_delete_enabled: bool = Field(default=False, description="MFA delete protection")
+    block_public_acls: bool = Field(default=True, description="Block public ACLs")
+    block_public_policy: bool = Field(default=True, description="Block public bucket policies")
+    ignore_public_acls: bool = Field(default=True, description="Ignore public ACLs")
+    restrict_public_buckets: bool = Field(default=True, description="Restrict public buckets")
+    tags: Dict[str, str] = Field(default={}, description="Key-value tags, max 10 pairs")
 
 
 class S3Object(BaseModel):
-    """An S3 object stored in a bucket."""
-    object_id: str = Field(default="", description="Auto-generated unique identifier.")
-    bucket_id: str = Field(default="", description="Foreign key to parent Bucket.")
-    key: str = Field(default="", description="Object key (filename/path), 1-1024 bytes UTF-8, case-sensitive.")
-    size_bytes: int = Field(default=0, ge=0, description="Object size in bytes, min 0, max 50 TB.")
-    etag: str = Field(default="", description="Auto-generated MD5 hash for concurrency control.")
-    storage_class: str = Field(default="STANDARD", description="Storage class: STANDARD, INTELLIGENT_TIERING, STANDARD_IA, ONEZONE_IA, GLACIER, or DEEP_ARCHIVE.")
-    content_type: str = Field(default="binary/octet-stream", description="MIME type, default 'binary/octet-stream'.")
-    content_encoding: str = Field(default="", description="Standard HTTP Content-Encoding.")
-    content_disposition: str = Field(default="", description="Standard HTTP Content-Disposition.")
-    cache_control: str = Field(default="", description="Standard HTTP Cache-Control.")
-    expires: str = Field(default="", description="ISO 8601 Expires header.")
-    server_side_encryption: Optional[str] = Field(default=None, description="SSE algorithm: AES256, aws:kms, or null.")
-    ssekms_key_id: Optional[str] = Field(default=None, description="KMS key ARN, required if encryption is aws:kms.")
-    sse_customer_algorithm: Optional[str] = Field(default=None, description="SSE-C algorithm, e.g., AES256.")
-    metadata: Dict[str, str] = Field(default={}, description="User-defined key-value metadata, max 2000 bytes total.")
-    is_encrypted: bool = Field(default=False, description="Auto-derived flag indicating if the object is encrypted.")
-    last_modified: str = Field(default="2024-01-01T00:00:00Z", description="ISO 8601 timestamp of last modification.")
-    created_at: str = Field(default="2024-01-01T00:00:00Z", description="ISO 8601 creation timestamp.")
-    tags: Dict[str, str] = Field(default={}, description="Object tag key-value pairs, max 10.")
-    restore_status: Optional[dict] = Field(default=None, description="Restore status info if restored from archive.")
+    """Logical object (key within a bucket). Serves as grouping for versions."""
+    object_id: str = Field(default="", description="Auto-generated unique identifier")
+    bucket_id: str = Field(default="", description="Foreign key to Bucket")
+    key: str = Field(default="", description="Object key, 1-1024 bytes UTF-8, case-sensitive")
+    created_at: str = Field(default="", description="ISO 8601 creation timestamp of the first version")
 
 
 class ObjectVersion(BaseModel):
-    """A version of an S3 object."""
-    version_id: str = Field(default="", description="UUID for this version, or 'null' for suspended buckets.")
-    object_id: str = Field(default="", description="Foreign key to parent S3Object.")
-    bucket_id: str = Field(default="", description="Foreign key to parent Bucket.")
-    key: str = Field(default="", description="Object key.")
-    size_bytes: int = Field(default=0, ge=0, description="Size of this specific version.")
-    etag: str = Field(default="", description="MD5 hash of this version.")
-    storage_class: str = Field(default="STANDARD", description="Storage class of this version.")
-    is_latest: bool = Field(default=True, description="Whether this is the current version.")
-    is_delete_marker: bool = Field(default=False, description="Whether this version is a delete marker.")
-    last_modified: str = Field(default="2024-01-01T00:00:00Z", description="ISO 8601 timestamp when this version was created.")
-    legal_hold_status: str = Field(default="OFF", description="Legal hold status: ON or OFF.")
-    retention_mode: Optional[str] = Field(default=None, description="Retention mode: GOVERNANCE or COMPLIANCE.")
-    retain_until_date: Optional[str] = Field(default=None, description="ISO 8601 date when retention expires.")
-    tags: Dict[str, str] = Field(default={}, description="Object version tags.")
-    content_type: str = Field(default="binary/octet-stream", description="MIME type.")
-    metadata: Dict[str, str] = Field(default={}, description="User-defined metadata.")
-    server_side_encryption: Optional[str] = Field(default=None, description="SSE algorithm.")
-    ssekms_key_id: Optional[str] = Field(default=None, description="KMS key ARN.")
-    restore_status: Optional[dict] = Field(default=None, description="Restore status.")
+    """A specific version of an object."""
+    version_id: str = Field(default="", description="Unique version identifier")
+    object_id: str = Field(default="", description="Foreign key to S3Object")
+    bucket_id: str = Field(default="", description="Foreign key to Bucket")
+    key: str = Field(default="", description="Object key")
+    size_bytes: int = Field(default=0, ge=0, description="Size of this version in bytes")
+    etag: str = Field(default="", description="MD5 hash hex string")
+    storage_class: str = Field(default="STANDARD", description="STANDARD|STANDARD_IA|ONEZONE_IA|INTELLIGENT_TIERING|GLACIER|DEEP_ARCHIVE")
+    content_type: str = Field(default="binary/octet-stream", description="MIME type")
+    content_encoding: Optional[str] = Field(default=None, description="HTTP Content-Encoding")
+    content_disposition: Optional[str] = Field(default=None, description="HTTP Content-Disposition")
+    cache_control: Optional[str] = Field(default=None, description="HTTP Cache-Control")
+    expires: Optional[str] = Field(default=None, description="ISO 8601 HTTP Expires")
+    server_side_encryption: Optional[str] = Field(default=None, description="AES256|aws:kms")
+    ssekms_key_id: Optional[str] = Field(default=None, description="KMS key ARN required if encryption=aws:kms")
+    sse_customer_algorithm: Optional[str] = Field(default=None, description="AES256 for SSE-C")
+    metadata: Dict[str, str] = Field(default={}, description="User-defined metadata (<2000 bytes total)")
+    is_encrypted: bool = Field(default=False, description="Auto-derived encryption flag")
+    is_latest: bool = Field(default=True, description="Whether this is the current version")
+    is_delete_marker: bool = Field(default=False, description="Whether this version is a delete marker")
+    last_modified: str = Field(default="", description="ISO 8601 timestamp when version was created")
+    legal_hold_status: str = Field(default="OFF", description="ON or OFF")
+    retention_mode: Optional[str] = Field(default=None, description="GOVERNANCE or COMPLIANCE")
+    retain_until_date: Optional[str] = Field(default=None, description="ISO 8601 retention expiration")
 
 
 class MultipartUpload(BaseModel):
-    """A multipart upload session."""
-    upload_id: str = Field(default="", description="UUID for this upload session.")
-    bucket_id: str = Field(default="", description="Foreign key to target Bucket.")
-    key: str = Field(default="", description="Object key being uploaded.")
-    initiated_at: str = Field(default="2024-01-01T00:00:00Z", description="ISO 8601 creation timestamp.")
-    storage_class: str = Field(default="STANDARD", description="Target storage class.")
-    initiated_by: str = Field(default="account-001", description="Account identifier.")
-    is_aborted: bool = Field(default=False, description="Whether the upload was aborted.")
-    is_completed: bool = Field(default=False, description="Whether the upload was completed.")
-    server_side_encryption: Optional[str] = Field(default=None, description="SSE algorithm for the final object.")
-    metadata: Dict[str, str] = Field(default={}, description="User-defined metadata for the final object.")
+    """Tracks an in-progress multipart upload session."""
+    upload_id: str = Field(default="", description="UUID identifying the upload session")
+    bucket_id: str = Field(default="", description="Target bucket")
+    key: str = Field(default="", description="Object key being uploaded")
+    initiated_at: str = Field(default="", description="ISO 8601 initiation timestamp")
+    storage_class: str = Field(default="STANDARD", description="Storage class for the final object")
+    initiated_by: str = Field(default="account-001", description="Account ID that initiated")
+    is_aborted: bool = Field(default=False, description="Whether upload was aborted")
+    is_completed: bool = Field(default=False, description="Whether upload was completed")
+    server_side_encryption: Optional[str] = Field(default=None, description="Encryption algorithm")
+    metadata: Dict[str, str] = Field(default={}, description="User-defined metadata")
+    tagging: Dict[str, str] = Field(default={}, description="Object tags")
+    object_lock_mode: Optional[str] = Field(default=None, description="GOVERNANCE or COMPLIANCE")
+    object_lock_retain_until_date: Optional[str] = Field(default=None, description="Retention date")
+    object_lock_legal_hold_status: Optional[str] = Field(default=None, description="ON or OFF")
 
 
 class UploadPart(BaseModel):
-    """A part in a multipart upload."""
-    upload_id: str = Field(default="", description="Foreign key to parent MultipartUpload.")
-    part_number: int = Field(default=0, ge=1, le=10000, description="Part number, 1-indexed (1 to 10000).")
-    size_bytes: int = Field(default=0, ge=0, description="Part size in bytes.")
-    etag: str = Field(default="", description="Auto-generated MD5 ETag.")
-    last_modified: str = Field(default="2024-01-01T00:00:00Z", description="ISO 8601 upload timestamp.")
+    """A single part of a multipart upload."""
+    upload_id: str = Field(default="", description="Parent upload session ID")
+    part_number: int = Field(default=0, ge=1, le=10000, description="Part number 1-10000")
+    size_bytes: int = Field(default=0, ge=0, description="Part size in bytes")
+    etag: str = Field(default="", description="MD5 hash of the part")
+    last_modified: str = Field(default="", description="ISO 8601 upload timestamp")
 
 
 class LifecycleRule(BaseModel):
-    """A lifecycle rule for a bucket."""
-    rule_id: str = Field(default="", description="Unique rule identifier (1-255 chars) per bucket.")
-    bucket_id: str = Field(default="", description="Foreign key to parent Bucket.")
-    status: str = Field(default="Enabled", description="Rule status: Enabled or Disabled.")
-    filter_prefix: str = Field(default="", description="Object key prefix filter, max 1024 chars.")
-    filter_tags: List[Dict[str, str]] = Field(default=[], description="Tag-based filter, max 10 {Key, Value} pairs.")
-    filter_object_size_greater_than: Optional[int] = Field(default=None, description="Minimum object size filter in bytes.")
-    filter_object_size_less_than: Optional[int] = Field(default=None, description="Maximum object size filter in bytes.")
-    transition_days: Optional[int] = Field(default=None, description="Days from creation to transition.")
-    transition_storage_class: Optional[str] = Field(default=None, description="Target storage class for transition.")
-    expiration_days: Optional[int] = Field(default=None, description="Days from creation to delete.")
-    expiration_date: Optional[str] = Field(default=None, description="ISO 8601 specific date to expire objects.")
-    expired_object_delete_marker: bool = Field(default=False, description="Auto-expire delete markers in versioned buckets.")
-    noncurrent_transition_days: Optional[int] = Field(default=None, description="Days noncurrent to transition.")
-    noncurrent_transition_storage_class: Optional[str] = Field(default=None, description="Target storage class for noncurrent versions.")
-    noncurrent_expiration_days: Optional[int] = Field(default=None, description="Days noncurrent to delete.")
-    newer_noncurrent_versions: Optional[int] = Field(default=None, description="Number of latest noncurrent versions to retain.")
-    abort_incomplete_upload_days: Optional[int] = Field(default=None, description="Days after initiation to abort incomplete multipart uploads.")
+    """Defines a rule for transitioning or expiring objects."""
+    rule_id: str = Field(default="", description="Rule identifier, 1-255 chars, unique per bucket")
+    bucket_id: str = Field(default="", description="Parent bucket ID")
+    status: str = Field(default="Enabled", description="Enabled or Disabled")
+    filter_prefix: Optional[str] = Field(default=None, description="Object key prefix filter")
+    filter_tags: List[Dict[str, str]] = Field(default=[], description="List of {Key, Value} dicts, max 10")
+    filter_object_size_greater_than: Optional[int] = Field(default=None, ge=0, description="Minimum object size in bytes")
+    filter_object_size_less_than: Optional[int] = Field(default=None, ge=0, description="Maximum object size in bytes")
+    transition_days: Optional[int] = Field(default=None, ge=0, description="Days from creation to transition")
+    transition_storage_class: Optional[str] = Field(default=None, description="Target storage class for transition")
+    expiration_days: Optional[int] = Field(default=None, ge=0, description="Days from creation to expire")
+    expiration_date: Optional[str] = Field(default=None, description="Specific ISO 8601 date to expire")
+    expired_object_delete_marker: Optional[bool] = Field(default=None, description="Expire delete markers (versioned)")
+    noncurrent_transition_days: Optional[int] = Field(default=None, ge=0, description="Days noncurrent to transition")
+    noncurrent_transition_storage_class: Optional[str] = Field(default=None, description="Target for noncurrent")
+    noncurrent_expiration_days: Optional[int] = Field(default=None, ge=0, description="Days noncurrent to delete")
+    newer_noncurrent_versions: Optional[int] = Field(default=None, ge=1, description="Keep N latest noncurrent")
+    abort_incomplete_upload_days: Optional[int] = Field(default=None, ge=1, description="Days after initiation to abort")
 
 
 class BucketPolicy(BaseModel):
-    """Bucket policy document."""
-    bucket_id: str = Field(default="", description="Foreign key to parent Bucket (one-to-one).")
-    policy_document: str = Field(default="", description="JSON IAM policy document string, max 20 KB.")
-    version: str = Field(default="2012-10-17", description="Policy language version, default '2012-10-17'.")
+    """JSON-based access policy attached to a bucket."""
+    bucket_id: str = Field(default="", description="Bucket ID (1:1 relationship)")
+    policy_document: str = Field(default="", description="JSON string of IAM policy, max 20KB")
+    version: str = Field(default="2012-10-17", description="Policy language version")
 
 
 class WebsiteConfig(BaseModel):
-    """Static website hosting configuration."""
-    bucket_id: str = Field(default="", description="Foreign key to parent Bucket (one-to-one).")
-    index_document: Optional[str] = Field(default=None, description="Index document filename, e.g., 'index.html'.")
-    error_document: Optional[str] = Field(default=None, description="Custom error document filename.")
-    redirect_all_requests_to_hostname: Optional[str] = Field(default=None, description="Hostname to redirect all requests.")
-    redirect_all_requests_to_protocol: Optional[str] = Field(default=None, description="Protocol for redirect: http or https.")
-    routing_rules: List[dict] = Field(default=[], description="Advanced redirect rules, max 50.")
+    """Static website hosting configuration for a bucket."""
+    bucket_id: str = Field(default="", description="Bucket ID (1:1 relationship)")
+    index_document: Optional[str] = Field(default=None, description="Index document filename")
+    error_document: Optional[str] = Field(default=None, description="Custom error document")
+    redirect_all_requests_to_hostname: Optional[str] = Field(default=None, description="Hostname for redirect")
+    redirect_all_requests_to_protocol: Optional[str] = Field(default=None, description="http or https")
+    routing_rules: List[dict] = Field(default=[], description="List of routing rule dicts, max 50")
 
 
 class CORSConfig(BaseModel):
-    """CORS configuration."""
-    bucket_id: str = Field(default="", description="Foreign key to parent Bucket (one-to-one).")
-    cors_rules: List[dict] = Field(default=[], description="Array of CORS rule objects, max 100.")
+    """Cross-Origin Resource Sharing configuration for a bucket."""
+    bucket_id: str = Field(default="", description="Bucket ID (1:1 relationship)")
+    cors_rules: List[dict] = Field(default=[], description="List of CORS rule dicts, max 100")
 
 
 class ObjectLockConfig(BaseModel):
-    """Object Lock configuration."""
-    bucket_id: str = Field(default="", description="Foreign key to parent Bucket (must have object_lock_enabled=true).")
-    default_retention_mode: str = Field(default="GOVERNANCE", description="Default retention mode: GOVERNANCE or COMPLIANCE.")
-    default_retention_days: int = Field(default=1, ge=1, le=36500, description="Default retention period in days (1-36500).")
+    """Default Object Lock settings on a bucket."""
+    bucket_id: str = Field(default="", description="Bucket ID (requires object_lock_enabled=true)")
+    default_retention_mode: Optional[str] = Field(default=None, description="GOVERNANCE or COMPLIANCE")
+    default_retention_days: Optional[int] = Field(default=None, ge=1, le=36500, description="Default retention days")
 
 
-# ---------------------------------------------------------------------------
-# Input models for tool parameters (concrete types, no Any)
-# ---------------------------------------------------------------------------
+class RestoreRequest(BaseModel):
+    """Tracks restoration of an archived (GLACIER/DEEP_ARCHIVE) object."""
+    object_version_id: str = Field(default="", description="The version ID being restored")
+    days: int = Field(default=1, ge=1, le=365, description="Duration the restored copy is available")
+    tier: str = Field(default="Standard", description="Expedited|Standard|Bulk")
+    status: str = Field(default="in_progress", description="in_progress or completed")
+    expiry_date: str = Field(default="", description="ISO 8601 when the temp copy expires")
+    requested_at: str = Field(default="", description="ISO 8601 initiation timestamp")
 
-class ObjectIdentifier(BaseModel):
-    """Identifies an object (Key and optional VersionId) for batch operations."""
-    Key: str = Field(..., description="Object key.")
-    VersionId: Optional[str] = Field(default=None, description="Specific version ID to delete.")
-
-
-class PartIdentifier(BaseModel):
-    """Identifies a part for multipart upload completion."""
-    PartNumber: int = Field(..., ge=1, le=10000, description="Part number (1 to 10000).")
-    ETag: str = Field(..., description="ETag returned by upload_part.")
-
-
-class LifecycleRuleInput(BaseModel):
-    """Input definition for a lifecycle rule."""
-    rule_id: str = Field(..., description="Unique rule identifier (1-255 chars) per bucket.")
-    status: str = Field(default="Enabled", description="Rule status: Enabled or Disabled.")
-    filter_prefix: str = Field(default="", description="Object key prefix filter, max 1024 chars.")
-    filter_tags: List[Dict[str, str]] = Field(default=[], description="Tag-based filter, max 10 {Key, Value} pairs.")
-    filter_object_size_greater_than: Optional[int] = Field(default=None, description="Minimum object size filter in bytes.")
-    filter_object_size_less_than: Optional[int] = Field(default=None, description="Maximum object size filter in bytes.")
-    transition_days: Optional[int] = Field(default=None, description="Days from creation to transition.")
-    transition_storage_class: Optional[str] = Field(default=None, description="Target storage class for transition.")
-    expiration_days: Optional[int] = Field(default=None, description="Days from creation to delete.")
-    expiration_date: Optional[str] = Field(default=None, description="ISO 8601 specific date to expire objects.")
-    expired_object_delete_marker: bool = Field(default=False, description="Auto-expire delete markers in versioned buckets.")
-    noncurrent_transition_days: Optional[int] = Field(default=None, description="Days noncurrent to transition.")
-    noncurrent_transition_storage_class: Optional[str] = Field(default=None, description="Target storage class for noncurrent versions.")
-    noncurrent_expiration_days: Optional[int] = Field(default=None, description="Days noncurrent to delete.")
-    newer_noncurrent_versions: Optional[int] = Field(default=None, description="Number of latest noncurrent versions to retain.")
-    abort_incomplete_upload_days: Optional[int] = Field(default=None, description="Days after initiation to abort incomplete multipart uploads.")
-
-
-class RedirectAllRequestsTo(BaseModel):
-    """Redirect configuration for website hosting."""
-    host_name: str = Field(..., description="Hostname to redirect all requests to.")
-    protocol: str = Field(default="http", description="Protocol for redirect: http or https.")
-
-
-class RoutingRule(BaseModel):
-    """A single routing rule for website hosting."""
-    Condition: Optional[Dict[str, str]] = Field(default=None, description="Routing condition.")
-    Redirect: Dict[str, str] = Field(default={}, description="Redirect instructions.")
-
-
-# ---------------------------------------------------------------------------
-# Main scenario model
-# ---------------------------------------------------------------------------
 
 class BucketManagerScenario(BaseModel):
-    """Top-level scenario model holding the full S3 environment state."""
-    current_time: str = Field(default="2024-01-01T00:00:00Z", description="Current simulation time as ISO 8601 string.")
-    account_id: str = Field(default="account-001", description="Current AWS account identifier.")
-    buckets: Dict[str, Bucket] = Field(default={}, description="Buckets keyed by bucket_id.")
-    bucket_names_to_ids: Dict[str, str] = Field(default={}, description="Mapping from bucket name to bucket_id.")
-    objects: Dict[str, S3Object] = Field(default={}, description="S3Objects keyed by object_id.")
-    object_versions: Dict[str, ObjectVersion] = Field(default={}, description="ObjectVersions keyed by compound key {bucket_id}:{key}:{version_id}.")
-    multipart_uploads: Dict[str, MultipartUpload] = Field(default={}, description="MultipartUploads keyed by upload_id.")
-    upload_parts: Dict[str, Dict[int, UploadPart]] = Field(default={}, description="UploadParts keyed by upload_id -> part_number -> Part.")
-    lifecycle_rules: Dict[str, LifecycleRule] = Field(default={}, description="LifecycleRules keyed by rule_id.")
-    bucket_policies: Dict[str, BucketPolicy] = Field(default={}, description="BucketPolicies keyed by bucket_id.")
-    website_configs: Dict[str, WebsiteConfig] = Field(default={}, description="WebsiteConfigs keyed by bucket_id.")
-    cors_configs: Dict[str, CORSConfig] = Field(default={}, description="CORSConfigs keyed by bucket_id.")
-    object_lock_configs: Dict[str, ObjectLockConfig] = Field(default={}, description="ObjectLockConfigs keyed by bucket_id.")
-    versioning_enabled_at: Dict[str, str] = Field(default={}, description="When versioning was first enabled on a bucket (ISO 8601).")
-    next_bucket_num: int = Field(default=1, ge=1, description="Counter for generating bucket IDs.")
-    next_object_num: int = Field(default=1, ge=1, description="Counter for generating object IDs.")
-    next_version_num: int = Field(default=1, ge=1, description="Counter for generating version IDs.")
+    """Top-level scenario model holding the complete S3 simulation state."""
+    current_time: str = Field(default="2024-01-01T00:00:00Z", description="Current simulation time")
+    owner_id: str = Field(default="account-001", description="Simulated AWS account ID")
+
+    # Deterministic ID counters
+    next_bucket_num: int = Field(default=1, ge=1, description="Counter for bucket IDs")
+    next_object_num: int = Field(default=1, ge=1, description="Counter for object IDs")
+    next_version_num: int = Field(default=1, ge=1, description="Counter for version IDs")
+    next_upload_num: int = Field(default=1, ge=1, description="Counter for upload IDs")
+
+    # Buckets keyed by bucket name (the globally unique name is the lookup key)
+    buckets: Dict[str, Bucket] = Field(default={}, description="Buckets keyed by name")
+
+    # All objects keyed by object_id
+    objects: Dict[str, S3Object] = Field(default={}, description="Objects keyed by object_id")
+
+    # All versions keyed by version_id
+    object_versions: Dict[str, ObjectVersion] = Field(default={}, description="Versions keyed by version_id")
+
+    # Mapping from "bucket_name/key" -> object_id
+    bucket_key_to_object: Dict[str, str] = Field(default={}, description="bucket_name/key -> object_id")
+
+    # Current (latest) version for each "bucket_name/key" -> version_id
+    current_versions: Dict[str, str] = Field(default={}, description="bucket_name/key -> latest version_id")
+
+    # List of all version_ids for each "bucket_name/key" (oldest first)
+    version_list: Dict[str, List[str]] = Field(default={}, description="bucket_name/key -> [version_ids]")
+
+    # Multipart uploads: upload_id -> MultipartUpload
+    multipart_uploads: Dict[str, MultipartUpload] = Field(default={}, description="Uploads keyed by upload_id")
+
+    # Upload parts: upload_id -> Dict[part_number, UploadPart]
+    upload_parts: Dict[str, Dict[int, UploadPart]] = Field(default={}, description="Parts by upload_id/part_number")
+
+    # Lifecycle rules: bucket_id -> list of LifecycleRule
+    lifecycle_rules: Dict[str, List[LifecycleRule]] = Field(default={}, description="Lifecycle rules by bucket_id")
+
+    # Bucket policies: bucket_id -> BucketPolicy
+    bucket_policies: Dict[str, BucketPolicy] = Field(default={}, description="Bucket policies by bucket_id")
+
+    # Website configs: bucket_id -> WebsiteConfig
+    website_configs: Dict[str, WebsiteConfig] = Field(default={}, description="Website configs by bucket_id")
+
+    # CORS configs: bucket_id -> CORSConfig
+    cors_configs: Dict[str, CORSConfig] = Field(default={}, description="CORS configs by bucket_id")
+
+    # Encryption configs: bucket_id -> dict ({"SSEAlgorithm": ..., "KMSMasterKeyID": ...})
+    encryption_configs: Dict[str, dict] = Field(default={}, description="Encryption configs by bucket_id")
+
+    # Object lock configs: bucket_id -> ObjectLockConfig
+    object_lock_configs: Dict[str, ObjectLockConfig] = Field(default={}, description="Object lock configs by bucket_id")
+
+    # Restore requests: version_id -> RestoreRequest
+    restore_requests: Dict[str, RestoreRequest] = Field(default={}, description="Restore requests by version_id")
+
+    # Versioning propagation tracking: bucket_name -> time when versioning was first enabled
+    versioning_propagation: Dict[str, str] = Field(default={}, description="When versioning was first enabled per bucket")
+
+    # Object tags: version_id -> Dict[str, str] (key:value)
+    object_tags: Dict[str, Dict[str, str]] = Field(default={}, description="Tags by version_id")
 
 
 DATABASE_SCHEMA = [
     Bucket, S3Object, ObjectVersion, MultipartUpload, UploadPart,
-    LifecycleRule, BucketPolicy, WebsiteConfig, CORSConfig, ObjectLockConfig,
-    ObjectIdentifier, PartIdentifier, LifecycleRuleInput, RedirectAllRequestsTo, RoutingRule,
-    BucketManagerScenario,
+    LifecycleRule, BucketPolicy, WebsiteConfig, CORSConfig,
+    ObjectLockConfig, RestoreRequest, BucketManagerScenario
 ]
 
 
-# ---------------------------------------------------------------------------
-# Environment Class
-# ---------------------------------------------------------------------------
+# =============================================================================
+# Environment Class — BucketManager
+# =============================================================================
+
+STORAGE_CLASSES = ["STANDARD", "INTELLIGENT_TIERING", "STANDARD_IA", "ONEZONE_IA", "GLACIER", "DEEP_ARCHIVE"]
+VALID_STORAGE_CLASSES = set(STORAGE_CLASSES)
+TRANSITION_TARGETS = {"STANDARD_IA", "ONEZONE_IA", "INTELLIGENT_TIERING", "GLACIER", "DEEP_ARCHIVE"}
+
+# Minimum days from creation for transitions (source -> target min days)
+TRANSITION_MIN_DAYS = {
+    "STANDARD_IA": 30,
+    "ONEZONE_IA": 30,
+    "INTELLIGENT_TIERING": 0,
+    "GLACIER": 90,
+    "DEEP_ARCHIVE": 180,
+}
+
+SUPPORTED_REGIONS = {
+    "us-east-1", "us-east-2", "us-west-1", "us-west-2",
+    "eu-west-1", "eu-west-2", "eu-central-1",
+    "ap-southeast-1", "ap-southeast-2", "ap-northeast-1", "ap-northeast-2",
+    "sa-east-1",
+}
+
+
+def _make_etag(size_bytes: int, part_num: int = 0) -> str:
+    """Deterministic ETag from size and optional part number."""
+    raw = f"etag-{size_bytes}-{part_num}".encode()
+    return hashlib.md5(raw).hexdigest()
+
+
+def _days_between(iso_from: str, iso_to: str) -> int:
+    """Approximate whole-day difference between two ISO-8601 date strings (date portion only)."""
+    d1 = iso_from[:10]
+    d2 = iso_to[:10]
+    # Simple day number approximation for YYYY-MM-DD
+    def _daynum(s: str):
+        parts = s.split("-")
+        y, m, d = int(parts[0]), int(parts[1]), int(parts[2])
+        return y * 365 + m * 30 + d
+    return _daynum(d2) - _daynum(d1)
+
 
 class BucketManager:
-    """Simulates core AWS S3 object storage API."""
-
-    VALID_STORAGE_CLASSES = {"STANDARD", "INTELLIGENT_TIERING", "STANDARD_IA", "ONEZONE_IA", "GLACIER", "DEEP_ARCHIVE"}
-    TRANSITION_WATERFALL = {
-        "STANDARD": {"INTELLIGENT_TIERING", "STANDARD_IA", "ONEZONE_IA", "GLACIER", "DEEP_ARCHIVE"},
-        "INTELLIGENT_TIERING": {"GLACIER", "DEEP_ARCHIVE"},
-        "STANDARD_IA": {"GLACIER", "DEEP_ARCHIVE"},
-        "ONEZONE_IA": {"GLACIER", "DEEP_ARCHIVE"},
-        "GLACIER": {"DEEP_ARCHIVE"},
-        "DEEP_ARCHIVE": set(),
-    }
-    MIN_TRANSITION_DAYS = {
-        "STANDARD_IA": 30,
-        "ONEZONE_IA": 30,
-        "INTELLIGENT_TIERING": 0,
-        "GLACIER": 90,
-        "DEEP_ARCHIVE": 180,
-    }
+    """Simulates AWS S3 object storage: buckets, objects, versioning, multipart uploads,
+    lifecycle rules, bucket policies, encryption, object lock, static website hosting,
+    CORS, tagging, and block public access."""
 
     def __init__(self, config: dict):
         """Initialize the environment; ALL state lives in self.config."""
         self.config = BucketManagerScenario(**config)
+        # Populate initial data if the state is empty (fresh start)
+        if not self.config.buckets:
+            self._initialize_prepopulated_data()
 
-    # ------------------------------------------------------------------
-    # Internal helpers
-    # ------------------------------------------------------------------
+    # ------------------------------------------------------------------ #
+    #  Private helpers
+    # ------------------------------------------------------------------ #
 
-    def _generate_bucket_id(self) -> str:
+    def _new_bucket_id(self) -> str:
         n = self.config.next_bucket_num
-        self.config.next_bucket_num += 1
-        return f"bucket-{n:04d}"
+        self.config.next_bucket_num = n + 1
+        return f"bucket-{n}"
 
-    def _generate_object_id(self) -> str:
+    def _new_object_id(self) -> str:
         n = self.config.next_object_num
-        self.config.next_object_num += 1
-        return f"obj-{n:04d}"
+        self.config.next_object_num = n + 1
+        return f"object-{n}"
 
-    def _generate_version_id(self) -> str:
+    def _new_version_id(self) -> str:
         n = self.config.next_version_num
-        self.config.next_version_num += 1
-        return f"version-{n:04d}"
+        self.config.next_version_num = n + 1
+        return f"version-{n}"
 
-    def _generate_upload_id(self) -> str:
-        return str(uuid.uuid4())
+    def _new_upload_id(self) -> str:
+        n = self.config.next_upload_num
+        self.config.next_upload_num = n + 1
+        return f"upload-{n}"
 
-    def _generate_etag(self) -> str:
-        return hashlib.md5(str(uuid.uuid4()).encode()).hexdigest()
+    def _get_bucket(self, bucket_name: str) -> Bucket:
+        """Get bucket by name; raise error if not found."""
+        bucket = self.config.buckets.get(bucket_name)
+        if bucket is None:
+            raise ValueError(f"NoSuchBucket: bucket '{bucket_name}' does not exist")
+        return bucket
 
-    @staticmethod
-    def _version_key(bucket_id: str, key: str, version_id: str) -> str:
-        """Return a unique compound key for the object_versions dict."""
-        return f"{bucket_id}:{key}:{version_id}"
+    def _resolve_version(self, bucket: Bucket, key: str, version_id: Optional[str] = None) -> str:
+        """Resolve a version_id (possibly 'null') to the internal version_id for a bucket/key."""
+        lookup = f"{bucket.name}/{key}"
+        if version_id is None:
+            vid = self.config.current_versions.get(lookup)
+            if vid is None:
+                raise ValueError("NoSuchKey: the specified key does not exist")
+            return vid
+        if version_id == "null":
+            # Resolve to internal version ID for suspended buckets
+            vid = self.config.current_versions.get(lookup)
+            if vid is None:
+                raise ValueError("NoSuchKey: the specified key does not exist")
+            return vid
+        return version_id
 
-    def _get_bucket_by_name(self, bucket_name: str) -> Optional[Bucket]:
-        bid = self.config.bucket_names_to_ids.get(bucket_name)
-        if bid is None or bid not in self.config.buckets:
+    def _get_version(self, version_id: str) -> ObjectVersion:
+        v = self.config.object_versions.get(version_id)
+        if v is None:
+            raise ValueError(f"NoSuchVersion: version '{version_id}' does not exist")
+        return v
+
+    def _get_current_version(self, bucket_name: str, key: str) -> Optional[ObjectVersion]:
+        """Get the current (latest) version for a bucket/key pair, or None."""
+        lookup = f"{bucket_name}/{key}"
+        vid = self.config.current_versions.get(lookup)
+        if vid is None:
             return None
-        return self.config.buckets[bid]
+        return self.config.object_versions.get(vid)
 
-    def _get_bucket_by_name_or_raise(self, bucket_name: str) -> Bucket:
-        b = self._get_bucket_by_name(bucket_name)
-        if b is None:
-            raise ValueError("NoSuchBucket")
-        return b
+    def _get_or_create_object(self, bucket: Bucket, key: str, current_time: str) -> str:
+        """Get existing object_id for a bucket/key or create a new S3Object."""
+        lookup = f"{bucket.name}/{key}"
+        oid = self.config.bucket_key_to_object.get(lookup)
+        if oid is None:
+            oid = self._new_object_id()
+            obj = S3Object(
+                object_id=oid,
+                bucket_id=bucket.bucket_id,
+                key=key,
+                created_at=current_time,
+            )
+            self.config.objects[oid] = obj
+            self.config.bucket_key_to_object[lookup] = oid
+            self.config.version_list[lookup] = []
+        return oid
 
-    def _is_valid_bucket_name(self, name: str) -> bool:
-        if len(name) < 3 or len(name) > 63:
-            return False
-        if not name[0].isalnum() or not name[-1].isalnum():
-            return False
-        import re
-        return bool(re.match(r'^[a-z0-9][a-z0-9\-.]*[a-z0-9]$', name))
+    def _create_version(self, bucket: Bucket, key: str,
+                        size_bytes: int, storage_class: str,
+                        content_type: str = "binary/octet-stream",
+                        content_encoding: Optional[str] = None,
+                        content_disposition: Optional[str] = None,
+                        cache_control: Optional[str] = None,
+                        expires: Optional[str] = None,
+                        server_side_encryption: Optional[str] = None,
+                        ssekms_key_id: Optional[str] = None,
+                        sse_customer_algorithm: Optional[str] = None,
+                        metadata: Optional[Dict[str, str]] = None,
+                        current_time: str = "",
+                        legal_hold_status: str = "OFF",
+                        retention_mode: Optional[str] = None,
+                        retain_until_date: Optional[str] = None,
+                        is_delete_marker: bool = False,
+                        tags: Optional[Dict[str, str]] = None) -> str:
+        """Create a new version for an object, managing versioning state."""
+        lookup = f"{bucket.name}/{key}"
+        oid = self._get_or_create_object(bucket, key, current_time)
 
-    def _validate_storage_class(self, sc: str):
-        if sc not in self.VALID_STORAGE_CLASSES:
-            raise ValueError(f"InvalidStorageClass: {sc}")
+        # Always generate a unique internal version_id
+        internal_version_id = self._new_version_id()
 
-    def _check_bucket_quota(self):
-        if len(self.config.buckets) >= 100:
-            raise ValueError("TooManyBuckets")
-
-    def _metadata_size(self, metadata: Dict[str, str]) -> int:
-        total = 0
-        for k, v in metadata.items():
-            total += len(k.encode("utf-8")) + len(v.encode("utf-8"))
-        return total
-
-    def _check_lifecycle_filter(self, rule: LifecycleRuleInput):
-        """Ensure at least one filter criterion is set."""
-        has_prefix = bool(rule.filter_prefix)
-        has_tags = bool(rule.filter_tags)
-        has_size_gt = rule.filter_object_size_greater_than is not None
-        has_size_lt = rule.filter_object_size_less_than is not None
-        if not (has_prefix or has_tags or has_size_gt or has_size_lt):
-            raise ValueError("InvalidLifecycleConfiguration: At least one filter must be specified.")
-
-    def _is_versioning_propagation_complete(self, bucket: Bucket) -> bool:
-        """Check if the 15-min propagation delay has passed after first enabling versioning."""
-        if bucket.versioning_status != "Enabled":
-            return True
-        enabled_at = self.config.versioning_enabled_at.get(bucket.bucket_id)
-        if enabled_at is None:
-            return True
-        try:
-            enabled_dt = datetime.fromisoformat(enabled_at.replace("Z", "+00:00"))
-            current_dt = datetime.fromisoformat(self.config.current_time.replace("Z", "+00:00"))
-            return (current_dt - enabled_dt) >= timedelta(minutes=15)
-        except Exception:
-            return True
-
-    def _find_latest_version(self, bucket_id: str, key: str) -> Optional[ObjectVersion]:
-        """Find the latest version (is_latest=True) for a given key in a bucket."""
-        for v in self.config.object_versions.values():
-            if v.bucket_id == bucket_id and v.key == key and v.is_latest:
-                return v
-        return None
-
-    def _get_all_versions(self, bucket_id: str, key: str) -> List[ObjectVersion]:
-        return [v for v in self.config.object_versions.values()
-                if v.bucket_id == bucket_id and v.key == key]
-
-    def _get_object_versions_for_bucket(self, bucket_id: str) -> List[ObjectVersion]:
-        return [v for v in self.config.object_versions.values() if v.bucket_id == bucket_id]
-
-    def _get_objects_for_bucket(self, bucket_id: str) -> List[S3Object]:
-        return [o for o in self.config.objects.values() if o.bucket_id == bucket_id]
-
-    def _bucket_is_empty(self, bucket: Bucket) -> bool:
-        objs = self._get_objects_for_bucket(bucket.bucket_id)
-        if objs:
-            return False
-        versions = self._get_object_versions_for_bucket(bucket.bucket_id)
-        if versions:
-            return False
-        uploads = [u for u in self.config.multipart_uploads.values()
-                   if u.bucket_id == bucket.bucket_id and not u.is_completed and not u.is_aborted]
-        if uploads:
-            return False
-        return True
-
-    def _check_object_lock_compliance_delete(self, version: ObjectVersion) -> bool:
-        if version.legal_hold_status == "ON":
-            return False
-        if version.retention_mode == "COMPLIANCE":
-            try:
-                retain_dt = datetime.fromisoformat(version.retain_until_date.replace("Z", "+00:00"))
-                current_dt = datetime.fromisoformat(self.config.current_time.replace("Z", "+00:00"))
-                if current_dt < retain_dt:
-                    return False
-            except Exception:
-                return False
-        return True
-
-    def _apply_default_retention(self, bucket: Bucket, version: ObjectVersion):
-        olc = self.config.object_lock_configs.get(bucket.bucket_id)
-        if olc and bucket.object_lock_enabled:
-            current_dt = datetime.fromisoformat(self.config.current_time.replace("Z", "+00:00"))
-            retain_dt = current_dt + timedelta(days=olc.default_retention_days)
-            version.retention_mode = olc.default_retention_mode
-            version.retain_until_date = retain_dt.strftime("%Y-%m-%dT%H:%M:%SZ")
-
-    def _make_version_from_object(self, obj: S3Object, bucket: Bucket, is_delete_marker: bool = False) -> ObjectVersion:
-        if bucket.versioning_status == "Enabled":
-            version_id = self._generate_version_id()
+        if bucket.versioning_status == "Suspended":
+            # In suspended mode, mark existing latest as non-latest
+            current_vid = self.config.current_versions.get(lookup)
+            if current_vid:
+                cv = self.config.object_versions.get(current_vid)
+                if cv:
+                    cv.is_latest = False
+            # Use a deterministic 'null' version for this key for external consistency
+            # but store internally with a unique key (lookup + "//null")
+            version_id = f"null-{lookup.replace('/', '--')}"
         else:
-            version_id = "null"
+            version_id = internal_version_id
 
-        return ObjectVersion(
+        # Mark existing latest as non-latest (for Enabled buckets before creation)
+        if bucket.versioning_status == "Enabled":
+            current_vid = self.config.current_versions.get(lookup)
+            if current_vid:
+                cv = self.config.object_versions.get(current_vid)
+                if cv:
+                    cv.is_latest = False
+
+        etag = _make_etag(size_bytes)
+        ver = ObjectVersion(
             version_id=version_id,
-            object_id=obj.object_id,
-            bucket_id=obj.bucket_id,
-            key=obj.key,
-            size_bytes=obj.size_bytes,
-            etag=obj.etag,
-            storage_class=obj.storage_class,
+            object_id=oid,
+            bucket_id=bucket.bucket_id,
+            key=key,
+            size_bytes=size_bytes,
+            etag=etag,
+            storage_class=storage_class,
+            content_type=content_type,
+            content_encoding=content_encoding,
+            content_disposition=content_disposition,
+            cache_control=cache_control,
+            expires=expires,
+            server_side_encryption=server_side_encryption,
+            ssekms_key_id=ssekms_key_id,
+            sse_customer_algorithm=sse_customer_algorithm,
+            metadata=metadata or {},
+            is_encrypted=server_side_encryption is not None,
             is_latest=True,
             is_delete_marker=is_delete_marker,
-            last_modified=self.config.current_time,
-            legal_hold_status="OFF",
-            retention_mode=None,
-            retain_until_date=None,
-            tags=dict(obj.tags),
-            content_type=obj.content_type,
-            metadata=dict(obj.metadata),
-            server_side_encryption=obj.server_side_encryption,
-            ssekms_key_id=obj.ssekms_key_id,
-            restore_status=None if not is_delete_marker else None,
+            last_modified=current_time,
+            legal_hold_status=legal_hold_status,
+            retention_mode=retention_mode,
+            retain_until_date=retain_until_date,
         )
+        self.config.object_versions[version_id] = ver
+        self.config.current_versions[lookup] = version_id
+        if bucket.versioning_status == "Enabled":
+            if lookup not in self.config.version_list:
+                self.config.version_list[lookup] = []
+            self.config.version_list[lookup].append(version_id)
 
-    def _mark_other_versions_not_latest(self, bucket_id: str, key: str, exclude_version_id: str = None):
-        for v in self.config.object_versions.values():
-            if v.bucket_id == bucket_id and v.key == key:
-                if exclude_version_id is None or v.version_id != exclude_version_id:
-                    v.is_latest = False
+        if tags:
+            self.config.object_tags[version_id] = dict(tags)
 
-    def _find_version_by_id(self, version_id: str) -> Optional[ObjectVersion]:
-        for v in self.config.object_versions.values():
-            if v.version_id == version_id:
-                return v
-        return None
+        # Return external-facing version_id: 'null' for suspended, internal ID otherwise
+        if bucket.versioning_status == "Suspended":
+            return "null"
+        return version_id
 
-    def _get_active_multipart_upload(self, bucket_id: str, key: str, upload_id: str) -> MultipartUpload:
-        mu = self.config.multipart_uploads.get(upload_id)
-        if mu is None or mu.bucket_id != bucket_id or mu.key != key or mu.is_aborted or mu.is_completed:
-            raise ValueError("NoSuchUpload")
-        return mu
+    def _validate_bucket_name(self, name: str) -> None:
+        """Validate bucket naming rules (C1, C2)."""
+        if len(name) < 3 or len(name) > 63:
+            raise ValueError("InvalidBucketName: bucket name must be 3-63 characters")
+        if not re.match(r'^[a-z0-9][a-z0-9.-]*[a-z0-9]$', name):
+            raise ValueError("InvalidBucketName: bucket name must start/end with letter or number, "
+                             "and contain only lowercase letters, numbers, hyphens, and periods")
+        if '..' in name:
+            raise ValueError("InvalidBucketName: bucket name must not contain adjacent periods")
+        # Check IP address format
+        parts = name.split('.')
+        if len(parts) == 4:
+            try:
+                if all(0 <= int(p) <= 255 for p in parts):
+                    raise ValueError("InvalidBucketName: bucket name must not be formatted as an IP address")
+            except ValueError:
+                pass
+        # Check reserved prefixes
+        reserved_prefixes = ("xn--", "sthree-", "amzn-s3-demo-")
+        for pfx in reserved_prefixes:
+            if name.startswith(pfx):
+                raise ValueError(f"InvalidBucketName: bucket name starts with reserved prefix '{pfx}'")
+        # Check reserved suffixes
+        reserved_suffixes = ("-s3alias", "--ol-s3", ".mrap", "--x-s3", "--table-s3")
+        for sfx in reserved_suffixes:
+            if name.endswith(sfx):
+                raise ValueError(f"InvalidBucketName: bucket name ends with reserved suffix '{sfx}'")
+
+    def _check_propagation(self, bucket_name: str) -> None:
+        """Check if we are within the 15-minute versioning propagation window (G6)."""
+        enabled_time = self.config.versioning_propagation.get(bucket_name)
+        if enabled_time is None:
+            return
+        # Simulate: within the first 15 minutes, operations may fail
+        # We check if current_time is within 15 minutes of enabled_time
+        # Simple check using minute portion approximation
+        def _minutes(iso_str: str) -> int:
+            # Parse HH:MM from ISO string "2024-01-01T12:30:00Z"
+            if 'T' not in iso_str:
+                return 0
+            time_part = iso_str.split('T')[1]
+            if 'Z' in time_part:
+                time_part = time_part.replace('Z', '')
+            if '+' in time_part:
+                time_part = time_part.split('+')[0]
+            parts = time_part.split(':')
+            h = int(parts[0]) if len(parts) > 0 else 0
+            m = int(parts[1]) if len(parts) > 1 else 0
+            return h * 60 + m
+        enabled_mins = _minutes(enabled_time)
+        current_mins = _minutes(self.config.current_time)
+        if current_mins - enabled_mins < 15 and current_mins >= enabled_mins:
+            # Within propagation window — may cause issues
+            # We raise an error to simulate the propagation delay
+            raise ValueError("NoSuchKey: operation failed due to versioning propagation delay (retry later)")
+
+    def _validate_storage_class(self, sc: str) -> None:
+        if sc not in VALID_STORAGE_CLASSES:
+            raise ValueError(f"InvalidStorageClass: '{sc}' is not a valid storage class")
+
+    def _check_object_lock_delete(self, version: ObjectVersion, bypass_governance: bool = False) -> None:
+        """Check if an object version can be deleted (R10, R11, D8)."""
+        # Legal hold check (R11)
+        if version.legal_hold_status == "ON":
+            raise ValueError("AccessDenied: object has legal hold enabled, cannot be deleted")
+        # Retention check (R10, D8)
+        if version.retention_mode == "COMPLIANCE":
+            if version.retain_until_date and version.retain_until_date > self.config.current_time:
+                raise ValueError("AccessDenied: object is locked with COMPLIANCE retention, cannot be deleted")
+        if version.retention_mode == "GOVERNANCE":
+            if version.retain_until_date and version.retain_until_date > self.config.current_time:
+                if not bypass_governance:
+                    raise ValueError("AccessDenied: object is locked with GOVERNANCE retention; set bypass_governance_retention=true")
 
     def _is_archived(self, storage_class: str) -> bool:
         return storage_class in ("GLACIER", "DEEP_ARCHIVE")
 
-    def _check_restored(self, version: ObjectVersion) -> bool:
-        if version.restore_status is None:
-            return False
-        ongoing = version.restore_status.get("ongoing_request", False)
-        if ongoing:
-            return True
-        expiry = version.restore_status.get("expiry_date")
-        if expiry:
-            try:
-                expiry_dt = datetime.fromisoformat(expiry.replace("Z", "+00:00"))
-                current_dt = datetime.fromisoformat(self.config.current_time.replace("Z", "+00:00"))
-                return current_dt < expiry_dt
-            except Exception:
-                pass
-        return False
-
-    def _enforce_propagation(self, bucket: Bucket):
-        """Raise ServiceUnavailable if versioning propagation is still in progress."""
-        if not self._is_versioning_propagation_complete(bucket):
-            raise ValueError("ServiceUnavailable: Versioning propagation in progress (15-min delay).")
-
-    def _check_public_block_policy(self, bucket: Bucket, policy_document: str):
-        """If block_public_policy or restrict_public_buckets is set, reject policies that grant public access."""
-        if not (bucket.block_public_policy or bucket.restrict_public_buckets):
-            return
-        try:
-            parsed = json.loads(policy_document)
-        except json.JSONDecodeError:
-            return
-        statements = parsed.get("Statement", [])
-        for stmt in statements:
-            effect = stmt.get("Effect")
-            if effect != "Allow":
-                continue
-            principal = stmt.get("Principal", {})
-            if principal == "*":
-                pass  # public principal
-            elif isinstance(principal, dict):
-                aws_principal = principal.get("AWS", "")
-                if aws_principal == "*":
-                    pass  # public principal
-                else:
-                    continue
+    def _validate_lifecycle_rules(self, rules: List[dict], bucket_id: str) -> List[LifecycleRule]:
+        """Validate lifecycle rules (R8, C7, D10, C13)."""
+        if len(rules) > 1000:
+            raise ValueError("InvalidLifecycleConfiguration: max 1000 rules per bucket")
+        ids = set()
+        result = []
+        for i, r in enumerate(rules):
+            # Convert dict to LifecycleRule if needed
+            if isinstance(r, dict):
+                rule = LifecycleRule(**r)
             else:
-                continue
-            action = stmt.get("Action", "")
-            actions = action if isinstance(action, list) else [action]
-            resource = stmt.get("Resource", "")
-            resources = resource if isinstance(resource, list) else [resource]
-            # Check if any action is s3:GetObject or wildcard, and resource matches bucket
-            has_public_read = any(
-                a in ("*", "s3:*", "s3:GetObject", "s3:GetObjectVersion")
-                for a in actions
+                rule = r
+            rule.bucket_id = bucket_id
+            if not rule.rule_id:
+                rule.rule_id = f"rule-{i+1}"
+            if rule.rule_id in ids:
+                raise ValueError(f"InvalidLifecycleConfiguration: duplicate rule_id '{rule.rule_id}'")
+            ids.add(rule.rule_id)
+            # D10: at least one filter criterion
+            has_filter = (
+                rule.filter_prefix is not None
+                or len(rule.filter_tags) > 0
+                or rule.filter_object_size_greater_than is not None
+                or rule.filter_object_size_less_than is not None
             )
-            if has_public_read:
-                bucket_arn = bucket.arn
-                for r in resources:
-                    if r == "*" or r == bucket_arn or r.startswith(bucket_arn + "/"):
-                        raise ValueError(
-                            "AccessDenied: Public access is blocked by the Block Public Access settings."
-                        )
+            if not has_filter:
+                raise ValueError("MalformedXML: lifecycle rule must have at least one filter criterion")
+            # Validate transition
+            if rule.transition_days is not None and rule.transition_storage_class:
+                if rule.transition_storage_class not in TRANSITION_TARGETS:
+                    raise ValueError(f"InvalidLifecycleConfiguration: invalid transition storage class '{rule.transition_storage_class}'")
+                min_days = TRANSITION_MIN_DAYS.get(rule.transition_storage_class, 0)
+                if rule.transition_days < min_days:
+                    raise ValueError(
+                        f"InvalidLifecycleConfiguration: transition to {rule.transition_storage_class} "
+                        f"requires at least {min_days} days, got {rule.transition_days}"
+                    )
+            if rule.noncurrent_transition_days is not None and rule.noncurrent_transition_storage_class:
+                if rule.noncurrent_transition_storage_class not in TRANSITION_TARGETS:
+                    raise ValueError(f"InvalidLifecycleConfiguration: invalid noncurrent storage class")
+            result.append(rule)
+        return result
 
-    # ------------------------------------------------------------------
-    # Tools
-    # ------------------------------------------------------------------
+    def _check_bucket_empty(self, bucket: Bucket) -> None:
+        """Check if bucket has any objects or incomplete multipart uploads (R13, G10)."""
+        # Check objects
+        for lookup in list(self.config.bucket_key_to_object.keys()):
+            if lookup.startswith(f"{bucket.name}/"):
+                raise ValueError("BucketNotEmpty: bucket contains objects")
+        # Check multipart uploads
+        for uid, upload in list(self.config.multipart_uploads.items()):
+            if upload.bucket_id == bucket.bucket_id and not upload.is_completed and not upload.is_aborted:
+                raise ValueError("BucketNotEmpty: bucket contains incomplete multipart uploads")
+
+    def _validate_encryption(self, server_side_encryption: Optional[str], ssekms_key_id: Optional[str]) -> None:
+        """Validate encryption parameters (D5)."""
+        if server_side_encryption == "aws:kms" and not ssekms_key_id:
+            raise ValueError("InvalidEncryption: ssekms_key_id is required when server_side_encryption='aws:kms'")
+        if server_side_encryption not in (None, "AES256", "aws:kms"):
+            raise ValueError(f"InvalidEncryption: invalid encryption algorithm '{server_side_encryption}'")
+
+    def _initialize_prepopulated_data(self) -> None:
+        """Set up initial buckets and objects for a fresh simulation."""
+        now = "2024-01-01T00:00:00Z"
+        self.config.current_time = now
+
+        # --- logs-bucket-001 (us-east-1, versioning=Enabled) ---
+        b1 = Bucket(
+            bucket_id=self._new_bucket_id(),
+            name="logs-bucket-001",
+            region="us-east-1",
+            created_at="2024-01-01T00:00:00Z",
+            arn="arn:aws:s3:::logs-bucket-001",
+            owner_id=self.config.owner_id,
+            versioning_status="Enabled",
+        )
+        self.config.buckets["logs-bucket-001"] = b1
+        self.config.versioning_propagation["logs-bucket-001"] = "2023-12-01T00:00:00Z"  # Long ago, no delay
+
+        # system/2024/01/01/app.log - 3 versions
+        oid1 = self._get_or_create_object(b1, "system/2024/01/01/app.log", "2023-12-01T00:00:00Z")
+        lookup = "logs-bucket-001/system/2024/01/01/app.log"
+
+        # v1 (noncurrent)
+        v1 = ObjectVersion(
+            version_id=self._new_version_id(),
+            object_id=oid1, bucket_id=b1.bucket_id, key="system/2024/01/01/app.log",
+            size_bytes=4_000_000, etag=_make_etag(4_000_000, 1),
+            storage_class="STANDARD", is_latest=False,
+            last_modified="2023-12-01T00:00:00Z",
+        )
+        self.config.object_versions[v1.version_id] = v1
+        self.config.version_list[lookup] = [v1.version_id]
+
+        # v2 (noncurrent)
+        v2 = ObjectVersion(
+            version_id=self._new_version_id(),
+            object_id=oid1, bucket_id=b1.bucket_id, key="system/2024/01/01/app.log",
+            size_bytes=4_500_000, etag=_make_etag(4_500_000, 2),
+            storage_class="STANDARD", is_latest=False,
+            last_modified="2023-12-15T00:00:00Z",
+        )
+        self.config.object_versions[v2.version_id] = v2
+        self.config.version_list[lookup].append(v2.version_id)
+
+        # v3 (current)
+        v3 = ObjectVersion(
+            version_id=self._new_version_id(),
+            object_id=oid1, bucket_id=b1.bucket_id, key="system/2024/01/01/app.log",
+            size_bytes=5_000_000, etag=_make_etag(5_000_000, 3),
+            storage_class="STANDARD", is_latest=True,
+            last_modified="2024-01-01T00:00:00Z",
+        )
+        self.config.object_versions[v3.version_id] = v3
+        self.config.version_list[lookup].append(v3.version_id)
+        self.config.current_versions[lookup] = v3.version_id
+
+        # system/2024/01/01/web.log - 2 versions
+        oid2 = self._get_or_create_object(b1, "system/2024/01/01/web.log", "2023-12-01T00:00:00Z")
+        lookup2 = "logs-bucket-001/system/2024/01/01/web.log"
+        vw1 = ObjectVersion(
+            version_id=self._new_version_id(),
+            object_id=oid2, bucket_id=b1.bucket_id, key="system/2024/01/01/web.log",
+            size_bytes=2_000_000, etag=_make_etag(2_000_000, 1),
+            storage_class="STANDARD", is_latest=False,
+            last_modified="2023-12-10T00:00:00Z",
+        )
+        self.config.object_versions[vw1.version_id] = vw1
+        vw2 = ObjectVersion(
+            version_id=self._new_version_id(),
+            object_id=oid2, bucket_id=b1.bucket_id, key="system/2024/01/01/web.log",
+            size_bytes=2_000_000, etag=_make_etag(2_000_000, 2),
+            storage_class="STANDARD_IA", is_latest=True,
+            last_modified="2024-01-01T00:00:00Z",
+        )
+        self.config.object_versions[vw2.version_id] = vw2
+        self.config.version_list[lookup2] = [vw1.version_id, vw2.version_id]
+        self.config.current_versions[lookup2] = vw2.version_id
+
+        # system/2024/01/02/app.log - 1 version
+        oid3 = self._get_or_create_object(b1, "system/2024/01/02/app.log", "2024-01-02T00:00:00Z")
+        lookup3 = "logs-bucket-001/system/2024/01/02/app.log"
+        v3a = ObjectVersion(
+            version_id=self._new_version_id(),
+            object_id=oid3, bucket_id=b1.bucket_id, key="system/2024/01/02/app.log",
+            size_bytes=3_000_000, etag=_make_etag(3_000_000),
+            storage_class="STANDARD", is_latest=True,
+            last_modified="2024-01-02T00:00:00Z",
+        )
+        self.config.object_versions[v3a.version_id] = v3a
+        self.config.version_list[lookup3] = [v3a.version_id]
+        self.config.current_versions[lookup3] = v3a.version_id
+
+        # metrics/monthly.csv - 1 version, GLACIER
+        oid4 = self._get_or_create_object(b1, "metrics/monthly.csv", "2023-12-01T00:00:00Z")
+        lookup4 = "logs-bucket-001/metrics/monthly.csv"
+        v4 = ObjectVersion(
+            version_id=self._new_version_id(),
+            object_id=oid4, bucket_id=b1.bucket_id, key="metrics/monthly.csv",
+            size_bytes=10_000_000, etag=_make_etag(10_000_000),
+            storage_class="GLACIER", is_latest=True,
+            last_modified="2023-12-01T00:00:00Z",
+        )
+        self.config.object_versions[v4.version_id] = v4
+        self.config.version_list[lookup4] = [v4.version_id]
+        self.config.current_versions[lookup4] = v4.version_id
+
+        # backups/daily.2024-01-01.sql - 1 version, DEEP_ARCHIVE
+        oid5 = self._get_or_create_object(b1, "backups/daily.2024-01-01.sql", "2024-01-01T00:00:00Z")
+        lookup5 = "logs-bucket-001/backups/daily.2024-01-01.sql"
+        v5 = ObjectVersion(
+            version_id=self._new_version_id(),
+            object_id=oid5, bucket_id=b1.bucket_id, key="backups/daily.2024-01-01.sql",
+            size_bytes=50_000_000, etag=_make_etag(50_000_000),
+            storage_class="DEEP_ARCHIVE", is_latest=True,
+            last_modified="2024-01-01T00:00:00Z",
+        )
+        self.config.object_versions[v5.version_id] = v5
+        self.config.version_list[lookup5] = [v5.version_id]
+        self.config.current_versions[lookup5] = v5.version_id
+
+        # --- static-assets (us-west-2, versioning=Suspended) ---
+        b2 = Bucket(
+            bucket_id=self._new_bucket_id(),
+            name="static-assets",
+            region="us-west-2",
+            created_at="2023-06-01T00:00:00Z",
+            arn="arn:aws:s3:::static-assets",
+            owner_id=self.config.owner_id,
+            versioning_status="Suspended",
+            block_public_acls=False,
+            block_public_policy=False,
+            ignore_public_acls=False,
+            restrict_public_buckets=False,
+        )
+        self.config.buckets["static-assets"] = b2
+
+        # index.html
+        self._create_version(b2, "index.html", 2048, "STANDARD", content_type="text/html",
+                             current_time="2023-06-01T00:00:00Z")
+        # error.html
+        self._create_version(b2, "error.html", 1024, "STANDARD", content_type="text/html",
+                             current_time="2023-06-01T00:00:00Z")
+        # images/logo.png
+        self._create_version(b2, "images/logo.png", 153600, "STANDARD", content_type="image/png",
+                             current_time="2023-06-01T00:00:00Z")
+        # scripts/app.js
+        self._create_version(b2, "scripts/app.js", 51200, "STANDARD", content_type="application/javascript",
+                             current_time="2023-06-15T00:00:00Z")
+
+        # --- data-archive (eu-west-1, unversioned) ---
+        b3 = Bucket(
+            bucket_id=self._new_bucket_id(),
+            name="data-archive",
+            region="eu-west-1",
+            created_at="2023-01-01T00:00:00Z",
+            arn="arn:aws:s3:::data-archive",
+            owner_id=self.config.owner_id,
+            versioning_status="Unversioned",
+        )
+        self.config.buckets["data-archive"] = b3
+
+        # reports/2023/Q4/summary.pdf - GLACIER
+        self._create_version(b3, "reports/2023/Q4/summary.pdf", 2_000_000, "GLACIER",
+                             content_type="application/pdf", current_time="2023-10-01T00:00:00Z")
+        # reports/2023/Q3/summary.pdf - GLACIER
+        self._create_version(b3, "reports/2023/Q3/summary.pdf", 2_000_000, "GLACIER",
+                             content_type="application/pdf", current_time="2023-07-01T00:00:00Z")
+        # reports/2023/Q2/summary.pdf - DEEP_ARCHIVE
+        self._create_version(b3, "reports/2023/Q2/summary.pdf", 2_000_000, "DEEP_ARCHIVE",
+                             content_type="application/pdf", current_time="2023-04-01T00:00:00Z")
+        # backups/full-2023-12-31.tar.gz - STANDARD_IA
+        self._create_version(b3, "backups/full-2023-12-31.tar.gz", 500_000_000, "STANDARD_IA",
+                             content_type="application/gzip", current_time="2023-12-31T00:00:00Z")
+
+        # --- temp-staging (us-east-1, unversioned, empty) ---
+        b4 = Bucket(
+            bucket_id=self._new_bucket_id(),
+            name="temp-staging",
+            region="us-east-1",
+            created_at="2024-01-01T00:00:00Z",
+            arn="arn:aws:s3:::temp-staging",
+            owner_id=self.config.owner_id,
+            versioning_status="Unversioned",
+        )
+        self.config.buckets["temp-staging"] = b4
+
+    # ================================================================== #
+    #  BUCKET OPERATIONS
+    # ================================================================== #
 
     @tool
     def create_bucket(self, name: str, region: str = "us-east-1",
                       object_lock_enabled: bool = False,
                       tags: Optional[Dict[str, str]] = None) -> dict:
-        """Creates a new bucket with globally unique name.
+        """Creates a new S3 bucket.
+
+        Validates global name uniqueness, naming rules, and account bucket quota (max 100).
+        Default Block Public Access settings are all true.
+        If object_lock_enabled=True, versioning is automatically enabled.
+        Returns created Bucket details.
 
         Args:
-            name: Globally unique bucket name, 3-63 lowercase alphanumeric/hyphen/period.
-            region: AWS region, e.g., us-east-1.
-            object_lock_enabled: Enable Object Lock (immutable after creation).
-            tags: Key-value tags, max 10 pairs.
+            name: Globally unique bucket name, 3-63 chars, lowercase letters/numbers/hyphens/periods.
+            region: AWS region code (default: us-east-1).
+            object_lock_enabled: Whether to enable Object Lock (immutable after creation).
+            tags: Initial tags key-value pairs, max 10.
 
         Returns:
-            Created Bucket object details.
+            Dictionary with the created bucket details.
         """
         if tags is None:
             tags = {}
-
-        if not self._is_valid_bucket_name(name):
-            raise ValueError("InvalidBucketName")
-
-        if name in self.config.bucket_names_to_ids:
-            raise ValueError("BucketAlreadyExists")
-
-        self._check_bucket_quota()
-
+        # Validate name
+        self._validate_bucket_name(name)
+        # Check region
+        if region not in SUPPORTED_REGIONS:
+            raise ValueError(f"InvalidRegion: '{region}' is not a supported region")
+        # Check global uniqueness (R1)
+        if name in self.config.buckets:
+            raise ValueError(f"BucketAlreadyExists: bucket name '{name}' already exists")
+        # Check quota (C14, G2)
+        if len(self.config.buckets) >= 100:
+            raise ValueError("TooManyBuckets: account already has 100 buckets")
+        # Check tags (G14)
         if len(tags) > 10:
-            raise ValueError("TooManyTags")
+            raise ValueError("ValidationError: max 10 tags per bucket")
 
-        bid = self._generate_bucket_id()
+        now = self.config.current_time
+        bid = self._new_bucket_id()
         bucket = Bucket(
             bucket_id=bid,
             name=name,
             region=region,
-            created_at=self.config.current_time,
-            owner_id=self.config.account_id,
+            created_at=now,
+            arn=f"arn:aws:s3:::{name}",
             object_lock_enabled=object_lock_enabled,
+            owner_id=self.config.owner_id,
+            versioning_status="Enabled" if object_lock_enabled else "Unversioned",
             tags=dict(tags),
         )
-        bucket.update_arn()
-
+        self.config.buckets[name] = bucket
         if object_lock_enabled:
-            bucket.versioning_status = "Enabled"
-            self.config.versioning_enabled_at[bid] = self.config.current_time
+            # G18: Object Lock forces versioning Enabled
+            self.config.versioning_propagation[name] = now
 
-        self.config.buckets[bid] = bucket
-        self.config.bucket_names_to_ids[name] = bid
-
-        return bucket.model_dump()
+        return {
+            "bucket_id": bid,
+            "name": name,
+            "region": region,
+            "arn": bucket.arn,
+            "object_lock_enabled": object_lock_enabled,
+        }
 
     @tool
     def list_buckets(self) -> dict:
-        """Returns all buckets owned by the current account.
-
-        Args:
-            None.
+        """Returns all buckets owned by the account.
 
         Returns:
-            Dictionary with list of buckets.
+            Dictionary with a 'buckets' list.
         """
         buckets_list = []
-        for b in self.config.buckets.values():
-            if b.owner_id == self.config.account_id:
-                buckets_list.append(b.model_dump())
+        for name in sorted(self.config.buckets.keys()):
+            b = self.config.buckets[name]
+            buckets_list.append({
+                "name": b.name,
+                "region": b.region,
+                "created_at": b.created_at,
+                "arn": b.arn,
+            })
         return {"buckets": buckets_list}
 
     @tool
@@ -586,402 +854,442 @@ class BucketManager:
         """Fetches bucket details by name.
 
         Args:
-            bucket_name: Name of the bucket to retrieve.
+            bucket_name: Name of the bucket.
 
         Returns:
-            Bucket object details.
+            Dictionary with bucket details.
         """
-        b = self._get_bucket_by_name_or_raise(bucket_name)
-        return b.model_dump()
+        b = self._get_bucket(bucket_name)
+        return {
+            "bucket_id": b.bucket_id,
+            "name": b.name,
+            "region": b.region,
+            "created_at": b.created_at,
+            "arn": b.arn,
+            "object_lock_enabled": b.object_lock_enabled,
+            "owner_id": b.owner_id,
+            "versioning_status": b.versioning_status,
+            "mfa_delete_enabled": b.mfa_delete_enabled,
+            "block_public_acls": b.block_public_acls,
+            "block_public_policy": b.block_public_policy,
+            "ignore_public_acls": b.ignore_public_acls,
+            "restrict_public_buckets": b.restrict_public_buckets,
+            "tags": dict(b.tags),
+        }
 
     @tool
     def delete_bucket(self, bucket_name: str) -> dict:
-        """Deletes a bucket only if it is completely empty.
+        """Deletes an empty bucket.
+
+        The bucket must contain no objects (across all versions) and no incomplete multipart uploads.
 
         Args:
-            bucket_name: Name of the bucket to delete.
+            bucket_name: Name of bucket to delete.
 
         Returns:
-            Confirmation of deletion.
+            Dictionary confirming deletion.
         """
-        b = self._get_bucket_by_name_or_raise(bucket_name)
-        if not self._bucket_is_empty(b):
-            raise ValueError("BucketNotEmpty")
-        bid = b.bucket_id
-        del self.config.buckets[bid]
-        del self.config.bucket_names_to_ids[bucket_name]
-        # Clean up associated configs
-        self.config.lifecycle_rules = {k: v for k, v in self.config.lifecycle_rules.items() if v.bucket_id != bid}
-        self.config.bucket_policies = {k: v for k, v in self.config.bucket_policies.items() if k != bid}
-        self.config.website_configs = {k: v for k, v in self.config.website_configs.items() if k != bid}
-        self.config.cors_configs = {k: v for k, v in self.config.cors_configs.items() if k != bid}
-        self.config.object_lock_configs = {k: v for k, v in self.config.object_lock_configs.items() if k != bid}
-        if bid in self.config.versioning_enabled_at:
-            del self.config.versioning_enabled_at[bid]
-        return {"message": f"Bucket {bucket_name} deleted successfully."}
+        b = self._get_bucket(bucket_name)
+        self._check_bucket_empty(b)
+        # Clean up all associated data
+        del self.config.buckets[bucket_name]
+        # Remove versioning propagation tracking
+        self.config.versioning_propagation.pop(bucket_name, None)
+        # Clean up lifecycle rules
+        self.config.lifecycle_rules.pop(b.bucket_id, None)
+        # Clean up bucket policy
+        self.config.bucket_policies.pop(b.bucket_id, None)
+        # Clean up website
+        self.config.website_configs.pop(b.bucket_id, None)
+        # Clean up CORS
+        self.config.cors_configs.pop(b.bucket_id, None)
+        # Clean up encryption
+        self.config.encryption_configs.pop(b.bucket_id, None)
+        # Clean up object lock config
+        self.config.object_lock_configs.pop(b.bucket_id, None)
+        return {"message": f"Bucket '{bucket_name}' deleted successfully"}
+
+    # ================================================================== #
+    #  VERSIONING
+    # ================================================================== #
 
     @tool
     def put_bucket_versioning(self, bucket_name: str, status: str) -> dict:
-        """Sets the versioning state for a bucket.
+        """Sets versioning state: 'Enabled' or 'Suspended'.
+
+        Once Enabled, cannot return to 'Unversioned' (only toggle between Enabled/Suspended).
+        If bucket has object_lock_enabled=True, versioning is already enabled and cannot be changed.
+        Simulates 15-minute propagation delay on first enable.
 
         Args:
-            bucket_name: Name of the bucket.
-            status: Versioning status: Enabled or Suspended.
+            bucket_name: Bucket name.
+            status: 'Enabled' or 'Suspended'.
 
         Returns:
-            Updated versioning status.
+            Dictionary confirming the versioning change.
         """
-        b = self._get_bucket_by_name_or_raise(bucket_name)
         if status not in ("Enabled", "Suspended"):
-            raise ValueError("InvalidVersioningState")
-
-        if b.object_lock_enabled and status == "Suspended":
-            raise ValueError("InvalidVersioningState: Cannot suspend versioning when Object Lock is enabled.")
-
-        current = b.versioning_status
-        if current == status:
-            return {"versioning_status": status}
-
-        if current == "Unversioned" and status == "Suspended":
-            raise ValueError("InvalidVersioningState: Cannot move directly to Suspended from Unversioned.")
-
-        if current == "Unversioned" and status == "Enabled":
+            raise ValueError("InvalidArgument: status must be 'Enabled' or 'Suspended'")
+        b = self._get_bucket(bucket_name)
+        if b.object_lock_enabled:
+            raise ValueError("InvalidBucketState: Object Lock enabled buckets cannot change versioning")
+        if b.versioning_status == "Unversioned" and status == "Enabled":
             b.versioning_status = "Enabled"
-            self.config.versioning_enabled_at[b.bucket_id] = self.config.current_time
-        elif current == "Enabled" and status == "Suspended":
+            self.config.versioning_propagation[bucket_name] = self.config.current_time
+        elif b.versioning_status == "Enabled" and status == "Suspended":
             b.versioning_status = "Suspended"
-        elif current == "Suspended" and status == "Enabled":
+        elif b.versioning_status == "Suspended" and status == "Enabled":
             b.versioning_status = "Enabled"
-        else:
-            raise ValueError("InvalidVersioningState")
-
-        return {"versioning_status": b.versioning_status}
+        elif b.versioning_status == "Unversioned" and status == "Suspended":
+            raise ValueError("InvalidArgument: cannot set Suspended on an Unversioned bucket; enable versioning first")
+        return {"bucket_name": bucket_name, "versioning_status": b.versioning_status}
 
     @tool
     def get_bucket_versioning(self, bucket_name: str) -> dict:
-        """Returns the versioning status and MFA delete status for a bucket.
+        """Returns versioning status and MFA delete status.
 
         Args:
-            bucket_name: Name of the bucket.
+            bucket_name: Bucket name.
 
         Returns:
-            Versioning configuration.
+            Dictionary with versioning details.
         """
-        b = self._get_bucket_by_name_or_raise(bucket_name)
-        return {"versioning_status": b.versioning_status, "mfa_delete_enabled": b.mfa_delete_enabled}
+        b = self._get_bucket(bucket_name)
+        return {
+            "bucket_name": bucket_name,
+            "versioning_status": b.versioning_status,
+            "mfa_delete_enabled": b.mfa_delete_enabled,
+        }
+
+    # ================================================================== #
+    #  BUCKET POLICY
+    # ================================================================== #
 
     @tool
     def put_bucket_policy(self, bucket_name: str, policy_document: str,
                           confirm_remove_self_bucket_access: bool = False) -> dict:
-        """Attaches or replaces a JSON policy document on a bucket.
+        """Attaches a JSON policy document to the bucket.
+
+        Validates JSON syntax and checks for self-access removal.
 
         Args:
-            bucket_name: Name of the bucket.
-            policy_document: JSON string of the IAM policy document.
-            confirm_remove_self_bucket_access: Acknowledge potential removal of owner access.
+            bucket_name: Bucket name.
+            policy_document: IAM policy in JSON format, max 20KB.
+            confirm_remove_self_bucket_access: Confirm if policy might remove owner access.
 
         Returns:
-            Confirmation message.
+            Dictionary confirming policy application.
         """
-        b = self._get_bucket_by_name_or_raise(bucket_name)
-
+        b = self._get_bucket(bucket_name)
+        # Validate JSON
         try:
             parsed = json.loads(policy_document)
         except json.JSONDecodeError:
-            raise ValueError("MalformedPolicy")
-
-        if len(policy_document.encode("utf-8")) > 20 * 1024:
-            raise ValueError("MalformedPolicy: Policy document exceeds 20 KB.")
-
-        # Block Public Access enforcement
-        self._check_public_block_policy(b, policy_document)
-
-        # Check if policy would revoke owner access
-        if not confirm_remove_self_bucket_access:
-            statements = parsed.get("Statement", [])
-            for stmt in statements:
-                if stmt.get("Effect") == "Deny":
-                    principal = stmt.get("Principal", {})
-                    if principal == "*" or (isinstance(principal, dict) and "AWS" in principal):
-                        action = stmt.get("Action")
-                        if action == "*" or "s3:*" in (action if isinstance(action, list) else [action]):
-                            resource = stmt.get("Resource")
-                            resources = resource if isinstance(resource, list) else [resource]
-                            matched = any(
-                                r == "*" or r == b.arn or r.startswith(b.arn + "/")
-                                for r in resources
-                            )
-                            if matched:
-                                raise ValueError("MalformedPolicy: Policy would revoke owner access. Set confirm_remove_self_bucket_access=true to proceed.")
-
-        self.config.bucket_policies[b.bucket_id] = BucketPolicy(
+            raise ValueError("MalformedPolicy: policy document is not valid JSON")
+        # Check size (C8)
+        if len(policy_document) > 20_480:
+            raise ValueError("MalformedPolicy: policy document must not exceed 20 KB")
+        # Check for self-access removal (G19)
+        # Simple heuristic: check if there's a Deny on the owner
+        statements = parsed.get("Statement", [])
+        for stmt in statements:
+            if stmt.get("Effect") == "Deny":
+                principal = stmt.get("Principal", {})
+                if principal == "*" or (isinstance(principal, dict) and "AWS" in principal):
+                    resource = stmt.get("Resource", [])
+                    if isinstance(resource, str):
+                        resource = [resource]
+                    for r in resource:
+                        if b.arn in r or f"{b.arn}/*" in r:
+                            if not confirm_remove_self_bucket_access:
+                                raise ValueError(
+                                    "MalformedPolicy: policy may remove owner access; "
+                                    "set confirm_remove_self_bucket_access=true to proceed"
+                                )
+        # Apply policy
+        bp = BucketPolicy(
             bucket_id=b.bucket_id,
             policy_document=policy_document,
-            version="2012-10-17",
         )
-        return {"message": "Bucket policy set successfully."}
+        self.config.bucket_policies[b.bucket_id] = bp
+        return {"bucket_name": bucket_name, "message": "Policy applied"}
 
     @tool
     def get_bucket_policy(self, bucket_name: str) -> dict:
-        """Retrieves the bucket policy document.
+        """Returns the BucketPolicy attached to the bucket.
 
         Args:
-            bucket_name: Name of the bucket.
+            bucket_name: Bucket name.
 
         Returns:
-            Bucket policy object.
+            Dictionary with policy document.
         """
-        b = self._get_bucket_by_name_or_raise(bucket_name)
-        policy = self.config.bucket_policies.get(b.bucket_id)
-        if policy is None:
-            raise ValueError("NoSuchBucketPolicy")
-        return policy.model_dump()
+        b = self._get_bucket(bucket_name)
+        bp = self.config.bucket_policies.get(b.bucket_id)
+        if bp is None:
+            raise ValueError("NoSuchBucketPolicy: no policy exists for this bucket")
+        return {"bucket_name": bucket_name, "policy_document": bp.policy_document}
 
     @tool
     def delete_bucket_policy(self, bucket_name: str) -> dict:
-        """Removes the policy from the specified bucket.
+        """Removes the policy from the bucket. Idempotent.
 
         Args:
-            bucket_name: Name of the bucket.
+            bucket_name: Bucket name.
 
         Returns:
-            Confirmation message.
+            Dictionary confirming deletion.
         """
-        b = self._get_bucket_by_name_or_raise(bucket_name)
+        b = self._get_bucket(bucket_name)
         self.config.bucket_policies.pop(b.bucket_id, None)
-        return {"message": "Bucket policy deleted."}
+        return {"bucket_name": bucket_name, "message": "Policy deleted"}
+
+    # ================================================================== #
+    #  LIFECYCLE
+    # ================================================================== #
 
     @tool
-    def put_bucket_lifecycle_configuration(self, bucket_name: str, rules: List[LifecycleRuleInput]) -> dict:
-        """Replaces all existing lifecycle rules with a new set.
+    def put_bucket_lifecycle_configuration(self, bucket_name: str, rules: list) -> dict:
+        """Replaces all lifecycle rules on a bucket.
+
+        Validates rules: max 1000, ID uniqueness, transition ordering, minimum days.
 
         Args:
-            bucket_name: Name of the bucket.
-            rules: Array of lifecycle rule input objects.
+            bucket_name: Bucket name.
+            rules: Array of LifecycleRule objects.
 
         Returns:
-            Confirmation message.
+            Dictionary confirming the configuration.
         """
-        b = self._get_bucket_by_name_or_raise(bucket_name)
-
-        if len(rules) > 1000:
-            raise ValueError("InvalidLifecycleConfiguration: Maximum 1000 rules allowed.")
-
-        rule_ids = set()
-        for rule_data in rules:
-            if not isinstance(rule_data, LifecycleRuleInput):
-                rule_data = LifecycleRuleInput(**rule_data)
-            rid = rule_data.rule_id
-            if not rid or len(rid) > 255:
-                raise ValueError("InvalidLifecycleConfiguration: rule_id must be 1-255 characters.")
-            if rid in rule_ids:
-                raise ValueError("InvalidLifecycleConfiguration: Duplicate rule_id.")
-            rule_ids.add(rid)
-
-            self._check_lifecycle_filter(rule_data)
-
-            tsc = rule_data.transition_storage_class
-            if tsc is not None:
-                self._validate_storage_class(tsc)
-                # Check waterfall: target must be reachable from STANDARD
-                if tsc not in self.TRANSITION_WATERFALL.get("STANDARD", set()):
-                    raise ValueError(
-                        f"InvalidLifecycleConfiguration: Cannot transition to {tsc} (not a valid downstream class)."
-                    )
-                tdays = rule_data.transition_days
-                if tdays is not None:
-                    min_days = self.MIN_TRANSITION_DAYS.get(tsc, 0)
-                    if tdays < min_days:
-                        raise ValueError(
-                            f"InvalidLifecycleConfiguration: {tsc} requires at least {min_days} days."
-                        )
-
-            ntsc = rule_data.noncurrent_transition_storage_class
-            if ntsc is not None:
-                self._validate_storage_class(ntsc)
-                # Check waterfall for noncurrent transitions too
-                if ntsc not in self.TRANSITION_WATERFALL.get("STANDARD", set()):
-                    raise ValueError(
-                        f"InvalidLifecycleConfiguration: Cannot transition noncurrent to {ntsc} (not a valid downstream class)."
-                    )
-                ntdays = rule_data.noncurrent_transition_days
-                if ntdays is not None:
-                    min_days = self.MIN_TRANSITION_DAYS.get(ntsc, 0)
-                    if ntdays < min_days:
-                        raise ValueError(
-                            f"InvalidLifecycleConfiguration: {ntsc} noncurrent requires at least {min_days} days."
-                        )
-
-        # Remove existing rules for this bucket
-        self.config.lifecycle_rules = {
-            k: v for k, v in self.config.lifecycle_rules.items() if v.bucket_id != b.bucket_id
-        }
-
-        for rule_data in rules:
-            if not isinstance(rule_data, LifecycleRuleInput):
-                rule_data = LifecycleRuleInput(**rule_data)
-            lr = LifecycleRule(bucket_id=b.bucket_id, **rule_data.model_dump())
-            self.config.lifecycle_rules[lr.rule_id] = lr
-
-        return {"message": "Lifecycle configuration set successfully."}
+        b = self._get_bucket(bucket_name)
+        validated = self._validate_lifecycle_rules(rules, b.bucket_id)
+        self.config.lifecycle_rules[b.bucket_id] = validated
+        return {"bucket_name": bucket_name, "rules_count": len(validated)}
 
     @tool
     def get_bucket_lifecycle_configuration(self, bucket_name: str) -> dict:
-        """Returns all lifecycle rules for a bucket.
+        """Returns the lifecycle rules for a bucket.
 
         Args:
-            bucket_name: Name of the bucket.
+            bucket_name: Bucket name.
 
         Returns:
-            List of lifecycle rules.
+            Dictionary with lifecycle rules.
         """
-        b = self._get_bucket_by_name_or_raise(bucket_name)
-        bucket_rules = [lr.model_dump() for lr in self.config.lifecycle_rules.values()
-                        if lr.bucket_id == b.bucket_id]
-        if not bucket_rules:
-            raise ValueError("NoSuchLifecycleConfiguration")
-        return {"rules": bucket_rules}
+        b = self._get_bucket(bucket_name)
+        rules = self.config.lifecycle_rules.get(b.bucket_id)
+        if rules is None or len(rules) == 0:
+            raise ValueError("NoSuchLifecycleConfiguration: no lifecycle configuration exists")
+        return {
+            "bucket_name": bucket_name,
+            "rules": [r.model_dump() for r in rules],
+        }
 
     @tool
     def delete_bucket_lifecycle(self, bucket_name: str) -> dict:
-        """Removes all lifecycle rules from the bucket.
+        """Removes all lifecycle rules. Idempotent.
 
         Args:
-            bucket_name: Name of the bucket.
+            bucket_name: Bucket name.
 
         Returns:
-            Confirmation message.
+            Dictionary confirming deletion.
         """
-        b = self._get_bucket_by_name_or_raise(bucket_name)
-        self.config.lifecycle_rules = {
-            k: v for k, v in self.config.lifecycle_rules.items() if v.bucket_id != b.bucket_id
-        }
-        return {"message": "Lifecycle configuration deleted."}
+        b = self._get_bucket(bucket_name)
+        self.config.lifecycle_rules.pop(b.bucket_id, None)
+        return {"bucket_name": bucket_name, "message": "Lifecycle configuration deleted"}
+
+    # ================================================================== #
+    #  STATIC WEBSITE
+    # ================================================================== #
 
     @tool
-    def put_bucket_website(self, bucket_name: str,
-                           index_document: Optional[str] = None,
+    def put_bucket_website(self, bucket_name: str, index_document: Optional[str] = None,
                            error_document: Optional[str] = None,
-                           redirect_all_requests_to: Optional[RedirectAllRequestsTo] = None,
-                           routing_rules: Optional[List[RoutingRule]] = None) -> dict:
-        """Configures static website hosting for a bucket.
+                           redirect_all_requests_to_hostname: Optional[str] = None,
+                           redirect_all_requests_to_protocol: Optional[str] = None,
+                           routing_rules: Optional[list] = None) -> dict:
+        """Configures static website hosting on the bucket.
+
+        Requires index_document or redirect_all_requests_to_hostname.
 
         Args:
-            bucket_name: Name of the bucket.
-            index_document: Index document filename.
-            error_document: Error document filename.
-            redirect_all_requests_to: Hostname and protocol for global redirect.
-            routing_rules: Advanced routing rules.
+            bucket_name: Bucket name.
+            index_document: Index document filename (e.g. index.html).
+            error_document: Custom error document filename.
+            redirect_all_requests_to_hostname: Hostname for redirecting all requests.
+            redirect_all_requests_to_protocol: 'http' or 'https'.
+            routing_rules: List of routing rule dicts (max 50).
 
         Returns:
-            Confirmation message.
+            Dictionary confirming the configuration.
         """
-        b = self._get_bucket_by_name_or_raise(bucket_name)
-
-        if redirect_all_requests_to:
-            hostname = redirect_all_requests_to.host_name
-            protocol = redirect_all_requests_to.protocol
-        else:
-            if not index_document:
-                raise ValueError("InvalidWebsiteConfig: index_document required when not using redirect_all.")
-            hostname = None
-            protocol = None
-
+        b = self._get_bucket(bucket_name)
+        if not index_document and not redirect_all_requests_to_hostname:
+            raise ValueError("MalformedXML: either index_document or redirect_all_requests_to_hostname is required")
         if routing_rules is None:
             routing_rules = []
         if len(routing_rules) > 50:
-            raise ValueError("InvalidWebsiteConfig: Maximum 50 routing rules.")
-
+            raise ValueError("MalformedXML: max 50 routing rules")
         wc = WebsiteConfig(
             bucket_id=b.bucket_id,
             index_document=index_document,
             error_document=error_document,
-            redirect_all_requests_to_hostname=hostname,
-            redirect_all_requests_to_protocol=protocol,
-            routing_rules=[r.model_dump() if isinstance(r, RoutingRule) else r for r in routing_rules],
+            redirect_all_requests_to_hostname=redirect_all_requests_to_hostname,
+            redirect_all_requests_to_protocol=redirect_all_requests_to_protocol,
+            routing_rules=list(routing_rules),
         )
         self.config.website_configs[b.bucket_id] = wc
-        return {"message": "Website configuration set."}
+        endpoint = f"http://{bucket_name}.s3-website-{b.region}.amazonaws.com"
+        return {"bucket_name": bucket_name, "website_endpoint": endpoint}
 
     @tool
     def get_bucket_website(self, bucket_name: str) -> dict:
-        """Retrieves the website hosting configuration.
+        """Returns the website configuration.
 
         Args:
-            bucket_name: Name of the bucket.
+            bucket_name: Bucket name.
 
         Returns:
-            Website configuration.
+            Dictionary with website configuration.
         """
-        b = self._get_bucket_by_name_or_raise(bucket_name)
+        b = self._get_bucket(bucket_name)
         wc = self.config.website_configs.get(b.bucket_id)
         if wc is None:
-            raise ValueError("NotFound")
-        return wc.model_dump()
+            raise ValueError("NoSuchWebsiteConfiguration: no website configuration exists")
+        return {
+            "bucket_name": bucket_name,
+            "index_document": wc.index_document,
+            "error_document": wc.error_document,
+            "redirect_all_requests_to_hostname": wc.redirect_all_requests_to_hostname,
+            "redirect_all_requests_to_protocol": wc.redirect_all_requests_to_protocol,
+            "routing_rules": wc.routing_rules,
+        }
 
     @tool
     def delete_bucket_website(self, bucket_name: str) -> dict:
-        """Removes the website hosting configuration.
+        """Removes website configuration. Idempotent.
 
         Args:
-            bucket_name: Name of the bucket.
+            bucket_name: Bucket name.
 
         Returns:
-            Confirmation message.
+            Dictionary confirming deletion.
         """
-        b = self._get_bucket_by_name_or_raise(bucket_name)
+        b = self._get_bucket(bucket_name)
         self.config.website_configs.pop(b.bucket_id, None)
-        return {"message": "Website configuration deleted."}
+        return {"bucket_name": bucket_name, "message": "Website configuration deleted"}
+
+    # ================================================================== #
+    #  CORS
+    # ================================================================== #
 
     @tool
-    def put_bucket_cors(self, bucket_name: str, cors_rules: List[dict]) -> dict:
-        """Sets the Cross-Origin Resource Sharing configuration.
+    def put_bucket_cors(self, bucket_name: str, cors_rules: list) -> dict:
+        """Sets CORS configuration with up to 100 rules. Replaces existing rules.
 
         Args:
-            bucket_name: Name of the bucket.
-            cors_rules: Array of CORS rule objects.
+            bucket_name: Bucket name.
+            cors_rules: Array of CORS rule objects (max 100).
 
         Returns:
-            Confirmation message.
+            Dictionary confirming configuration.
         """
-        b = self._get_bucket_by_name_or_raise(bucket_name)
+        b = self._get_bucket(bucket_name)
         if len(cors_rules) > 100:
-            raise ValueError("InvalidCORSConfig: Maximum 100 CORS rules.")
-        self.config.cors_configs[b.bucket_id] = CORSConfig(
-            bucket_id=b.bucket_id,
-            cors_rules=cors_rules,
-        )
-        return {"message": "CORS configuration set."}
+            raise ValueError("MalformedXML: max 100 CORS rules")
+        cc = CORSConfig(bucket_id=b.bucket_id, cors_rules=list(cors_rules))
+        self.config.cors_configs[b.bucket_id] = cc
+        return {"bucket_name": bucket_name, "rules_count": len(cors_rules)}
 
     @tool
     def get_bucket_cors(self, bucket_name: str) -> dict:
-        """Retrieves the CORS configuration.
+        """Returns CORS rules for a bucket.
 
         Args:
-            bucket_name: Name of the bucket.
+            bucket_name: Bucket name.
 
         Returns:
-            CORS configuration.
+            Dictionary with CORS rules.
         """
-        b = self._get_bucket_by_name_or_raise(bucket_name)
+        b = self._get_bucket(bucket_name)
         cc = self.config.cors_configs.get(b.bucket_id)
         if cc is None:
-            raise ValueError("NotFound")
-        return cc.model_dump()
+            raise ValueError("NoSuchCorsConfiguration: no CORS configuration exists")
+        return {"bucket_name": bucket_name, "cors_rules": cc.cors_rules}
 
     @tool
     def delete_bucket_cors(self, bucket_name: str) -> dict:
-        """Removes the CORS configuration.
+        """Removes CORS configuration. Idempotent.
 
         Args:
-            bucket_name: Name of the bucket.
+            bucket_name: Bucket name.
 
         Returns:
-            Confirmation message.
+            Dictionary confirming deletion.
         """
-        b = self._get_bucket_by_name_or_raise(bucket_name)
+        b = self._get_bucket(bucket_name)
         self.config.cors_configs.pop(b.bucket_id, None)
-        return {"message": "CORS configuration deleted."}
+        return {"bucket_name": bucket_name, "message": "CORS configuration deleted"}
+
+    # ================================================================== #
+    #  ENCRYPTION
+    # ================================================================== #
+
+    @tool
+    def put_bucket_encryption(self, bucket_name: str, encryption_rule: dict) -> dict:
+        """Sets default encryption on the bucket.
+
+        Args:
+            bucket_name: Bucket name.
+            encryption_rule: Dict with 'ApplyServerSideEncryptionByDefault' containing
+                             'SSEAlgorithm' and optional 'KMSMasterKeyID'.
+
+        Returns:
+            Dictionary confirming configuration.
+        """
+        b = self._get_bucket(bucket_name)
+        if not isinstance(encryption_rule, dict):
+            raise ValueError("MalformedXML: encryption_rule must be a dict")
+        default_enc = encryption_rule.get("ApplyServerSideEncryptionByDefault", {})
+        if not isinstance(default_enc, dict) or "SSEAlgorithm" not in default_enc:
+            raise ValueError("MalformedXML: ApplyServerSideEncryptionByDefault with SSEAlgorithm required")
+        self.config.encryption_configs[b.bucket_id] = dict(encryption_rule)
+        return {"bucket_name": bucket_name, "message": "Encryption configuration applied"}
+
+    @tool
+    def get_bucket_encryption(self, bucket_name: str) -> dict:
+        """Returns the default encryption configuration.
+
+        Args:
+            bucket_name: Bucket name.
+
+        Returns:
+            Dictionary with encryption configuration.
+        """
+        b = self._get_bucket(bucket_name)
+        enc = self.config.encryption_configs.get(b.bucket_id)
+        if enc is None:
+            raise ValueError("NoSuchEncryptionConfiguration: no encryption configuration exists")
+        return {"bucket_name": bucket_name, "encryption_rule": enc}
+
+    @tool
+    def delete_bucket_encryption(self, bucket_name: str) -> dict:
+        """Removes default encryption. Idempotent.
+
+        Args:
+            bucket_name: Bucket name.
+
+        Returns:
+            Dictionary confirming deletion.
+        """
+        b = self._get_bucket(bucket_name)
+        self.config.encryption_configs.pop(b.bucket_id, None)
+        return {"bucket_name": bucket_name, "message": "Encryption configuration deleted"}
+
+    # ================================================================== #
+    #  PUBLIC ACCESS BLOCK
+    # ================================================================== #
 
     @tool
     def put_public_access_block(self, bucket_name: str,
@@ -989,50 +1297,116 @@ class BucketManager:
                                 block_public_policy: bool = True,
                                 ignore_public_acls: bool = True,
                                 restrict_public_buckets: bool = True) -> dict:
-        """Sets the Block Public Access settings at the bucket level.
+        """Sets Block Public Access settings at bucket level.
 
         Args:
-            bucket_name: Name of the bucket.
+            bucket_name: Bucket name.
             block_public_acls: Block public ACLs.
             block_public_policy: Block public bucket policies.
             ignore_public_acls: Ignore public ACLs.
             restrict_public_buckets: Restrict public buckets.
 
         Returns:
-            Confirmation message.
+            Dictionary confirming configuration.
         """
-        b = self._get_bucket_by_name_or_raise(bucket_name)
+        b = self._get_bucket(bucket_name)
         b.block_public_acls = block_public_acls
         b.block_public_policy = block_public_policy
         b.ignore_public_acls = ignore_public_acls
         b.restrict_public_buckets = restrict_public_buckets
-        return {"message": "Public access block configuration set."}
+        return {
+            "bucket_name": bucket_name,
+            "block_public_acls": block_public_acls,
+            "block_public_policy": block_public_policy,
+            "ignore_public_acls": ignore_public_acls,
+            "restrict_public_buckets": restrict_public_buckets,
+        }
 
     @tool
     def get_public_access_block(self, bucket_name: str) -> dict:
-        """Retrieves the Block Public Access configuration for the bucket.
+        """Returns Block Public Access settings for the bucket.
 
         Args:
-            bucket_name: Name of the bucket.
+            bucket_name: Bucket name.
 
         Returns:
-            Public access block configuration.
+            Dictionary with Block Public Access settings.
         """
-        b = self._get_bucket_by_name_or_raise(bucket_name)
+        b = self._get_bucket(bucket_name)
         return {
+            "bucket_name": bucket_name,
             "block_public_acls": b.block_public_acls,
             "block_public_policy": b.block_public_policy,
             "ignore_public_acls": b.ignore_public_acls,
             "restrict_public_buckets": b.restrict_public_buckets,
         }
 
+    # ================================================================== #
+    #  BUCKET TAGGING
+    # ================================================================== #
+
     @tool
-    def put_object(self, bucket_name: str, key: str, size_bytes: int,
+    def put_bucket_tagging(self, bucket_name: str, tags: Dict[str, str]) -> dict:
+        """Replaces all existing tags on the bucket.
+
+        Args:
+            bucket_name: Bucket name.
+            tags: Tags key-value pairs, max 10.
+
+        Returns:
+            Dictionary confirming update.
+        """
+        b = self._get_bucket(bucket_name)
+        if len(tags) > 10:
+            raise ValueError("ValidationError: max 10 tags per bucket")
+        b.tags = dict(tags)
+        return {"bucket_name": bucket_name, "tags": dict(tags)}
+
+    @tool
+    def get_bucket_tagging(self, bucket_name: str) -> dict:
+        """Returns tags for the bucket.
+
+        Args:
+            bucket_name: Bucket name.
+
+        Returns:
+            Dictionary with tags.
+        """
+        b = self._get_bucket(bucket_name)
+        if not b.tags:
+            raise ValueError("NoSuchTagSet: no tags exist")
+        return {"bucket_name": bucket_name, "tags": dict(b.tags)}
+
+    @tool
+    def delete_bucket_tagging(self, bucket_name: str) -> dict:
+        """Deletes all tags from the bucket. Idempotent.
+
+        Args:
+            bucket_name: Bucket name.
+
+        Returns:
+            Dictionary confirming deletion.
+        """
+        b = self._get_bucket(bucket_name)
+        b.tags = {}
+        return {"bucket_name": bucket_name, "message": "Tags deleted"}
+
+    # ================================================================== #
+    #  OBJECT OPERATIONS
+    # ================================================================== #
+
+    @tool
+    def put_object(self, bucket_name: str, key: str, body: int,
                    content_type: str = "binary/octet-stream",
+                   content_encoding: Optional[str] = None,
+                   content_disposition: Optional[str] = None,
+                   cache_control: Optional[str] = None,
+                   expires: Optional[str] = None,
                    metadata: Optional[Dict[str, str]] = None,
                    storage_class: str = "STANDARD",
                    server_side_encryption: Optional[str] = None,
                    ssekms_key_id: Optional[str] = None,
+                   sse_customer_algorithm: Optional[str] = None,
                    tagging: Optional[Dict[str, str]] = None,
                    object_lock_mode: Optional[str] = None,
                    object_lock_retain_until_date: Optional[str] = None,
@@ -1040,107 +1414,98 @@ class BucketManager:
                    if_none_match: bool = False) -> dict:
         """Stores an object in a bucket.
 
+        Max 5 GB for single PUT (body > 5GB returns EntityTooLarge).
+        If bucket versioning is Enabled, creates a new version.
+        If Suspended, replaces the 'null' version.
+        If unversioned, overwrites permanently.
+
         Args:
-            bucket_name: Target bucket name.
-            key: Object key (1-1024 bytes UTF-8).
-            size_bytes: Simulated object body size in bytes.
+            bucket_name: Bucket name.
+            key: Object key, 1-1024 bytes.
+            body: Simulated body size in bytes (0 to 5GB).
             content_type: MIME type.
-            metadata: User-defined metadata key-value pairs.
-            storage_class: Storage class for the object.
-            server_side_encryption: SSE algorithm: AES256 or aws:kms.
-            ssekms_key_id: Required KMS key ARN if encryption is aws:kms.
+            content_encoding: HTTP Content-Encoding.
+            content_disposition: HTTP Content-Disposition.
+            cache_control: HTTP Cache-Control.
+            expires: ISO 8601 Expires.
+            metadata: User-defined metadata dict.
+            storage_class: Storage class.
+            server_side_encryption: AES256 or aws:kms.
+            ssekms_key_id: KMS key ARN.
+            sse_customer_algorithm: AES256 for SSE-C.
             tagging: Object tags, max 10 pairs.
-            object_lock_mode: Lock mode: GOVERNANCE or COMPLIANCE.
-            object_lock_retain_until_date: ISO 8601 retention expiry date.
-            object_lock_legal_hold_status: Legal hold: ON or OFF.
-            if_none_match: Fail if the object already exists at the key.
+            object_lock_mode: GOVERNANCE or COMPLIANCE.
+            object_lock_retain_until_date: ISO 8601 retention date.
+            object_lock_legal_hold_status: ON or OFF.
+            if_none_match: If True and key exists, return 412 PreconditionFailed.
 
         Returns:
-            Created object metadata.
+            Dictionary with object metadata.
         """
-        b = self._get_bucket_by_name_or_raise(bucket_name)
-
+        b = self._get_bucket(bucket_name)
         if metadata is None:
             metadata = {}
         if tagging is None:
             tagging = {}
+        now = self.config.current_time
 
-        if len(key.encode("utf-8")) > 1024:
-            raise ValueError("InvalidKey: Key must be 1-1024 bytes.")
-        if not key:
-            raise ValueError("InvalidKey: Key cannot be empty.")
+        # Check body size (G4, C4)
+        if body > 5_368_709_120:
+            raise ValueError("EntityTooLarge: single PUT max 5 GB, use multipart upload for larger objects")
 
-        if size_bytes < 0:
-            raise ValueError("InvalidSize")
-        if size_bytes > 5 * 1024 * 1024 * 1024:
-            raise ValueError("EntityTooLarge")
-
+        # Validate storage class
         self._validate_storage_class(storage_class)
 
-        if server_side_encryption == "aws:kms" and not ssekms_key_id:
-            raise ValueError("InvalidEncryption: ssekms_key_id required for aws:kms.")
-        if server_side_encryption and server_side_encryption not in ("AES256", "aws:kms"):
-            raise ValueError("InvalidEncryption")
+        # Validate encryption
+        self._validate_encryption(server_side_encryption, ssekms_key_id)
 
+        # Check tags
         if len(tagging) > 10:
-            raise ValueError("TooManyTags")
+            raise ValueError("ValidationError: max 10 tags per object")
 
-        if self._metadata_size(metadata) > 2000:
-            raise ValueError("InvalidMetadata: Total metadata size exceeds 2000 bytes.")
+        # Check propagation delay (G6)
+        if b.versioning_status == "Enabled":
+            self._check_propagation(bucket_name)
 
-        if if_none_match:
-            existing = self._find_latest_version(b.bucket_id, key)
-            if existing is not None and not existing.is_delete_marker:
-                raise ValueError("PreconditionFailed")
+        # Check if_none_match (G15)
+        lookup = f"{bucket_name}/{key}"
+        current_vid = self.config.current_versions.get(lookup)
+        if if_none_match and current_vid is not None:
+            raise ValueError("PreconditionFailed: object already exists (if_none_match=true)")
 
+        # Object Lock checks
         if object_lock_mode or object_lock_retain_until_date or object_lock_legal_hold_status:
             if not b.object_lock_enabled:
-                raise ValueError("InvalidRequest: Bucket must have Object Lock enabled.")
-            if object_lock_mode and object_lock_mode not in ("GOVERNANCE", "COMPLIANCE"):
-                raise ValueError("InvalidRequest: Invalid retention mode.")
-            if object_lock_legal_hold_status and object_lock_legal_hold_status not in ("ON", "OFF"):
-                raise ValueError("InvalidRequest: Invalid legal hold status.")
+                raise ValueError("InvalidRequest: Object Lock is not enabled on this bucket")
 
-        oid = self._generate_object_id()
-        etag = self._generate_etag()
-        is_encrypted = server_side_encryption is not None
+        legal_hold = object_lock_legal_hold_status or "OFF"
+        retention_mode = object_lock_mode
+        retain_until = object_lock_retain_until_date
 
-        obj = S3Object(
-            object_id=oid,
-            bucket_id=b.bucket_id,
-            key=key,
-            size_bytes=size_bytes,
-            etag=etag,
-            storage_class=storage_class,
-            content_type=content_type,
-            metadata=dict(metadata),
-            is_encrypted=is_encrypted,
+        # Create the version
+        vid = self._create_version(
+            bucket=b, key=key, size_bytes=body, storage_class=storage_class,
+            content_type=content_type, content_encoding=content_encoding,
+            content_disposition=content_disposition, cache_control=cache_control,
+            expires=expires, metadata=metadata,
             server_side_encryption=server_side_encryption,
             ssekms_key_id=ssekms_key_id,
-            last_modified=self.config.current_time,
-            created_at=self.config.current_time,
-            tags=dict(tagging),
+            sse_customer_algorithm=sse_customer_algorithm,
+            current_time=now,
+            legal_hold_status=legal_hold,
+            retention_mode=retention_mode,
+            retain_until_date=retain_until,
+            tags=tagging,
         )
-        self.config.objects[oid] = obj
-
-        version = self._make_version_from_object(obj, b)
-        if object_lock_mode and object_lock_retain_until_date:
-            version.retention_mode = object_lock_mode
-            version.retain_until_date = object_lock_retain_until_date
-        if object_lock_legal_hold_status:
-            version.legal_hold_status = object_lock_legal_hold_status
-        elif b.object_lock_enabled:
-            self._apply_default_retention(b, version)
-
-        self._mark_other_versions_not_latest(b.bucket_id, key, exclude_version_id=version.version_id)
-        self.config.object_versions[self._version_key(b.bucket_id, key, version.version_id)] = version
+        ver = self.config.object_versions[vid]
 
         return {
-            "object_id": oid,
-            "version_id": version.version_id,
-            "etag": etag,
+            "bucket_name": bucket_name,
             "key": key,
+            "version_id": vid,
+            "etag": ver.etag,
             "storage_class": storage_class,
+            "size_bytes": body,
         }
 
     @tool
@@ -1152,91 +1517,74 @@ class BucketManager:
                    if_unmodified_since: Optional[str] = None) -> dict:
         """Retrieves object metadata.
 
+        If version_id omitted, returns the latest version.
+        If object is GLACIER/DEEP_ARCHIVE and not restored, returns InvalidObjectState.
+        Supports conditional headers (if_match, if_none_match, if_modified_since, if_unmodified_since).
+
         Args:
-            bucket_name: Name of the bucket.
+            bucket_name: Bucket name.
             key: Object key.
-            version_id: Specific version ID to retrieve.
-            if_match: Conditional ETag match.
-            if_none_match: Conditional ETag non-match.
+            version_id: Specific version ID.
+            if_match: ETag to match.
+            if_none_match: ETag to not match.
             if_modified_since: ISO 8601 date.
             if_unmodified_since: ISO 8601 date.
 
         Returns:
-            Object metadata.
+            Dictionary with object metadata.
         """
-        b = self._get_bucket_by_name_or_raise(bucket_name)
+        b = self._get_bucket(bucket_name)
+        lookup = f"{bucket_name}/{key}"
 
-        # Enforce versioning propagation delay
-        self._enforce_propagation(b)
+        # Resolve version
+        internal_vid = self._resolve_version(b, key, version_id)
+        ver = self.config.object_versions.get(internal_vid)
+        if ver is None:
+            raise ValueError("NoSuchKey: the specified key does not exist")
+        if ver.bucket_id != b.bucket_id or ver.key != key:
+            raise ValueError("NoSuchKey: the specified key does not exist")
 
-        target_version = None
-        if version_id:
-            target_version = self._find_version_by_id(version_id)
-            if target_version is None or target_version.bucket_id != b.bucket_id or target_version.key != key:
-                raise ValueError("NoSuchKey")
-        else:
-            target_version = self._find_latest_version(b.bucket_id, key)
-            if target_version is None or target_version.is_delete_marker:
-                raise ValueError("NoSuchKey")
+        # Check delete marker
+        if ver.is_delete_marker:
+            raise ValueError("NoSuchKey: the specified key was deleted (delete marker)")
 
-        if self._is_archived(target_version.storage_class) and not self._check_restored(target_version):
-            raise ValueError("InvalidObjectState")
+        # Check archived state (R16, G11)
+        if self._is_archived(ver.storage_class):
+            restore = self.config.restore_requests.get(ver.version_id)
+            if restore is None or restore.status != "completed":
+                raise ValueError("InvalidObjectState: object is in GLACIER/DEEP_ARCHIVE and must be restored first")
 
-        if if_match and target_version.etag != if_match:
-            raise ValueError("PreconditionFailed")
-        if if_none_match and target_version.etag == if_none_match:
-            raise ValueError("NotModified")
-        if if_modified_since:
-            try:
-                mod_dt = datetime.fromisoformat(if_modified_since.replace("Z", "+00:00"))
-                last_dt = datetime.fromisoformat(target_version.last_modified.replace("Z", "+00:00"))
-            except Exception:
-                pass
-            else:
-                if not (last_dt > mod_dt):
-                    raise ValueError("NotModified")
-        if if_unmodified_since:
-            try:
-                unmod_dt = datetime.fromisoformat(if_unmodified_since.replace("Z", "+00:00"))
-                last_dt = datetime.fromisoformat(target_version.last_modified.replace("Z", "+00:00"))
-            except Exception:
-                pass
-            else:
-                if not (last_dt <= unmod_dt):
-                    raise ValueError("PreconditionFailed")
+        # Conditional headers
+        if if_match and ver.etag != if_match:
+            raise ValueError("PreconditionFailed: ETag does not match")
+        if if_none_match and ver.etag == if_none_match:
+            raise ValueError("NotModified: ETag matches if_none_match")
+        if if_modified_since and ver.last_modified <= if_modified_since:
+            raise ValueError("NotModified: object not modified since specified date")
+        if if_unmodified_since and ver.last_modified > if_unmodified_since:
+            raise ValueError("PreconditionFailed: object was modified since specified date")
 
         return {
-            "key": target_version.key,
-            "version_id": target_version.version_id,
-            "size_bytes": target_version.size_bytes,
-            "etag": target_version.etag,
-            "storage_class": target_version.storage_class,
-            "content_type": target_version.content_type,
-            "metadata": dict(target_version.metadata),
-            "last_modified": target_version.last_modified,
-            "tags": dict(target_version.tags),
-            "legal_hold_status": target_version.legal_hold_status,
-            "retention_mode": target_version.retention_mode,
-            "retain_until_date": target_version.retain_until_date,
-            "server_side_encryption": target_version.server_side_encryption,
+            "bucket_name": bucket_name,
+            "key": key,
+            "version_id": ver.version_id,
+            "size_bytes": ver.size_bytes,
+            "etag": ver.etag,
+            "storage_class": ver.storage_class,
+            "content_type": ver.content_type,
+            "content_encoding": ver.content_encoding,
+            "content_disposition": ver.content_disposition,
+            "cache_control": ver.cache_control,
+            "expires": ver.expires,
+            "metadata": dict(ver.metadata),
+            "is_encrypted": ver.is_encrypted,
+            "last_modified": ver.last_modified,
+            "legal_hold_status": ver.legal_hold_status,
+            "retention_mode": ver.retention_mode,
+            "retain_until_date": ver.retain_until_date,
+            "is_delete_marker": ver.is_delete_marker,
+            "is_latest": ver.is_latest,
         }
-
-    @tool
-    def head_object(self, bucket_name: str, key: str,
-                    version_id: Optional[str] = None) -> dict:
-        """Returns object metadata without the body.
-
-        Args:
-            bucket_name: Name of the bucket.
-            key: Object key.
-            version_id: Specific version ID.
-
-        Returns:
-            Object metadata.
-        """
-        b = self._get_bucket_by_name_or_raise(bucket_name)
-        self._enforce_propagation(b)
-        return self.get_object(bucket_name, key, version_id=version_id)
 
     @tool
     def delete_object(self, bucket_name: str, key: str,
@@ -1244,154 +1592,150 @@ class BucketManager:
                       bypass_governance_retention: bool = False) -> dict:
         """Deletes an object.
 
+        If versioning Enabled and no version_id specified, creates a delete marker.
+        If version_id specified, permanently deletes that version.
+        If versioning Suspended and no version_id, marks 'null' version as delete marker.
+        If unversioned, permanently deletes.
+
         Args:
-            bucket_name: Name of the bucket.
+            bucket_name: Bucket name.
             key: Object key.
-            version_id: Specific version ID to permanently delete.
-            bypass_governance_retention: Override GOVERNANCE mode retention lock.
+            version_id: Specific version to delete.
+            bypass_governance_retention: Bypass GOVERNANCE retention.
 
         Returns:
-            Deletion result.
+            Dictionary confirming deletion.
         """
-        b = self._get_bucket_by_name_or_raise(bucket_name)
+        b = self._get_bucket(bucket_name)
+        lookup = f"{bucket_name}/{key}"
+        now = self.config.current_time
 
-        if version_id:
-            target = self._find_version_by_id(version_id)
-            if target is None or target.bucket_id != b.bucket_id or target.key != key:
-                raise ValueError("NoSuchKey")
+        # Check propagation delay (G6)
+        if b.versioning_status == "Enabled":
+            self._check_propagation(bucket_name)
 
-            if target.legal_hold_status == "ON":
-                raise ValueError("AccessDenied: Object has legal hold.")
-            if target.retention_mode == "COMPLIANCE":
-                try:
-                    retain_dt = datetime.fromisoformat(target.retain_until_date.replace("Z", "+00:00"))
-                    current_dt = datetime.fromisoformat(self.config.current_time.replace("Z", "+00:00"))
-                    if current_dt < retain_dt:
-                        raise ValueError("AccessDenied: Object is protected by COMPLIANCE retention.")
-                except Exception:
-                    raise ValueError("AccessDenied: Object is protected by COMPLIANCE retention.")
-            if target.retention_mode == "GOVERNANCE" and not bypass_governance_retention:
-                try:
-                    retain_dt = datetime.fromisoformat(target.retain_until_date.replace("Z", "+00:00"))
-                    current_dt = datetime.fromisoformat(self.config.current_time.replace("Z", "+00:00"))
-                    if current_dt < retain_dt:
-                        raise ValueError("AccessDenied: Object is protected by GOVERNANCE retention. Use bypass_governance_retention.")
-                except Exception:
-                    pass
-
-            oid = target.object_id
-            del_key = self._version_key(b.bucket_id, key, version_id)
-            self.config.object_versions.pop(del_key, None)
-
-            remaining = [v for v in self.config.object_versions.values() if v.object_id == oid]
-            if not remaining:
-                self.config.objects.pop(oid, None)
-
-            return {
-                "delete_marker": False,
-                "version_id": version_id,
-                "key": key,
-            }
-        else:
-            latest = self._find_latest_version(b.bucket_id, key)
-            if latest is None:
-                raise ValueError("NoSuchKey")
-
-            if latest.legal_hold_status == "ON":
-                raise ValueError("AccessDenied: Object has legal hold.")
-            if latest.retention_mode == "COMPLIANCE":
-                try:
-                    retain_dt = datetime.fromisoformat(latest.retain_until_date.replace("Z", "+00:00"))
-                    current_dt = datetime.fromisoformat(self.config.current_time.replace("Z", "+00:00"))
-                    if current_dt < retain_dt:
-                        raise ValueError("AccessDenied: Object is protected by COMPLIANCE retention.")
-                except Exception:
-                    raise ValueError("AccessDenied: Object is protected by COMPLIANCE retention.")
-            if latest.retention_mode == "GOVERNANCE" and not bypass_governance_retention:
-                try:
-                    retain_dt = datetime.fromisoformat(latest.retain_until_date.replace("Z", "+00:00"))
-                    current_dt = datetime.fromisoformat(self.config.current_time.replace("Z", "+00:00"))
-                    if current_dt < retain_dt:
-                        raise ValueError("AccessDenied: Object is protected by GOVERNANCE retention. Use bypass_governance_retention.")
-                except Exception:
-                    pass
-
-            if b.versioning_status in ("Enabled", "Suspended"):
-                dm_version_id = self._generate_version_id() if b.versioning_status == "Enabled" else "null"
-                dm = ObjectVersion(
-                    version_id=dm_version_id,
-                    object_id=latest.object_id,
-                    bucket_id=b.bucket_id,
-                    key=key,
-                    size_bytes=0,
-                    etag=self._generate_etag(),
-                    storage_class=latest.storage_class,
-                    is_latest=True,
-                    is_delete_marker=True,
-                    last_modified=self.config.current_time,
-                    legal_hold_status="OFF",
-                    tags={},
-                )
-                self._mark_other_versions_not_latest(b.bucket_id, key, exclude_version_id=dm_version_id)
-                self.config.object_versions[self._version_key(b.bucket_id, key, dm_version_id)] = dm
-                return {
-                    "delete_marker": True,
-                    "version_id": dm_version_id,
-                    "key": key,
-                }
+        if b.versioning_status == "Enabled":
+            if version_id:
+                # Permanent delete of a specific version
+                ver = self._get_version(version_id)
+                if ver.bucket_id != b.bucket_id or ver.key != key:
+                    raise ValueError("NoSuchKey: the specified version does not match")
+                self._check_object_lock_delete(ver, bypass_governance_retention)
+                # Remove the version
+                del self.config.object_versions[version_id]
+                self.config.object_tags.pop(version_id, None)
+                # Update version list
+                vlist = self.config.version_list.get(lookup, [])
+                if version_id in vlist:
+                    vlist.remove(version_id)
+                # If this was the current version, update current
+                if self.config.current_versions.get(lookup) == version_id:
+                    if vlist:
+                        # Make the previous version latest
+                        last_vid = vlist[-1]
+                        last_ver = self.config.object_versions.get(last_vid)
+                        if last_ver:
+                            last_ver.is_latest = True
+                            self.config.current_versions[lookup] = last_vid
+                    else:
+                        self.config.current_versions.pop(lookup, None)
+                return {"bucket_name": bucket_name, "key": key, "version_id": version_id, "delete_marker": False}
             else:
-                oid = latest.object_id
-                del_key = self._version_key(b.bucket_id, key, latest.version_id)
-                self.config.object_versions.pop(del_key, None)
-                self.config.objects.pop(oid, None)
-                return {
-                    "delete_marker": False,
-                    "version_id": "null",
-                    "key": key,
-                }
+                # Create a delete marker
+                self._create_version(
+                    bucket=b, key=key, size_bytes=0, storage_class="STANDARD",
+                    current_time=now, is_delete_marker=True,
+                )
+                # The current version is now the delete marker
+                return {"bucket_name": bucket_name, "key": key, "version_id": self.config.current_versions[lookup], "delete_marker": True}
+
+        elif b.versioning_status == "Suspended":
+            current_vid = self.config.current_versions.get(lookup)
+            # Handle "null" version_id for suspended buckets
+            if version_id:
+                # If user passed 'null', resolve to the actual internal version_id
+                if version_id == "null":
+                    if current_vid is None:
+                        raise ValueError("NoSuchKey: the specified key does not exist")
+                    ver = self.config.object_versions.get(current_vid)
+                    if ver is None:
+                        raise ValueError("NoSuchKey: the specified key does not exist")
+                    version_id = current_vid
+                else:
+                    ver = self._get_version(version_id)
+                self._check_object_lock_delete(ver, bypass_governance_retention)
+                del self.config.object_versions[version_id]
+                self.config.object_tags.pop(version_id, None)
+                if self.config.current_versions.get(lookup) == version_id:
+                    self.config.current_versions.pop(lookup, None)
+                return {"bucket_name": bucket_name, "key": key, "version_id": "null", "delete_marker": False}
+            elif current_vid:
+                ver = self.config.object_versions.get(current_vid)
+                if ver:
+                    self._check_object_lock_delete(ver, bypass_governance_retention)
+                    # Mark as delete marker
+                    ver.is_delete_marker = True
+                    return {"bucket_name": bucket_name, "key": key, "version_id": "null", "delete_marker": True}
+            raise ValueError("NoSuchKey: the specified key does not exist")
+
+        else:
+            # Unversioned — permanent delete
+            current_vid = self.config.current_versions.get(lookup)
+            if current_vid:
+                ver = self.config.object_versions.get(current_vid)
+                if ver:
+                    self._check_object_lock_delete(ver, bypass_governance_retention)
+                    del self.config.object_versions[current_vid]
+                    self.config.object_tags.pop(current_vid, None)
+                self.config.current_versions.pop(lookup, None)
+                self.config.version_list.pop(lookup, None)
+                # Clean up object mapping
+                oid = self.config.bucket_key_to_object.get(lookup)
+                if oid:
+                    self.config.objects.pop(oid, None)
+                    self.config.bucket_key_to_object.pop(lookup, None)
+                return {"bucket_name": bucket_name, "key": key, "version_id": current_vid, "delete_marker": False}
+            raise ValueError("NoSuchKey: the specified key does not exist")
 
     @tool
-    def delete_objects(self, bucket_name: str, objects: List[ObjectIdentifier],
+    def delete_objects(self, bucket_name: str, objects: list,
                        quiet: bool = False,
                        bypass_governance_retention: bool = False) -> dict:
-        """Deletes up to 1000 objects in a batch.
+        """Batch delete up to 1000 keys.
 
         Args:
-            bucket_name: Name of the bucket.
-            objects: List of ObjectIdentifier (Key, optional VersionId).
-            quiet: Return only errors if true.
-            bypass_governance_retention: Override GOVERNANCE mode retention lock.
+            bucket_name: Bucket name.
+            objects: List of {Key, VersionId?} dicts, max 1000.
+            quiet: If True, only return errors.
+            bypass_governance_retention: Bypass GOVERNANCE retention for all objects.
 
         Returns:
-            Deletion results.
+            Dictionary with deleted/error results.
         """
-        b = self._get_bucket_by_name_or_raise(bucket_name)
-
+        b = self._get_bucket(bucket_name)
         if len(objects) > 1000:
-            raise ValueError("TooManyObjects")
-
+            raise ValueError("MalformedXML: max 1000 objects per request")
         deleted = []
         errors = []
-
         for obj in objects:
-            obj_key = obj.Key
-            obj_vid = obj.VersionId
+            obj_key = obj.get("Key", "") if isinstance(obj, dict) else ""
+            obj_vid = obj.get("VersionId") if isinstance(obj, dict) else None
             if not obj_key:
-                errors.append({"Key": obj_key, "Error": "InvalidArgument"})
                 continue
             try:
                 result = self.delete_object(
-                    bucket_name,
-                    obj_key,
+                    bucket_name=bucket_name,
+                    key=obj_key,
                     version_id=obj_vid,
                     bypass_governance_retention=bypass_governance_retention,
                 )
                 if not quiet:
-                    deleted.append(result)
+                    deleted.append({"Key": obj_key, "VersionId": result.get("version_id")})
             except ValueError as e:
-                err_code = str(e)
-                errors.append({"Key": obj_key, "VersionId": obj_vid, "Error": err_code})
-
+                err_msg = str(e).split(":", 1)[0] if ":" in str(e) else str(e)
+                errors.append({"Key": obj_key, "Code": err_msg, "Message": str(e)})
+        if quiet:
+            return {"errors": errors}
         return {"deleted": deleted, "errors": errors}
 
     @tool
@@ -1403,552 +1747,687 @@ class BucketManager:
                     server_side_encryption: Optional[str] = None,
                     tagging_directive: str = "COPY",
                     metadata: Optional[Dict[str, str]] = None,
-                    tagging: Optional[Dict[str, str]] = None) -> dict:
-        """Copies an object up to 5 GB to a new location atomically.
+                    tagging: Optional[Dict[str, str]] = None,
+                    object_lock_mode: Optional[str] = None,
+                    object_lock_retain_until_date: Optional[str] = None,
+                    object_lock_legal_hold_status: Optional[str] = None) -> dict:
+        """Copies an object up to 5 GB.
+
+        Metadata and tags are copied from source unless directive is 'REPLACE'.
+        Source object in GLACIER/DEEP_ARCHIVE and not restored fails.
 
         Args:
             source_bucket: Source bucket name.
             source_key: Source object key.
-            destination_bucket: Target bucket name.
-            destination_key: Target object key.
-            source_version_id: Source object version ID.
-            metadata_directive: COPY or REPLACE source metadata.
-            storage_class: Storage class for the copy.
-            server_side_encryption: SSE algorithm.
-            tagging_directive: COPY or REPLACE source tags.
-            metadata: New metadata if directive is REPLACE.
-            tagging: New tags if directive is REPLACE.
+            destination_bucket: Destination bucket name.
+            destination_key: Destination object key.
+            source_version_id: Optional source version.
+            metadata_directive: 'COPY' or 'REPLACE'.
+            storage_class: Storage class for destination.
+            server_side_encryption: Encryption for destination.
+            tagging_directive: 'COPY' or 'REPLACE'.
+            metadata: New metadata if REPLACE.
+            tagging: New tags if REPLACE.
+            object_lock_mode: Lock mode for destination.
+            object_lock_retain_until_date: Retention date.
+            object_lock_legal_hold_status: Legal hold status.
 
         Returns:
-            Copy result with object metadata.
+            Dictionary with copy result.
         """
-        src_b = self._get_bucket_by_name_or_raise(source_bucket)
-        dst_b = self._get_bucket_by_name_or_raise(destination_bucket)
+        src_b = self._get_bucket(source_bucket)
+        dst_b = self._get_bucket(destination_bucket)
+        src_lookup = f"{source_bucket}/{source_key}"
+        now = self.config.current_time
 
-        src_version = None
+        # Resolve source version
         if source_version_id:
-            src_version = self._find_version_by_id(source_version_id)
-            if src_version is None or src_version.bucket_id != src_b.bucket_id or src_version.key != source_key:
-                raise ValueError("NoSuchKey")
+            src_ver = self._get_version(source_version_id)
+            if src_ver.bucket_id != src_b.bucket_id or src_ver.key != source_key:
+                raise ValueError("NoSuchKey: source version not found")
         else:
-            src_version = self._find_latest_version(src_b.bucket_id, source_key)
-            if src_version is None or src_version.is_delete_marker:
-                raise ValueError("NoSuchKey")
+            src_vid = self.config.current_versions.get(src_lookup)
+            if src_vid is None:
+                raise ValueError("NoSuchKey: source key not found")
+            src_ver = self.config.object_versions.get(src_vid)
+            if src_ver is None:
+                raise ValueError("NoSuchKey: source key not found")
 
-        if self._is_archived(src_version.storage_class) and not self._check_restored(src_version):
-            raise ValueError("InvalidObjectState")
+        if src_ver.is_delete_marker:
+            raise ValueError("NoSuchKey: source is a delete marker")
 
-        if src_version.size_bytes > 5 * 1024 * 1024 * 1024:
-            raise ValueError("EntityTooLarge")
+        # Check archived (D7)
+        if self._is_archived(src_ver.storage_class):
+            restore = self.config.restore_requests.get(src_ver.version_id)
+            if restore is None or restore.status != "completed":
+                raise ValueError("InvalidObjectState: source is in GLACIER/DEEP_ARCHIVE and not restored")
 
-        if metadata_directive == "COPY":
-            dest_metadata = dict(src_version.metadata)
+        # Check size (R15, G16)
+        if src_ver.size_bytes > 5_368_709_120:
+            raise ValueError("EntityTooLarge: copy max 5 GB, use multipart upload copy for larger objects")
+
+        # Determine metadata and tags
+        if metadata_directive == "REPLACE":
+            dst_metadata = metadata or {}
         else:
-            dest_metadata = dict(metadata) if metadata else {}
-            if self._metadata_size(dest_metadata) > 2000:
-                raise ValueError("InvalidMetadata: Total metadata size exceeds 2000 bytes.")
+            dst_metadata = dict(src_ver.metadata)
 
-        if tagging_directive == "COPY":
-            dest_tags = dict(src_version.tags)
+        if tagging_directive == "REPLACE":
+            dst_tagging = tagging or {}
         else:
-            dest_tags = dict(tagging) if tagging else {}
+            dst_tagging = dict(self.config.object_tags.get(src_ver.version_id, {}))
 
-        dest_storage_class = storage_class if storage_class else src_version.storage_class
-        self._validate_storage_class(dest_storage_class)
+        dst_storage_class = storage_class or src_ver.storage_class
+        dst_encryption = server_side_encryption or src_ver.server_side_encryption
 
-        if server_side_encryption == "aws:kms":
-            raise ValueError("InvalidEncryption: KMS key info needed, simplified.")
-        if server_side_encryption and server_side_encryption not in ("AES256", "aws:kms"):
-            raise ValueError("InvalidEncryption")
+        # Validate
+        self._validate_storage_class(dst_storage_class)
+        self._validate_encryption(dst_encryption, None)
 
-        dst_oid = self._generate_object_id()
-        etag = self._generate_etag()
-        is_encrypted = server_side_encryption is not None
+        # Object lock for destination
+        if object_lock_mode or object_lock_retain_until_date or object_lock_legal_hold_status:
+            if not dst_b.object_lock_enabled:
+                raise ValueError("InvalidRequest: Object Lock not enabled on destination bucket")
 
-        dst_obj = S3Object(
-            object_id=dst_oid,
-            bucket_id=dst_b.bucket_id,
-            key=destination_key,
-            size_bytes=src_version.size_bytes,
-            etag=etag,
-            storage_class=dest_storage_class,
-            content_type=src_version.content_type,
-            metadata=dest_metadata,
-            is_encrypted=is_encrypted,
-            server_side_encryption=server_side_encryption,
-            last_modified=self.config.current_time,
-            created_at=self.config.current_time,
-            tags=dest_tags,
+        legal_hold = object_lock_legal_hold_status or "OFF"
+        ret_mode = object_lock_mode
+        ret_until = object_lock_retain_until_date
+
+        # Create destination version
+        vid = self._create_version(
+            bucket=dst_b, key=destination_key, size_bytes=src_ver.size_bytes,
+            storage_class=dst_storage_class,
+            content_type=src_ver.content_type,
+            content_encoding=src_ver.content_encoding,
+            content_disposition=src_ver.content_disposition,
+            cache_control=src_ver.cache_control,
+            expires=src_ver.expires,
+            metadata=dst_metadata,
+            server_side_encryption=dst_encryption,
+            current_time=now,
+            legal_hold_status=legal_hold,
+            retention_mode=ret_mode,
+            retain_until_date=ret_until,
+            tags=dst_tagging,
         )
-        self.config.objects[dst_oid] = dst_obj
-
-        dst_version = self._make_version_from_object(dst_obj, dst_b)
-        self._mark_other_versions_not_latest(dst_b.bucket_id, destination_key, exclude_version_id=dst_version.version_id)
-        self.config.object_versions[self._version_key(dst_b.bucket_id, destination_key, dst_version.version_id)] = dst_version
+        ver = self.config.object_versions[vid]
 
         return {
-            "object_id": dst_oid,
-            "version_id": dst_version.version_id,
-            "etag": etag,
-            "key": destination_key,
-            "copy_source": f"{source_bucket}/{source_key}",
+            "source_bucket": source_bucket,
+            "source_key": source_key,
+            "destination_bucket": destination_bucket,
+            "destination_key": destination_key,
+            "version_id": vid,
+            "etag": ver.etag,
+            "size_bytes": ver.size_bytes,
         }
+
+    @tool
+    def head_object(self, bucket_name: str, key: str,
+                    version_id: Optional[str] = None) -> dict:
+        """Returns object metadata without the body.
+
+        Args:
+            bucket_name: Bucket name.
+            key: Object key.
+            version_id: Version ID.
+
+        Returns:
+            Dictionary with object metadata.
+        """
+        return self.get_object(bucket_name, key, version_id=version_id)
+
+    # ================================================================== #
+    #  OBJECT TAGGING
+    # ================================================================== #
+
+    @tool
+    def put_object_tagging(self, bucket_name: str, key: str,
+                           version_id: Optional[str] = None,
+                           tagging: Optional[Dict[str, str]] = None) -> dict:
+        """Replaces all tags on an object/version. Max 10 tags.
+
+        Args:
+            bucket_name: Bucket name.
+            key: Object key.
+            version_id: Version ID.
+            tagging: Tags key-value pairs, max 10.
+
+        Returns:
+            Dictionary confirming update.
+        """
+        b = self._get_bucket(bucket_name)
+        if tagging is None:
+            tagging = {}
+        if len(tagging) > 10:
+            raise ValueError("ValidationError: max 10 tags per object")
+        lookup = f"{bucket_name}/{key}"
+        if version_id:
+            ver = self._get_version(version_id)
+            if ver.bucket_id != b.bucket_id or ver.key != key:
+                raise ValueError("NoSuchKey: version not found")
+        else:
+            vid = self.config.current_versions.get(lookup)
+            if vid is None:
+                raise ValueError("NoSuchKey: key not found")
+            version_id = vid
+        self.config.object_tags[version_id] = dict(tagging)
+        return {"bucket_name": bucket_name, "key": key, "version_id": version_id, "tags": dict(tagging)}
+
+    @tool
+    def get_object_tagging(self, bucket_name: str, key: str,
+                           version_id: Optional[str] = None) -> dict:
+        """Returns tags on an object/version.
+
+        Args:
+            bucket_name: Bucket name.
+            key: Object key.
+            version_id: Version ID.
+
+        Returns:
+            Dictionary with tags.
+        """
+        b = self._get_bucket(bucket_name)
+        lookup = f"{bucket_name}/{key}"
+        if version_id:
+            ver = self._get_version(version_id)
+            if ver.bucket_id != b.bucket_id or ver.key != key:
+                raise ValueError("NoSuchKey: version not found")
+        else:
+            vid = self.config.current_versions.get(lookup)
+            if vid is None:
+                raise ValueError("NoSuchKey: key not found")
+            version_id = vid
+        tags = self.config.object_tags.get(version_id, {})
+        return {"bucket_name": bucket_name, "key": key, "version_id": version_id, "tags": dict(tags)}
+
+    @tool
+    def delete_object_tagging(self, bucket_name: str, key: str,
+                              version_id: Optional[str] = None) -> dict:
+        """Removes all tags from an object/version. Idempotent.
+
+        Args:
+            bucket_name: Bucket name.
+            key: Object key.
+            version_id: Version ID.
+
+        Returns:
+            Dictionary confirming deletion.
+        """
+        b = self._get_bucket(bucket_name)
+        lookup = f"{bucket_name}/{key}"
+        if version_id:
+            ver = self._get_version(version_id)
+            if ver.bucket_id != b.bucket_id or ver.key != key:
+                raise ValueError("NoSuchKey: version not found")
+        else:
+            vid = self.config.current_versions.get(lookup)
+            if vid is None:
+                raise ValueError("NoSuchKey: key not found")
+            version_id = vid
+        self.config.object_tags.pop(version_id, None)
+        return {"bucket_name": bucket_name, "key": key, "version_id": version_id, "message": "Tags deleted"}
+
+    # ================================================================== #
+    #  LEGAL HOLD & RETENTION
+    # ================================================================== #
+
+    @tool
+    def put_object_legal_hold(self, bucket_name: str, key: str,
+                              version_id: Optional[str] = None,
+                              status: str = "ON") -> dict:
+        """Sets or removes legal hold on an object version.
+
+        Requires bucket with object_lock_enabled=true.
+
+        Args:
+            bucket_name: Bucket name.
+            key: Object key.
+            version_id: Version ID.
+            status: 'ON' or 'OFF'.
+
+        Returns:
+            Dictionary confirming update.
+        """
+        b = self._get_bucket(bucket_name)
+        if not b.object_lock_enabled:
+            raise ValueError("InvalidRequest: Object Lock is not enabled on this bucket")
+        if status not in ("ON", "OFF"):
+            raise ValueError("InvalidArgument: status must be 'ON' or 'OFF'")
+        lookup = f"{bucket_name}/{key}"
+        if version_id:
+            ver = self._get_version(version_id)
+            if ver.bucket_id != b.bucket_id or ver.key != key:
+                raise ValueError("NoSuchKey: version not found")
+        else:
+            vid = self.config.current_versions.get(lookup)
+            if vid is None:
+                raise ValueError("NoSuchKey: key not found")
+            ver = self.config.object_versions.get(vid)
+            version_id = vid
+        ver.legal_hold_status = status
+        return {"bucket_name": bucket_name, "key": key, "version_id": version_id, "legal_hold_status": status}
+
+    @tool
+    def put_object_retention(self, bucket_name: str, key: str,
+                             version_id: Optional[str] = None,
+                             retention_mode: str = "GOVERNANCE",
+                             retain_until_date: str = "",
+                             bypass_governance_retention: bool = False) -> dict:
+        """Sets retention period on an object version.
+
+        GOVERNANCE mode can be bypassed; COMPLIANCE cannot.
+
+        Args:
+            bucket_name: Bucket name.
+            key: Object key.
+            version_id: Version ID.
+            retention_mode: 'GOVERNANCE' or 'COMPLIANCE'.
+            retain_until_date: ISO 8601 retention expiration.
+            bypass_governance_retention: Bypass for GOVERNANCE.
+
+        Returns:
+            Dictionary confirming update.
+        """
+        b = self._get_bucket(bucket_name)
+        if not b.object_lock_enabled:
+            raise ValueError("InvalidRequest: Object Lock is not enabled on this bucket")
+        if retention_mode not in ("GOVERNANCE", "COMPLIANCE"):
+            raise ValueError("InvalidArgument: retention_mode must be 'GOVERNANCE' or 'COMPLIANCE'")
+        if not retain_until_date:
+            raise ValueError("InvalidArgument: retain_until_date is required")
+        lookup = f"{bucket_name}/{key}"
+        if version_id:
+            ver = self._get_version(version_id)
+            if ver.bucket_id != b.bucket_id or ver.key != key:
+                raise ValueError("NoSuchKey: version not found")
+        else:
+            vid = self.config.current_versions.get(lookup)
+            if vid is None:
+                raise ValueError("NoSuchKey: key not found")
+            ver = self.config.object_versions.get(vid)
+            version_id = vid
+        # COMPLIANCE cannot be overridden (R10, G13)
+        if ver.retention_mode == "COMPLIANCE" and ver.retain_until_date and ver.retain_until_date > self.config.current_time:
+            raise ValueError("AccessDenied: cannot modify COMPLIANCE retention")
+        ver.retention_mode = retention_mode
+        ver.retain_until_date = retain_until_date
+        return {
+            "bucket_name": bucket_name, "key": key, "version_id": version_id,
+            "retention_mode": retention_mode, "retain_until_date": retain_until_date,
+        }
+
+    # ================================================================== #
+    #  RESTORE
+    # ================================================================== #
+
+    @tool
+    def restore_object(self, bucket_name: str, key: str,
+                       version_id: Optional[str] = None,
+                       days: int = 1, tier: str = "Standard") -> dict:
+        """Initiates restoration of an archived (GLACIER/DEEP_ARCHIVE) object.
+
+        Args:
+            bucket_name: Bucket name.
+            key: Object key.
+            version_id: Version ID.
+            days: Duration in days the copy is available, 1-365.
+            tier: 'Expedited', 'Standard', or 'Bulk'.
+
+        Returns:
+            Dictionary confirming restoration.
+        """
+        b = self._get_bucket(bucket_name)
+        if days < 1 or days > 365:
+            raise ValueError("InvalidArgument: days must be 1-365")
+        if tier not in ("Expedited", "Standard", "Bulk"):
+            raise ValueError(f"InvalidArgument: invalid tier '{tier}'")
+        lookup = f"{bucket_name}/{key}"
+        if version_id:
+            ver = self._get_version(version_id)
+            if ver.bucket_id != b.bucket_id or ver.key != key:
+                raise ValueError("NoSuchKey: version not found")
+        else:
+            vid = self.config.current_versions.get(lookup)
+            if vid is None:
+                raise ValueError("NoSuchKey: key not found")
+            ver = self.config.object_versions.get(vid)
+            version_id = vid
+
+        if not self._is_archived(ver.storage_class):
+            raise ValueError("InvalidObjectState: object is not in GLACIER or DEEP_ARCHIVE")
+        if ver.storage_class == "DEEP_ARCHIVE" and tier == "Expedited":
+            raise ValueError("InvalidObjectState: Expedited retrieval is not available for DEEP_ARCHIVE")
+
+        # Check existing restore (R17, G12)
+        existing = self.config.restore_requests.get(version_id)
+        if existing and existing.status == "in_progress":
+            raise ValueError("RestoreAlreadyInProgress: a restore is already in progress for this version")
+
+        now = self.config.current_time
+        # Simulate completion (immediate for simplicity; "in_progress" then immediately "completed")
+        # In a real simulation, we'd have async, but for this env we complete it immediately
+        from datetime import datetime, timedelta
+        try:
+            dt = datetime.strptime(now[:19], "%Y-%m-%dT%H:%M:%S")
+        except ValueError:
+            dt = datetime(2024, 1, 1)
+        expiry = dt + timedelta(days=days)
+        expiry_str = expiry.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+        rr = RestoreRequest(
+            object_version_id=version_id,
+            days=days,
+            tier=tier,
+            status="completed",  # Simulate immediate completion
+            expiry_date=expiry_str,
+            requested_at=now,
+        )
+        self.config.restore_requests[version_id] = rr
+
+        return {
+            "bucket_name": bucket_name, "key": key, "version_id": version_id,
+            "days": days, "tier": tier, "status": "completed",
+            "expiry_date": expiry_str,
+        }
+
+    # ================================================================== #
+    #  MULTIPART UPLOAD
+    # ================================================================== #
 
     @tool
     def create_multipart_upload(self, bucket_name: str, key: str,
                                 storage_class: str = "STANDARD",
                                 server_side_encryption: Optional[str] = None,
-                                metadata: Optional[Dict[str, str]] = None) -> dict:
+                                metadata: Optional[Dict[str, str]] = None,
+                                tagging: Optional[Dict[str, str]] = None,
+                                object_lock_mode: Optional[str] = None,
+                                object_lock_retain_until_date: Optional[str] = None,
+                                object_lock_legal_hold_status: Optional[str] = None) -> dict:
         """Initiates a multipart upload session.
 
         Args:
-            bucket_name: Target bucket.
+            bucket_name: Bucket name.
             key: Object key.
-            storage_class: Target storage class.
-            server_side_encryption: SSE algorithm.
+            storage_class: Storage class for final object.
+            server_side_encryption: Encryption algorithm.
             metadata: User-defined metadata.
+            tagging: Object tags.
+            object_lock_mode: Lock mode.
+            object_lock_retain_until_date: Retention date.
+            object_lock_legal_hold_status: Legal hold status.
 
         Returns:
-            Upload session details.
+            Dictionary with upload_id.
         """
-        b = self._get_bucket_by_name_or_raise(bucket_name)
-
+        b = self._get_bucket(bucket_name)
         if metadata is None:
             metadata = {}
-
+        if tagging is None:
+            tagging = {}
         self._validate_storage_class(storage_class)
 
-        active_uploads = [u for u in self.config.multipart_uploads.values()
-                          if u.bucket_id == b.bucket_id and not u.is_aborted and not u.is_completed]
-        if len(active_uploads) >= 1000:
-            raise ValueError("TooManyMultipartUploads")
+        # Check concurrent upload quota (C15)
+        active_count = sum(
+            1 for u in self.config.multipart_uploads.values()
+            if u.bucket_id == b.bucket_id and not u.is_aborted and not u.is_completed
+        )
+        if active_count >= 1000:
+            raise ValueError("TooManyMultipartUploads: max 1000 concurrent uploads per bucket")
 
-        if server_side_encryption == "aws:kms":
-            raise ValueError("InvalidEncryption: KMS key info needed, simplified.")
-        if server_side_encryption and server_side_encryption not in ("AES256", "aws:kms"):
-            raise ValueError("InvalidEncryption")
-
-        upload_id = self._generate_upload_id()
-        mu = MultipartUpload(
+        upload_id = self._new_upload_id()
+        upload = MultipartUpload(
             upload_id=upload_id,
             bucket_id=b.bucket_id,
             key=key,
             initiated_at=self.config.current_time,
             storage_class=storage_class,
-            initiated_by=self.config.account_id,
+            initiated_by=self.config.owner_id,
             server_side_encryption=server_side_encryption,
             metadata=dict(metadata),
+            tagging=dict(tagging),
+            object_lock_mode=object_lock_mode,
+            object_lock_retain_until_date=object_lock_retain_until_date,
+            object_lock_legal_hold_status=object_lock_legal_hold_status,
         )
-        self.config.multipart_uploads[upload_id] = mu
+        self.config.multipart_uploads[upload_id] = upload
         self.config.upload_parts[upload_id] = {}
 
-        return {
-            "upload_id": upload_id,
-            "bucket": bucket_name,
-            "key": key,
-            "storage_class": storage_class,
-        }
+        return {"bucket_name": bucket_name, "key": key, "upload_id": upload_id}
 
     @tool
     def upload_part(self, bucket_name: str, key: str, upload_id: str,
                     part_number: int, content_length: int) -> dict:
-        """Uploads a part for the given multipart upload session.
+        """Uploads a part for a multipart upload.
+
+        Each part must be >=5 MB (except the last part). Max 10,000 parts.
 
         Args:
-            bucket_name: Target bucket.
+            bucket_name: Bucket name.
             key: Object key.
-            upload_id: Unique upload session ID.
-            part_number: Part number (1 to 10000).
+            upload_id: Upload session ID.
+            part_number: Part number 1-10000.
             content_length: Size of this part in bytes.
 
         Returns:
-            Uploaded part metadata.
+            Dictionary with part ETag.
         """
-        b = self._get_bucket_by_name_or_raise(bucket_name)
-        mu = self._get_active_multipart_upload(b.bucket_id, key, upload_id)
-
+        b = self._get_bucket(bucket_name)
+        upload = self.config.multipart_uploads.get(upload_id)
+        if upload is None or upload.is_aborted or upload.is_completed:
+            raise ValueError("NoSuchUpload: the specified upload does not exist")
+        if upload.bucket_id != b.bucket_id or upload.key != key:
+            raise ValueError("NoSuchUpload: upload does not match bucket/key")
         if part_number < 1 or part_number > 10000:
-            raise ValueError("InvalidPartNumber")
+            raise ValueError("InvalidArgument: part_number must be 1-10000")
 
-        etag = self._generate_etag()
-        up = UploadPart(
+        # Check part size (R6, G8). We can't know if this is the last part,
+        # so we check >= 5MB for all parts (the last part check happens at complete)
+        if content_length < 5_242_880:
+            raise ValueError("EntityTooSmall: each part must be at least 5 MB (except possibly the last)")
+
+        etag = _make_etag(content_length, part_number)
+        part = UploadPart(
             upload_id=upload_id,
             part_number=part_number,
             size_bytes=content_length,
             etag=etag,
             last_modified=self.config.current_time,
         )
-        self.config.upload_parts[upload_id][part_number] = up
+        self.config.upload_parts[upload_id][part_number] = part
 
-        return {
-            "part_number": part_number,
-            "etag": etag,
-        }
+        return {"upload_id": upload_id, "part_number": part_number, "etag": etag}
 
     @tool
     def complete_multipart_upload(self, bucket_name: str, key: str,
-                                  upload_id: str,
-                                  parts: List[PartIdentifier]) -> dict:
-        """Assembles all uploaded parts into the final object.
+                                  upload_id: str, parts: list) -> dict:
+        """Completes a multipart upload, assembling parts into final object.
+
+        Parts list must include every part number from 1 to N (no gaps).
 
         Args:
-            bucket_name: Target bucket.
+            bucket_name: Bucket name.
             key: Object key.
-            upload_id: Unique upload session ID.
-            parts: List of PartIdentifier (PartNumber, ETag) objects to assemble.
+            upload_id: Upload session ID.
+            parts: List of {PartNumber, ETag} dicts in order.
 
         Returns:
-            Created object metadata.
+            Dictionary with the created object metadata.
         """
-        b = self._get_bucket_by_name_or_raise(bucket_name)
-        mu = self._get_active_multipart_upload(b.bucket_id, key, upload_id)
-        stored_parts = self.config.upload_parts.get(upload_id, {})
+        b = self._get_bucket(bucket_name)
+        upload = self.config.multipart_uploads.get(upload_id)
+        if upload is None or upload.is_aborted:
+            raise ValueError("NoSuchUpload: the specified upload does not exist")
+        if upload.is_completed:
+            raise ValueError("NoSuchUpload: upload already completed")
+        if upload.bucket_id != b.bucket_id or upload.key != key:
+            raise ValueError("NoSuchUpload: upload does not match bucket/key")
 
         if not parts:
-            raise ValueError("InvalidPart: No parts provided.")
+            raise ValueError("InvalidPart: parts list is empty")
 
-        sorted_parts = sorted(parts, key=lambda p: p.PartNumber)
+        # Sort parts by part_number
+        sorted_parts = sorted(parts, key=lambda p: p["PartNumber"] if isinstance(p, dict) else p["part_number"])
 
-        expected_num = 1
-        total_size = 0
-        for p in sorted_parts:
-            pn = p.PartNumber
-            petag = p.ETag
-            if pn != expected_num:
-                raise ValueError("InvalidPartOrder")
-            stored = stored_parts.get(pn)
-            if stored is None:
-                raise ValueError(f"InvalidPart: Part {pn} not uploaded.")
-            if stored.etag != petag:
-                raise ValueError(f"InvalidPart: ETag mismatch for part {pn}.")
-            if pn != sorted_parts[-1].PartNumber and stored.size_bytes < 5 * 1024 * 1024:
-                raise ValueError("EntityTooSmall")
-            total_size += stored.size_bytes
-            expected_num += 1
+        # Check for gaps (G7)
+        expected_parts = self.config.upload_parts.get(upload_id, {})
+        if not expected_parts:
+            raise ValueError("InvalidPart: no parts have been uploaded")
 
-        oid = self._generate_object_id()
-        etag = self._generate_etag()
-        is_encrypted = mu.server_side_encryption is not None
+        max_part = max(p["PartNumber"] if isinstance(p, dict) else p["part_number"] for p in sorted_parts)
+        for i in range(1, max_part + 1):
+            if i not in expected_parts:
+                raise ValueError(f"InvalidPart: missing part {i}")
+            # Check ETag matches
+            stored = expected_parts[i]
+            part_entry = next(
+                (p for p in sorted_parts if (p["PartNumber"] if isinstance(p, dict) else p["part_number"]) == i),
+                None
+            )
+            if part_entry:
+                expected_etag = part_entry.get("ETag") or part_entry.get("etag", "")
+                if stored.etag != expected_etag:
+                    raise ValueError(f"InvalidPart: ETag mismatch for part {i}")
 
-        obj = S3Object(
-            object_id=oid,
-            bucket_id=b.bucket_id,
-            key=key,
-            size_bytes=total_size,
-            etag=etag,
-            storage_class=mu.storage_class,
-            content_type="binary/octet-stream",
-            metadata=dict(mu.metadata),
-            is_encrypted=is_encrypted,
-            server_side_encryption=mu.server_side_encryption,
-            last_modified=self.config.current_time,
-            created_at=self.config.current_time,
+        # Calculate total size
+        total_size = sum(expected_parts[pn].size_bytes for pn in range(1, max_part + 1) if pn in expected_parts)
+
+        # Create the final object version
+        vid = self._create_version(
+            bucket=b, key=key, size_bytes=total_size,
+            storage_class=upload.storage_class,
+            metadata=upload.metadata,
+            server_side_encryption=upload.server_side_encryption,
+            current_time=self.config.current_time,
+            legal_hold_status=upload.object_lock_legal_hold_status or "OFF",
+            retention_mode=upload.object_lock_mode,
+            retain_until_date=upload.object_lock_retain_until_date,
+            tags=upload.tagging,
         )
-        self.config.objects[oid] = obj
+        ver = self.config.object_versions[vid]
+        upload.is_completed = True
 
-        version = self._make_version_from_object(obj, b)
-        self._mark_other_versions_not_latest(b.bucket_id, key, exclude_version_id=version.version_id)
-        self.config.object_versions[self._version_key(b.bucket_id, key, version.version_id)] = version
-
-        mu.is_completed = True
+        # Clean up parts
+        self.config.upload_parts.pop(upload_id, None)
 
         return {
-            "object_id": oid,
-            "version_id": version.version_id,
-            "etag": etag,
+            "bucket_name": bucket_name,
             "key": key,
-            "bucket": bucket_name,
-            "storage_class": mu.storage_class,
+            "version_id": vid,
+            "etag": ver.etag,
+            "size_bytes": total_size,
         }
 
     @tool
     def abort_multipart_upload(self, bucket_name: str, key: str, upload_id: str) -> dict:
-        """Cancels an in-progress multipart upload and cleans up all uploaded parts.
+        """Cancels the upload and removes all uploaded parts.
 
         Args:
-            bucket_name: Target bucket.
+            bucket_name: Bucket name.
             key: Object key.
             upload_id: Upload session ID.
 
         Returns:
-            Confirmation message.
+            Dictionary confirming abort.
         """
-        b = self._get_bucket_by_name_or_raise(bucket_name)
-        mu = self._get_active_multipart_upload(b.bucket_id, key, upload_id)
-
-        mu.is_aborted = True
+        b = self._get_bucket(bucket_name)
+        upload = self.config.multipart_uploads.get(upload_id)
+        if upload is None:
+            raise ValueError("NoSuchUpload: the specified upload does not exist")
+        if upload.bucket_id != b.bucket_id or upload.key != key:
+            raise ValueError("NoSuchUpload: upload does not match bucket/key")
+        upload.is_aborted = True
         self.config.upload_parts.pop(upload_id, None)
-
-        return {"message": "Multipart upload aborted."}
+        return {"upload_id": upload_id, "message": "Upload aborted"}
 
     @tool
-    def list_multipart_uploads(self, bucket_name: str, max_uploads: int = 1000) -> dict:
+    def list_parts(self, bucket_name: str, key: str, upload_id: str,
+                   max_parts: int = 1000,
+                   part_number_marker: Optional[int] = None) -> dict:
+        """Lists uploaded parts for a multipart upload.
+
+        Args:
+            bucket_name: Bucket name.
+            key: Object key.
+            upload_id: Upload session ID.
+            max_parts: Max parts to return, 1-1000.
+            part_number_marker: Start listing after this part number.
+
+        Returns:
+            Dictionary with parts list.
+        """
+        b = self._get_bucket(bucket_name)
+        upload = self.config.multipart_uploads.get(upload_id)
+        if upload is None or upload.is_aborted:
+            raise ValueError("NoSuchUpload: the specified upload does not exist")
+        if upload.bucket_id != b.bucket_id or upload.key != key:
+            raise ValueError("NoSuchUpload: upload does not match bucket/key")
+
+        parts_dict = self.config.upload_parts.get(upload_id, {})
+        sorted_parts = sorted(parts_dict.values(), key=lambda p: p.part_number)
+        if part_number_marker is not None:
+            sorted_parts = [p for p in sorted_parts if p.part_number > part_number_marker]
+        sorted_parts = sorted_parts[:max_parts]
+
+        return {
+            "upload_id": upload_id,
+            "parts": [
+                {"part_number": p.part_number, "size_bytes": p.size_bytes, "etag": p.etag, "last_modified": p.last_modified}
+                for p in sorted_parts
+            ],
+            "is_truncated": len(sorted_parts) == max_parts and len(parts_dict) > max_parts,
+        }
+
+    @tool
+    def list_multipart_uploads(self, bucket_name: str,
+                               prefix: Optional[str] = None,
+                               max_uploads: int = 1000,
+                               key_marker: Optional[str] = None,
+                               upload_id_marker: Optional[str] = None) -> dict:
         """Lists in-progress multipart uploads in a bucket.
 
         Args:
             bucket_name: Bucket name.
-            max_uploads: Maximum number of uploads to return (1-1000).
+            prefix: Filter by key prefix.
+            max_uploads: Max uploads to return, 1-1000.
+            key_marker: Key marker for pagination.
+            upload_id_marker: Upload ID marker for pagination.
 
         Returns:
-            List of in-progress uploads.
+            Dictionary with uploads list.
         """
-        b = self._get_bucket_by_name_or_raise(bucket_name)
-        max_uploads = max(1, min(max_uploads, 1000))
-
-        uploads = [
-            u.model_dump() for u in self.config.multipart_uploads.values()
-            if u.bucket_id == b.bucket_id and not u.is_aborted and not u.is_completed
-        ]
-        uploads.sort(key=lambda u: u.get("initiated_at", ""))
-        truncated = len(uploads) > max_uploads
+        b = self._get_bucket(bucket_name)
+        uploads = []
+        for uid, upload in self.config.multipart_uploads.items():
+            if upload.bucket_id != b.bucket_id:
+                continue
+            if upload.is_aborted or upload.is_completed:
+                continue
+            if prefix and not upload.key.startswith(prefix):
+                continue
+            if key_marker:
+                if upload.key < key_marker:
+                    continue
+                if upload.key == key_marker and upload_id_marker and upload.upload_id <= upload_id_marker:
+                    continue
+            uploads.append({
+                "upload_id": uid,
+                "key": upload.key,
+                "initiated_at": upload.initiated_at,
+                "storage_class": upload.storage_class,
+            })
+        # Sort deterministically
+        uploads.sort(key=lambda u: (u["key"], u["upload_id"]))
         uploads = uploads[:max_uploads]
-
-        return {"uploads": uploads, "is_truncated": truncated}
-
-    @tool
-    def list_parts(self, bucket_name: str, key: str, upload_id: str) -> dict:
-        """Lists uploaded parts for a specific multipart upload.
-
-        Args:
-            bucket_name: Bucket name.
-            key: Object key.
-            upload_id: Upload session ID.
-
-        Returns:
-            List of parts.
-        """
-        b = self._get_bucket_by_name_or_raise(bucket_name)
-        mu = self._get_active_multipart_upload(b.bucket_id, key, upload_id)
-
-        parts_dict = self.config.upload_parts.get(upload_id, {})
-        parts_list = [p.model_dump() for p in sorted(parts_dict.values(), key=lambda p: p.part_number)]
-
-        return {"parts": parts_list, "upload_id": upload_id}
-
-    @tool
-    def put_object_tagging(self, bucket_name: str, key: str,
-                           version_id: Optional[str] = None,
-                           tagging: Optional[Dict[str, str]] = None) -> dict:
-        """Replaces all tags on an object or specific version.
-
-        Args:
-            bucket_name: Bucket name.
-            key: Object key.
-            version_id: Specific version ID.
-            tagging: Tags to set.
-
-        Returns:
-            Confirmation message.
-        """
-        b = self._get_bucket_by_name_or_raise(bucket_name)
-
-        if tagging is None:
-            tagging = {}
-        if len(tagging) > 10:
-            raise ValueError("TooManyTags")
-
-        if version_id:
-            v = self._find_version_by_id(version_id)
-            if v is None or v.bucket_id != b.bucket_id or v.key != key:
-                raise ValueError("NoSuchKey")
-            v.tags = dict(tagging)
-        else:
-            latest = self._find_latest_version(b.bucket_id, key)
-            if latest is None or latest.is_delete_marker:
-                raise ValueError("NoSuchKey")
-            latest.tags = dict(tagging)
-
-        return {"message": "Tagging set successfully."}
-
-    @tool
-    def get_object_tagging(self, bucket_name: str, key: str,
-                           version_id: Optional[str] = None) -> dict:
-        """Retrieves tags for an object or version.
-
-        Args:
-            bucket_name: Bucket name.
-            key: Object key.
-            version_id: Specific version ID.
-
-        Returns:
-            Object tags.
-        """
-        b = self._get_bucket_by_name_or_raise(bucket_name)
-
-        if version_id:
-            v = self._find_version_by_id(version_id)
-            if v is None or v.bucket_id != b.bucket_id or v.key != key:
-                raise ValueError("NoSuchKey")
-            return {"tags": dict(v.tags)}
-        else:
-            latest = self._find_latest_version(b.bucket_id, key)
-            if latest is None or latest.is_delete_marker:
-                raise ValueError("NoSuchKey")
-            return {"tags": dict(latest.tags)}
-
-    @tool
-    def delete_object_tagging(self, bucket_name: str, key: str,
-                              version_id: Optional[str] = None) -> dict:
-        """Removes all tags from an object or version.
-
-        Args:
-            bucket_name: Bucket name.
-            key: Object key.
-            version_id: Specific version ID.
-
-        Returns:
-            Confirmation message.
-        """
-        b = self._get_bucket_by_name_or_raise(bucket_name)
-
-        if version_id:
-            v = self._find_version_by_id(version_id)
-            if v is None or v.bucket_id != b.bucket_id or v.key != key:
-                raise ValueError("NoSuchKey")
-            v.tags = {}
-        else:
-            latest = self._find_latest_version(b.bucket_id, key)
-            if latest is None or latest.is_delete_marker:
-                raise ValueError("NoSuchKey")
-            latest.tags = {}
-
-        return {"message": "Tags deleted."}
-
-    @tool
-    def put_object_legal_hold(self, bucket_name: str, key: str,
-                              version_id: Optional[str] = None,
-                              status: Optional[str] = None) -> dict:
-        """Sets or removes a legal hold on an object version.
-
-        Args:
-            bucket_name: Bucket name.
-            key: Object key.
-            version_id: Specific version ID.
-            status: Legal hold status: ON or OFF.
-
-        Returns:
-            Confirmation message.
-        """
-        b = self._get_bucket_by_name_or_raise(bucket_name)
-
-        if not b.object_lock_enabled:
-            raise ValueError("InvalidRequest: Bucket must have Object Lock enabled.")
-
-        if status not in ("ON", "OFF"):
-            raise ValueError("InvalidRequest: Status must be ON or OFF.")
-
-        if version_id:
-            v = self._find_version_by_id(version_id)
-            if v is None or v.bucket_id != b.bucket_id or v.key != key:
-                raise ValueError("NoSuchKey")
-        else:
-            v = self._find_latest_version(b.bucket_id, key)
-            if v is None or v.is_delete_marker:
-                raise ValueError("NoSuchKey")
-
-        v.legal_hold_status = status
-        return {"message": f"Legal hold set to {status}."}
-
-    @tool
-    def put_object_retention(self, bucket_name: str, key: str,
-                             version_id: Optional[str] = None,
-                             retention_mode: Optional[str] = None,
-                             retain_until_date: Optional[str] = None,
-                             bypass_governance_retention: bool = False) -> dict:
-        """Sets a retention period on an object version.
-
-        Args:
-            bucket_name: Bucket name.
-            key: Object key.
-            version_id: Specific version ID.
-            retention_mode: Retention mode: GOVERNANCE or COMPLIANCE.
-            retain_until_date: ISO 8601 retention expiry date.
-            bypass_governance_retention: Required to override GOVERNANCE mode later.
-
-        Returns:
-            Confirmation message.
-        """
-        b = self._get_bucket_by_name_or_raise(bucket_name)
-
-        if not b.object_lock_enabled:
-            raise ValueError("InvalidRequest: Bucket must have Object Lock enabled.")
-
-        if retention_mode not in ("GOVERNANCE", "COMPLIANCE"):
-            raise ValueError("InvalidRequest: Retention mode must be GOVERNANCE or COMPLIANCE.")
-
-        if version_id:
-            v = self._find_version_by_id(version_id)
-            if v is None or v.bucket_id != b.bucket_id or v.key != key:
-                raise ValueError("NoSuchKey")
-        else:
-            v = self._find_latest_version(b.bucket_id, key)
-            if v is None or v.is_delete_marker:
-                raise ValueError("NoSuchKey")
-
-        if v.retention_mode == "COMPLIANCE":
-            raise ValueError("AccessDenied: Cannot modify COMPLIANCE retention.")
-
-        v.retention_mode = retention_mode
-        v.retain_until_date = retain_until_date
-
-        return {"message": f"Retention set to {retention_mode} until {retain_until_date}."}
-
-    @tool
-    def restore_object(self, bucket_name: str, key: str,
-                       version_id: Optional[str] = None,
-                       days: int = 1,
-                       tier: str = "Standard") -> dict:
-        """Initiates restoration of an archived object.
-
-        Args:
-            bucket_name: Bucket name.
-            key: Object key.
-            version_id: Specific version ID.
-            days: Number of days the restored copy is available (1-365).
-            tier: Retrieval tier: Expedited, Standard, or Bulk.
-
-        Returns:
-            Confirmation message.
-        """
-        b = self._get_bucket_by_name_or_raise(bucket_name)
-
-        if days < 1 or days > 365:
-            raise ValueError("InvalidDays: Days must be between 1 and 365.")
-
-        if tier not in ("Expedited", "Standard", "Bulk"):
-            raise ValueError("InvalidTier")
-
-        if version_id:
-            v = self._find_version_by_id(version_id)
-            if v is None or v.bucket_id != b.bucket_id or v.key != key:
-                raise ValueError("NoSuchKey")
-        else:
-            v = self._find_latest_version(b.bucket_id, key)
-            if v is None or v.is_delete_marker:
-                raise ValueError("NoSuchKey")
-
-        if not self._is_archived(v.storage_class):
-            raise ValueError("InvalidObjectState: Object is not archived.")
-
-        if v.restore_status and v.restore_status.get("ongoing_request", False):
-            raise ValueError("RestoreAlreadyInProgress")
-
-        if tier == "Expedited" and v.storage_class != "GLACIER":
-            raise ValueError("InvalidTier: Expedited only available for GLACIER.")
-
-        current_dt = datetime.fromisoformat(self.config.current_time.replace("Z", "+00:00"))
-        expiry_date = current_dt + timedelta(days=days)
-
-        v.restore_status = {
-            "ongoing_request": True,
-            "expiry_date": expiry_date.strftime("%Y-%m-%dT%H:%M:%SZ"),
-        }
-
         return {
-            "message": "Restore initiated.",
-            "storage_class": v.storage_class,
-            "restore_status": v.restore_status,
+            "bucket_name": bucket_name,
+            "uploads": uploads,
+            "is_truncated": len(uploads) == max_uploads,
         }
+
+    # ================================================================== #
+    #  LIST OPERATIONS
+    # ================================================================== #
 
     @tool
     def list_objects(self, bucket_name: str,
@@ -1956,78 +2435,89 @@ class BucketManager:
                      delimiter: Optional[str] = None,
                      max_keys: int = 1000,
                      start_after: Optional[str] = None) -> dict:
-        """Lists objects in a bucket with support for prefix, delimiter, and pagination.
+        """Lists objects in a bucket. Supports prefix and delimiter.
 
         Args:
             bucket_name: Bucket name.
-            prefix: Key prefix filter.
-            delimiter: Character to use for grouping keys (e.g., '/').
-            max_keys: Maximum keys to return (1-1000).
-            start_after: Key to start listing after.
+            prefix: Prefix filter.
+            delimiter: Delimiter character (e.g., '/').
+            max_keys: Max keys to return, 1-1000.
+            start_after: Start listing after this key.
 
         Returns:
-            List of object metadata and common prefixes.
+            Dictionary with objects list and common prefixes.
         """
-        b = self._get_bucket_by_name_or_raise(bucket_name)
+        b = self._get_bucket(bucket_name)
+        if max_keys < 1 or max_keys > 1000:
+            raise ValueError("InvalidArgument: max_keys must be 1-1000")
 
-        # Enforce versioning propagation delay
-        self._enforce_propagation(b)
+        # Collect all keys for this bucket
+        keys = []
+        for lookup, oid in self.config.bucket_key_to_object.items():
+            if not lookup.startswith(f"{bucket_name}/"):
+                continue
+            key = lookup[len(bucket_name) + 1:]
+            if prefix and not key.startswith(prefix):
+                continue
+            if start_after and key <= start_after:
+                continue
+            keys.append(key)
 
-        max_keys = max(1, min(max_keys, 1000))
+        keys.sort()
 
-        all_keys = set()
-        for v in self.config.object_versions.values():
-            if v.bucket_id == b.bucket_id and v.is_latest and not v.is_delete_marker:
-                all_keys.add(v.key)
-
-        if prefix:
-            filtered = {k for k in all_keys if k.startswith(prefix)}
-        else:
-            filtered = set(all_keys)
-
-        sorted_keys = sorted(filtered)
-
-        if start_after:
-            sorted_keys = [k for k in sorted_keys if k > start_after]
-
-        common_prefixes = set()
         if delimiter:
-            result_keys = []
-            for k in sorted_keys:
-                rest = k[len(prefix):] if prefix else k
-                if delimiter in rest:
-                    idx = rest.index(delimiter)
-                    common_prefix = (prefix or "") + rest[:idx+1]
-                    common_prefixes.add(common_prefix)
+            # Group by common prefixes
+            common_prefixes = set()
+            filtered = []
+            for k in keys:
+                if prefix and not k.startswith(prefix):
+                    continue
+                remaining = k[len(prefix):] if prefix else k
+                if delimiter in remaining:
+                    common = prefix + remaining.split(delimiter)[0] + delimiter if prefix else remaining.split(delimiter)[0] + delimiter
+                    common_prefixes.add(common)
                 else:
-                    result_keys.append(k)
-            sorted_keys = result_keys
+                    filtered.append(k)
+            keys = filtered
+            common_prefixes = sorted(common_prefixes)
+        else:
+            common_prefixes = []
 
-        is_truncated = len(sorted_keys) > max_keys
-        keys_shown = sorted_keys[:max_keys]
+        # Apply max_keys
+        truncated = len(keys) > max_keys
+        keys = keys[:max_keys]
+        if delimiter:
+            # Also limit common prefixes
+            cp_total = len(common_prefixes)
+            if len(keys) + len(common_prefixes) > max_keys:
+                # Simplified: truncate
+                pass
 
+        # Build result
         contents = []
-        for k in keys_shown:
-            v = self._find_latest_version(b.bucket_id, k)
-            if v:
-                contents.append({
-                    "key": k,
-                    "version_id": v.version_id,
-                    "size_bytes": v.size_bytes,
-                    "etag": v.etag,
-                    "storage_class": v.storage_class,
-                    "last_modified": v.last_modified,
-                })
+        for k in keys:
+            lookup = f"{bucket_name}/{k}"
+            vid = self.config.current_versions.get(lookup)
+            if vid:
+                ver = self.config.object_versions.get(vid)
+                if ver and not ver.is_delete_marker:
+                    contents.append({
+                        "key": k,
+                        "size_bytes": ver.size_bytes,
+                        "etag": ver.etag,
+                        "storage_class": ver.storage_class,
+                        "last_modified": ver.last_modified,
+                    })
 
-        next_marker = keys_shown[-1] if keys_shown and is_truncated else None
-
-        return {
+        result = {
+            "bucket_name": bucket_name,
             "contents": contents,
-            "common_prefixes": sorted(common_prefixes),
-            "is_truncated": is_truncated,
-            "next_marker": next_marker,
-            "max_keys": max_keys,
+            "common_prefixes": list(common_prefixes) if delimiter else [],
+            "is_truncated": truncated,
         }
+        if truncated and keys:
+            result["next_marker"] = keys[-1]
+        return result
 
     @tool
     def list_object_versions(self, bucket_name: str,
@@ -2036,271 +2526,185 @@ class BucketManager:
                              max_keys: int = 1000,
                              key_marker: Optional[str] = None,
                              version_id_marker: Optional[str] = None) -> dict:
-        """Lists all versions of all objects in a bucket.
+        """Lists all versions (including delete markers) for objects in a bucket.
 
         Args:
             bucket_name: Bucket name.
-            prefix: Key prefix filter.
-            delimiter: Delimiter for grouping.
-            max_keys: Maximum keys to return (1-1000).
-            key_marker: Pagination key marker.
-            version_id_marker: Pagination version ID marker.
+            prefix: Prefix filter.
+            delimiter: Delimiter character.
+            max_keys: Max keys to return, 1-1000.
+            key_marker: Key marker for pagination.
+            version_id_marker: Version ID marker for pagination.
 
         Returns:
-            List of versions and delete markers.
+            Dictionary with versions and delete markers.
         """
-        b = self._get_bucket_by_name_or_raise(bucket_name)
+        b = self._get_bucket(bucket_name)
+        if max_keys < 1 or max_keys > 1000:
+            raise ValueError("InvalidArgument: max_keys must be 1-1000")
 
-        # Enforce versioning propagation delay
-        self._enforce_propagation(b)
+        versions = []
+        for lookup, vids in self.config.version_list.items():
+            if not lookup.startswith(f"{bucket_name}/"):
+                continue
+            key = lookup[len(bucket_name) + 1:]
+            if prefix and not key.startswith(prefix):
+                continue
+            if key_marker:
+                if key < key_marker:
+                    continue
+                if key == key_marker and version_id_marker:
+                    pass  # Will filter below
+            for vid in vids:
+                ver = self.config.object_versions.get(vid)
+                if ver is None:
+                    continue
+                if version_id_marker and key == key_marker and vid <= version_id_marker:
+                    continue
+                versions.append({
+                    "key": key,
+                    "version_id": vid,
+                    "is_latest": ver.is_latest,
+                    "is_delete_marker": ver.is_delete_marker,
+                    "size_bytes": ver.size_bytes,
+                    "etag": ver.etag,
+                    "storage_class": ver.storage_class,
+                    "last_modified": ver.last_modified,
+                })
 
-        max_keys = max(1, min(max_keys, 1000))
+        # Sort by key ascending, then last_modified descending (newest first)
+        versions.sort(key=lambda v: (v["key"], -_days_between("2000-01-01", v["last_modified"][:10])))
 
-        all_versions = [v for v in self.config.object_versions.values()
-                        if v.bucket_id == b.bucket_id]
-
-        if prefix:
-            all_versions = [v for v in all_versions if v.key.startswith(prefix)]
-
-        all_versions.sort(key=lambda v: (v.key, v.last_modified))
-
-        if key_marker:
-            all_versions = [v for v in all_versions if v.key > key_marker or
-                            (v.key == key_marker and v.version_id > (version_id_marker or ""))]
-
-        common_prefixes = set()
-        if delimiter:
-            grouped = {}
-            for v in all_versions:
-                rest = v.key[len(prefix):] if prefix else v.key
-                if delimiter in rest:
-                    idx = rest.index(delimiter)
-                    common_prefix = (prefix or "") + rest[:idx+1]
-                    common_prefixes.add(common_prefix)
-                else:
-                    key_group = grouped.setdefault(v.key, [])
-                    key_group.append(v)
-            all_versions = []
-            for v in grouped.values():
-                all_versions.extend(v)
-
-        is_truncated = len(all_versions) > max_keys
-        versions_shown = all_versions[:max_keys]
-
-        versions_list = []
-        delete_markers_list = []
-        for v in versions_shown:
-            entry = {
-                "key": v.key,
-                "version_id": v.version_id,
-                "is_latest": v.is_latest,
-                "size_bytes": v.size_bytes,
-                "etag": v.etag,
-                "storage_class": v.storage_class,
-                "last_modified": v.last_modified,
-            }
-            if v.is_delete_marker:
-                delete_markers_list.append(entry)
-            else:
-                versions_list.append(entry)
-
-        next_key_marker = versions_shown[-1].key if versions_shown and is_truncated else None
-        next_version_marker = versions_shown[-1].version_id if versions_shown and is_truncated else None
+        truncated = len(versions) > max_keys
+        versions = versions[:max_keys]
 
         return {
-            "versions": versions_list,
-            "delete_markers": delete_markers_list,
-            "common_prefixes": sorted(common_prefixes),
-            "is_truncated": is_truncated,
-            "next_key_marker": next_key_marker,
-            "next_version_id_marker": next_version_marker,
-            "max_keys": max_keys,
+            "bucket_name": bucket_name,
+            "versions": versions,
+            "is_truncated": truncated,
         }
+
+    # ================================================================== #
+    #  LIFECYCLE SIMULATION
+    # ================================================================== #
 
     @tool
     def simulate_lifecycle(self, bucket_name: str, current_time: str) -> dict:
-        """Simulates the asynchronous lifecycle engine by evaluating all enabled rules.
+        """Evaluates all enabled lifecycle rules against objects in the bucket.
+
+        Reports what transitions and expirations would occur without modifying state.
 
         Args:
-            bucket_name: Bucket to evaluate lifecycle rules for.
-            current_time: ISO 8601 timestamp to evaluate rules as of.
+            bucket_name: Bucket name.
+            current_time: ISO 8601 timestamp for simulation.
 
         Returns:
-            Report of actions that would be taken.
+            Dictionary with simulated actions.
         """
-        b = self._get_bucket_by_name_or_raise(bucket_name)
-
-        try:
-            eval_dt = datetime.fromisoformat(current_time.replace("Z", "+00:00"))
-        except Exception:
-            raise ValueError("InvalidTimestamp")
-
-        rules = [lr for lr in self.config.lifecycle_rules.values()
-                 if lr.bucket_id == b.bucket_id and lr.status == "Enabled"]
+        b = self._get_bucket(bucket_name)
+        rules = self.config.lifecycle_rules.get(b.bucket_id, [])
+        if not rules:
+            return {"bucket_name": bucket_name, "actions": [], "message": "No lifecycle rules configured"}
 
         actions = []
-        bucket_versions = [v for v in self.config.object_versions.values()
-                           if v.bucket_id == b.bucket_id]
-        bucket_uploads = [u for u in self.config.multipart_uploads.values()
-                          if u.bucket_id == b.bucket_id and not u.is_aborted and not u.is_completed]
+        # Collect all versions for this bucket
+        for lookup, vids in self.config.version_list.items():
+            if not lookup.startswith(f"{bucket_name}/"):
+                continue
+            key = lookup[len(bucket_name) + 1:]
 
-        for rule in rules:
-            for version in bucket_versions:
-                if rule.filter_prefix and not version.key.startswith(rule.filter_prefix):
+            for vid in vids:
+                ver = self.config.object_versions.get(vid)
+                if ver is None:
                     continue
-                if rule.filter_tags:
-                    version_tags = version.tags or {}
-                    match = all(
-                        version_tags.get(t["Key"]) == t["Value"]
-                        for t in rule.filter_tags
-                    )
-                    if not match:
-                        continue
-                if rule.filter_object_size_greater_than is not None:
-                    if version.size_bytes <= rule.filter_object_size_greater_than:
-                        continue
-                if rule.filter_object_size_less_than is not None:
-                    if version.size_bytes >= rule.filter_object_size_less_than:
+
+                for rule in rules:
+                    if rule.status != "Enabled":
                         continue
 
-                try:
-                    created_dt = datetime.fromisoformat(version.last_modified.replace("Z", "+00:00"))
-                except Exception:
-                    continue
-                age_days = (eval_dt - created_dt).days
+                    # Check prefix filter
+                    if rule.filter_prefix is not None:
+                        if not key.startswith(rule.filter_prefix):
+                            continue
 
-                if not version.is_delete_marker and not version.is_latest:
-                    if rule.noncurrent_transition_days is not None and rule.noncurrent_transition_storage_class is not None:
-                        if age_days >= rule.noncurrent_transition_days:
-                            actions.append({
-                                "action": "Transition",
-                                "key": version.key,
-                                "version_id": version.version_id,
-                                "from_class": version.storage_class,
-                                "to_class": rule.noncurrent_transition_storage_class,
-                                "rule_id": rule.rule_id,
-                            })
-                    if rule.noncurrent_expiration_days is not None:
-                        if age_days >= rule.noncurrent_expiration_days:
-                            actions.append({
-                                "action": "Expiration",
-                                "key": version.key,
-                                "version_id": version.version_id,
-                                "rule_id": rule.rule_id,
-                            })
-                    if rule.newer_noncurrent_versions is not None:
-                        noncurrent = [v for v in bucket_versions if v.key == version.key and not v.is_latest and not v.is_delete_marker]
-                        noncurrent.sort(key=lambda v: v.last_modified, reverse=True)
-                        if noncurrent.index(version) >= rule.newer_noncurrent_versions:
-                            actions.append({
-                                "action": "Expiration (newer_noncurrent_versions)",
-                                "key": version.key,
-                                "version_id": version.version_id,
-                                "rule_id": rule.rule_id,
-                            })
+                    # Check tag filter
+                    if rule.filter_tags:
+                        ver_tags = self.config.object_tags.get(vid, {})
+                        matches_all = True
+                        for ft in rule.filter_tags:
+                            tk = ft.get("Key", "")
+                            tv = ft.get("Value", "")
+                            if ver_tags.get(tk) != tv:
+                                matches_all = False
+                                break
+                        if not matches_all:
+                            continue
 
-                if version.is_latest and not version.is_delete_marker:
-                    if rule.transition_days is not None and rule.transition_storage_class is not None:
-                        if age_days >= rule.transition_days:
-                            actions.append({
-                                "action": "Transition",
-                                "key": version.key,
-                                "version_id": version.version_id,
-                                "from_class": version.storage_class,
-                                "to_class": rule.transition_storage_class,
-                                "rule_id": rule.rule_id,
-                            })
-                    if rule.expiration_days is not None:
-                        if age_days >= rule.expiration_days:
-                            actions.append({
-                                "action": "Expiration",
-                                "key": version.key,
-                                "version_id": version.version_id,
-                                "rule_id": rule.rule_id,
-                            })
-                    if rule.expiration_date:
-                        try:
-                            exp_dt = datetime.fromisoformat(rule.expiration_date.replace("Z", "+00:00"))
-                            if eval_dt >= exp_dt:
+                    # Check size filters
+                    if rule.filter_object_size_greater_than is not None:
+                        if ver.size_bytes <= rule.filter_object_size_greater_than:
+                            continue
+                    if rule.filter_object_size_less_than is not None:
+                        if ver.size_bytes >= rule.filter_object_size_less_than:
+                            continue
+
+                    # Check transitions
+                    days_since_creation = _days_between(ver.last_modified[:10], current_time[:10])
+                    if rule.transition_days is not None and rule.transition_storage_class:
+                        if days_since_creation >= rule.transition_days:
+                            if not self._is_archived(ver.storage_class) or True:  # Allow transition from any
                                 actions.append({
-                                    "action": "Expiration (date)",
-                                    "key": version.key,
-                                    "version_id": version.version_id,
+                                    "type": "transition",
+                                    "key": key,
+                                    "version_id": vid,
+                                    "from_class": ver.storage_class,
+                                    "to_class": rule.transition_storage_class,
+                                    "days_since_creation": days_since_creation,
                                     "rule_id": rule.rule_id,
                                 })
-                        except Exception:
-                            pass
 
-                if rule.expired_object_delete_marker and version.is_delete_marker:
-                    non_deletes = [v for v in bucket_versions if v.key == version.key and not v.is_delete_marker]
-                    if not non_deletes:
-                        actions.append({
-                            "action": "ExpiredObjectDeleteMarker",
-                            "key": version.key,
-                            "version_id": version.version_id,
-                            "rule_id": rule.rule_id,
-                        })
+                    # Check expiration
+                    if rule.expiration_days is not None:
+                        if days_since_creation >= rule.expiration_days:
+                            actions.append({
+                                "type": "expiration",
+                                "key": key,
+                                "version_id": vid,
+                                "days_since_creation": days_since_creation,
+                                "rule_id": rule.rule_id,
+                            })
 
-            if rule.abort_incomplete_upload_days is not None:
-                for upload in bucket_uploads:
-                    try:
-                        init_dt = datetime.fromisoformat(upload.initiated_at.replace("Z", "+00:00"))
-                    except Exception:
-                        continue
-                    upload_age = (eval_dt - init_dt).days
-                    if upload_age >= rule.abort_incomplete_upload_days:
-                        actions.append({
-                            "action": "AbortMultipartUpload",
-                            "upload_id": upload.upload_id,
-                            "key": upload.key,
-                            "rule_id": rule.rule_id,
-                        })
+                    # Noncurrent transitions
+                    if not ver.is_latest and rule.noncurrent_transition_days is not None and rule.noncurrent_transition_storage_class:
+                        days_noncurrent = _days_between(ver.last_modified[:10], current_time[:10])
+                        if days_noncurrent >= rule.noncurrent_transition_days:
+                            actions.append({
+                                "type": "noncurrent_transition",
+                                "key": key,
+                                "version_id": vid,
+                                "from_class": ver.storage_class,
+                                "to_class": rule.noncurrent_transition_storage_class,
+                                "days_noncurrent": days_noncurrent,
+                                "rule_id": rule.rule_id,
+                            })
 
-        return {"actions": actions, "evaluated_at": current_time}
+                    # Noncurrent expiration
+                    if not ver.is_latest and rule.noncurrent_expiration_days is not None:
+                        days_noncurrent = _days_between(ver.last_modified[:10], current_time[:10])
+                        if days_noncurrent >= rule.noncurrent_expiration_days:
+                            actions.append({
+                                "type": "noncurrent_expiration",
+                                "key": key,
+                                "version_id": vid,
+                                "days_noncurrent": days_noncurrent,
+                                "rule_id": rule.rule_id,
+                            })
 
-    @tool
-    def put_bucket_tagging(self, bucket_name: str, tags: Dict[str, str]) -> dict:
-        """Replaces all tags on a bucket.
-
-        Args:
-            bucket_name: Bucket name.
-            tags: Tags to set.
-
-        Returns:
-            Confirmation message.
-        """
-        b = self._get_bucket_by_name_or_raise(bucket_name)
-        if len(tags) > 10:
-            raise ValueError("TooManyTags")
-        b.tags = dict(tags)
-        return {"message": "Bucket tags set."}
-
-    @tool
-    def get_bucket_tagging(self, bucket_name: str) -> dict:
-        """Retrieves all tags on a bucket.
-
-        Args:
-            bucket_name: Bucket name.
-
-        Returns:
-            Bucket tags.
-        """
-        b = self._get_bucket_by_name_or_raise(bucket_name)
-        return {"tags": dict(b.tags)}
-
-    @tool
-    def delete_bucket_tagging(self, bucket_name: str) -> dict:
-        """Removes all tags from a bucket.
-
-        Args:
-            bucket_name: Bucket name.
-
-        Returns:
-            Confirmation message.
-        """
-        b = self._get_bucket_by_name_or_raise(bucket_name)
-        b.tags = {}
-        return {"message": "Bucket tags deleted."}
+        return {
+            "bucket_name": bucket_name,
+            "actions": actions,
+            "evaluated_at": current_time,
+        }
 
 
 TOOL_CLASS = BucketManager

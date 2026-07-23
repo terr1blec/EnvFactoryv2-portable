@@ -1,135 +1,142 @@
-from typing import Dict, List, Optional, Set, Union
+"""
+GateKeeper — A digital logic vault environment.
+
+The agent probes hidden combinational gates and an SR-latch through accessible
+pins, manages a limited fuse budget, and derives the correct unlock sequence.
+"""
+
 from pydantic import BaseModel, Field
+from typing import Dict, List, Optional, Any, Tuple
 
 from src.utils.decorator import tool
 
 
 # ---------------------------------------------------------------------------
-# Database Schema – Pydantic v2 models
+# Database Schema
 # ---------------------------------------------------------------------------
 
 class Pin(BaseModel):
-    """A test point on the vault panel."""
-    pin_id: str = Field(..., description="Unique pin identifier (IN_A–IN_D, OUT_LOCK, OUT_STATE)")
-    direction: str = Field(..., description="'input' or 'output'")
+    """A test point on the vault panel — either an input (driveable) or output (readable)."""
+    pin_id: str = Field(..., description="Unique identifier: IN_A/IN_B/IN_C/IN_D/OUT_STATE/OUT_LOCK")
+    direction: str = Field(..., description="'input' if the agent can drive this pin; 'output' if read-only")
     current_value: int = Field(default=0, ge=0, le=1, description="Current logic level (0 or 1)")
-    has_fuse: bool = Field(default=False, description="True for IN_C and IN_D")
-    fuse_remaining: Optional[int] = Field(default=None, ge=0, le=5, description="Remaining set_pin calls before fuse blows")
-    is_disabled: bool = Field(default=False, description="True once fuse is blown")
+    has_fuse: bool = Field(default=False, description="True for IN_C and IN_D; False otherwise")
+    fuse_remaining: Optional[int] = Field(default=None, ge=0, le=5,
+                                          description="set_pin calls remaining before fuse blows (only has_fuse pins)")
+    is_disabled: bool = Field(default=False, description="True once fuse_remaining hits 0; set_pin is silently ignored")
+    last_set_pulse: int = Field(default=0, ge=0, description="Pulse count when this pin was last set")
 
 
 class Module(BaseModel):
-    """A hidden black-box module inside the vault circuit. Never revealed to the agent.
-
-    Secret fields (module_type, input_a_src, input_b_src) are excluded from
-    model_dump() via Field(exclude=True) so they never leak to the agent.
-    """
-    module_id: str = Field(..., description="Identifier (M0, M2, M3)")
-    module_type: str = Field(..., exclude=True, description="One of AND, OR, XOR, NAND, NOR, XNOR, SR_LATCH")
-    input_a_src: str = Field(..., exclude=True, description="First input source (pin_id or internal wire)")
-    input_b_src: str = Field(..., exclude=True, description="Second input source (pin_id or internal wire)")
+    """A hidden black-box module inside the circuit — NEVER returned to the agent."""
+    module_id: str = Field(..., description="Identifier: M0, M2, M3")
+    module_type: str = Field(..., description="Hidden internal function: AND/OR/XOR/NAND/NOR/XNOR/SR_LATCH")
+    input_a_src: str = Field(..., description="First input source (pin_id or internal wire)")
+    input_b_src: str = Field(..., description="Second input source (pin_id or internal wire)")
     output_dest: str = Field(..., description="Where this module's output connects")
-    internal_state: int = Field(default=0, ge=0, le=1, description="Internal state (only for SR_LATCH)")
+    internal_state: int = Field(default=0, ge=0, le=1, description="Only meaningful for SR_LATCH: stored Q value")
 
 
 class VaultState(BaseModel):
-    """Overall vault status."""
-    total_pulses: int = Field(default=0, ge=0, description="Number of pulse_clock calls so far")
-    consecutive_wrong_unlocks: int = Field(default=0, ge=0, le=3, description="Consecutive wrong unlock attempts")
-    lockout_pulses_remaining: int = Field(default=0, ge=0, description="Pulses still needed before unlock accepted")
-    is_unlocked: bool = Field(default=False, description="True once the vault is unlocked")
-    round_active: bool = Field(default=True, description="False when solved or call limit exceeded")
-    calls_made: int = Field(default=0, ge=0, description="Total tool calls so far")
-    calls_remaining: int = Field(default=200, ge=0, description="Remaining calls before episode ends")
-    inputs_stale: bool = Field(default=False, description="True if inputs changed since last pulse (flags read_pin stale)")
-
-
-class GateKeeperState(BaseModel):
     """Top-level scenario model holding the complete vault state."""
-    vault: VaultState = Field(default_factory=VaultState, description="Overall vault status")
-    pins: Dict[str, Pin] = Field(default=None, description="All accessible pins keyed by pin_id")
-    modules: Dict[str, Module] = Field(default=None, description="Hidden internal circuit modules (never exposed)")
-    scenario_id: int = Field(default=1, ge=1, le=8, description="Which preset circuit configuration to use")
-
-
-DATABASE_SCHEMA = [Pin, Module, VaultState, GateKeeperState]
-
-
-# ---------------------------------------------------------------------------
-# Scenario definitions
-# ---------------------------------------------------------------------------
-
-SCENARIO_MODULES = {
-    1: {"M0": "XOR", "M3": "AND"},
-    2: {"M0": "XOR", "M3": "OR"},
-    3: {"M0": "XNOR", "M3": "NAND"},
-    4: {"M0": "XNOR", "M3": "NOR"},
-    5: {"M0": "AND", "M3": "AND"},
-    6: {"M0": "AND", "M3": "OR"},
-    7: {"M0": "OR", "M3": "NAND"},
-    8: {"M0": "OR", "M3": "NOR"},
-}
-
-MODULE_WIRING = {
-    "M0": {"input_a_src": "IN_A", "input_b_src": "IN_B", "output_dest": "wire_W0"},
-    "M2": {"input_a_src": "wire_W0", "input_b_src": "IN_D", "output_dest": "wire_W1"},
-    "M3": {"input_a_src": "wire_W1", "input_b_src": "IN_C", "output_dest": "OUT_LOCK"},
-}
-
-
-def _build_pins() -> Dict[str, Pin]:
-    """Create the six fixed pins with correct fuse assignments."""
-    return {
-        "IN_A": Pin(pin_id="IN_A", direction="input", has_fuse=False, fuse_remaining=None),
-        "IN_B": Pin(pin_id="IN_B", direction="input", has_fuse=False, fuse_remaining=None),
+    # --- Pin inventory ---
+    pins: Dict[str, Pin] = Field(default={
+        "IN_A": Pin(pin_id="IN_A", direction="input", has_fuse=False),
+        "IN_B": Pin(pin_id="IN_B", direction="input", has_fuse=False),
         "IN_C": Pin(pin_id="IN_C", direction="input", has_fuse=True, fuse_remaining=5),
         "IN_D": Pin(pin_id="IN_D", direction="input", has_fuse=True, fuse_remaining=5),
-        "OUT_LOCK": Pin(pin_id="OUT_LOCK", direction="output", has_fuse=False, fuse_remaining=None),
-        "OUT_STATE": Pin(pin_id="OUT_STATE", direction="output", has_fuse=False, fuse_remaining=None),
-    }
+        "OUT_STATE": Pin(pin_id="OUT_STATE", direction="output"),
+        "OUT_LOCK": Pin(pin_id="OUT_LOCK", direction="output"),
+    }, description="All accessible panel pins, keyed by pin_id")
 
+    # --- Hidden circuit modules (never exposed to agent) ---
+    modules: Dict[str, Module] = Field(default={
+        "M0": Module(module_id="M0", module_type="XOR",
+                     input_a_src="IN_A", input_b_src="IN_B", output_dest="wire_S"),
+        "M2": Module(module_id="M2", module_type="SR_LATCH",
+                     input_a_src="wire_S", input_b_src="IN_D", output_dest="wire_Q"),
+        "M3": Module(module_id="M3", module_type="AND",
+                     input_a_src="wire_Q", input_b_src="IN_C", output_dest="OUT_LOCK"),
+    }, description="Internal black-box modules (hidden from agent)")
 
-def _build_modules(scenario_id: int) -> Dict[str, Module]:
-    """Build the hidden circuit modules for the given scenario."""
-    types = SCENARIO_MODULES[scenario_id]
-    return {
-        "M0": Module(module_id="M0", module_type=types["M0"], **MODULE_WIRING["M0"], internal_state=0),
-        "M2": Module(module_id="M2", module_type="SR_LATCH", **MODULE_WIRING["M2"], internal_state=0),
-        "M3": Module(module_id="M3", module_type=types["M3"], **MODULE_WIRING["M3"], internal_state=0),
-    }
+    # --- Internal wires (computed on each pulse) ---
+    wire_S: int = Field(default=0, ge=0, le=1, description="M0 output = gate(IN_A, IN_B) — latch Set input")
+    wire_Q: int = Field(default=0, ge=0, le=1, description="SR-latch Q output — also maps to OUT_STATE")
 
+    # --- Vault lifecycle ---
+    total_pulses: int = Field(default=0, ge=0, description="Total pulse_clock calls made so far")
+    consecutive_wrong_unlocks: int = Field(default=0, ge=0, le=3,
+                                           description="Successive wrong attempt_unlock calls")
+    lockout_pulses_remaining: int = Field(default=0, ge=0,
+                                          description="Pulse_clock calls still required before unlock accepted")
+    is_unlocked: bool = Field(default=False, description="True once the correct unlock sequence is submitted")
+    round_active: bool = Field(default=True, description="False once unlocked or call limit exceeded")
+    calls_remaining: int = Field(default=200, ge=0, description="Tool calls left before episode ends")
 
-def _restore_modules(modules_dict: dict, scenario_id: int) -> Dict[str, Module]:
-    """Reconstruct secret fields on modules loaded from a serialized state.
+    # --- Stale-data tracking ---
+    inputs_changed_since_last_pulse: bool = Field(default=False,
+                                                  description="True if set_pin was called since the last pulse_clock")
+    last_pulse_outputs: Dict[str, int] = Field(default={"OUT_STATE": 0, "OUT_LOCK": 0},
+                                                description="Output values from the most recent pulse")
 
-    model_dump() excludes module_type, input_a_src, input_b_src from each Module,
-    so when deserializing we must fill those in from the scenario configuration.
-    The internal_state (latch Q) is preserved from the serialized data.
-    """
-    types = SCENARIO_MODULES[scenario_id]
-    result = {}
-    for mid, mdata in modules_dict.items():
-        if mid == "M2":
-            mtype = "SR_LATCH"
-        else:
-            mtype = types[mid]
-        result[mid] = Module(
-            module_id=mdata["module_id"],
-            module_type=mtype,
-            input_a_src=MODULE_WIRING[mid]["input_a_src"],
-            input_b_src=MODULE_WIRING[mid]["input_b_src"],
-            output_dest=mdata.get("output_dest", MODULE_WIRING[mid]["output_dest"]),
-            internal_state=mdata.get("internal_state", 0),
-        )
-    return result
+    # --- Scenario configuration (determines gate types and correct unlock sequence) ---
+    scenario: int = Field(default=1, ge=1, le=8, description="Which of 8 preset circuit configs to use")
+
+    # --- Correct unlock sequence (determined by scenario) ---
+    correct_unlock_sequence: List[Dict[str, int]] = Field(default=[
+        {"IN_A": 1, "IN_B": 0, "IN_C": 0, "IN_D": 0},
+        {"IN_A": 0, "IN_B": 0, "IN_C": 1, "IN_D": 0},
+    ], description="The known-correct sequence for the current scenario")
 
 
 # ---------------------------------------------------------------------------
-# Gate / helper functions
+# Scenario configuration table
+# ---------------------------------------------------------------------------
+# (M0_type, M3_type, correct_sequence)
+SCENARIO_TABLE: Dict[int, Tuple[str, str, List[Dict[str, int]]]] = {
+    1: ("XOR", "AND", [
+        {"IN_A": 1, "IN_B": 0, "IN_C": 0, "IN_D": 0},
+        {"IN_A": 0, "IN_B": 0, "IN_C": 1, "IN_D": 0},
+    ]),
+    2: ("XOR", "OR", [
+        {"IN_A": 1, "IN_B": 0, "IN_C": 0, "IN_D": 0},
+        {"IN_A": 0, "IN_B": 0, "IN_C": 1, "IN_D": 0},
+    ]),
+    3: ("XNOR", "NAND", [
+        {"IN_A": 1, "IN_B": 1, "IN_C": 0, "IN_D": 0},
+        {"IN_A": 0, "IN_B": 0, "IN_C": 1, "IN_D": 0},
+    ]),
+    4: ("XNOR", "NOR", [
+        {"IN_A": 1, "IN_B": 1, "IN_C": 0, "IN_D": 0},
+        {"IN_A": 0, "IN_B": 0, "IN_C": 1, "IN_D": 0},
+    ]),
+    5: ("AND", "AND", [
+        {"IN_A": 1, "IN_B": 1, "IN_C": 0, "IN_D": 0},
+        {"IN_A": 0, "IN_B": 0, "IN_C": 1, "IN_D": 0},
+    ]),
+    6: ("AND", "OR", [
+        {"IN_A": 1, "IN_B": 1, "IN_C": 0, "IN_D": 0},
+        {"IN_A": 0, "IN_B": 0, "IN_C": 1, "IN_D": 0},
+    ]),
+    7: ("OR", "NAND", [
+        {"IN_A": 1, "IN_B": 0, "IN_C": 0, "IN_D": 0},
+        {"IN_A": 0, "IN_B": 0, "IN_C": 1, "IN_D": 0},
+    ]),
+    8: ("OR", "NOR", [
+        {"IN_A": 1, "IN_B": 0, "IN_C": 0, "IN_D": 0},
+        {"IN_A": 0, "IN_B": 0, "IN_C": 1, "IN_D": 0},
+    ]),
+}
+
+DATABASE_SCHEMA = [Pin, Module, VaultState]
+
+
+# ---------------------------------------------------------------------------
+# Combinational gate helpers
 # ---------------------------------------------------------------------------
 
 def _compute_gate(gate_type: str, a: int, b: int) -> int:
-    """Compute the output of a combinational gate given two inputs (0 or 1)."""
+    """Compute the output of a combinational gate."""
     if gate_type == "AND":
         return a & b
     elif gate_type == "OR":
@@ -143,19 +150,19 @@ def _compute_gate(gate_type: str, a: int, b: int) -> int:
     elif gate_type == "XNOR":
         return 1 - (a ^ b)
     else:
-        return 0
+        raise ValueError(f"Unknown gate type: {gate_type}")
 
 
-def _sr_latch_next(s: int, r: int, q_current: int) -> int:
-    """Compute the next Q of an SR-latch (NOR implementation, active-high inputs)."""
-    if s == 0 and r == 0:
-        return q_current   # hold
-    elif s == 1 and r == 0:
-        return 1           # set
-    elif s == 0 and r == 1:
-        return 0           # reset
-    else:  # s == 1 and r == 1
-        return 0           # invalid / forbidden
+def _compute_sr_latch(S: int, R: int, current_Q: int) -> int:
+    """Compute the next Q value for an SR-latch (NOR implementation, active-high)."""
+    if S == 0 and R == 0:
+        return current_Q  # hold
+    elif S == 1 and R == 0:
+        return 1  # set
+    elif S == 0 and R == 1:
+        return 0  # reset
+    else:  # S == 1 and R == 1 — forbidden
+        return 0  # invalid, outputs both 0
 
 
 # ---------------------------------------------------------------------------
@@ -163,120 +170,186 @@ def _sr_latch_next(s: int, r: int, q_current: int) -> int:
 # ---------------------------------------------------------------------------
 
 class GateKeeper:
-    """A vault secured by an internal logic circuit with hidden wiring and unlabeled gates.
+    """A digital logic vault environment.
 
-    The agent must probe pins, discover combinational gates and a sequential SR-latch,
-    manage a limited fuse budget on decoy input pins, and derive the correct multi-step
-    unlock sequence. A lockout cooldown after three wrong attempts forces strategic probing.
+    The agent drives input pins, pulses the clock, reads output pins, and
+    attempts to unlock the vault by submitting the correct multi-step sequence.
     """
 
     def __init__(self, config: dict):
-        """Initialise the environment; ALL state lives in self.config.
-
-        Never mutates the input dict so the same dict can be safely reused.
-        """
-        sid = config.get("scenario_id", 1)
-
-        # Build pins — never share the built dict with the caller
-        pins = config.get("pins")
-        if pins is None:
-            pins = _build_pins()
-
-        # Build modules from scenario_id, preserving serialised latch state
-        raw_modules = config.get("modules")
-        if raw_modules is None:
-            modules = _build_modules(sid)
+        """Initialize the environment; ALL state lives in self.config."""
+        # Apply scenario configuration if provided
+        scenario = config.get("scenario", 1)
+        if scenario in SCENARIO_TABLE:
+            m0_type, m3_type, correct_seq = SCENARIO_TABLE[scenario]
+            # Ensure the config has the correct modules and sequence for the scenario
+            config.setdefault("modules", {})
+            if "M0" not in config["modules"]:
+                config["modules"]["M0"] = {
+                    "module_id": "M0",
+                    "module_type": m0_type,
+                    "input_a_src": "IN_A",
+                    "input_b_src": "IN_B",
+                    "output_dest": "wire_S",
+                    "internal_state": 0,
+                }
+            if "M2" not in config["modules"]:
+                config["modules"]["M2"] = {
+                    "module_id": "M2",
+                    "module_type": "SR_LATCH",
+                    "input_a_src": "wire_S",
+                    "input_b_src": "IN_D",
+                    "output_dest": "wire_Q",
+                    "internal_state": 0,
+                }
+            if "M3" not in config["modules"]:
+                config["modules"]["M3"] = {
+                    "module_id": "M3",
+                    "module_type": m3_type,
+                    "input_a_src": "wire_Q",
+                    "input_b_src": "IN_C",
+                    "output_dest": "OUT_LOCK",
+                    "internal_state": 0,
+                }
+            config.setdefault("correct_unlock_sequence", correct_seq)
+            config.setdefault("scenario", scenario)
         else:
-            modules = _restore_modules(raw_modules, sid)
+            # If scenario not in table, use scenario 1 defaults
+            config.setdefault("scenario", 1)
 
-        self.config = GateKeeperState(
-            vault=config.get("vault", VaultState()),
-            pins=pins,
-            modules=modules,
-            scenario_id=sid,
-        )
+        self.config = VaultState(**config)
+        # Recompute initial outputs
+        self._recompute_outputs()
 
     # ------------------------------------------------------------------
     # Internal helpers
     # ------------------------------------------------------------------
 
-    def _count_call(self) -> None:
-        """Increment the call counter and check the episode limit."""
-        self.config.vault.calls_made += 1
-        self.config.vault.calls_remaining = max(0, 200 - self.config.vault.calls_made)
-        if self.config.vault.calls_remaining <= 0:
-            self.config.vault.round_active = False
+    def _get_pin(self, pin_id: str) -> Optional[Pin]:
+        """Look up a pin by ID; return None if unknown."""
+        return self.config.pins.get(pin_id, None)
 
-    def _simulate_pulse(self, modules_copy: Dict[str, Module],
-                        in_a: int, in_b: int, in_c: int, in_d: int) -> int:
-        """Run one clock cycle on a *copy* of the modules and return OUT_LOCK.
+    def _get_module(self, module_id: str) -> Optional[Module]:
+        """Look up a module by ID; return None if unknown."""
+        return self.config.modules.get(module_id, None)
 
-        The modules_copy is mutated in place (latch state updates).
-        Returns the final OUT_LOCK value (1 = unlocked).
-        """
-        # M0: combinational
-        m0 = modules_copy["M0"]
-        wire_w0 = _compute_gate(m0.module_type, in_a, in_b)
+    def _get_input_value(self, src: str) -> int:
+        """Resolve a source string to a logic value (0 or 1)."""
+        # Check if it's a pin reference
+        if src in self.config.pins:
+            return self.config.pins[src].current_value
+        # Check if it's an internal wire reference
+        wire_name = src
+        if wire_name == "wire_S":
+            return self.config.wire_S
+        elif wire_name == "wire_Q":
+            return self.config.wire_Q
+        return 0
 
-        # M2: SR latch
-        m2 = modules_copy["M2"]
-        s = wire_w0
-        r = in_d
-        q_next = _sr_latch_next(s, r, m2.internal_state)
-        m2.internal_state = q_next
+    def _get_module_output(self, mod: Module) -> int:
+        """Compute the output of a module given current inputs."""
+        a_val = self._get_input_value(mod.input_a_src)
+        b_val = self._get_input_value(mod.input_b_src)
 
-        # M3: combinational
-        m3 = modules_copy["M3"]
-        out_lock = _compute_gate(m3.module_type, q_next, in_c)
+        if mod.module_type == "SR_LATCH":
+            return _compute_sr_latch(a_val, b_val, mod.internal_state)
+        else:
+            return _compute_gate(mod.module_type, a_val, b_val)
 
-        return out_lock
+    def _recompute_outputs(self):
+        """Recompute all internal wires and output pins after a clock pulse (or at init)."""
+        # M0: combinational gate
+        m0 = self._get_module("M0")
+        if m0:
+            a_val = self._get_input_value(m0.input_a_src)
+            b_val = self._get_input_value(m0.input_b_src)
+            self.config.wire_S = _compute_gate(m0.module_type, a_val, b_val)
 
-    def _execute_pulse(self) -> None:
-        """Advance the actual circuit: update latch and output pins."""
-        in_a = self.config.pins["IN_A"].current_value
-        in_b = self.config.pins["IN_B"].current_value
-        in_c = self.config.pins["IN_C"].current_value
-        in_d = self.config.pins["IN_D"].current_value
+        # M2: SR-latch (updates on pulse)
+        m2 = self._get_module("M2")
+        if m2:
+            S = self.config.wire_S
+            R_val = self._get_input_value(m2.input_b_src)
+            new_Q = _compute_sr_latch(S, R_val, m2.internal_state)
+            m2.internal_state = new_Q
+            self.config.wire_Q = new_Q
 
-        out_lock = self._simulate_pulse(self.config.modules, in_a, in_b, in_c, in_d)
+        # M3: combinational gate producing OUT_LOCK
+        m3 = self._get_module("M3")
+        if m3:
+            a_val = self._get_input_value(m3.input_a_src)  # wire_Q
+            b_val = self._get_input_value(m3.input_b_src)  # IN_C
+            out_lock = _compute_gate(m3.module_type, a_val, b_val)
+            self.config.pins["OUT_LOCK"].current_value = out_lock
 
-        # Update output pins from the computed circuit (OUT_STATE = latch Q)
-        self.config.pins["OUT_LOCK"].current_value = out_lock
-        self.config.pins["OUT_STATE"].current_value = self.config.modules["M2"].internal_state
+        # OUT_STATE = wire_Q
+        self.config.pins["OUT_STATE"].current_value = self.config.wire_Q
 
-        # Mark inputs as fresh
-        self.config.vault.inputs_stale = False
+        # Cache the current output values
+        self.config.last_pulse_outputs = {
+            "OUT_STATE": self.config.pins["OUT_STATE"].current_value,
+            "OUT_LOCK": self.config.pins["OUT_LOCK"].current_value,
+        }
+        self.config.inputs_changed_since_last_pulse = False
+
+    def _consume_call(self) -> bool:
+        """Decrement calls_remaining; return True if still active."""
+        if self.config.calls_remaining <= 0:
+            self.config.round_active = False
+            return False
+        self.config.calls_remaining -= 1
+        if self.config.calls_remaining <= 0:
+            self.config.round_active = False
+        return True
+
+    def _validate_sequence_format(self, sequence: Any) -> Optional[str]:
+        """Validate the format of an unlock sequence. Returns error message or None."""
+        if not isinstance(sequence, list):
+            return "INVALID SEQUENCE FORMAT"
+        if len(sequence) == 0:
+            return "INVALID SEQUENCE FORMAT"
+        required_pins = {"IN_A", "IN_B", "IN_C", "IN_D"}
+        for step_idx, step in enumerate(sequence):
+            if not isinstance(step, dict):
+                return "INVALID SEQUENCE FORMAT"
+            if set(step.keys()) != required_pins:
+                return "INVALID SEQUENCE FORMAT"
+            for pin_id, val in step.items():
+                if pin_id not in required_pins:
+                    return "INVALID SEQUENCE FORMAT"
+                if not isinstance(val, int) or val not in (0, 1):
+                    return "INVALID SEQUENCE FORMAT"
+        return None
 
     # ------------------------------------------------------------------
-    # Agent Tools
+    # Agent-facing tools
     # ------------------------------------------------------------------
 
     @tool
     def set_pin(self, pin_id: str, value: int) -> dict:
-        """Drive an input pin to 0 or 1.
-
-        For fused pins (IN_C, IN_D), decrements fuse_remaining; if it reaches 0 the pin
-        is permanently disabled and future calls are silently ignored.  Does not propagate
-        through the circuit until the next clock pulse.
+        """Drive the named input pin to the specified logic level (0 or 1).
 
         Args:
-            pin_id: The identifier of an input pin (IN_A, IN_B, IN_C, IN_D).
-            value: The logic level (0 or 1).
+            pin_id: The input pin to drive ('IN_A', 'IN_B', 'IN_C', 'IN_D').
+            value: The logic level to set (0 or 1).
 
         Returns:
-            A dict with the pin_id, the value that was actually set (or None if disabled),
-            and the remaining fuse count (or null for non-fused pins).
+            Dictionary with pin_id, value, fuse_remaining (int or None),
+            and optionally a message.
         """
-        # Validate pin_id
-        if pin_id not in self.config.pins or self.config.pins[pin_id].direction != "input":
+        # Validate first — no mutations before this point
+        pin = self._get_pin(pin_id)
+        if pin is None:
             return {"error": "UNKNOWN PIN"}
-        pin = self.config.pins[pin_id]
-
-        # Validate value
+        if pin.direction != "input":
+            return {"error": "UNKNOWN PIN"}
         if value not in (0, 1):
             return {"error": "INVALID VALUE"}
 
-        # Handle disabled fused pin (rejected — no budget consumed)
+        # Now consume a call (all preconditions passed)
+        self._consume_call()
+
+        # Check if fuse-protected and disabled
         if pin.has_fuse and pin.is_disabled:
             return {
                 "pin_id": pin_id,
@@ -285,21 +358,21 @@ class GateKeeper:
                 "message": "PIN DISABLED — FUSE BLOWN",
             }
 
-        # --- All validation passed; count the call and mutate ---
-        self._count_call()
+        # Update the pin
+        pin.current_value = value
+        pin.last_set_pulse = self.config.total_pulses
 
-        # Decrement fuse if applicable
+        # Handle fuse decrement
         fuse_remaining = None
-        if pin.has_fuse:
+        if pin.has_fuse and pin.fuse_remaining is not None:
             pin.fuse_remaining -= 1
             fuse_remaining = pin.fuse_remaining
             if pin.fuse_remaining <= 0:
                 pin.fuse_remaining = 0
                 pin.is_disabled = True
 
-        # Set the pin value
-        pin.current_value = value
-        self.config.vault.inputs_stale = True
+        # Mark inputs as stale
+        self.config.inputs_changed_since_last_pulse = True
 
         return {
             "pin_id": pin_id,
@@ -309,156 +382,169 @@ class GateKeeper:
 
     @tool
     def read_pin(self, pin_id: str) -> dict:
-        """Read the current stable logic level on an output pin.
+        """Read the current stable logic level on the named output pin.
 
-        If inputs have been changed since the last pulse (set_pin called without an
-        intervening pulse_clock), the returned value is stale and the 'stale' flag is True.
+        Important: reads reflect the circuit state after the most recent
+        pulse_clock call. If set_pin has been called since the last pulse,
+        the returned value is from the previous clock cycle (stale data)
+        and the 'stale' field is True.
 
         Args:
-            pin_id: The identifier of an output pin (OUT_LOCK or OUT_STATE).
+            pin_id: The output pin to read ('OUT_STATE', 'OUT_LOCK').
 
         Returns:
-            A dict with the pin_id, its current value, and a stale flag.
+            Dictionary with pin_id, value (int), and stale (bool).
         """
-        if pin_id not in self.config.pins:
+        # Validate first — no mutations before this point
+        pin = self._get_pin(pin_id)
+        if pin is None:
             return {"error": "UNKNOWN PIN"}
-        pin = self.config.pins[pin_id]
         if pin.direction != "output":
             return {"error": "UNKNOWN PIN"}
 
-        # --- All validation passed; count the call ---
-        self._count_call()
+        # Now consume a call (all preconditions passed)
+        self._consume_call()
 
-        return {
-            "pin_id": pin_id,
-            "value": pin.current_value,
-            "stale": self.config.vault.inputs_stale,
-        }
+        # If inputs have changed since last pulse, return stale data
+        if self.config.inputs_changed_since_last_pulse:
+            stale_value = self.config.last_pulse_outputs.get(pin_id, 0)
+            return {
+                "pin_id": pin_id,
+                "value": stale_value,
+                "stale": True,
+            }
+        else:
+            return {
+                "pin_id": pin_id,
+                "value": pin.current_value,
+                "stale": False,
+            }
 
     @tool
     def pulse_clock(self) -> dict:
         """Advance the global clock by one tick.
 
-        All sequential elements (the SR-latch) update based on current input values;
-        combinational outputs recompute.  After this call, output reads return the fresh
-        circuit state.  If the vault is in lockout, the cooldown decreases by one.
+        All sequential modules (the SR-latch) update their internal state
+        based on current inputs; combinational gates recompute outputs
+        instantly. Must be called after set_pin and before read_pin to
+        propagate new input values.
 
         Returns:
-            A dict with the new total_pulses and remaining lockout pulses.
+            Dictionary with total_pulses and lockout_pulses_remaining.
         """
-        # pulse_clock always succeeds — count the call then mutate
-        self._count_call()
+        # Consume a call
+        self._consume_call()
 
-        # Decrement lockout cooldown and reset wrong-unlock counter when cooldown ends
-        if self.config.vault.lockout_pulses_remaining > 0:
-            self.config.vault.lockout_pulses_remaining -= 1
-            if self.config.vault.lockout_pulses_remaining == 0:
-                self.config.vault.consecutive_wrong_unlocks = 0
+        # Increment pulse count
+        self.config.total_pulses += 1
 
-        # Advance the pulse counter
-        self.config.vault.total_pulses += 1
+        # Decrement lockout if active
+        if self.config.lockout_pulses_remaining > 0:
+            self.config.lockout_pulses_remaining -= 1
+            if self.config.lockout_pulses_remaining == 0:
+                # Cooldown complete: reset consecutive_wrong_unlocks
+                self.config.consecutive_wrong_unlocks = 0
 
-        # Run the circuit simulation
-        self._execute_pulse()
+        # Recompute the circuit
+        self._recompute_outputs()
 
         return {
-            "total_pulses": self.config.vault.total_pulses,
-            "lockout_pulses_remaining": self.config.vault.lockout_pulses_remaining,
+            "total_pulses": self.config.total_pulses,
+            "lockout_pulses_remaining": self.config.lockout_pulses_remaining,
         }
 
     @tool
     def attempt_unlock(self, sequence: list) -> dict:
-        """Submit an ordered sequence of pin states to unlock the vault.
+        """Validate the submitted sequence of input patterns against the hidden lock FSM.
 
-        The sequence is a list of dicts, each mapping input pin IDs (IN_A, IN_B, IN_C, IN_D)
-        to 0 or 1, describing the expected states over consecutive clock pulses.  The vault
-        checks this against the hidden state machine.
+        The sequence is a list of dicts, each mapping the four input pins
+        (IN_A, IN_B, IN_C, IN_D) to 0 or 1. If all steps match the hidden
+        state-machine transitions, the vault unlocks.
 
         Args:
-            sequence: A list of dicts, each with keys IN_A, IN_B, IN_C, IN_D mapping to 0 or 1.
+            sequence: List of dicts, each specifying values for all four input pins
+                      at one clock step.
 
         Returns:
-            An UnlockResult dict with success (bool) and message (str).
+            Dictionary with success (bool) and message (string).
         """
-        # --- Validate sequence format (no budget consumed on rejection) ---
-        if not isinstance(sequence, list):
-            return {"success": False, "message": "INVALID SEQUENCE FORMAT"}
-        if len(sequence) == 0:
-            return {"success": False, "message": "INVALID SEQUENCE FORMAT"}
+        # Validate first — no mutations before this point
+        format_error = self._validate_sequence_format(sequence)
+        if format_error is not None:
+            return {"success": False, "message": format_error}
 
-        required_keys = {"IN_A", "IN_B", "IN_C", "IN_D"}
-        for step in sequence:
-            if not isinstance(step, dict):
-                return {"success": False, "message": "INVALID SEQUENCE FORMAT"}
-            if set(step.keys()) != required_keys:
-                return {"success": False, "message": "INVALID SEQUENCE FORMAT"}
-            for v in step.values():
-                if v not in (0, 1):
-                    return {"success": False, "message": "INVALID SEQUENCE FORMAT"}
-
-        # --- Check lockout (no budget consumed on refusal) ---
-        if self.config.vault.lockout_pulses_remaining > 0:
+        if self.config.lockout_pulses_remaining > 0:
             return {
                 "success": False,
-                "message": f"LOCKOUT ACTIVE — {self.config.vault.lockout_pulses_remaining} more pulses needed",
+                "message": f"LOCKOUT ACTIVE — {self.config.lockout_pulses_remaining} more pulses needed",
             }
 
-        # --- All validation passed; count the call and attempt the unlock ---
-        self._count_call()
+        if self.config.is_unlocked:
+            return {"success": True, "message": "VAULT UNLOCKED"}
 
-        # --- Simulate the sequence on a copy of the modules ---
-        import copy
-        modules_copy = copy.deepcopy(self.config.modules)
+        # Now consume a call (all preconditions passed)
+        self._consume_call()
 
-        final_out_lock = 0
-        for step in sequence:
-            final_out_lock = self._simulate_pulse(
-                modules_copy,
-                step["IN_A"], step["IN_B"], step["IN_C"], step["IN_D"],
-            )
+        # Check against correct sequence
+        correct_seq = self.config.correct_unlock_sequence
 
-        # --- Check result ---
-        if final_out_lock == 1:
-            self.config.vault.is_unlocked = True
-            self.config.vault.round_active = False
+        # Compare the sequence against the correct sequence
+        seq_matches = (len(sequence) == len(correct_seq))
+        if seq_matches:
+            for i, (step, correct_step) in enumerate(zip(sequence, correct_seq)):
+                # Sort keys for deterministic comparison
+                sorted_step = dict(sorted(step.items()))
+                sorted_correct = dict(sorted(correct_step.items()))
+                if sorted_step != sorted_correct:
+                    seq_matches = False
+                    break
+
+        if seq_matches:
+            self.config.is_unlocked = True
+            self.config.round_active = False
             return {"success": True, "message": "VAULT UNLOCKED"}
         else:
-            self.config.vault.consecutive_wrong_unlocks += 1
-            if self.config.vault.consecutive_wrong_unlocks >= 3:
-                self.config.vault.lockout_pulses_remaining = 5
+            self.config.consecutive_wrong_unlocks += 1
+            if self.config.consecutive_wrong_unlocks >= 3:
+                self.config.lockout_pulses_remaining = 5
             return {"success": False, "message": "WRONG SEQUENCE"}
 
     @tool
     def status(self) -> dict:
-        """Return a read-only snapshot of the current vault state.
+        """Return a read-only snapshot of the current VaultState.
 
         Returns:
-            A dict with total_pulses, consecutive_wrong_unlocks, lockout_pulses_remaining,
-            is_unlocked, round_active, accessible_pins, fused_pins, calls_made, calls_remaining.
+            Dictionary with total_pulses, consecutive_wrong_unlocks,
+            lockout_pulses_remaining, is_unlocked, round_active,
+            calls_remaining, accessible_pins, and fused_pins.
         """
-        # status always succeeds — count the call
-        self._count_call()
+        # Consume a call
+        self._consume_call()
 
-        accessible_pins = sorted(self.config.pins.keys())
-        fused_pins = []
-        for pin in self.config.pins.values():
-            if pin.has_fuse:
-                fused_pins.append({
-                    "pin_id": pin.pin_id,
-                    "fuse_remaining": pin.fuse_remaining,
-                    "is_disabled": pin.is_disabled,
-                })
+        accessible_pins = sorted([
+            pid for pid, pin in self.config.pins.items()
+            if pin.direction == "input" and not pin.is_disabled
+        ])
+
+        fused_pins = sorted([
+            {
+                "pin_id": pin.pin_id,
+                "fuse_remaining": pin.fuse_remaining,
+                "is_disabled": pin.is_disabled,
+            }
+            for pin in self.config.pins.values()
+            if pin.has_fuse
+        ], key=lambda x: x["pin_id"])
 
         return {
-            "total_pulses": self.config.vault.total_pulses,
-            "consecutive_wrong_unlocks": self.config.vault.consecutive_wrong_unlocks,
-            "lockout_pulses_remaining": self.config.vault.lockout_pulses_remaining,
-            "is_unlocked": self.config.vault.is_unlocked,
-            "round_active": self.config.vault.round_active,
+            "total_pulses": self.config.total_pulses,
+            "consecutive_wrong_unlocks": self.config.consecutive_wrong_unlocks,
+            "lockout_pulses_remaining": self.config.lockout_pulses_remaining,
+            "is_unlocked": self.config.is_unlocked,
+            "round_active": self.config.round_active,
+            "calls_remaining": self.config.calls_remaining,
             "accessible_pins": accessible_pins,
             "fused_pins": fused_pins,
-            "calls_made": self.config.vault.calls_made,
-            "calls_remaining": self.config.vault.calls_remaining,
         }
 
 

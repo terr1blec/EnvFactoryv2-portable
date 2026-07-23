@@ -90,6 +90,23 @@
         }
         .refresh-btn:hover { background: rgba(255, 255, 255, 0.28); transform: translateY(-1px); }
 
+        .header-left { display: flex; align-items: center; gap: 18px; flex-wrap: wrap; }
+        .nav-tabs { display: flex; gap: 5px; background: rgba(255, 255, 255, 0.14); padding: 5px; border-radius: 12px; }
+        .nav-tab {
+            color: rgba(255, 255, 255, 0.78);
+            text-decoration: none;
+            font-weight: 600;
+            font-size: 0.9rem;
+            padding: 8px 16px;
+            border-radius: 9px;
+            display: inline-flex;
+            align-items: center;
+            gap: 8px;
+            transition: background 0.2s, color 0.2s;
+        }
+        .nav-tab:hover { color: #fff; }
+        .nav-tab.active { background: #fff; color: var(--primary); box-shadow: var(--shadow-sm); }
+
         /* ---------- Filters ---------- */
         .filters {
             background: var(--surface);
@@ -193,7 +210,10 @@
         .usage-chevron { margin-left: auto; color: var(--muted); transition: transform 0.2s; }
         .usage-card.collapsed .usage-chevron { transform: rotate(180deg); }
         .usage-card:not(.collapsed) .usage-card-title { border-bottom: 1px solid var(--border); }
-        .usage-card.collapsed .usage-table { display: none; }
+        /* Animated fold: the 0fr/1fr grid-rows trick animates unknown heights. */
+        .usage-card-body { display: grid; grid-template-rows: 1fr; transition: grid-template-rows 0.3s ease; }
+        .usage-card.collapsed .usage-card-body { grid-template-rows: 0fr; }
+        .usage-card-body > div { overflow: hidden; min-height: 0; }
 
         .usage-table { width: 100%; border-collapse: collapse; font-size: 0.9rem; }
         .usage-table th, .usage-table td { padding: 12px 24px; text-align: right; }
@@ -334,8 +354,12 @@
         }
         .best-badge { background: #fef9c3; color: #a16207; }
 
-        .sub-id-body { display: none; padding: 0 24px 20px; }
-        .sub-id.open .sub-id-body { display: block; }
+        /* Animated fold via 0fr/1fr grid rows; padding lives on the inner div
+           (vertical padding on the clipped element would leak when closed). */
+        .sub-id-body { display: grid; grid-template-rows: 0fr; transition: grid-template-rows 0.3s ease; }
+        .sub-id.open .sub-id-body { grid-template-rows: 1fr; }
+        .sub-id-body-inner { overflow: hidden; min-height: 0; padding: 0 24px; transition: padding-bottom 0.3s ease; }
+        .sub-id.open .sub-id-body-inner { padding-bottom: 20px; }
 
         .sub-loading, .sub-error {
             padding: 20px; text-align: center; color: var(--muted); font-size: 0.9rem;
@@ -349,6 +373,10 @@
             background: var(--surface-alt);
             border-radius: 12px;
             border: 1px solid var(--border);
+            /* Skip layout/paint for off-screen entries; long samples scroll smoothly. */
+            content-visibility: auto;
+            contain-intrinsic-size: auto 320px;
+            animation: fadeSlideIn 0.3s ease both;
         }
         .log-entry-header {
             margin-bottom: 12px;
@@ -519,6 +547,63 @@
         .no-data i { font-size: 3rem; margin-bottom: 18px; opacity: 0.35; color: var(--primary); }
         .no-data h3 { font-size: 1.4rem; margin-bottom: 10px; color: var(--text); }
 
+        /* ---------- Motion & loading polish ---------- */
+        @keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
+        @keyframes fadeSlideIn { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+        @keyframes shimmer { from { background-position: 200% 0; } to { background-position: -200% 0; } }
+
+        .skeleton { padding: 18px 4px 6px; }
+        .skeleton-row {
+            height: 13px;
+            border-radius: 7px;
+            margin-bottom: 13px;
+            background: linear-gradient(90deg, var(--border) 25%, #f1f5fb 50%, var(--border) 75%);
+            background-size: 200% 100%;
+            animation: shimmer 1.2s linear infinite;
+        }
+        .skeleton-row:nth-child(2) { width: 82%; }
+        .skeleton-row:nth-child(3) { width: 58%; }
+
+        /* Indeterminate bar shown while a filter navigation is in flight. */
+        .page-progress {
+            position: fixed; top: 0; left: 0; right: 0; height: 3px;
+            z-index: 300; opacity: 0; pointer-events: none; overflow: hidden;
+            transition: opacity 0.2s;
+        }
+        .page-progress.active { opacity: 1; }
+        .page-progress::before {
+            content: ''; display: block; height: 100%; width: 40%;
+            background: linear-gradient(90deg, #4f46e5, #7c3aed);
+            animation: progressSlide 1.1s ease-in-out infinite;
+        }
+        @keyframes progressSlide { from { margin-left: -40%; } to { margin-left: 100%; } }
+
+        .scroll-top {
+            position: fixed; right: 26px; bottom: 26px; width: 44px; height: 44px;
+            border-radius: 50%; border: none; background: var(--primary); color: #fff;
+            box-shadow: var(--shadow-lg); cursor: pointer; font-size: 1rem; z-index: 200;
+            opacity: 0; transform: translateY(12px); pointer-events: none;
+            transition: opacity 0.25s, transform 0.25s, background 0.2s;
+        }
+        .scroll-top.visible { opacity: 1; transform: none; pointer-events: auto; }
+        .scroll-top:hover { background: #4338ca; }
+
+        /* Cross-links to the log viewer */
+        a.action-btn { text-decoration: none; display: inline-flex; align-items: center; gap: 7px; font-size: 0.85rem; font-weight: 600; }
+        .sub-link {
+            color: var(--muted); font-size: 0.8rem; padding: 5px 9px; border-radius: 7px;
+            text-decoration: none; transition: all 0.18s; display: inline-flex; align-items: center; gap: 6px;
+        }
+        .sub-link:hover { background: var(--primary-soft); color: var(--primary); }
+
+        @media (prefers-reduced-motion: reduce) {
+            *, *::before, *::after {
+                transition-duration: 0.01ms !important;
+                animation-duration: 0.01ms !important;
+                animation-iteration-count: 1 !important;
+            }
+        }
+
         @media (max-width: 1024px) { .filter-row { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
         @media (max-width: 768px) {
             .container { padding: 12px; }
@@ -529,15 +614,22 @@
     </style>
 </head>
 <body>
+    <div class="page-progress" id="page-progress"></div>
     <div class="container">
         <div class="header">
-            <h1><i class="fas fa-flask"></i>Query Sample Viewer</h1>
+            <div class="header-left">
+                <h1><i class="fas fa-flask"></i>Query Sample Viewer</h1>
+                <nav class="nav-tabs">
+                    <a class="nav-tab" href="/logs/"><i class="fas fa-cube"></i> Logs</a>
+                    <a class="nav-tab active" href="/data/"><i class="fas fa-flask"></i> Data</a>
+                </nav>
+            </div>
             <button class="refresh-btn" onclick="refreshData()" title="Refresh data and clear cache">
                 <i class="fas fa-sync-alt"></i> Refresh
             </button>
         </div>
 
-        <form method="GET" action="/">
+        <form method="GET" action="/data/">
             <div class="filters">
                 <div class="filter-row">
                     <div class="filter-group">
@@ -621,6 +713,7 @@
                     <i class="fas fa-chart-simple"></i> Evaluation Summary
                     <i class="fas fa-chevron-up usage-chevron"></i>
                 </div>
+                <div class="usage-card-body"><div>
                 <table class="usage-table">
                     <thead>
                         <tr>
@@ -656,6 +749,7 @@
                         </tr>
                     </tbody>
                 </table>
+                </div></div>
             </div>
         {% endif %}
 
@@ -684,6 +778,12 @@
                             </div>
                         </div>
                         <div class="log-actions">
+                            {% if run_counterpart %}
+                                <a class="action-btn" href="/logs/?run={{ run_counterpart|urlencode }}"
+                                   title="Open the generation log for this sample">
+                                    <i class="fas fa-cube"></i> Log
+                                </a>
+                            {% endif %}
                             <button class="action-btn" onclick="expandAllInSample(this)" title="Expand all"><i class="fas fa-expand-alt"></i></button>
                             <button class="action-btn" onclick="collapseAllInSample(this)" title="Collapse all"><i class="fas fa-compress-alt"></i></button>
                         </div>
@@ -724,9 +824,17 @@
                                                 {% elif task.has_rubric %}
                                                     <span class="stat-badge">cons {{ "%.0f%%"|format(task.consistency * 100) }}</span>
                                                 {% endif %}
+                                                {% if run_counterpart %}
+                                                    <a class="sub-link"
+                                                       href="/logs/?run={{ run_counterpart|urlencode }}&subq={{ (':' ~ task.turn_idx ~ ':' ~ task.evolve_step)|urlencode }}"
+                                                       onclick="event.stopPropagation(); showPageProgress();"
+                                                       title="Open this task's solve/judge sub IDs in the Log Viewer">
+                                                        <i class="fas fa-cube"></i> log
+                                                    </a>
+                                                {% endif %}
                                             </div>
                                         </div>
-                                        <div class="sub-id-body"></div>
+                                        <div class="sub-id-body"><div class="sub-id-body-inner"></div></div>
                                     </div>
                                 {% endfor %}
                             {% endfor %}
@@ -745,7 +853,13 @@
         </div>
     </div>
 
+    <button class="scroll-top" id="scroll-top" title="Back to top" onclick="window.scrollTo({top: 0, behavior: 'smooth'})">
+        <i class="fas fa-arrow-up"></i>
+    </button>
+
     <script>
+        const SKELETON = '<div class="skeleton"><div class="skeleton-row"></div><div class="skeleton-row"></div><div class="skeleton-row"></div></div>';
+
         // ---------- Lazy loading of task bodies ----------
         function toggleTask(header) {
             const section = header.closest('.sub-id');
@@ -756,14 +870,14 @@
         async function loadTask(section) {
             if (section.dataset.loaded === 'true' || section.dataset.loading === 'true') return;
             const card = section.closest('.log-card');
-            const body = section.querySelector('.sub-id-body');
+            const body = section.querySelector('.sub-id-body-inner');
             const sample = card.dataset.sample, attempt = card.dataset.attempt;
             const turn = section.dataset.turn, task = section.dataset.task;
 
             section.dataset.loading = 'true';
-            body.innerHTML = '<div class="sub-loading"><i class="fas fa-spinner fa-spin"></i> Loading…</div>';
+            body.innerHTML = SKELETON;
             try {
-                let url = `/api/sample/${encodeURIComponent(sample)}/task/${encodeURIComponent(turn)}/${encodeURIComponent(task)}`;
+                let url = `/data/api/sample/${encodeURIComponent(sample)}/task/${encodeURIComponent(turn)}/${encodeURIComponent(task)}`;
                 if (attempt && attempt !== 'All') url += `?attempt=${encodeURIComponent(attempt)}`;
                 const res = await fetch(url);
                 if (!res.ok) throw new Error('HTTP ' + res.status);
@@ -819,7 +933,7 @@
                 </div>`;
         }
 
-        // Render a solve trajectory: user / reasoning / tool_call / tool_response / assistant.
+        // Render a solve trajectory: user / assistant (text + tools) / tool.
         function renderTrajectory(trajectory) {
             return (trajectory || []).map(msg => {
                 let html = '';
@@ -828,11 +942,13 @@
                 const role = msg.role;
                 if (role === 'user')
                     html += block('user', 'fa-user', 'User', asContent(msg.content), false);
-                else if (role === 'assistant')
-                    html += block('assistant', 'fa-robot', 'Assistant', asContent(msg.content), false);
-                else if (role === 'tool_call')
-                    html += renderToolCalls(msg.content);
-                else if (role === 'tool_response')
+                else if (role === 'assistant') {
+                    if (msg.content)
+                        html += block('assistant', 'fa-robot', 'Assistant', asContent(msg.content), false);
+                    if (msg.tools && msg.tools.length)
+                        html += renderToolCalls(msg.tools);
+                }
+                else if (role === 'tool')
                     html += renderToolResponses(msg.content);
                 else if (msg.content !== undefined && msg.content !== '')
                     html += block('state', 'fa-circle-info', role || 'Message', asContent(msg.content), true);
@@ -937,7 +1053,11 @@
 
         function renderToolResponses(content) {
             const items = Array.isArray(content) ? content : [content];
-            return items.map(r => block('tool-response', 'fa-arrow-left', 'Tool Response', asJson(r), true)).join('');
+            return items.map(r => {
+                const name = (r && r.name) ? ': ' + escapeHtml(r.name) : '';
+                const result = (r && typeof r === 'object') ? r.result : r;
+                return block('tool-response', 'fa-arrow-left', 'Tool Response' + name, asJson(result), true);
+            }).join('');
         }
 
         // Colorize the ## header / added / modified / removed lines of a state diff.
@@ -1217,8 +1337,26 @@
             title.closest('.usage-card').classList.toggle('collapsed');
         }
 
+        // ---------- Navigation feedback ----------
+        function showPageProgress() {
+            document.getElementById('page-progress').classList.add('active');
+        }
+        // Restore the bar when a page comes back from the bfcache.
+        window.addEventListener('pageshow', () => {
+            document.getElementById('page-progress').classList.remove('active');
+        });
+
+        // ---------- Scroll to top ----------
+        function initScrollTop() {
+            const btn = document.getElementById('scroll-top');
+            window.addEventListener('scroll', () => {
+                btn.classList.toggle('visible', window.scrollY > 600);
+            }, { passive: true });
+        }
+
         // ---------- Refresh ----------
         function refreshData() {
+            showPageProgress();
             const url = new URL(window.location.href);
             url.searchParams.set('force_refresh', 'true');
             window.location.href = url.toString();
@@ -1257,6 +1395,7 @@
                 checkboxes.forEach(cb => cb.addEventListener('change', function () {
                     updateText();
                     resetDownstream(envSelect, turnSelect, stepSelect, attemptSelect);
+                    showPageProgress();
                     this.form.submit();
                 }));
                 updateText();
@@ -1267,21 +1406,27 @@
             envSelect.addEventListener('change', function () {
                 sampleSelect.selectedIndex = 0;
                 resetDownstream(turnSelect, stepSelect, attemptSelect);
+                showPageProgress();
                 this.form.submit();
             });
             sampleSelect.addEventListener('change', function () {
                 resetDownstream(turnSelect, stepSelect, attemptSelect);
+                showPageProgress();
                 this.form.submit();
             });
             turnSelect.addEventListener('change', function () {
                 resetDownstream(stepSelect, attemptSelect);
+                showPageProgress();
                 this.form.submit();
             });
             stepSelect.addEventListener('change', function () {
                 resetDownstream(attemptSelect);
+                showPageProgress();
                 this.form.submit();
             });
-            attemptSelect.addEventListener('change', function () { this.form.submit(); });
+            attemptSelect.addEventListener('change', function () { showPageProgress(); this.form.submit(); });
+
+            initScrollTop();
 
             // Tame long server-rendered blocks (scenario / init state), then auto-open
             // the first task so content is visible without a click.

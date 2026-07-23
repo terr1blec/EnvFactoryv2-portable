@@ -1,6 +1,6 @@
 {
   "name": "HealthBridge",
-  "description": "An Electronic Health Records (EHR) and Practice Management platform modeled on the HL7 FHIR R4 standard. Manage patients, practitioners, appointments, encounters, medications, observations, insurance, allergies, and consent with clinical workflow state machines and regulatory compliance.",
+  "description": "Electronic Health Records and Practice Management platform modeled on HL7 FHIR R4 standard. Agents manage patients, practitioners, appointments, encounters, conditions, medication prescribing/dispensing, lab observations, insurance, allergies, and consent with complex clinical workflow state machines, DEA controlled-substance rules, HIPAA-style consent, allergy checks, prior authorization, and cross-entity dependencies.",
   "domain": "health",
   "entities": [
     {
@@ -9,47 +9,102 @@
         {
           "name": "patient_id",
           "type": "string",
-          "description": "Unique patient identifier (MRN), auto-generated prefix 'P-'"
+          "description": "Unique patient identifier (MRN), auto-generated prefix 'P-'. Set on creation, immutable."
+        },
+        {
+          "name": "identifier",
+          "type": "string",
+          "description": "External identifier (e.g., SSN, driver's license). 1-64 characters. Optional."
         },
         {
           "name": "active",
           "type": "boolean",
-          "description": "Whether the patient record is active"
+          "description": "Whether the patient record is in active use. Default true. Set to false on soft delete."
         },
         {
           "name": "first_name",
           "type": "string",
-          "description": "Given name (1-100 chars)"
+          "description": "Given name, 1-100 chars."
         },
         {
           "name": "last_name",
           "type": "string",
-          "description": "Family name (1-100 chars)"
+          "description": "Family name, 1-100 chars."
         },
         {
           "name": "date_of_birth",
           "type": "string",
-          "description": "Date of birth (ISO 8601, must be in the past)"
+          "description": "Date of birth in ISO 8601 format (date). Must be in the past. Immutable after creation."
         },
         {
           "name": "gender",
           "type": "string",
-          "description": "Administrative gender (male, female, other, unknown)"
+          "description": "Administrative gender: male, female, other, unknown. Default unknown. Immutable after creation."
+        },
+        {
+          "name": "address_line",
+          "type": "string",
+          "description": "Street address, 1-200 chars."
+        },
+        {
+          "name": "city",
+          "type": "string",
+          "description": "City, 1-100 chars."
+        },
+        {
+          "name": "state",
+          "type": "string",
+          "description": "2-character ISO state code."
+        },
+        {
+          "name": "postal_code",
+          "type": "string",
+          "description": "Postal code, 5-10 chars."
+        },
+        {
+          "name": "phone",
+          "type": "string",
+          "description": "Primary phone number, 10-20 chars."
+        },
+        {
+          "name": "email",
+          "type": "string",
+          "description": "Email address, validated format."
+        },
+        {
+          "name": "marital_status",
+          "type": "string",
+          "description": "Marital status: never-married, married, divorced, widowed, separated, unknown. Default unknown."
         },
         {
           "name": "general_practitioner_id",
           "type": "string",
-          "description": "Reference to Practitioner (primary care provider)"
+          "description": "Patient's primary care provider (Practitioner ID). Nullable."
         },
         {
           "name": "managing_organization_id",
           "type": "string",
-          "description": "Reference to Organization maintaining this record"
+          "description": "Organization maintaining this record (Organization ID). Nullable."
         },
         {
           "name": "deceased",
           "type": "boolean",
-          "description": "Whether the patient is deceased"
+          "description": "Whether the patient is deceased. Default false."
+        },
+        {
+          "name": "deceased_date_time",
+          "type": "string",
+          "description": "Date/time of death in ISO 8601. Only set if deceased=true."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "Record creation timestamp, auto-generated ISO 8601."
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "Record last update timestamp, auto-generated ISO 8601."
         }
       ]
     },
@@ -59,32 +114,67 @@
         {
           "name": "practitioner_id",
           "type": "string",
-          "description": "Unique practitioner identifier, auto-generated prefix 'PR-'"
+          "description": "Unique practitioner identifier, auto-generated prefix 'PR-'. Immutable."
+        },
+        {
+          "name": "identifier",
+          "type": "string",
+          "description": "Professional license number (e.g., DEA number, NPI). 1-64 chars. Optional."
+        },
+        {
+          "name": "active",
+          "type": "boolean",
+          "description": "Whether the practitioner is active. Default true."
         },
         {
           "name": "first_name",
           "type": "string",
-          "description": "Given name"
+          "description": "Given name, 1-100 chars."
         },
         {
           "name": "last_name",
           "type": "string",
-          "description": "Family name"
+          "description": "Family name, 1-100 chars."
         },
         {
           "name": "specialty",
           "type": "string",
-          "description": "Clinical specialty (e.g., Cardiology, Family Medicine)"
+          "description": "Clinical specialty from reference list (e.g., 'Family Medicine', 'Cardiology'). Determines allowed encounter types."
+        },
+        {
+          "name": "qualification",
+          "type": "string",
+          "description": "Professional qualification (e.g., 'MD', 'DO', 'PharmD'). 1-200 chars."
         },
         {
           "name": "dea_number",
           "type": "string",
-          "description": "DEA registration number (2 letters + 7 digits) for controlled substances"
+          "description": "DEA registration number (9 chars: 2 letters + 7 digits). Required for prescribing controlled substances. Nullable."
+        },
+        {
+          "name": "npi_number",
+          "type": "string",
+          "description": "National Provider Identifier (10 digits). Nullable."
+        },
+        {
+          "name": "phone",
+          "type": "string",
+          "description": "Contact phone, 10-20 chars."
+        },
+        {
+          "name": "email",
+          "type": "string",
+          "description": "Email address, validated format."
         },
         {
           "name": "organization_id",
           "type": "string",
-          "description": "Reference to primary practice Organization"
+          "description": "Primary practice organization ID. Must exist. Immutable? Not specified; but likely changeable via update."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "Record creation timestamp, auto-generated."
         }
       ]
     },
@@ -94,22 +184,62 @@
         {
           "name": "organization_id",
           "type": "string",
-          "description": "Unique organization identifier, auto-generated prefix 'ORG-'"
+          "description": "Unique organization identifier, auto-generated prefix 'ORG-'. Immutable."
         },
         {
           "name": "name",
           "type": "string",
-          "description": "Organization name (unique, 1-200 chars)"
+          "description": "Organization name, 1-200 chars, must be unique."
         },
         {
           "name": "type",
           "type": "string",
-          "description": "clinic, hospital, pharmacy, laboratory, nursing_home, insurance"
+          "description": "Type of facility: clinic, hospital, pharmacy, laboratory, nursing_home, insurance."
         },
         {
           "name": "active",
           "type": "boolean",
-          "description": "Whether the organization is active"
+          "description": "Whether the organization is active. Default true."
+        },
+        {
+          "name": "address_line",
+          "type": "string",
+          "description": "Street address, 1-200 chars."
+        },
+        {
+          "name": "city",
+          "type": "string",
+          "description": "City, 1-100 chars."
+        },
+        {
+          "name": "state",
+          "type": "string",
+          "description": "2-character ISO state code."
+        },
+        {
+          "name": "postal_code",
+          "type": "string",
+          "description": "Postal code, 5-10 chars."
+        },
+        {
+          "name": "phone",
+          "type": "string",
+          "description": "Contact phone, 10-20 chars."
+        },
+        {
+          "name": "email",
+          "type": "string",
+          "description": "Email address, validated format."
+        },
+        {
+          "name": "npi_number",
+          "type": "string",
+          "description": "Organizational NPI (10 digits). Nullable."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "Record creation timestamp, auto-generated."
         }
       ]
     },
@@ -119,42 +249,72 @@
         {
           "name": "appointment_id",
           "type": "string",
-          "description": "Unique appointment identifier, auto-generated prefix 'APT-'"
+          "description": "Unique appointment identifier, auto-generated prefix 'APT-'. Immutable."
         },
         {
           "name": "status",
           "type": "string",
-          "description": "proposed, pending, booked, arrived, fulfilled, cancelled, noshow, entered-in-error"
+          "description": "Current appointment status: proposed, pending, booked, arrived, fulfilled, cancelled, noshow, entered-in-error. Default proposed. Transitions follow state machine."
         },
         {
           "name": "patient_id",
           "type": "string",
-          "description": "Reference to Patient (must exist, active)"
+          "description": "Patient ID. Must exist and be active on creation."
         },
         {
           "name": "practitioner_id",
           "type": "string",
-          "description": "Reference to Practitioner (must exist, active)"
+          "description": "Practitioner ID. Must exist and be active, and associated with organization_id."
         },
         {
           "name": "organization_id",
           "type": "string",
-          "description": "Reference to Organization (must exist, active)"
+          "description": "Organization ID where appointment occurs."
         },
         {
           "name": "start_time",
           "type": "string",
-          "description": "Scheduled start datetime (ISO 8601, must be in future)"
+          "description": "Scheduled start datetime in ISO 8601. Must be at least 15 minutes in the future on creation."
+        },
+        {
+          "name": "end_time",
+          "type": "string",
+          "description": "Scheduled end datetime in ISO 8601, computed from start_time + minutes_duration."
         },
         {
           "name": "minutes_duration",
           "type": "integer",
-          "description": "Duration in minutes (5-240)"
+          "description": "Duration in minutes, 5-240. Default 30. Subject to type-based caps."
         },
         {
           "name": "appointment_type",
           "type": "string",
-          "description": "routine, followup, urgent, checkup, consultation, procedure, virtual"
+          "description": "Type: routine, followup, urgent, emergency, checkup, consultation, procedure, virtual. Default routine."
+        },
+        {
+          "name": "reason_code",
+          "type": "string",
+          "description": "ICD-10 code or free text reason."
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "Free-text description, 0-500 chars. Default empty."
+        },
+        {
+          "name": "slot_id",
+          "type": "string",
+          "description": "Reference to a specific time slot, nullable."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "Creation timestamp, auto-generated."
+        },
+        {
+          "name": "encounter_id",
+          "type": "string",
+          "description": "Encounter ID set when appointment is fulfilled. Null otherwise."
         }
       ]
     },
@@ -164,42 +324,82 @@
         {
           "name": "encounter_id",
           "type": "string",
-          "description": "Unique encounter identifier, auto-generated prefix 'ENC-'"
+          "description": "Unique encounter identifier, auto-generated prefix 'ENC-'. Immutable."
         },
         {
           "name": "status",
           "type": "string",
-          "description": "planned, arrived, triaged, in-progress, on-hold, discharged, completed, cancelled, discontinued, entered-in-error"
+          "description": "Current encounter status: planned, arrived, triaged, in-progress, on-hold, discharged, completed, cancelled, discontinued, entered-in-error. Default planned. Transitions follow state machine."
         },
         {
           "name": "class",
           "type": "string",
-          "description": "inpatient, outpatient, ambulatory, emergency, home-health, virtual, other"
+          "description": "Classification: inpatient, outpatient, ambulatory, emergency, home-health, virtual, other. Default outpatient."
+        },
+        {
+          "name": "type",
+          "type": "string",
+          "description": "Specific type (e.g., 'General examination', 'Consultation'). Default 'General examination'."
+        },
+        {
+          "name": "priority",
+          "type": "integer",
+          "description": "Urgency 1-5, 1=highest. Default 3."
         },
         {
           "name": "patient_id",
           "type": "string",
-          "description": "Reference to Patient"
+          "description": "Patient ID. Must exist and be active."
         },
         {
           "name": "practitioner_id",
           "type": "string",
-          "description": "Reference to Practitioner"
+          "description": "Primary practitioner ID."
         },
         {
           "name": "organization_id",
           "type": "string",
-          "description": "Reference to Organization"
+          "description": "Service provider organization ID."
         },
         {
           "name": "appointment_id",
           "type": "string",
-          "description": "Reference to Appointment (optional)"
+          "description": "Appointment ID if derived from an appointment. Nullable."
+        },
+        {
+          "name": "actual_start_time",
+          "type": "string",
+          "description": "Datetime when encounter actually began, set on status transition to arrived or in-progress."
+        },
+        {
+          "name": "actual_end_time",
+          "type": "string",
+          "description": "Datetime when encounter ended, set on transition to completed or cancelled."
+        },
+        {
+          "name": "reason_code",
+          "type": "string",
+          "description": "ICD-10 reason code for encounter."
         },
         {
           "name": "diagnosis_code",
           "type": "string",
-          "description": "Primary diagnosis ICD-10 code (set during encounter)"
+          "description": "Primary diagnosis ICD-10 code, set via add_diagnosis_to_encounter."
+        },
+        {
+          "name": "subject_status",
+          "type": "string",
+          "description": "Patient-specific status: arrived, triaged, receiving-care, on-leave, departed, discharged. Nullable."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "Creation timestamp, auto-generated."
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "Last update timestamp, auto-generated."
         }
       ]
     },
@@ -209,32 +409,62 @@
         {
           "name": "condition_id",
           "type": "string",
-          "description": "Unique condition identifier, auto-generated prefix 'CND-'"
+          "description": "Unique condition identifier, auto-generated prefix 'CND-'. Immutable."
         },
         {
           "name": "patient_id",
           "type": "string",
-          "description": "Reference to Patient"
+          "description": "Patient ID. Must exist and be active."
         },
         {
           "name": "encounter_id",
           "type": "string",
-          "description": "Reference to Encounter (optional)"
+          "description": "Encounter ID where diagnosed, nullable. Must belong to same patient if provided."
         },
         {
           "name": "code",
           "type": "string",
-          "description": "ICD-10 diagnosis code"
+          "description": "ICD-10 diagnosis code, valid code from reference data."
+        },
+        {
+          "name": "display_name",
+          "type": "string",
+          "description": "Human-readable diagnosis name, 1-300 chars."
         },
         {
           "name": "clinical_status",
           "type": "string",
-          "description": "active, recurrence, relapse, inactive, remission, resolved"
+          "description": "Clinical status: active, recurrence, relapse, inactive, remission, resolved. Default active."
         },
         {
           "name": "verification_status",
           "type": "string",
-          "description": "unconfirmed, provisional, differential, confirmed, refuted, entered-in-error"
+          "description": "Verification: unconfirmed, provisional, differential, confirmed, refuted, entered-in-error. Default confirmed."
+        },
+        {
+          "name": "severity",
+          "type": "string",
+          "description": "Severity: mild, moderate, severe. Default moderate."
+        },
+        {
+          "name": "onset_date",
+          "type": "string",
+          "description": "Date when condition began (ISO 8601 date). Must be in the past."
+        },
+        {
+          "name": "recorded_date",
+          "type": "string",
+          "description": "Datetime when condition was recorded, auto-generated."
+        },
+        {
+          "name": "abatement_date",
+          "type": "string",
+          "description": "Date when condition resolved, only if clinical_status=resolved."
+        },
+        {
+          "name": "notes",
+          "type": "string",
+          "description": "Clinical notes, 0-2000 chars."
         }
       ]
     },
@@ -244,62 +474,152 @@
         {
           "name": "medication_request_id",
           "type": "string",
-          "description": "Unique identifier, auto-generated prefix 'MR-'"
+          "description": "Unique identifier, auto-generated prefix 'MR-'. Immutable."
         },
         {
           "name": "status",
           "type": "string",
-          "description": "draft, active, on-hold, completed, stopped, cancelled, entered-in-error, unknown"
+          "description": "Current status: draft, active, on-hold, completed, stopped, cancelled, entered-in-error, unknown. Default draft."
+        },
+        {
+          "name": "intent",
+          "type": "string",
+          "description": "Clinical intent: proposal, plan, order, original-order, reflex-order, filler-order, instance-order, option. Default order."
+        },
+        {
+          "name": "category",
+          "type": "string",
+          "description": "Prescribing context: inpatient, outpatient, community, discharge. Default outpatient."
+        },
+        {
+          "name": "priority",
+          "type": "string",
+          "description": "Urgency: routine, urgent, asap, stat. Default routine."
         },
         {
           "name": "medication_code",
           "type": "string",
-          "description": "Valid medication code from reference data"
+          "description": "Valid medication code from reference data (e.g., 'OXYCODONE_5')."
+        },
+        {
+          "name": "medication_name",
+          "type": "string",
+          "description": "Human-readable medication name, 1-200 chars."
         },
         {
           "name": "patient_id",
           "type": "string",
-          "description": "Reference to Patient"
+          "description": "Patient ID receiving the medication."
         },
         {
           "name": "practitioner_id",
           "type": "string",
-          "description": "Reference to Practitioner (prescriber)"
+          "description": "Prescribing practitioner ID."
         },
         {
           "name": "encounter_id",
           "type": "string",
-          "description": "Reference to Encounter (for inpatient category)"
+          "description": "Encounter context, required for inpatient category."
+        },
+        {
+          "name": "organization_id",
+          "type": "string",
+          "description": "Prescribing organization ID."
+        },
+        {
+          "name": "dosage_instruction",
+          "type": "string",
+          "description": "Structured dosage instructions, e.g., 'Take 1 tablet by mouth twice daily'. 1-500 chars."
+        },
+        {
+          "name": "dosage_quantity",
+          "type": "float",
+          "description": "Quantity per dose, >0. Default 1."
+        },
+        {
+          "name": "dosage_unit",
+          "type": "string",
+          "description": "Unit: tablet, capsule, mg, mcg, ml, drop, puff, patch, injection. Default tablet."
+        },
+        {
+          "name": "dosage_frequency",
+          "type": "string",
+          "description": "Frequency: once_daily, twice_daily, three_times_daily, four_times_daily, every_4_hours, every_6_hours, every_8_hours, as_needed. Default twice_daily."
+        },
+        {
+          "name": "dosage_route",
+          "type": "string",
+          "description": "Route: oral, topical, intravenous, intramuscular, subcutaneous, inhalation, sublingual, rectal, ophthalmic. Default oral."
+        },
+        {
+          "name": "quantity_per_dispense",
+          "type": "integer",
+          "description": "Amount to dispense per fill, 1-1000. Default 30."
         },
         {
           "name": "number_of_refills",
           "type": "integer",
-          "description": "Number of refills authorized (0 for CII)"
+          "description": "Number of refills authorized, 0-12. Capped by DEA schedule: CII=0, CIII/CIV max 5. Default 0."
         },
         {
           "name": "validity_period_start",
           "type": "string",
-          "description": "When prescription becomes valid (ISO 8601 date)"
+          "description": "Date when prescription becomes valid (ISO 8601). Cannot be more than 30 days in the past."
         },
         {
           "name": "validity_period_end",
           "type": "string",
-          "description": "When prescription expires (ISO 8601 date)"
+          "description": "Date when prescription expires. Must be after start. Capped by DEA schedule: CII ≤90 days, CIII/CIV ≤180 days."
         },
         {
-          "name": "requires_prior_auth",
+          "name": "substitution_allowed",
           "type": "boolean",
-          "description": "Whether prior authorization is needed"
+          "description": "Whether generic substitution is permitted. Default true."
         },
         {
-          "name": "prior_auth_status",
+          "name": "course_of_therapy_type",
           "type": "string",
-          "description": "not_required, required, pending, approved, denied"
+          "description": "Therapeutic context: continuous, acute, seasonal, PRN. Default acute."
+        },
+        {
+          "name": "reason_code",
+          "type": "string",
+          "description": "ICD-10 diagnosis code, from reference data."
+        },
+        {
+          "name": "authored_on",
+          "type": "string",
+          "description": "DateTime when request was authored, auto-generated."
+        },
+        {
+          "name": "prior_prescription_id",
+          "type": "string",
+          "description": "Previous MedicationRequest ID being replaced. Nullable."
         },
         {
           "name": "dea_schedule",
           "type": "string",
-          "description": "DEA schedule (None, CII, CIII, CIV, CV)"
+          "description": "DEA schedule from medication reference: None, CII, CIII, CIV, CV. Derived, not set directly."
+        },
+        {
+          "name": "requires_prior_auth",
+          "type": "boolean",
+          "description": "Whether prior authorization required. Set based on medication/payer."
+        },
+        {
+          "name": "prior_auth_status",
+          "type": "string",
+          "description": "Prior authorization status: not_required, required, pending, approved, denied. Default not_required."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "Creation timestamp, auto-generated."
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "Last update timestamp, auto-generated."
         }
       ]
     },
@@ -309,37 +629,72 @@
         {
           "name": "dispense_id",
           "type": "string",
-          "description": "Unique dispense identifier, auto-generated prefix 'DSP-'"
+          "description": "Unique dispense identifier, auto-generated prefix 'DSP-'. Immutable."
         },
         {
           "name": "status",
           "type": "string",
-          "description": "preparation, in-progress, completed, cancelled, on-hold, stopped, entered-in-error, declined"
+          "description": "Current status: preparation, in-progress, completed, cancelled, on-hold, stopped, entered-in-error, declined. Default preparation."
         },
         {
           "name": "medication_request_id",
           "type": "string",
-          "description": "Reference to MedicationRequest being filled"
+          "description": "MedicationRequest ID being filled."
         },
         {
           "name": "patient_id",
           "type": "string",
-          "description": "Reference to Patient"
+          "description": "Patient receiving the medication."
+        },
+        {
+          "name": "dispenser_organization_id",
+          "type": "string",
+          "description": "Pharmacy organization ID (type=pharmacy)."
+        },
+        {
+          "name": "practitioner_id",
+          "type": "string",
+          "description": "Pharmacist who dispensed. Nullable."
         },
         {
           "name": "quantity_dispensed",
           "type": "integer",
-          "description": "Number of units dispensed (1-1000)"
+          "description": "Number of units dispensed, 1-1000. Must not exceed quantity_per_dispense of the MedicationRequest."
         },
         {
           "name": "days_supply",
           "type": "integer",
-          "description": "Expected duration of supply (1-90)"
+          "description": "Expected duration of supply in days, 1-90. Default 30."
+        },
+        {
+          "name": "when_prepared",
+          "type": "string",
+          "description": "DateTime when dispensing was prepared, auto-generated."
+        },
+        {
+          "name": "when_handed_over",
+          "type": "string",
+          "description": "DateTime when medication was handed to patient, set when status becomes completed."
+        },
+        {
+          "name": "note",
+          "type": "string",
+          "description": "Dispensing notes, 0-1000 chars."
         },
         {
           "name": "substitution_performed",
           "type": "boolean",
-          "description": "Whether generic substitution was done"
+          "description": "Whether generic substitution was done. Default false."
+        },
+        {
+          "name": "substituted_medication",
+          "type": "string",
+          "description": "Name of substituted medication if applicable. Nullable."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "Creation timestamp, auto-generated."
         }
       ]
     },
@@ -349,52 +704,92 @@
         {
           "name": "observation_id",
           "type": "string",
-          "description": "Unique observation identifier, auto-generated prefix 'OBS-'"
+          "description": "Unique observation identifier, auto-generated prefix 'OBS-'. Immutable."
         },
         {
           "name": "status",
           "type": "string",
-          "description": "registered, preliminary, final, amended, corrected, cancelled, entered-in-error"
+          "description": "Status: registered, preliminary, final, amended, corrected, cancelled, entered-in-error. Default registered."
+        },
+        {
+          "name": "category",
+          "type": "string",
+          "description": "Category: vital-signs, laboratory, imaging, social-history, survey, exam, therapy. Default laboratory."
         },
         {
           "name": "code",
           "type": "string",
-          "description": "LOINC code from reference data"
+          "description": "LOINC code from reference data."
+        },
+        {
+          "name": "display_name",
+          "type": "string",
+          "description": "Human-readable name, 1-300 chars."
         },
         {
           "name": "patient_id",
           "type": "string",
-          "description": "Reference to Patient"
+          "description": "Patient ID, must exist."
         },
         {
           "name": "encounter_id",
           "type": "string",
-          "description": "Reference to Encounter (optional)"
+          "description": "Encounter context, nullable. Must belong to same patient if provided."
+        },
+        {
+          "name": "practitioner_id",
+          "type": "string",
+          "description": "Clinician who collected/ordered, nullable."
         },
         {
           "name": "value_quantity",
           "type": "float",
-          "description": "Numeric result value"
+          "description": "Numeric result value, nullable. Subject to plausibility ranges."
         },
         {
           "name": "value_unit",
           "type": "string",
-          "description": "Unit of measure"
+          "description": "Unit of measure, e.g., 'mg/dL', 'mmHg'. Nullable."
+        },
+        {
+          "name": "value_string",
+          "type": "string",
+          "description": "Textual result value, 0-500 chars. Nullable."
+        },
+        {
+          "name": "value_code",
+          "type": "string",
+          "description": "Coded result (e.g., 'positive', 'negative'), 0-100 chars."
         },
         {
           "name": "interpretation",
           "type": "string",
-          "description": "normal, abnormal, high, low, critical_high, critical_low"
+          "description": "Interpretation: normal, abnormal, high, low, critical_high, critical_low, indeterminate, not_applicable. Default normal."
         },
         {
           "name": "reference_range_low",
           "type": "float",
-          "description": "Lower bound of reference range"
+          "description": "Lower bound of reference range, nullable."
         },
         {
           "name": "reference_range_high",
           "type": "float",
-          "description": "Upper bound of reference range"
+          "description": "Upper bound of reference range, nullable."
+        },
+        {
+          "name": "issued_date",
+          "type": "string",
+          "description": "DateTime when observation was issued, auto-generated."
+        },
+        {
+          "name": "effective_date_time",
+          "type": "string",
+          "description": "DateTime when observation was made, ISO 8601."
+        },
+        {
+          "name": "notes",
+          "type": "string",
+          "description": "Clinical notes, 0-2000 chars."
         }
       ]
     },
@@ -404,32 +799,82 @@
         {
           "name": "coverage_id",
           "type": "string",
-          "description": "Unique coverage identifier, auto-generated prefix 'COV-'"
+          "description": "Unique coverage identifier, auto-generated prefix 'COV-'. Immutable."
         },
         {
           "name": "patient_id",
           "type": "string",
-          "description": "Reference to Patient (insured individual)"
+          "description": "Insured patient ID."
         },
         {
           "name": "payer_organization_id",
           "type": "string",
-          "description": "Reference to Organization (type=insurance)"
+          "description": "Insurance company organization ID (type=insurance)."
+        },
+        {
+          "name": "relationship",
+          "type": "string",
+          "description": "Relationship to subscriber: insured, subscriber, dependent, other. Default insured."
+        },
+        {
+          "name": "subscriber_id",
+          "type": "string",
+          "description": "Member/group ID, 1-50 chars."
+        },
+        {
+          "name": "subscriber_name",
+          "type": "string",
+          "description": "Name of subscriber, 1-200 chars."
+        },
+        {
+          "name": "network",
+          "type": "string",
+          "description": "Network status: in-network, out-of-network, unknown. Default unknown."
+        },
+        {
+          "name": "plan_name",
+          "type": "string",
+          "description": "Insurance plan name, 1-200 chars."
+        },
+        {
+          "name": "plan_type",
+          "type": "string",
+          "description": "Type: hmo, ppo, pos, epo, medicaid, medicare, tricare, other. Default ppo."
         },
         {
           "name": "period_start",
           "type": "string",
-          "description": "Coverage start date (ISO 8601)"
+          "description": "Coverage start date, ISO 8601."
         },
         {
           "name": "period_end",
           "type": "string",
-          "description": "Coverage end date (ISO 8601)"
+          "description": "Coverage end date, ISO 8601."
+        },
+        {
+          "name": "deductible_remaining",
+          "type": "float",
+          "description": "Remaining annual deductible, >=0. Default 0."
+        },
+        {
+          "name": "out_of_pocket_remaining",
+          "type": "float",
+          "description": "Remaining out-of-pocket maximum, >=0. Default 0."
+        },
+        {
+          "name": "copay_amount",
+          "type": "float",
+          "description": "Standard copay per visit, >=0. Default 0."
         },
         {
           "name": "active",
           "type": "boolean",
-          "description": "Whether coverage is currently active"
+          "description": "Whether coverage is currently active. Default true."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "Record creation timestamp, auto-generated."
         }
       ]
     },
@@ -439,32 +884,62 @@
         {
           "name": "allergy_id",
           "type": "string",
-          "description": "Unique allergy identifier, auto-generated prefix 'ALG-'"
+          "description": "Unique allergy identifier, auto-generated prefix 'ALG-'. Immutable."
         },
         {
           "name": "patient_id",
           "type": "string",
-          "description": "Reference to Patient"
+          "description": "Patient ID with the allergy."
         },
         {
           "name": "substance",
           "type": "string",
-          "description": "Allergen substance (e.g., Penicillin)"
+          "description": "Allergen substance (e.g., 'Penicillin', 'Peanuts'). 1-200 chars."
         },
         {
           "name": "clinical_status",
           "type": "string",
-          "description": "active, inactive, resolved"
+          "description": "Clinical status: active, inactive, resolved. Default active."
         },
         {
           "name": "verification_status",
           "type": "string",
-          "description": "unconfirmed, confirmed, refuted, entered-in-error"
+          "description": "Verification status: unconfirmed, confirmed, refuted, entered-in-error. Default confirmed."
+        },
+        {
+          "name": "type",
+          "type": "string",
+          "description": "Type: allergy, intolerance. Default allergy."
+        },
+        {
+          "name": "category",
+          "type": "string",
+          "description": "Category: food, medication, environment, biologic. Default medication."
         },
         {
           "name": "criticality",
           "type": "string",
-          "description": "low, high, unable-to-assess"
+          "description": "Risk of harm: low, high, unable-to-assess. Default high."
+        },
+        {
+          "name": "reaction",
+          "type": "string",
+          "description": "Description of typical reaction, 1-500 chars."
+        },
+        {
+          "name": "onset_date",
+          "type": "string",
+          "description": "Date when allergy first identified, ISO 8601."
+        },
+        {
+          "name": "recorded_date",
+          "type": "string",
+          "description": "DateTime when recorded, auto-generated."
+        },
+        {
+          "name": "notes",
+          "type": "string",
+          "description": "Clinical notes, 0-1000 chars."
         }
       ]
     },
@@ -474,37 +949,67 @@
         {
           "name": "consent_id",
           "type": "string",
-          "description": "Unique consent identifier, auto-generated prefix 'CNS-'"
+          "description": "Unique consent identifier, auto-generated prefix 'CNS-'. Immutable."
         },
         {
           "name": "patient_id",
           "type": "string",
-          "description": "Reference to Patient giving/withholding consent"
+          "description": "Patient giving/withholding consent."
         },
         {
           "name": "status",
           "type": "string",
-          "description": "draft, proposed, active, rejected, inactive, entered-in-error"
+          "description": "Consent status: draft, proposed, active, rejected, inactive, entered-in-error. Default draft."
+        },
+        {
+          "name": "scope",
+          "type": "string",
+          "description": "Scope: privacy, treatment, research, disclosure, all. Default treatment."
+        },
+        {
+          "name": "category",
+          "type": "string",
+          "description": "Type: opt-in, opt-out, consent-for-treatment, disclosure-restriction, research-authorization, hipaa-authorization. Default opt-in."
+        },
+        {
+          "name": "policy_text",
+          "type": "string",
+          "description": "Description of what was agreed to, 1-5000 chars."
         },
         {
           "name": "provision_type",
           "type": "string",
-          "description": "permit or deny"
+          "description": "Whether it permits or denies: permit, deny. Default permit."
+        },
+        {
+          "name": "provision_actions",
+          "type": "string",
+          "description": "Actions covered: access, read, write, disclose, all. Default all."
         },
         {
           "name": "provision_purpose",
           "type": "string",
-          "description": "treatment, payment, operations, research, marketing, all"
+          "description": "Purpose of use: treatment, payment, operations, research, marketing, all. Default treatment."
         },
         {
           "name": "start_date",
           "type": "string",
-          "description": "When consent becomes effective (ISO 8601 date)"
+          "description": "When consent becomes effective, ISO 8601 date."
         },
         {
           "name": "end_date",
           "type": "string",
-          "description": "When consent expires (ISO 8601 date)"
+          "description": "When consent expires, ISO 8601 date, must be after start."
+        },
+        {
+          "name": "signed_date",
+          "type": "string",
+          "description": "DateTime when patient signed, ISO 8601."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "Record creation timestamp, auto-generated."
         }
       ]
     }
@@ -512,528 +1017,1932 @@
   "tools": [
     {
       "name": "create_patient",
-      "description": "Creates a new patient record. Validates name, DOB (must be in past), email format, state code, and that referenced practitioner and organization exist. Sets active=true, creates auto-generated patient_id.",
+      "description": "Creates a new Patient record with auto-generated ID (prefix 'P-'). Sets active=true and created_at=now. Preconditions: referenced general_practitioner and managing_organization must exist if provided. Effect: creates a new Patient entity. Returns the created Patient object. On invalid input (name/DOB/email/state format) raises InvalidParameterError. On missing referenced entity raises ReferenceNotFoundError.",
       "parameters": [
         {
           "name": "first_name",
           "type": "string",
-          "description": "Given name (1-100 chars)",
+          "description": "Given name (1-100 chars).",
           "default": null
         },
         {
           "name": "last_name",
           "type": "string",
-          "description": "Family name (1-100 chars)",
+          "description": "Family name (1-100 chars).",
           "default": null
         },
         {
           "name": "date_of_birth",
           "type": "string",
-          "description": "Date of birth (ISO 8601, must be in past)",
+          "description": "Date of birth in ISO 8601 (date). Must be in the past.",
           "default": null
         },
         {
           "name": "gender",
           "type": "string",
-          "description": "male, female, other, unknown",
+          "description": "male, female, other, unknown.",
           "default": "unknown"
         },
         {
           "name": "address_line",
           "type": "string",
-          "description": "Street address",
+          "description": "Street address.",
           "default": null
         },
         {
           "name": "city",
           "type": "string",
-          "description": "City",
+          "description": "City.",
           "default": null
         },
         {
           "name": "state",
           "type": "string",
-          "description": "2-char state code",
+          "description": "2-character state code.",
           "default": null
         },
         {
           "name": "postal_code",
           "type": "string",
-          "description": "Postal code (5-10 chars)",
+          "description": "Postal code (5-10 chars).",
           "default": null
         },
         {
           "name": "phone",
           "type": "string",
-          "description": "Phone (10-20 chars)",
+          "description": "Phone number (10-20 chars).",
           "default": null
         },
         {
           "name": "email",
           "type": "string",
-          "description": "Valid email",
+          "description": "Email address (valid email format).",
           "default": null
         },
         {
           "name": "marital_status",
           "type": "string",
-          "description": "never-married, married, divorced, widowed, separated, unknown",
+          "description": "never-married, married, divorced, widowed, separated, unknown.",
           "default": "unknown"
         },
         {
           "name": "general_practitioner_id",
           "type": "string",
-          "description": "Practitioner ID (must exist)",
+          "description": "Practitioner ID for primary care provider. Must exist.",
           "default": null
         },
         {
           "name": "managing_organization_id",
           "type": "string",
-          "description": "Organization ID (must exist)",
+          "description": "Organization ID that maintains this record.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "get_patient",
+      "description": "Retrieves a Patient by ID. Preconditions: patient must exist. Effect: none (read-only). Returns the Patient object. Raises NotFoundError if not found.",
+      "parameters": [
+        {
+          "name": "patient_id",
+          "type": "string",
+          "description": "Patient ID.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "search_patients",
+      "description": "Searches patients with filters. At least one filter must be provided. Returns paginated list. Preconditions: none. Effect: none. Returns object with patients array, total_count, page, per_page. Raises InvalidParameterError if no filters.",
+      "parameters": [
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Partial name search (first or last).",
+          "default": null
+        },
+        {
+          "name": "date_of_birth",
+          "type": "string",
+          "description": "Filter by date of birth (ISO date).",
+          "default": null
+        },
+        {
+          "name": "phone",
+          "type": "string",
+          "description": "Filter by phone.",
+          "default": null
+        },
+        {
+          "name": "active",
+          "type": "boolean",
+          "description": "Filter by active status.",
+          "default": null
+        },
+        {
+          "name": "page",
+          "type": "integer",
+          "description": "Page number, starting at 1.",
+          "default": 1
+        },
+        {
+          "name": "per_page",
+          "type": "integer",
+          "description": "Results per page, max 100.",
+          "default": 20
+        }
+      ]
+    },
+    {
+      "name": "update_patient",
+      "description": "Updates mutable fields of a Patient. Cannot change patient_id, date_of_birth, or gender. If deceased=true, requires deceased_date_time. Preconditions: patient exists. Effect: updates the entity and sets updated_at. Returns updated Patient object. Raises NotFoundError, ImmutableFieldError, InvalidParameterError on violations.",
+      "parameters": [
+        {
+          "name": "patient_id",
+          "type": "string",
+          "description": "Patient ID to update.",
+          "default": null
+        },
+        {
+          "name": "first_name",
+          "type": "string",
+          "description": "New first name.",
+          "default": null
+        },
+        {
+          "name": "last_name",
+          "type": "string",
+          "description": "New last name.",
+          "default": null
+        },
+        {
+          "name": "address_line",
+          "type": "string",
+          "description": "New address.",
+          "default": null
+        },
+        {
+          "name": "city",
+          "type": "string",
+          "description": "New city.",
+          "default": null
+        },
+        {
+          "name": "state",
+          "type": "string",
+          "description": "New state.",
+          "default": null
+        },
+        {
+          "name": "postal_code",
+          "type": "string",
+          "description": "New postal code.",
+          "default": null
+        },
+        {
+          "name": "phone",
+          "type": "string",
+          "description": "New phone.",
+          "default": null
+        },
+        {
+          "name": "email",
+          "type": "string",
+          "description": "New email.",
+          "default": null
+        },
+        {
+          "name": "marital_status",
+          "type": "string",
+          "description": "New marital status.",
+          "default": null
+        },
+        {
+          "name": "active",
+          "type": "boolean",
+          "description": "New active status.",
+          "default": null
+        },
+        {
+          "name": "general_practitioner_id",
+          "type": "string",
+          "description": "New PCP practitioner ID.",
+          "default": null
+        },
+        {
+          "name": "managing_organization_id",
+          "type": "string",
+          "description": "New managing organization ID.",
+          "default": null
+        },
+        {
+          "name": "deceased",
+          "type": "boolean",
+          "description": "Whether patient is deceased.",
+          "default": null
+        },
+        {
+          "name": "deceased_date_time",
+          "type": "string",
+          "description": "Date/time of death (ISO 8601).",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "delete_patient",
+      "description": "Soft-deletes a patient by setting active=false. Preconditions: patient must exist and must not have active appointments, open encounters, or active medication requests (non-completed/cancelled statuses). Effect: sets active=false on Patient. Returns {deleted: true, patient_id}. Raises NotFoundError if patient not found. Raises ConflictError if dependencies exist.",
+      "parameters": [
+        {
+          "name": "patient_id",
+          "type": "string",
+          "description": "Patient ID to delete.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "create_practitioner",
+      "description": "Creates a new Practitioner with auto-generated ID (prefix 'PR-'). Validates DEA number format (2 letters + 7 digits) if provided. NPI must be 10 digits if provided. Preconditions: referenced organization_id must exist. Effect: creates Practitioner entity. Returns Practitioner object. Raises InvalidParameterError on format violations or missing required fields. Raises ReferenceNotFoundError if organization not found.",
+      "parameters": [
+        {
+          "name": "first_name",
+          "type": "string",
+          "description": "Given name.",
+          "default": null
+        },
+        {
+          "name": "last_name",
+          "type": "string",
+          "description": "Family name.",
+          "default": null
+        },
+        {
+          "name": "specialty",
+          "type": "string",
+          "description": "Clinical specialty.",
+          "default": null
+        },
+        {
+          "name": "qualification",
+          "type": "string",
+          "description": "Professional qualification.",
+          "default": null
+        },
+        {
+          "name": "dea_number",
+          "type": "string",
+          "description": "DEA registration number (9 chars: 2 letters + 7 digits).",
+          "default": null
+        },
+        {
+          "name": "npi_number",
+          "type": "string",
+          "description": "NPI (10 digits).",
+          "default": null
+        },
+        {
+          "name": "phone",
+          "type": "string",
+          "description": "Contact phone.",
+          "default": null
+        },
+        {
+          "name": "email",
+          "type": "string",
+          "description": "Email.",
+          "default": null
+        },
+        {
+          "name": "organization_id",
+          "type": "string",
+          "description": "Primary organization ID.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "get_practitioner",
+      "description": "Retrieves a Practitioner by ID. Raises NotFoundError if not found.",
+      "parameters": [
+        {
+          "name": "practitioner_id",
+          "type": "string",
+          "description": "Practitioner ID.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "search_practitioners",
+      "description": "Searches practitioners with filters. At least one filter required. Returns paginated results. Raises InvalidParameterError if no filters.",
+      "parameters": [
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Partial name search.",
+          "default": null
+        },
+        {
+          "name": "specialty",
+          "type": "string",
+          "description": "Filter by specialty.",
+          "default": null
+        },
+        {
+          "name": "organization_id",
+          "type": "string",
+          "description": "Filter by organization.",
+          "default": null
+        },
+        {
+          "name": "active",
+          "type": "boolean",
+          "description": "Filter by active status.",
+          "default": null
+        },
+        {
+          "name": "page",
+          "type": "integer",
+          "description": "Page number.",
+          "default": 1
+        },
+        {
+          "name": "per_page",
+          "type": "integer",
+          "description": "Results per page (max 100).",
+          "default": 20
+        }
+      ]
+    },
+    {
+      "name": "update_practitioner",
+      "description": "Updates mutable fields of a Practitioner. Cannot change practitioner_id. Validates DEA/NPI formats if provided. Returns updated Practitioner. Raises NotFoundError, InvalidParameterError.",
+      "parameters": [
+        {
+          "name": "practitioner_id",
+          "type": "string",
+          "description": "Practitioner ID.",
+          "default": null
+        },
+        {
+          "name": "first_name",
+          "type": "string",
+          "description": "New first name.",
+          "default": null
+        },
+        {
+          "name": "last_name",
+          "type": "string",
+          "description": "New last name.",
+          "default": null
+        },
+        {
+          "name": "specialty",
+          "type": "string",
+          "description": "New specialty.",
+          "default": null
+        },
+        {
+          "name": "qualification",
+          "type": "string",
+          "description": "New qualification.",
+          "default": null
+        },
+        {
+          "name": "dea_number",
+          "type": "string",
+          "description": "New DEA number.",
+          "default": null
+        },
+        {
+          "name": "npi_number",
+          "type": "string",
+          "description": "New NPI.",
+          "default": null
+        },
+        {
+          "name": "phone",
+          "type": "string",
+          "description": "New phone.",
+          "default": null
+        },
+        {
+          "name": "email",
+          "type": "string",
+          "description": "New email.",
+          "default": null
+        },
+        {
+          "name": "organization_id",
+          "type": "string",
+          "description": "New organization ID.",
+          "default": null
+        },
+        {
+          "name": "active",
+          "type": "boolean",
+          "description": "New active status.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "delete_practitioner",
+      "description": "Soft-deletes a practitioner (sets active=false). Preconditions: practitioner must exist and must not have any active patients (general_practitioner_id), upcoming appointments (proposed/pending/booked), or active encounters. Effect: sets active=false on Practitioner. Returns {deleted: true, practitioner_id}. Raises NotFoundError, ConflictError.",
+      "parameters": [
+        {
+          "name": "practitioner_id",
+          "type": "string",
+          "description": "Practitioner ID.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "create_organization",
+      "description": "Creates a new Organization with auto-generated ID (prefix 'ORG-'). Name must be unique. Validates type against allowed values. Preconditions: none. Effect: creates Organization entity. Returns Organization object. Raises DuplicateNameError if name taken, InvalidParameterError on invalid type/format.",
+      "parameters": [
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Organization name (unique, 1-200 chars).",
+          "default": null
+        },
+        {
+          "name": "type",
+          "type": "string",
+          "description": "clinic, hospital, pharmacy, laboratory, nursing_home, insurance.",
+          "default": null
+        },
+        {
+          "name": "address_line",
+          "type": "string",
+          "description": "Street address.",
+          "default": null
+        },
+        {
+          "name": "city",
+          "type": "string",
+          "description": "City.",
+          "default": null
+        },
+        {
+          "name": "state",
+          "type": "string",
+          "description": "2-char state code.",
+          "default": null
+        },
+        {
+          "name": "postal_code",
+          "type": "string",
+          "description": "Postal code.",
+          "default": null
+        },
+        {
+          "name": "phone",
+          "type": "string",
+          "description": "Phone.",
+          "default": null
+        },
+        {
+          "name": "email",
+          "type": "string",
+          "description": "Email.",
+          "default": null
+        },
+        {
+          "name": "npi_number",
+          "type": "string",
+          "description": "Organizational NPI (10 digits).",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "get_organization",
+      "description": "Retrieves an Organization by ID. Raises NotFoundError if not found.",
+      "parameters": [
+        {
+          "name": "organization_id",
+          "type": "string",
+          "description": "Organization ID.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "search_organizations",
+      "description": "Searches organizations with filters. Returns paginated results. Raises InvalidParameterError if no filters.",
+      "parameters": [
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Partial name match.",
+          "default": null
+        },
+        {
+          "name": "type",
+          "type": "string",
+          "description": "Filter by organization type.",
+          "default": null
+        },
+        {
+          "name": "city",
+          "type": "string",
+          "description": "Filter by city.",
+          "default": null
+        },
+        {
+          "name": "state",
+          "type": "string",
+          "description": "Filter by state.",
+          "default": null
+        },
+        {
+          "name": "active",
+          "type": "boolean",
+          "description": "Filter by active status.",
+          "default": null
+        },
+        {
+          "name": "page",
+          "type": "integer",
+          "description": "Page number.",
+          "default": 1
+        },
+        {
+          "name": "per_page",
+          "type": "integer",
+          "description": "Results per page (max 100).",
+          "default": 20
+        }
+      ]
+    },
+    {
+      "name": "update_organization",
+      "description": "Updates mutable fields of an Organization. Cannot change organization_id. If name changes, must be unique. Returns updated Organization. Raises NotFoundError, DuplicateNameError, InvalidParameterError.",
+      "parameters": [
+        {
+          "name": "organization_id",
+          "type": "string",
+          "description": "Organization ID.",
+          "default": null
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "New name (must be unique).",
+          "default": null
+        },
+        {
+          "name": "type",
+          "type": "string",
+          "description": "New type.",
+          "default": null
+        },
+        {
+          "name": "address_line",
+          "type": "string",
+          "description": "New address.",
+          "default": null
+        },
+        {
+          "name": "city",
+          "type": "string",
+          "description": "New city.",
+          "default": null
+        },
+        {
+          "name": "state",
+          "type": "string",
+          "description": "New state.",
+          "default": null
+        },
+        {
+          "name": "postal_code",
+          "type": "string",
+          "description": "New postal code.",
+          "default": null
+        },
+        {
+          "name": "phone",
+          "type": "string",
+          "description": "New phone.",
+          "default": null
+        },
+        {
+          "name": "email",
+          "type": "string",
+          "description": "New email.",
+          "default": null
+        },
+        {
+          "name": "npi_number",
+          "type": "string",
+          "description": "New NPI.",
+          "default": null
+        },
+        {
+          "name": "active",
+          "type": "boolean",
+          "description": "New active status.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "delete_organization",
+      "description": "Soft-deletes an organization (sets active=false). Preconditions: organization must exist and must not have active practitioners, open encounters, or pending appointments. Effect: sets active=false. Returns {deleted: true, organization_id}. Raises NotFoundError, ConflictError.",
+      "parameters": [
+        {
+          "name": "organization_id",
+          "type": "string",
+          "description": "Organization ID.",
           "default": null
         }
       ]
     },
     {
       "name": "create_appointment",
-      "description": "Creates an appointment in 'proposed' status. Validates all referenced entities exist and are active. Checks practitioner is associated with the organization. Validates start_time is at least 15 minutes in the future. Checks for schedule conflicts (practitioner has no overlapping appointment).",
+      "description": "Creates an Appointment in 'proposed' status. Validates all referenced entities exist and are active. Checks practitioner is associated with the organization (practitioner.organization_id must match). Validates start_time is in the future (at least 15 minutes). Checks for schedule conflicts: no overlapping appointment for the same practitioner at the same time. Effect: creates Appointment entity. Returns Appointment object. Raises NotFoundError if any referenced entity not found, PractitionerrOrgMismatchError if practitioner not associated, ConflictError on schedule conflict, InvalidParameterError if time in past.",
       "parameters": [
         {
           "name": "patient_id",
           "type": "string",
-          "description": "Patient (must exist, active)",
+          "description": "Patient ID (must exist, active).",
           "default": null
         },
         {
           "name": "practitioner_id",
           "type": "string",
-          "description": "Practitioner (must exist, active)",
+          "description": "Practitioner ID (must exist, active).",
           "default": null
         },
         {
           "name": "organization_id",
           "type": "string",
-          "description": "Organization (must exist, active)",
+          "description": "Organization ID (must exist, active).",
           "default": null
         },
         {
           "name": "start_time",
           "type": "string",
-          "description": "ISO 8601 datetime (must be in future by at least 15 min)",
+          "description": "Start datetime ISO 8601, must be at least 15 min in future.",
           "default": null
         },
         {
           "name": "minutes_duration",
           "type": "integer",
-          "description": "Duration in minutes (5-240)",
+          "description": "Duration in minutes (5-240). Default 30.",
           "default": 30
         },
         {
           "name": "appointment_type",
           "type": "string",
-          "description": "routine, followup, urgent, checkup, consultation, procedure, virtual",
+          "description": "routine, followup, urgent, checkup, consultation, procedure, virtual.",
           "default": "routine"
         },
         {
           "name": "reason_code",
           "type": "string",
-          "description": "ICD-10 code or reason text",
+          "description": "ICD-10 code or reason text.",
           "default": null
         },
         {
           "name": "description",
           "type": "string",
-          "description": "Free text description",
+          "description": "Free text (0-500 chars).",
           "default": ""
         }
       ]
     },
     {
-      "name": "update_appointment_status",
-      "description": "Transitions appointment status per state machine. Validates transition is legal. If status='fulfilled', automatically creates an Encounter linked to this appointment. Returns updated appointment (and the created Encounter if fulfilled).",
+      "name": "get_appointment",
+      "description": "Retrieves an Appointment by ID. Raises NotFoundError if not found.",
       "parameters": [
         {
           "name": "appointment_id",
           "type": "string",
-          "description": "Target appointment",
+          "description": "Appointment ID.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "search_appointments",
+      "description": "Searches appointments with optional filters. Returns paginated list. Raises InvalidParameterError if no filters provided.",
+      "parameters": [
+        {
+          "name": "patient_id",
+          "type": "string",
+          "description": "Filter by patient.",
+          "default": null
+        },
+        {
+          "name": "practitioner_id",
+          "type": "string",
+          "description": "Filter by practitioner.",
+          "default": null
+        },
+        {
+          "name": "organization_id",
+          "type": "string",
+          "description": "Filter by organization.",
           "default": null
         },
         {
           "name": "status",
           "type": "string",
-          "description": "New status (e.g., booked, arrived, fulfilled, cancelled)",
+          "description": "Filter by status.",
+          "default": null
+        },
+        {
+          "name": "start_date_from",
+          "type": "string",
+          "description": "Start date range (ISO date).",
+          "default": null
+        },
+        {
+          "name": "start_date_to",
+          "type": "string",
+          "description": "End date range (ISO date).",
+          "default": null
+        },
+        {
+          "name": "page",
+          "type": "integer",
+          "description": "Page number.",
+          "default": 1
+        },
+        {
+          "name": "per_page",
+          "type": "integer",
+          "description": "Results per page (max 100).",
+          "default": 20
+        }
+      ]
+    },
+    {
+      "name": "update_appointment_status",
+      "description": "Transitions appointment status per state machine. Validates transition. If status='fulfilled', automatically creates an Encounter linked to this appointment (see create_encounter behavior). Preconditions: appointment must exist and transition must be legal. Effect: updates appointment status. If fulfilled, also creates an Encounter (new entity) and links via encounter_id. Returns updated Appointment object. If fulfilled, also returns the created Encounter. Raises NotFoundError, InvalidStateTransitionError.",
+      "parameters": [
+        {
+          "name": "appointment_id",
+          "type": "string",
+          "description": "Appointment ID.",
+          "default": null
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "New status: pending, booked, arrived, fulfilled, cancelled, noshow, entered-in-error.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "cancel_appointment",
+      "description": "Sets appointment status to 'cancelled'. Fails if appointment is already fulfilled, cancelled, or entered-in-error. Also fails if start_time is within 2 hours of current time (use noshow instead after start time passes). Preconditions: appointment exists and is in cancellable state (not fulfilled/cancelled/entered-in-error) and start_time is more than 2 hours in future. Effect: sets status='cancelled'. Returns updated Appointment. Raises NotFoundError, InvalidStateTransitionError.",
+      "parameters": [
+        {
+          "name": "appointment_id",
+          "type": "string",
+          "description": "Appointment ID.",
+          "default": null
+        },
+        {
+          "name": "reason",
+          "type": "string",
+          "description": "Cancellation reason.",
+          "default": ""
+        }
+      ]
+    },
+    {
+      "name": "check_availability",
+      "description": "Returns available time slots for a practitioner on a given date. Slots are based on schedule (e.g., 8am-5pm) minus existing appointments. Preconditions: practitioner and organization exist. Effect: none (read-only). Returns object with slots array (each slot has start_time, end_time). Raises NotFoundError.",
+      "parameters": [
+        {
+          "name": "practitioner_id",
+          "type": "string",
+          "description": "Practitioner ID.",
+          "default": null
+        },
+        {
+          "name": "organization_id",
+          "type": "string",
+          "description": "Organization ID.",
+          "default": null
+        },
+        {
+          "name": "date",
+          "type": "string",
+          "description": "Date (YYYY-MM-DD) to check.",
           "default": null
         }
       ]
     },
     {
       "name": "create_encounter",
-      "description": "Creates an encounter in 'planned' status. If appointment_id provided, validates appointment exists and sets its status to 'fulfilled'. Applies practitioner specialty constraint (e.g., cardiology consultation requires Cardiologist).",
+      "description": "Creates an Encounter in 'planned' status. If appointment_id is provided, validates the appointment exists and automatically transitions it to 'fulfilled'. Preconditions: patient, practitioner, organization exist and patient active; if appointment_id provided, appointment must exist and be in 'arrived' status. Also, patient must not have another active encounter of the same class concurrently (max 1 active per class). Effect: creates Encounter entity; if appointment_id given, updates that appointment to 'fulfilled' and links it. Returns Encounter object. Raises NotFoundError, ConflictError if patient has another active encounter of same class.",
       "parameters": [
         {
           "name": "patient_id",
           "type": "string",
-          "description": "Patient (must exist, active)",
+          "description": "Patient ID (must be active).",
           "default": null
         },
         {
           "name": "practitioner_id",
           "type": "string",
-          "description": "Practitioner (must exist, active)",
+          "description": "Practitioner ID.",
           "default": null
         },
         {
           "name": "organization_id",
           "type": "string",
-          "description": "Organization (must exist, active)",
+          "description": "Organization ID.",
           "default": null
         },
         {
           "name": "class",
           "type": "string",
-          "description": "inpatient, outpatient, ambulatory, emergency, home-health, virtual, other",
+          "description": "inpatient, outpatient, ambulatory, emergency, home-health, virtual, other.",
           "default": "outpatient"
         },
         {
           "name": "type",
           "type": "string",
-          "description": "Type of encounter (e.g., 'General examination')",
+          "description": "Type of encounter.",
           "default": "General examination"
         },
         {
           "name": "priority",
           "type": "integer",
-          "description": "Urgency (1=highest, 5=lowest)",
+          "description": "1-5, 1 highest.",
           "default": 3
         },
         {
           "name": "reason_code",
           "type": "string",
-          "description": "ICD-10 reason code",
+          "description": "ICD-10 reason code.",
           "default": null
         },
         {
           "name": "appointment_id",
           "type": "string",
-          "description": "Link to an appointment",
+          "description": "Appointment ID to link (must be in 'arrived' status).",
           "default": null
         }
       ]
     },
     {
-      "name": "update_encounter_status",
-      "description": "Transitions encounter status per state machine. Records timestamps: actual_start_time when entering 'arrived' or 'in-progress'; actual_end_time when entering 'completed' or 'cancelled'. Blocks transition to 'completed' if any associated inpatient MedicationRequests are still active.",
+      "name": "get_encounter",
+      "description": "Retrieves an Encounter by ID. Raises NotFoundError.",
       "parameters": [
         {
           "name": "encounter_id",
           "type": "string",
-          "description": "Target encounter",
+          "description": "Encounter ID.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "search_encounters",
+      "description": "Searches encounters with optional filters. Returns paginated list. Raises InvalidParameterError if no filters.",
+      "parameters": [
+        {
+          "name": "patient_id",
+          "type": "string",
+          "description": "Filter by patient.",
+          "default": null
+        },
+        {
+          "name": "practitioner_id",
+          "type": "string",
+          "description": "Filter by practitioner.",
+          "default": null
+        },
+        {
+          "name": "organization_id",
+          "type": "string",
+          "description": "Filter by organization.",
           "default": null
         },
         {
           "name": "status",
           "type": "string",
-          "description": "New status (planned, arrived, triaged, in-progress, on-hold, discharged, completed, cancelled)",
+          "description": "Filter by status.",
+          "default": null
+        },
+        {
+          "name": "date_from",
+          "type": "string",
+          "description": "Start of date range (ISO date).",
+          "default": null
+        },
+        {
+          "name": "date_to",
+          "type": "string",
+          "description": "End of date range (ISO date).",
+          "default": null
+        },
+        {
+          "name": "page",
+          "type": "integer",
+          "description": "Page number.",
+          "default": 1
+        },
+        {
+          "name": "per_page",
+          "type": "integer",
+          "description": "Results per page (max 100).",
+          "default": 20
+        }
+      ]
+    },
+    {
+      "name": "update_encounter_status",
+      "description": "Transitions encounter status per state machine. Records actual_start_time when moving to arrived or in-progress; actual_end_time when moving to completed or cancelled. Preconditions: encounter exists and transition is legal. Also, if transitioning to 'completed', all inpatient MedicationRequests linked to this encounter must be in non-draft/non-active status (i.e., completed, stopped, or cancelled). Additional, if transitioning to 'completed', any active encounter-linked MedicationRequests (inpatient category) must be stopped first. Effect: updates encounter status, sets start/end timestamps. Returns updated Encounter. Raises NotFoundError, InvalidStateTransitionError.",
+      "parameters": [
+        {
+          "name": "encounter_id",
+          "type": "string",
+          "description": "Encounter ID.",
+          "default": null
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "New status: planned, arrived, triaged, in-progress, on-hold, discharged, completed, cancelled, discontinued, entered-in-error.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "add_diagnosis_to_encounter",
+      "description": "Associates a Condition with an Encounter as a diagnosis. Sets encounter.diagnosis_code. Preconditions: encounter must exist and be in status in-progress, discharged, or completed; condition must exist and be already linked to the same patient. Effect: updates encounter.diagnosis_code to condition.code. Also sets condition.encounter_id if not already set? (Report doesn't specify changing condition.encounter_id, but likely just adds to encounter). Returns updated Encounter. Raises NotFoundError, InvalidStateError if encounter not in allowed status.",
+      "parameters": [
+        {
+          "name": "encounter_id",
+          "type": "string",
+          "description": "Encounter ID.",
+          "default": null
+        },
+        {
+          "name": "condition_id",
+          "type": "string",
+          "description": "Condition ID to associate.",
+          "default": null
+        },
+        {
+          "name": "use",
+          "type": "string",
+          "description": "admission, billing, discharge, working. Default 'billing'.",
+          "default": "billing"
+        }
+      ]
+    },
+    {
+      "name": "create_condition",
+      "description": "Creates a Condition record. Validates ICD-10 code against reference data. If encounter_id is provided, validates that encounter belongs to the same patient. Preconditions: patient exists and is active; if encounter_id given, encounter exists and patient matches. Effect: creates Condition entity. Returns Condition object. Raises NotFoundError, InvalidCodeError, MismatchedReferenceError.",
+      "parameters": [
+        {
+          "name": "patient_id",
+          "type": "string",
+          "description": "Patient ID.",
+          "default": null
+        },
+        {
+          "name": "encounter_id",
+          "type": "string",
+          "description": "Encounter ID where diagnosed (must belong to same patient).",
+          "default": null
+        },
+        {
+          "name": "code",
+          "type": "string",
+          "description": "Valid ICD-10 code from reference data.",
+          "default": null
+        },
+        {
+          "name": "clinical_status",
+          "type": "string",
+          "description": "active, recurrence, relapse, inactive, remission, resolved.",
+          "default": "active"
+        },
+        {
+          "name": "verification_status",
+          "type": "string",
+          "description": "unconfirmed, provisional, differential, confirmed, refuted, entered-in-error.",
+          "default": "confirmed"
+        },
+        {
+          "name": "severity",
+          "type": "string",
+          "description": "mild, moderate, severe.",
+          "default": "moderate"
+        },
+        {
+          "name": "onset_date",
+          "type": "string",
+          "description": "Date when condition began (ISO date), must be in past.",
+          "default": null
+        },
+        {
+          "name": "notes",
+          "type": "string",
+          "description": "Clinical notes (0-2000 chars).",
+          "default": ""
+        }
+      ]
+    },
+    {
+      "name": "search_conditions",
+      "description": "Searches conditions with filters. Returns paginated list. Requires at least one filter. Raises InvalidParameterError if no filters.",
+      "parameters": [
+        {
+          "name": "patient_id",
+          "type": "string",
+          "description": "Filter by patient.",
+          "default": null
+        },
+        {
+          "name": "encounter_id",
+          "type": "string",
+          "description": "Filter by encounter.",
+          "default": null
+        },
+        {
+          "name": "code",
+          "type": "string",
+          "description": "Filter by ICD-10 code prefix.",
+          "default": null
+        },
+        {
+          "name": "clinical_status",
+          "type": "string",
+          "description": "Filter by clinical status.",
+          "default": null
+        },
+        {
+          "name": "page",
+          "type": "integer",
+          "description": "Page number.",
+          "default": 1
+        },
+        {
+          "name": "per_page",
+          "type": "integer",
+          "description": "Results per page (max 100).",
+          "default": 20
+        }
+      ]
+    },
+    {
+      "name": "update_condition",
+      "description": "Updates mutable fields: clinical_status, severity, notes, verification_status. Preconditions: condition exists. Effect: updates condition fields. Returns updated Condition. Raises NotFoundError, InvalidParameterError.",
+      "parameters": [
+        {
+          "name": "condition_id",
+          "type": "string",
+          "description": "Condition ID.",
+          "default": null
+        },
+        {
+          "name": "clinical_status",
+          "type": "string",
+          "description": "New clinical status.",
+          "default": null
+        },
+        {
+          "name": "severity",
+          "type": "string",
+          "description": "New severity.",
+          "default": null
+        },
+        {
+          "name": "verification_status",
+          "type": "string",
+          "description": "New verification status.",
+          "default": null
+        },
+        {
+          "name": "notes",
+          "type": "string",
+          "description": "New notes.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "delete_condition",
+      "description": "Soft-deletes a condition (sets clinical_status to resolved, or similar). Report says 'soft-removes'. Preconditions: condition exists. Effect: sets clinical_status to resolved (or removed). Returns {deleted: true, condition_id}. Raises NotFoundError.",
+      "parameters": [
+        {
+          "name": "condition_id",
+          "type": "string",
+          "description": "Condition ID.",
           "default": null
         }
       ]
     },
     {
       "name": "create_medication_request",
-      "description": "Creates a MedicationRequest in 'draft' status. Validates patient/practitioner active, medication code valid, DEA schedule restrictions (CII: 0 refills, max 90 days), allergy check (warning if conflict), drug interaction check (warning), pregnancy safety warning if applicable. If requires_prior_auth, sets prior_auth_status to 'required'.",
+      "description": "Creates a MedicationRequest in 'draft' status. Performs validation: patient and practitioner exist and are active; medication code is valid; DEA schedule checks: if CII, number_of_refills must be 0 and validity period max 90 days; if CIII/CIV, refills max 5 and validity max 180 days. Allergy check: if patient has active allergy to medication substance, warning is raised (does not block creation but adds note). Drug interaction check: flags known interactions in notes. Prior auth check: if requires_prior_auth is true based on medication/payer, sets prior_auth_status='required'. Also, age check: patient must be at least the medication's min_age. Pregnancy safety check: if patient is female aged 12-55 and medication has pregnancy category D or X, trigger warning. Preconditions: patient, practitioner, organization exist; encounter_id if provided must be valid and for inpatient category, encounter must be in in-progress status. Effect: creates MedicationRequest entity. Returns MedicationRequest object with warnings list. Raises NotFoundError, InvalidCodeError, DEARestrictionError, InvalidParameterError.",
       "parameters": [
         {
           "name": "patient_id",
           "type": "string",
-          "description": "Patient (must exist, active)",
+          "description": "Patient ID.",
           "default": null
         },
         {
           "name": "practitioner_id",
           "type": "string",
-          "description": "Prescriber (must exist, active, valid DEA if CII)",
+          "description": "Prescribing practitioner ID.",
           "default": null
         },
         {
           "name": "encounter_id",
           "type": "string",
-          "description": "Encounter context (required for inpatient category)",
+          "description": "Encounter context (required if category=inpatient).",
           "default": null
         },
         {
           "name": "organization_id",
           "type": "string",
-          "description": "Prescribing organization",
+          "description": "Prescribing organization ID.",
           "default": null
         },
         {
           "name": "medication_code",
           "type": "string",
-          "description": "Valid medication code from reference data",
+          "description": "Valid medication code from reference data.",
           "default": null
         },
         {
           "name": "intent",
           "type": "string",
-          "description": "proposal, plan, order",
+          "description": "proposal, plan, order.",
           "default": "order"
         },
         {
           "name": "priority",
           "type": "string",
-          "description": "routine, urgent, asap, stat",
+          "description": "routine, urgent, asap, stat.",
           "default": "routine"
         },
         {
           "name": "dosage_instruction",
           "type": "string",
-          "description": "e.g., 'Take 1 tablet twice daily'",
+          "description": "Dosage instructions (1-500 chars).",
           "default": null
+        },
+        {
+          "name": "dosage_quantity",
+          "type": "float",
+          "description": "Quantity per dose (>0).",
+          "default": 1
+        },
+        {
+          "name": "dosage_unit",
+          "type": "string",
+          "description": "tablet, capsule, mg, mcg, ml.",
+          "default": "tablet"
+        },
+        {
+          "name": "dosage_frequency",
+          "type": "string",
+          "description": "once_daily, twice_daily, three_times_daily, four_times_daily, every_4_hours, every_6_hours, every_8_hours, as_needed.",
+          "default": "twice_daily"
+        },
+        {
+          "name": "dosage_route",
+          "type": "string",
+          "description": "oral, topical, intravenous, intramuscular, subcutaneous, inhalation, sublingual, rectal, ophthalmic.",
+          "default": "oral"
         },
         {
           "name": "quantity_per_dispense",
           "type": "integer",
-          "description": "Amount to dispense per fill",
+          "description": "Amount per fill (1-1000).",
           "default": 30
         },
         {
           "name": "number_of_refills",
           "type": "integer",
-          "description": "Number of refills (0 for CII)",
+          "description": "Number of refills (0-12). Subject to DEA caps.",
           "default": 0
         },
         {
           "name": "validity_period_start",
           "type": "string",
-          "description": "When Rx becomes valid (ISO 8601 date, not more than 30 days in past)",
+          "description": "Date when Rx becomes valid (ISO date). Cannot be more than 30 days in past.",
           "default": null
         },
         {
           "name": "validity_period_end",
           "type": "string",
-          "description": "When Rx expires (ISO 8601 date, after start)",
+          "description": "Date when Rx expires (ISO date).",
           "default": null
         },
         {
           "name": "substitution_allowed",
           "type": "boolean",
-          "description": "Whether generic substitution is permitted",
+          "description": "Generic substitution allowed.",
           "default": true
+        },
+        {
+          "name": "course_of_therapy_type",
+          "type": "string",
+          "description": "continuous, acute, seasonal, PRN.",
+          "default": "acute"
         },
         {
           "name": "reason_code",
           "type": "string",
-          "description": "ICD-10 diagnosis code",
+          "description": "ICD-10 diagnosis code.",
+          "default": null
+        },
+        {
+          "name": "prior_prescription_id",
+          "type": "string",
+          "description": "Previous Rx being replaced.",
           "default": null
         }
       ]
     },
     {
-      "name": "update_medication_request_status",
-      "description": "Transitions MedicationRequest status per state machine. If transitioning from 'draft' to 'active', re-validates all checks (allergy, interaction, DEA, prior auth). Blocks if prior_auth_status is 'required' or 'pending' and not 'approved'. Returns warnings if any.",
+      "name": "get_medication_request",
+      "description": "Retrieves a MedicationRequest by ID. Raises NotFoundError.",
       "parameters": [
         {
           "name": "medication_request_id",
           "type": "string",
-          "description": "Target medication request",
+          "description": "MedicationRequest ID.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "search_medication_requests",
+      "description": "Searches medication requests with filters. Returns paginated list. Raises InvalidParameterError if no filters.",
+      "parameters": [
+        {
+          "name": "patient_id",
+          "type": "string",
+          "description": "Filter by patient.",
+          "default": null
+        },
+        {
+          "name": "practitioner_id",
+          "type": "string",
+          "description": "Filter by practitioner.",
+          "default": null
+        },
+        {
+          "name": "encounter_id",
+          "type": "string",
+          "description": "Filter by encounter.",
           "default": null
         },
         {
           "name": "status",
           "type": "string",
-          "description": "New status (active, on-hold, completed, stopped, cancelled)",
+          "description": "Filter by status.",
+          "default": null
+        },
+        {
+          "name": "medication_code",
+          "type": "string",
+          "description": "Filter by medication code.",
+          "default": null
+        },
+        {
+          "name": "page",
+          "type": "integer",
+          "description": "Page number.",
+          "default": 1
+        },
+        {
+          "name": "per_page",
+          "type": "integer",
+          "description": "Results per page (max 100).",
+          "default": 20
+        }
+      ]
+    },
+    {
+      "name": "update_medication_request_status",
+      "description": "Transitions MedicationRequest status per state machine. If transitioning from draft to active, performs all validation checks: allergy (blocks if active allergy with no override reason), prior authorization (blocks if requires_prior_auth and not approved), DEA checks (already enforced at creation but re-verified). Also, if encounter-linked inpatient, encounter must be in-progress. Preconditions: medication request exists, transition legal. Effect: updates status, sets updated_at. Returns updated MedicationRequest. Raises NotFoundError, InvalidStateTransitionError, PriorAuthorizationRequiredError, AllergyConflictError (unless override reason provided), DEARestrictionError, InvalidStateError.",
+      "parameters": [
+        {
+          "name": "medication_request_id",
+          "type": "string",
+          "description": "MedicationRequest ID.",
+          "default": null
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "New status: active, on-hold, completed, stopped, cancelled, entered-in-error.",
           "default": null
         },
         {
           "name": "status_reason",
           "type": "string",
-          "description": "Reason for change (e.g., override reason for allergy)",
+          "description": "Reason for change (optional).",
           "default": null
         }
       ]
     },
     {
       "name": "dispense_medication",
-      "description": "Creates a MedicationDispense in 'preparation' status, then auto-transitions through 'in-progress' to 'completed'. Validates: MedicationRequest is 'active', quantity ≤ quantity_per_dispense, validity period not expired, refills not exceeded, CII only one dispense allowed. Blocks if substitution not allowed and substitution_performed=true.",
+      "description": "Creates a MedicationDispense in 'preparation' status and auto-transitions through in-progress to completed. Validates: MedicationRequest is in 'active' status; quantity_dispensed <= quantity_per_dispense; validity period not expired; number of refills not exceeded (tracks cumulative fills: initial fill counts as 1, each subsequent fills count toward refills limit; if fill count exceeds number_of_refills+1, request transitions to completed). If substitution_allowed is false and substitution_performed=true, the dispense is blocked. For CII medications, only one dispense allowed (no refills). If it's the last fill (fill count reaches number_of_refills+1), automatically sets MedicationRequest status to 'completed'. Preconditions: medication request exists and is active; dispenser_organization exists and type=pharmacy. Effect: creates MedicationDispense entity, updates MedicationRequest's internal fill count (and possibly status to completed). Returns created MedicationDispense object. Raises NotFoundError, InvalidStateError, RefillLimitExceededError, PrescriptionExpiredError, QuantityExceededError.",
       "parameters": [
         {
           "name": "medication_request_id",
           "type": "string",
-          "description": "Prescription to fill (must be active)",
+          "description": "MedicationRequest ID to fill.",
           "default": null
         },
         {
           "name": "dispenser_organization_id",
           "type": "string",
-          "description": "Pharmacy organization",
+          "description": "Pharmacy organization ID (type=pharmacy).",
           "default": null
         },
         {
           "name": "quantity_dispensed",
           "type": "integer",
-          "description": "Amount dispensed (≤ quantity_per_dispense)",
+          "description": "Amount dispensed (1-1000).",
           "default": null
         },
         {
           "name": "days_supply",
           "type": "integer",
-          "description": "Days supply (1-90)",
+          "description": "Days supply (1-90).",
           "default": 30
         },
         {
           "name": "substitution_performed",
           "type": "boolean",
-          "description": "Whether generic substitution was done",
+          "description": "Whether generic substitution was performed.",
           "default": false
         },
         {
           "name": "substituted_medication",
           "type": "string",
-          "description": "Name if substituted",
+          "description": "Name if substituted.",
           "default": null
         },
         {
           "name": "note",
           "type": "string",
-          "description": "Dispensing notes",
+          "description": "Dispensing notes (0-1000 chars).",
           "default": ""
         }
       ]
     },
     {
       "name": "create_observation",
-      "description": "Creates an Observation in 'preliminary' status. Validates LOINC code from reference data. Checks value_quantity falls within plausible physiological ranges (e.g., glucose 10-1000 mg/dL). If interpretation indicates critical high/low and associated encounter is in-progress, automatically flags a note on the encounter.",
+      "description": "Creates an Observation in 'preliminary' status. Validates LOINC code against reference data. If value_quantity provided, validates against plausibility ranges (e.g., glucose 10-1000 mg/dL, hemoglobin 3-20 g/dL, etc.). Sets interpretation automatically based on value vs. reference range if not provided (if value below low: low; above high: high; within: normal). Preconditions: patient exists; if encounter_id provided, encounter must exist and belong to same patient. Effect: creates Observation entity. Returns Observation object. Raises NotFoundError, InvalidCodeError, ImplausibleValueError.",
       "parameters": [
         {
           "name": "patient_id",
           "type": "string",
-          "description": "Patient",
+          "description": "Patient ID.",
           "default": null
         },
         {
           "name": "encounter_id",
           "type": "string",
-          "description": "Encounter context",
+          "description": "Encounter context (must belong to same patient).",
           "default": null
+        },
+        {
+          "name": "practitioner_id",
+          "type": "string",
+          "description": "Ordering clinician.",
+          "default": null
+        },
+        {
+          "name": "category",
+          "type": "string",
+          "description": "vital-signs, laboratory, imaging, social-history, survey, exam, therapy.",
+          "default": "laboratory"
         },
         {
           "name": "code",
           "type": "string",
-          "description": "LOINC code from reference data",
+          "description": "LOINC code from reference data.",
           "default": null
         },
         {
           "name": "value_quantity",
           "type": "float",
-          "description": "Numeric result value",
+          "description": "Numeric result, subject to plausibility range.",
           "default": null
         },
         {
           "name": "value_unit",
           "type": "string",
-          "description": "Unit of measure",
+          "description": "Unit of measure.",
+          "default": null
+        },
+        {
+          "name": "value_string",
+          "type": "string",
+          "description": "Textual result.",
+          "default": null
+        },
+        {
+          "name": "value_code",
+          "type": "string",
+          "description": "Coded result (e.g., positive/negative).",
           "default": null
         },
         {
           "name": "interpretation",
           "type": "string",
-          "description": "normal, abnormal, high, low, critical_high, critical_low",
+          "description": "normal, abnormal, high, low, critical_high, critical_low, indeterminate, not_applicable.",
           "default": "normal"
         },
         {
           "name": "reference_range_low",
           "type": "float",
-          "description": "Lower bound of reference range",
+          "description": "Lower bound of reference range.",
           "default": null
         },
         {
           "name": "reference_range_high",
           "type": "float",
-          "description": "Upper bound of reference range",
+          "description": "Upper bound of reference range.",
           "default": null
         },
         {
           "name": "effective_date_time",
           "type": "string",
-          "description": "When observed (ISO 8601 datetime)",
+          "description": "DateTime when observation was made (ISO 8601).",
           "default": null
         },
         {
           "name": "notes",
           "type": "string",
-          "description": "Clinical notes",
+          "description": "Clinical notes (0-2000 chars).",
           "default": ""
         }
       ]
     },
     {
       "name": "finalize_observation",
-      "description": "Transitions an Observation from 'preliminary' to 'final'. Once finalized, numeric values cannot be modified; corrections must create a new Observation referencing the original.",
+      "description": "Transitions observation status from 'preliminary' to 'final'. Preconditions: observation exists and is in 'preliminary' status. Effect: updates observation status to 'final'. Returns updated Observation. Raises NotFoundError, InvalidStateError.",
       "parameters": [
         {
           "name": "observation_id",
           "type": "string",
-          "description": "Target observation",
+          "description": "Observation ID.",
           "default": null
         }
       ]
     },
     {
-      "name": "check_eligibility",
-      "description": "Returns coverage eligibility for a specific service. Checks patient has active coverage where current date is within period_start to period_end (with 30-day grace period after period_end). Returns deductible/copay info and whether service is covered.",
+      "name": "search_observations",
+      "description": "Searches observations with filters. Returns paginated list. Raises InvalidParameterError if no filters.",
       "parameters": [
         {
           "name": "patient_id",
           "type": "string",
-          "description": "Patient to check",
+          "description": "Filter by patient.",
+          "default": null
+        },
+        {
+          "name": "encounter_id",
+          "type": "string",
+          "description": "Filter by encounter.",
+          "default": null
+        },
+        {
+          "name": "category",
+          "type": "string",
+          "description": "Filter by category.",
+          "default": null
+        },
+        {
+          "name": "code",
+          "type": "string",
+          "description": "Filter by LOINC code prefix.",
+          "default": null
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Filter by status.",
+          "default": null
+        },
+        {
+          "name": "date_from",
+          "type": "string",
+          "description": "Start of date range (ISO datetime).",
+          "default": null
+        },
+        {
+          "name": "date_to",
+          "type": "string",
+          "description": "End of date range (ISO datetime).",
+          "default": null
+        },
+        {
+          "name": "page",
+          "type": "integer",
+          "description": "Page number.",
+          "default": 1
+        },
+        {
+          "name": "per_page",
+          "type": "integer",
+          "description": "Results per page (max 100).",
+          "default": 20
+        }
+      ]
+    },
+    {
+      "name": "create_coverage",
+      "description": "Creates a Coverage record for a patient. Preconditions: patient exists; payer_organization must exist and have type='insurance'. Effect: creates Coverage entity. Returns Coverage object. Raises NotFoundError, InvalidParameterError.",
+      "parameters": [
+        {
+          "name": "patient_id",
+          "type": "string",
+          "description": "Insured patient ID.",
+          "default": null
+        },
+        {
+          "name": "payer_organization_id",
+          "type": "string",
+          "description": "Insurance organization ID (type must be insurance).",
+          "default": null
+        },
+        {
+          "name": "relationship",
+          "type": "string",
+          "description": "insured, subscriber, dependent, other.",
+          "default": "insured"
+        },
+        {
+          "name": "subscriber_id",
+          "type": "string",
+          "description": "Member/group ID.",
+          "default": null
+        },
+        {
+          "name": "subscriber_name",
+          "type": "string",
+          "description": "Name of subscriber.",
+          "default": null
+        },
+        {
+          "name": "network",
+          "type": "string",
+          "description": "in-network, out-of-network, unknown.",
+          "default": "unknown"
+        },
+        {
+          "name": "plan_name",
+          "type": "string",
+          "description": "Plan name.",
+          "default": null
+        },
+        {
+          "name": "plan_type",
+          "type": "string",
+          "description": "hmo, ppo, pos, epo, medicaid, medicare, tricare, other.",
+          "default": "ppo"
+        },
+        {
+          "name": "period_start",
+          "type": "string",
+          "description": "Coverage start date (ISO date).",
+          "default": null
+        },
+        {
+          "name": "period_end",
+          "type": "string",
+          "description": "Coverage end date (ISO date).",
+          "default": null
+        },
+        {
+          "name": "deductible_remaining",
+          "type": "float",
+          "description": "Remaining deductible, >=0.",
+          "default": 0
+        },
+        {
+          "name": "out_of_pocket_remaining",
+          "type": "float",
+          "description": "Remaining out-of-pocket, >=0.",
+          "default": 0
+        },
+        {
+          "name": "copay_amount",
+          "type": "float",
+          "description": "Copay per visit, >=0.",
+          "default": 0
+        }
+      ]
+    },
+    {
+      "name": "check_eligibility",
+      "description": "Returns coverage eligibility for a specific service type. Checks if patient has active coverage where current date <= period_end (with 30-day grace period: coverage is considered active but flagged). If no active coverage, raises NotFoundError. Preconditions: patient exists. Effect: none (read-only). Returns object with eligible (bool), coverage_id, plan_name, copay, deductible_remaining, network. If grace period, eligible=true but includes a flag. Raises NotFoundError if no coverage found.",
+      "parameters": [
+        {
+          "name": "patient_id",
+          "type": "string",
+          "description": "Patient ID.",
           "default": null
         },
         {
           "name": "service_type",
           "type": "string",
-          "description": "office_visit, medication, lab, imaging, procedure, emergency",
+          "description": "office_visit, medication, lab, imaging, procedure, emergency.",
           "default": null
         }
       ]
     },
     {
       "name": "submit_prior_auth",
-      "description": "Submits a prior authorization request for a medication. Requires patient to have active coverage. Uses deterministic rules: standard non-CII meds auto-approved; CII pended; denied if no clinical justification. Returns authorization result.",
+      "description": "Submits a prior authorization request for a medication. Checks patient has active coverage (via check_eligibility logic). Returns one of: approved (for non-CII standard meds with justification), pended (for CII meds), denied (if no clinical justification provided). Preconditions: patient exists, medication_request exists, medication_request.requires_prior_auth is true. Effect: updates medication_request.prior_auth_status to approved, denied, or pending. Returns object with authorization_id (auto-generated), status, and details. Raises NotFoundError if no active coverage.",
       "parameters": [
         {
           "name": "patient_id",
           "type": "string",
-          "description": "Patient",
+          "description": "Patient ID.",
           "default": null
         },
         {
           "name": "medication_request_id",
           "type": "string",
-          "description": "Medication needing auth",
+          "description": "MedicationRequest ID needing auth.",
           "default": null
         },
         {
           "name": "clinical_justification",
           "type": "string",
-          "description": "Supporting clinical information",
+          "description": "Supporting clinical info.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "create_allergy",
+      "description": "Creates an AllergyIntolerance record. Preconditions: patient exists and is active. Effect: creates AllergyIntolerance entity. Returns AllergyIntolerance object. Raises NotFoundError.",
+      "parameters": [
+        {
+          "name": "patient_id",
+          "type": "string",
+          "description": "Patient ID.",
+          "default": null
+        },
+        {
+          "name": "substance",
+          "type": "string",
+          "description": "Allergen substance (e.g., 'Penicillin').",
+          "default": null
+        },
+        {
+          "name": "clinical_status",
+          "type": "string",
+          "description": "active, inactive, resolved.",
+          "default": "active"
+        },
+        {
+          "name": "verification_status",
+          "type": "string",
+          "description": "unconfirmed, confirmed, refuted, entered-in-error.",
+          "default": "confirmed"
+        },
+        {
+          "name": "type",
+          "type": "string",
+          "description": "allergy, intolerance.",
+          "default": "allergy"
+        },
+        {
+          "name": "category",
+          "type": "string",
+          "description": "food, medication, environment, biologic.",
+          "default": "medication"
+        },
+        {
+          "name": "criticality",
+          "type": "string",
+          "description": "low, high, unable-to-assess.",
+          "default": "high"
+        },
+        {
+          "name": "reaction",
+          "type": "string",
+          "description": "Description of typical reaction.",
+          "default": null
+        },
+        {
+          "name": "onset_date",
+          "type": "string",
+          "description": "Date when allergy identified (ISO date).",
+          "default": null
+        },
+        {
+          "name": "notes",
+          "type": "string",
+          "description": "Clinical notes.",
+          "default": ""
+        }
+      ]
+    },
+    {
+      "name": "search_allergies",
+      "description": "Searches allergies for a patient. Returns paginated list. Preconditions: none. Effect: none. Raises InvalidParameterError if no patient_id filter provided.",
+      "parameters": [
+        {
+          "name": "patient_id",
+          "type": "string",
+          "description": "Filter by patient.",
+          "default": null
+        },
+        {
+          "name": "clinical_status",
+          "type": "string",
+          "description": "Filter by clinical status.",
+          "default": null
+        },
+        {
+          "name": "page",
+          "type": "integer",
+          "description": "Page number.",
+          "default": 1
+        },
+        {
+          "name": "per_page",
+          "type": "integer",
+          "description": "Results per page (max 100).",
+          "default": 20
+        }
+      ]
+    },
+    {
+      "name": "delete_allergy",
+      "description": "Soft-deletes an allergy (sets clinical_status to 'resolved'). Preconditions: allergy exists. Effect: updates clinical_status to resolved. Returns {deleted: true, allergy_id}. Raises NotFoundError.",
+      "parameters": [
+        {
+          "name": "allergy_id",
+          "type": "string",
+          "description": "Allergy ID.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "create_consent",
+      "description": "Creates a Consent record in 'draft' status. Preconditions: patient exists. Effect: creates Consent entity. Returns Consent object. Raises NotFoundError.",
+      "parameters": [
+        {
+          "name": "patient_id",
+          "type": "string",
+          "description": "Patient ID.",
+          "default": null
+        },
+        {
+          "name": "scope",
+          "type": "string",
+          "description": "privacy, treatment, research, disclosure, all.",
+          "default": "treatment"
+        },
+        {
+          "name": "category",
+          "type": "string",
+          "description": "opt-in, opt-out, consent-for-treatment, disclosure-restriction, research-authorization, hipaa-authorization.",
+          "default": "opt-in"
+        },
+        {
+          "name": "policy_text",
+          "type": "string",
+          "description": "Description of what was agreed to.",
+          "default": null
+        },
+        {
+          "name": "provision_type",
+          "type": "string",
+          "description": "permit, deny.",
+          "default": "permit"
+        },
+        {
+          "name": "provision_actions",
+          "type": "string",
+          "description": "access, read, write, disclose, all.",
+          "default": "all"
+        },
+        {
+          "name": "provision_purpose",
+          "type": "string",
+          "description": "treatment, payment, operations, research, marketing, all.",
+          "default": "treatment"
+        },
+        {
+          "name": "start_date",
+          "type": "string",
+          "description": "When consent effective (ISO date).",
+          "default": null
+        },
+        {
+          "name": "end_date",
+          "type": "string",
+          "description": "When consent expires (ISO date).",
+          "default": null
+        },
+        {
+          "name": "signed_date",
+          "type": "string",
+          "description": "DateTime when signed (ISO 8601).",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "get_consent",
+      "description": "Retrieves a Consent by ID. Raises NotFoundError.",
+      "parameters": [
+        {
+          "name": "consent_id",
+          "type": "string",
+          "description": "Consent ID.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "update_consent_status",
+      "description": "Transitions consent status. Valid transitions: draft->proposed, proposed->active, active->rejected, inactive, etc. Preconditions: consent exists, transition legal. Effect: updates status. Returns updated Consent. Raises NotFoundError, InvalidStateTransitionError.",
+      "parameters": [
+        {
+          "name": "consent_id",
+          "type": "string",
+          "description": "Consent ID.",
+          "default": null
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "New status: draft, proposed, active, rejected, inactive, entered-in-error.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "delete_consent",
+      "description": "Deletes a consent. Only allowed if status is 'draft' or 'rejected'. Preconditions: consent exists, status is draft or rejected. Effect: removes consent entity (hard delete). Returns {deleted: true, consent_id}. Raises NotFoundError, InvalidStateError.",
+      "parameters": [
+        {
+          "name": "consent_id",
+          "type": "string",
+          "description": "Consent ID.",
           "default": null
         }
       ]
     },
     {
       "name": "check_drug_interactions",
-      "description": "Returns list of potential drug-drug and drug-allergy interactions between the proposed medication and the patient's active medications/allergies. Does not block prescribing but provides warnings.",
+      "description": "Returns a list of potential drug-drug and drug-allergy interactions between a proposed medication and the patient's active medications and allergies. Preconditions: patient exists. Effect: read-only. Returns object with interactions array (each with severity, description, interacting_medication) and allergies array (each with substance, criticality). Raises NotFoundError if patient not found.",
       "parameters": [
         {
           "name": "patient_id",
           "type": "string",
-          "description": "Patient",
+          "description": "Patient ID.",
           "default": null
         },
         {
           "name": "medication_code",
           "type": "string",
-          "description": "Proposed medication code",
+          "description": "Proposed medication code.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "get_patient_medication_history",
+      "description": "Returns all medication requests (active and historical) for a patient, along with associated dispense records. Optionally filter by status. Preconditions: patient exists. Effect: read-only. Returns object with medication_requests array and dispenses array. Raises NotFoundError.",
+      "parameters": [
+        {
+          "name": "patient_id",
+          "type": "string",
+          "description": "Patient ID.",
+          "default": null
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Filter by MedicationRequest status.",
           "default": null
         }
       ]

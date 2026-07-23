@@ -1,662 +1,799 @@
-import re
-from typing import Any, Dict, List, Optional
 
-from pydantic import BaseModel, Field, field_validator, model_validator
+"""
+GridFlow — Distributed Energy Resource Management (DERM) Platform
+===================================================================
+Pydantic v2 state schema + environment class with all agent-facing tools.
+"""
+
+from typing import Any, Dict, List, Optional, Annotated, Union, Literal
+
+from pydantic import BaseModel, Field, computed_field, model_validator
 
 from src.utils.decorator import tool
 
 # ---------------------------------------------------------------------------
-# Database Schema
+# Helper: ISO‑8601 parsing (deterministic, no real clock)
+# ---------------------------------------------------------------------------
+def _parse_iso(dt: str) -> tuple[int, int, int, int, int, int]:
+    """Parse 'YYYY-MM-DDTHH:MM:SS[Z]' → (Y, M, D, h, m, s)."""
+    ds, ts = dt.replace("Z", "").split("T")
+    parts = ds.split("-") + ts.split(":")
+    return tuple(int(p) for p in parts)  # type: ignore[return-value]
+
+def _datetime_str(year: int, mon: int, day: int, h: int, m: int, s: int) -> str:
+    return f"{year:04d}-{mon:02d}-{day:02d}T{h:02d}:{m:02d}:{s:02d}Z"
+
+def _time_to_minutes(dt: str) -> int:
+    y, mo, d, h, mi, s = _parse_iso(dt)
+    return (y * 525600 + mo * 43200 + d * 1440 + h * 60 + mi)
+
+def _minutes_from_current(dt: str, cur: str) -> int:
+    return _time_to_minutes(dt) - _time_to_minutes(cur)
+
+# ---------------------------------------------------------------------------
+# 1  Schema — Pydantic v2 models
 # ---------------------------------------------------------------------------
 
-
+# ------- PeakPeriod (embedded in Tariff) -------
 class PeakPeriod(BaseModel):
-    """A daily peak-period window."""
-    days: str = Field(..., pattern=r"^(weekdays|weekends|all)$",
-                      description="Which days the period applies to")
-    start_hour: int = Field(..., ge=0, le=23, description="Hour period starts (inclusive)")
-    end_hour: int = Field(..., ge=0, le=23, description="Hour period ends (inclusive)")
+    days: str = Field(..., description="Day pattern e.g. 'Mon-Fri'")
+    start_hour: int = Field(..., ge=0, le=23)
+    end_hour: int = Field(..., ge=0, le=23)
 
+# ------- DispatchSlot (embedded in DispatchSchedule) -------
+class DispatchSlot(BaseModel):
+    start_time: str = Field(..., description="ISO 8601")
+    end_time: Optional[str] = Field(None, description="ISO 8601, nullable")
+    command: str = Field(..., pattern=r"^(charge|discharge|idle|auto)$")
+    power_kw: Optional[float] = Field(None, ge=0)
+    target_soc_pct: Optional[float] = Field(None, ge=0, le=100)
 
-class ScheduleSlot(BaseModel):
-    """A single battery schedule slot."""
-    start_time: str = Field(..., description="Slot start (ISO 8601)")
-    end_time: str = Field(..., description="Slot end (ISO 8601)")
-    command: str = Field(..., pattern=r"^(charge|discharge|idle|auto)$",
-                         description="Action for this slot")
-    power_kw: Optional[float] = Field(default=None, ge=0.0, description="Power limit (null = device max)")
-    target_soc_pct: Optional[float] = Field(default=None, ge=0.0, le=100.0,
-                                            description="Target SOC percentage at slot end")
-    skipped: bool = Field(default=False, description="Whether this slot has been skipped (e.g. due to DR event overlap)")
-
-
+# ------- Site -------
 class Site(BaseModel):
-    """A customer site (building, home, facility)."""
-    site_id: str = Field(..., pattern=r"^site_\d+$", description="Unique site identifier")
-    name: str = Field(..., min_length=1, max_length=200, description="Site display name")
+    site_id: str = Field(..., description="Unique identifier, prefix 'site_'")
+    name: str = Field(..., min_length=1, max_length=200, description="Customer-facing site name")
     address: str = Field(..., min_length=1, max_length=500, description="Physical address")
-    utility_id: str = Field(..., min_length=1, max_length=100, description="Serving utility ID")
-    tariff_id: Optional[str] = Field(default=None, description="Assigned tariff ID")
-    capacity_kw: float = Field(..., ge=1.0, le=10000.0, description="Interconnect capacity kW")
-    net_metering_enabled: bool = Field(default=False, description="Net metering flag")
-    status: str = Field(
-        default="pending_commissioning",
-        pattern=r"^(pending_commissioning|active|inactive|decommissioned)$",
-        description="Lifecycle status",
-    )
-    timezone: str = Field(default="US/Eastern", description="IANA timezone")
-    created_at: str = Field(..., description="Creation timestamp (ISO 8601)")
+    utility_id: str = Field(..., min_length=1, max_length=100, description="Utility identifier")
+    tariff_id: Optional[str] = Field(None, description="FK to Tariff")
+    capacity_kw: float = Field(..., ge=1.0, le=10000.0, description="Grid interconnection capacity in kW")
+    net_metering_enabled: bool = Field(False, description="Whether net metering credits are active")
+    status: str = Field("pending_commissioning", pattern=r"^(active|inactive|pending_commissioning|decommissioned)$")
+    timezone: str = Field(..., min_length=1, description="IANA timezone")
+    created_at: str = Field(..., description="ISO 8601 creation timestamp")
 
-
-class EnergyAsset(BaseModel):
-    """A registered energy device at a site.
-
-    All type-specific fields are optional; validation occurs at registration time.
-    """
-    asset_id: str = Field(..., pattern=r"^asset_\d+$", description="Unique asset identifier")
+# ------- EnergyAsset common fields (base for discriminated union) -------
+class EnergyAssetBase(BaseModel):
+    asset_id: str = Field(..., description="Unique identifier, prefix 'asset_'")
     site_id: str = Field(..., description="FK to Site")
-    type: str = Field(
-        ..., pattern=r"^(battery|solar_inverter|ev_charger|hvac)$",
-        description="Device type",
-    )
-    name: str = Field(..., min_length=1, max_length=200, description="Asset display name")
+    name: str = Field(..., min_length=1, max_length=200, description="Display name")
     manufacturer: str = Field(..., min_length=1, max_length=100, description="OEM name")
-    model: str = Field(..., min_length=1, max_length=100, description="Device model number")
-    status: str = Field(
-        default="commissioning",
-        pattern=r"^(online|offline|faulted|maintenance|commissioning)$",
-        description="Connectivity/health status",
-    )
-    firmware_version: str = Field(default="1.0.0", min_length=1, max_length=50, description="Current firmware")
-    last_telemetry_at: Optional[str] = Field(default=None, description="Timestamp of last data received")
-    settings: dict = Field(default={}, description="Writable device settings (type-specific)")
-    created_at: str = Field(..., description="Installation/creation timestamp")
+    model: str = Field(..., min_length=1, max_length=100, description="Model number")
+    status: str = Field("commissioning", pattern=r"^(online|offline|faulted|maintenance|commissioning)$")
+    firmware_version: str = Field("1.0.0", max_length=50)
+    last_telemetry_at: Optional[str] = Field(None, description="ISO 8601")
+    settings: Dict[str, Any] = Field(default_factory=dict)
+    created_at: str = Field(..., description="ISO 8601")
 
-    # ---- Battery fields ----
-    capacity_kwh: Optional[float] = Field(default=None, ge=1.0, le=100000.0, description="Total energy capacity kWh")
-    usable_capacity_kwh: Optional[float] = Field(default=None, ge=1.0, le=100000.0, description="Usable energy capacity kWh")
-    min_soc_pct: Optional[float] = Field(default=None, ge=0.0, le=20.0, description="Minimum allowed SOC %")
-    max_charge_power_kw: Optional[float] = Field(default=None, ge=0.1, le=10000.0, description="Max charge rate kW")
-    max_discharge_power_kw: Optional[float] = Field(default=None, ge=0.1, le=10000.0, description="Max discharge rate kW")
-    round_trip_efficiency_pct: Optional[float] = Field(default=None, ge=70.0, le=99.0, description="Round-trip efficiency %")
-    soc_pct: Optional[float] = Field(default=None, ge=0.0, le=100.0, description="Current state of charge %")
-    current_power_kw: Optional[float] = Field(default=None, description="Current power flow (+discharge, -charge)")
-    charge_discharge_cycles: Optional[int] = Field(default=None, ge=0, le=999999, description="Accumulated cycle count")
+class BatteryAsset(EnergyAssetBase):
+    type: Literal["battery"] = "battery"
+    capacity_kwh: float = Field(..., ge=1.0, le=100000.0)
+    usable_capacity_kwh: float = Field(..., ge=1.0, le=100000.0)
+    min_soc_pct: float = Field(5.0, ge=0.0, le=20.0)
+    max_charge_power_kw: float = Field(..., ge=0.1, le=10000.0)
+    max_discharge_power_kw: float = Field(..., ge=0.1, le=10000.0)
+    round_trip_efficiency_pct: float = Field(90.0, ge=70.0, le=99.0)
+    soc_pct: float = Field(50.0, ge=0.0, le=100.0)
+    current_power_kw: float = Field(0.0)
+    charge_discharge_cycles: int = Field(0, ge=0, le=999999)
 
-    # ---- Solar inverter fields ----
-    peak_power_kw: Optional[float] = Field(default=None, ge=0.1, le=10000.0, description="DC peak power kW")
-    current_production_kw: Optional[float] = Field(default=None, ge=0.0, description="Current AC output kW")
-    daily_yield_kwh: Optional[float] = Field(default=None, ge=0.0, description="Today's energy production kWh")
-    total_yield_kwh: Optional[float] = Field(default=None, ge=0.0, description="Lifetime energy production kWh")
-    mppt_strings: Optional[int] = Field(default=None, ge=1, le=12, description="Number of MPPT inputs")
-    is_read_only: Optional[bool] = Field(default=None, description="Always true for solar inverters")
+class SolarInverterAsset(EnergyAssetBase):
+    type: Literal["solar_inverter"] = "solar_inverter"
+    peak_power_kw: float = Field(..., ge=0.1, le=10000.0)
+    current_production_kw: float = Field(0.0, ge=0.0)
+    daily_yield_kwh: float = Field(0.0, ge=0.0)
+    total_yield_kwh: float = Field(0.0, ge=0.0)
+    mppt_strings: int = Field(2, ge=1, le=12)
+    is_read_only: bool = Field(True)
 
-    # ---- EV charger fields ----
-    max_power_kw: Optional[float] = Field(default=None, ge=1.0, le=350.0, description="Max charging power kW")
-    connector_type: Optional[str] = Field(
-        default=None,
-        pattern=r"^(J1772|CCS|CHAdeMO|NACS|Type2)$",
-        description="Connector standard",
-    )
-    charging_status: Optional[str] = Field(
-        default=None,
-        pattern=r"^(idle|charging|scheduled|complete|faulted)$",
-        description="Session state",
-    )
-    session_power_kw: Optional[float] = Field(default=None, ge=0.0, description="Current charging power kW")
-    session_energy_kwh: Optional[float] = Field(default=None, ge=0.0, description="Energy delivered in current session kWh")
-    session_start_time: Optional[str] = Field(default=None, description="ISO 8601 timestamp when charging session started")
+class EVChargerAsset(EnergyAssetBase):
+    type: Literal["ev_charger"] = "ev_charger"
+    max_power_kw: float = Field(..., ge=1.0, le=350.0)
+    connector_type: str = Field(..., pattern=r"^(J1772|CCS|CHAdeMO|NACS|Type2)$")
+    charging_status: str = Field("idle", pattern=r"^(idle|charging|scheduled|complete|faulted)$")
+    session_power_kw: float = Field(0.0, ge=0.0)
+    session_energy_kwh: float = Field(0.0, ge=0.0)
 
+class HvacAsset(EnergyAssetBase):
+    type: Literal["hvac"] = "hvac"
+    mode: str = Field("off", pattern=r"^(off|heat|cool|auto|emergency_heat)$")
+    setpoint_celsius: float = Field(21.0, ge=10.0, le=35.0)
+    ambient_temp_celsius: float = Field(21.0, ge=-10.0, le=55.0)
+    outdoor_temp_celsius: Optional[float] = Field(None, ge=-30.0, le=55.0)
 
+EnergyAsset = Annotated[
+    Union[BatteryAsset, SolarInverterAsset, EVChargerAsset, HvacAsset],
+    Field(discriminator="type"),
+]
+
+# ------- Meter -------
 class Meter(BaseModel):
-    """An energy meter at a customer site."""
-    meter_id: str = Field(..., pattern=r"^meter_\d+$", description="Unique meter identifier")
+    meter_id: str = Field(..., description="Unique identifier, prefix 'meter_'")
     site_id: str = Field(..., description="FK to Site")
-    utility_meter_id: Optional[str] = Field(default=None, description="Utility-assigned meter number")
-    direction: str = Field(
-        default="net",
-        pattern=r"^(net|consumption_only|production_only)$",
-        description="Measurement direction",
-    )
-    interval_minutes: int = Field(default=15, ge=1, le=60, description="Reading interval in minutes")
+    utility_meter_id: Optional[str] = Field(None, max_length=50)
+    direction: str = Field("net", pattern=r"^(net|production_only|consumption_only)$")
+    interval_minutes: int = Field(15, ge=1)
+    status: str = Field("active", pattern=r"^(active|inactive|faulted)$")
+    reading: float = Field(0.0)
 
-    @field_validator("interval_minutes")
-    @classmethod
-    def _check_interval(cls, v: int) -> int:
-        if v not in (1, 5, 15, 30, 60):
-            raise ValueError("interval_minutes must be one of: 1, 5, 15, 30, 60")
-        return v
-
-    status: str = Field(
-        default="active",
-        pattern=r"^(active|inactive|failed)$",
-        description="Operational status",
-    )
-    reading: float = Field(default=0.0, description="Latest cumulative reading kWh")
-
-
+# ------- MeterReading -------
 class MeterReading(BaseModel):
-    """An interval meter reading record."""
-    reading_id: str = Field(..., pattern=r"^rdg_\d+$", description="Unique reading identifier")
+    reading_id: str = Field(..., description="Unique identifier, prefix 'rdg_'")
     meter_id: str = Field(..., description="FK to Meter")
-    start_time: str = Field(..., description="Interval start (ISO 8601)")
-    end_time: str = Field(..., description="Interval end (must be after start)")
-    import_kwh: float = Field(default=0.0, ge=0.0, description="Energy imported from grid kWh")
-    export_kwh: float = Field(default=0.0, ge=0.0, description="Energy exported to grid kWh")
-    net_kwh: float = Field(default=0.0, description="import - export")
-    quality: str = Field(default="good", pattern=r"^(good|estimated|invalid)$", description="Data quality flag")
+    start_time: str = Field(..., description="ISO 8601")
+    end_time: str = Field(..., description="ISO 8601")
+    import_kwh: float = Field(..., ge=0.0)
+    export_kwh: float = Field(..., ge=0.0)
+    quality: str = Field("valid", pattern=r"^(valid|estimated|invalid|substituted)$")
 
+    @computed_field
+    @property
+    def net_kwh(self) -> float:
+        return self.import_kwh - self.export_kwh
 
+# ------- Tariff -------
 class Tariff(BaseModel):
-    """A time-of-use rate tariff."""
-    tariff_id: str = Field(..., pattern=r"^tariff_\d+$", description="Unique tariff identifier")
-    name: str = Field(..., min_length=1, max_length=200, description="Tariff name")
-    utility_id: str = Field(..., description="Issuing utility")
-    customer_class: str = Field(..., pattern=r"^(residential|commercial|industrial)$",
-                                description="Customer classification")
-    peak_kwh_rate: float = Field(..., ge=0.0, description="Peak energy rate $/kWh")
-    off_peak_kwh_rate: float = Field(..., ge=0.0, description="Off-peak energy rate $/kWh")
-    partial_peak_kwh_rate: float = Field(..., ge=0.0, description="Partial-peak energy rate $/kWh")
-    peak_periods: List[PeakPeriod] = Field(default=[], description="Peak period definitions")
-    demand_charge_kw: float = Field(default=0.0, ge=0.0, description="Demand charge $/kW")
-    net_export_rate: float = Field(default=0.0, ge=0.0, description="Net export credit rate $/kWh")
-    monthly_fee: float = Field(default=0.0, ge=0.0, description="Monthly service fee")
-    effective_date: str = Field(..., description="Effective date (ISO 8601 date)")
-    expiration_date: Optional[str] = Field(default=None, description="Expiration date (ISO 8601 date), nullable")
+    tariff_id: str = Field(..., description="Unique identifier, prefix 'tar_'")
+    name: str = Field(..., min_length=1, max_length=200)
+    utility_id: str = Field(..., min_length=1, max_length=100)
+    customer_class: str = Field("residential", pattern=r"^(residential|commercial|industrial)$")
+    currency: str = Field("USD", min_length=3, max_length=3)
+    peak_kwh_rate: float = Field(..., ge=0.0)
+    off_peak_kwh_rate: float = Field(..., ge=0.0)
+    partial_peak_kwh_rate: float = Field(..., ge=0.0)
+    peak_periods: List[PeakPeriod] = Field(default_factory=list)
+    demand_charge_kw: float = Field(0.0, ge=0.0)
+    net_export_rate: float = Field(..., ge=0.0)
+    monthly_fee: float = Field(0.0, ge=0.0)
+    effective_date: str = Field(..., description="ISO 8601 date")
+    expiration_date: Optional[str] = Field(None, description="ISO 8601 date, nullable")
 
-
+# ------- DemandResponseProgram -------
 class DemandResponseProgram(BaseModel):
-    """A demand response program definition."""
-    program_id: str = Field(..., pattern=r"^drprog_\d+$", description="Unique program identifier")
-    name: str = Field(..., min_length=1, max_length=200, description="Program name")
-    utility_id: str = Field(..., description="Sponsoring utility")
-    program_type: str = Field(..., pattern=r"^(price|incentive|capacity|reserve)$",
-                              description="Program type")
-    status: str = Field(default="draft", pattern=r"^(draft|active|retired)$",
-                        description="Program lifecycle status")
-    min_reduction_kw: float = Field(..., ge=0.0, description="Minimum load reduction kW")
-    max_events_per_year: int = Field(..., ge=1, le=365, description="Max events per site per year")
-    max_event_duration_hours: float = Field(..., ge=0.5, le=24.0, description="Max event duration hours")
-    notification_lead_minutes: int = Field(..., ge=1, le=1440,
-                                           description="Minimum advance notice minutes")
-    penalty_for_non_compliance: float = Field(..., ge=0.0, description="Penalty $/kWh shortfall")
-    incentive_rate: float = Field(..., ge=0.0, description="Incentive $/kWh reduced")
-    created_at: str = Field(..., description="Creation timestamp (ISO 8601)")
+    program_id: str = Field(..., description="Unique identifier, prefix 'drp_'")
+    name: str = Field(..., min_length=1, max_length=200)
+    utility_id: str = Field(..., min_length=1, max_length=100)
+    program_type: str = Field(..., pattern=r"^(price_based|incentive_based|emergency|capacity_bidding)$")
+    status: str = Field("active", pattern=r"^(active|inactive|pending_approval|retired)$")
+    min_reduction_kw: float = Field(..., ge=0.0)
+    max_events_per_year: int = Field(..., ge=1, le=365)
+    max_event_duration_hours: float = Field(..., ge=0.5, le=24.0)
+    notification_lead_minutes: int = Field(..., ge=5, le=1440)
+    penalty_for_non_compliance: float = Field(..., ge=0.0, le=100.0)
+    incentive_rate: float = Field(..., ge=0.0)
+    created_at: str = Field(..., description="ISO 8601")
 
-
+# ------- DREvent -------
 class DREvent(BaseModel):
-    """A demand response event."""
-    event_id: str = Field(..., pattern=r"^drevent_\d+$", description="Unique event identifier")
+    event_id: str = Field(..., description="Unique identifier, prefix 'dre_'")
     program_id: str = Field(..., description="FK to DemandResponseProgram")
-    site_ids: List[str] = Field(..., description="List of participating site IDs")
-    status: str = Field(
-        default="scheduled",
-        pattern=r"^(scheduled|active|completed|expired|cancelled)$",
-        description="Event lifecycle status",
-    )
-    start_time: str = Field(..., description="Event start (ISO 8601)")
-    end_time: str = Field(..., description="Event end (ISO 8601)")
-    target_reduction_kw: float = Field(..., ge=0.0, description="Load reduction target per site")
-    actual_reduction_kw: Optional[float] = Field(default=None, description="Actual reduction measured")
-    payload_type: str = Field(default="LOAD_SHED",
-                              pattern=r"^(PRICE|LOAD_SHED|CAPACITY)$",
-                              description="Payload signal type")
-    payload_value: float = Field(default=0.0, description="Payload numeric value")
-    opt_status: str = Field(default="pending",
-                            pattern=r"^(pending|opted_in|opted_out)$",
-                            description="Overall event opt status")
-    created_at: str = Field(..., description="Creation timestamp (ISO 8601)")
+    site_ids: List[str] = Field(..., min_length=1)
+    status: str = Field("scheduled", pattern=r"^(scheduled|active|completed|cancelled|expired)$")
+    start_time: str = Field(..., description="ISO 8601")
+    end_time: str = Field(..., description="ISO 8601")
+    target_reduction_kw: float = Field(..., ge=0.0)
+    actual_reduction_kw: Optional[float] = Field(None, ge=0.0)
+    payload_type: str = Field("LOAD_SHED", pattern=r"^(PRICE|LOAD_SHED|CAPACITY)$")
+    payload_value: float = Field(..., description="Price or load value")
+    opt_status: str = Field("pending", pattern=r"^(opt_in|opt_out|pending|not_applicable)$")
+    created_at: str = Field(..., description="ISO 8601")
 
-
+# ------- DispatchSchedule -------
 class DispatchSchedule(BaseModel):
-    """A battery dispatch schedule."""
-    schedule_id: str = Field(..., pattern=r"^sch_\d+$", description="Unique schedule identifier")
-    asset_id: str = Field(..., description="FK to EnergyAsset (battery)")
-    status: str = Field(default="active", pattern=r"^(active|queued|cancelled|completed)$",
-                        description="Schedule status")
-    slots: List[ScheduleSlot] = Field(default=[], description="Time-ordered list of command slots")
-    created_at: str = Field(..., description="Creation timestamp (ISO 8601)")
+    schedule_id: str = Field(..., description="Unique identifier, prefix 'sch_'")
+    asset_id: str = Field(..., description="FK to BatteryAsset")
+    status: str = Field("active", pattern=r"^(active|completed|cancelled|failed)$")
+    slots: List[DispatchSlot] = Field(..., min_length=1, max_length=96)
+    created_at: str = Field(..., description="ISO 8601")
 
+# ------- DRAction -------
+class DRAction(BaseModel):
+    action_id: str = Field(..., description="Unique identifier, prefix 'act_'")
+    event_id: str = Field(..., description="FK to DREvent")
+    asset_id: str = Field(..., description="FK to EnergyAsset")
+    command: str = Field(..., description="Device-specific command")
+    parameters: Dict[str, Any] = Field(default_factory=dict)
+    status: str = Field("pending", pattern=r"^(pending|acknowledged|completed|failed|skipped)$")
+    started_at: Optional[str] = Field(None, description="ISO 8601")
+    completed_at: Optional[str] = Field(None, description="ISO 8601")
 
-class BatteryAction(BaseModel):
-    """An async battery dispatch action."""
-    action_id: str = Field(..., pattern=r"^act_\d+$", description="Unique action identifier")
-    asset_id: str = Field(..., description="FK to EnergyAsset (battery)")
-    status: str = Field(
-        default="pending",
-        pattern=r"^(pending|acknowledged|completed|failed|skipped)$",
-        description="Action lifecycle status",
-    )
-    command: str = Field(..., pattern=r"^(charge|discharge|idle|auto)$", description="Command issued")
-    power_kw: Optional[float] = Field(default=None, ge=0.0, description="Power rate")
-    target_soc_pct: Optional[float] = Field(default=None, ge=0.0, le=100.0, description="Target SOC")
-    duration_minutes: Optional[int] = Field(default=None, ge=1, description="Duration")
-    created_at: str = Field(..., description="Creation timestamp (ISO 8601)")
-
-
-class Alert(BaseModel):
-    """A system alert or notification."""
-    alert_id: str = Field(..., pattern=r"^alert_\d+$", description="Unique alert identifier")
+# ------- MeterAlert -------
+class MeterAlert(BaseModel):
+    alert_id: str = Field(..., description="Unique identifier, prefix 'alert_'")
     site_id: str = Field(..., description="FK to Site")
-    asset_id: Optional[str] = Field(default=None, description="FK to EnergyAsset (optional)")
-    severity: str = Field(..., pattern=r"^(info|warning|critical)$", description="Severity level")
-    alert_type: str = Field(..., pattern=r"^(hardware|communication|performance|safety|compliance)$",
-                            description="Alert category")
-    message: str = Field(..., min_length=1, max_length=2000, description="Human-readable message")
-    resolved: bool = Field(default=False, description="Whether the alert has been resolved")
-    acknowledged: bool = Field(default=False, description="Whether the alert has been acknowledged")
-    created_at: str = Field(..., description="Creation timestamp (ISO 8601)")
+    asset_type: Optional[str] = Field(None)
+    severity: str = Field(..., pattern=r"^(info|warning|critical)$")
+    alert_type: str = Field(..., description="Alert category")
+    message: str = Field(..., min_length=1, max_length=500)
+    value: float = Field(...)
+    threshold: float = Field(...)
+    acknowledged: bool = Field(False)
+    created_at: str = Field(..., description="ISO 8601")
+    resolved_at: Optional[str] = Field(None, description="ISO 8601")
 
+# ------- Enrollment record (internal) -------
+class EnrollmentRecord(BaseModel):
+    site_id: str
+    program_id: str
+    enrollment_date: str
+    status: str = "active"
 
-class GridFlowScenario(BaseModel):
-    """Top-level scenario model holding the full platform state."""
-    current_time: str = Field(default="2024-01-01T00:00:00Z", description="Current simulation time (ISO 8601)")
+# ===================================================================
+# Main state model
+# ===================================================================
 
-    # -- Counters --
-    site_counter: int = Field(default=0, ge=0)
-    asset_counter: int = Field(default=0, ge=0)
-    meter_counter: int = Field(default=0, ge=0)
-    reading_counter: int = Field(default=0, ge=0)
-    tariff_counter: int = Field(default=0, ge=0)
-    program_counter: int = Field(default=0, ge=0)
-    event_counter: int = Field(default=0, ge=0)
-    schedule_counter: int = Field(default=0, ge=0)
-    action_counter: int = Field(default=0, ge=0)
-    alert_counter: int = Field(default=0, ge=0)
+class GridFlowState(BaseModel):
+    """Complete state of the GridFlow environment."""
 
-    # -- Data stores --
-    sites: Dict[str, Site] = Field(default={}, description="All sites, keyed by site_id")
-    assets: Dict[str, EnergyAsset] = Field(default={}, description="All assets, keyed by asset_id")
-    meters: Dict[str, Meter] = Field(default={}, description="All meters, keyed by meter_id")
-    meter_readings: Dict[str, MeterReading] = Field(default={}, description="All meter readings, keyed by reading_id")
-    tariffs: Dict[str, Tariff] = Field(default={}, description="All tariffs, keyed by tariff_id")
-    dr_programs: Dict[str, DemandResponseProgram] = Field(default={}, description="All DR programs, keyed by program_id")
-    dr_events: Dict[str, DREvent] = Field(default={}, description="All DR events, keyed by event_id")
-    dispatch_schedules: Dict[str, DispatchSchedule] = Field(default={}, description="Battery schedules, keyed by schedule_id")
-    battery_actions: Dict[str, BatteryAction] = Field(default={}, description="Async dispatch actions, keyed by action_id")
-    alerts: Dict[str, Alert] = Field(default={}, description="System alerts, keyed by alert_id")
+    # Counters for auto-generation
+    site_counter: int = Field(5, ge=0)  # starts at 5 because 5 pre-populated
+    asset_counter: int = Field(10, ge=0)
+    meter_counter: int = Field(5, ge=0)
+    reading_counter: int = Field(0, ge=0)
+    tariff_counter: int = Field(4, ge=0)
+    program_counter: int = Field(3, ge=0)
+    event_counter: int = Field(1, ge=0)
+    schedule_counter: int = Field(0, ge=0)
+    action_counter: int = Field(0, ge=0)
+    alert_counter: int = Field(0, ge=0)
+    enrollment_counter: int = Field(3, ge=0)
 
-    # -- Cross-reference stores --
-    site_enrollments: Dict[str, List[str]] = Field(
-        default={}, description="site_id -> list of program_ids the site is enrolled in"
-    )
-    program_enrollments: Dict[str, List[str]] = Field(
-        default={}, description="program_id -> list of site_ids enrolled"
-    )
-    event_site_opt_status: Dict[str, Dict[str, str]] = Field(
-        default={}, description="event_id -> {site_id: opt_status}"
-    )
-    site_event_counts: Dict[str, Dict[str, int]] = Field(
-        default={}, description="site_id -> {year: count}"
-    )
-    site_names: Dict[str, str] = Field(
-        default={}, description="site_name -> site_id lookup for uniqueness"
-    )
-    tariff_names_by_utility: Dict[str, Dict[str, str]] = Field(
-        default={}, description="utility_id -> {tariff_name -> tariff_id}"
-    )
+    current_time: str = Field("2024-07-15T10:00:00Z", description="Simulation time, ISO 8601")
+
+    # Data stores
+    sites: Dict[str, Site] = Field(default_factory=dict)
+    assets: Dict[str, EnergyAsset] = Field(default_factory=dict)
+    meters: Dict[str, Meter] = Field(default_factory=dict)
+    meter_readings: Dict[str, MeterReading] = Field(default_factory=dict)
+    tariffs: Dict[str, Tariff] = Field(default_factory=dict)
+    dr_programs: Dict[str, DemandResponseProgram] = Field(default_factory=dict)
+    dr_events: Dict[str, DREvent] = Field(default_factory=dict)
+    dispatch_schedules: Dict[str, DispatchSchedule] = Field(default_factory=dict)
+    dr_actions: Dict[str, DRAction] = Field(default_factory=dict)
+    alerts: Dict[str, MeterAlert] = Field(default_factory=dict)
+
+    # Enrollments: program_id -> { site_id: enrollment_date }
+    enrollments: Dict[str, Dict[str, str]] = Field(default_factory=dict)
+    # Event counters per site per program: site_id -> { program_id: count }
+    event_counts: Dict[str, Dict[str, int]] = Field(default_factory=dict)
+    # Monthly net metering tracking: site_id -> {month: str, import_kwh: float, export_kwh: float}
+    monthly_net_metering: Dict[str, Dict[str, float]] = Field(default_factory=dict)
+
+    # Pre-populated data — loaded once via model defaults builder
+    # We use model_validator to fill initial data if empty
+    _initialized: bool = False
+
+    @model_validator(mode="after")
+    def _load_reference_data(self) -> "GridFlowState":
+        if self._initialized:
+            return self
+        if self.sites:
+            # Already populated (e.g. from serialisation); skip
+            object.__setattr__(self, "_initialized", True)
+            return self
+
+        ct = self.current_time  # "2024-07-15T10:00:00Z"
+        # --- Tariffs ---
+        tariffs = {
+            "tar_pge_tou_c": Tariff(
+                tariff_id="tar_pge_tou_c", name="PG&E E-TOU-C", utility_id="PGE",
+                customer_class="residential", peak_kwh_rate=0.42, off_peak_kwh_rate=0.28,
+                partial_peak_kwh_rate=0.32, peak_periods=[PeakPeriod(days="Mon-Fri", start_hour=16, end_hour=21)],
+                net_export_rate=0.05, effective_date="2024-01-01", monthly_fee=10.0,
+            ),
+            "tar_pge_e19": Tariff(
+                tariff_id="tar_pge_e19", name="PG&E E-19", utility_id="PGE",
+                customer_class="commercial", peak_kwh_rate=0.18, off_peak_kwh_rate=0.12,
+                partial_peak_kwh_rate=0.15, peak_periods=[PeakPeriod(days="Mon-Fri", start_hour=12, end_hour=18)],
+                demand_charge_kw=15.25, net_export_rate=0.04, effective_date="2024-01-01", monthly_fee=25.0,
+            ),
+            "tar_sce_tou_8": Tariff(
+                tariff_id="tar_sce_tou_8", name="SCE TOU-8", utility_id="SCE",
+                customer_class="commercial", peak_kwh_rate=0.20, off_peak_kwh_rate=0.14,
+                partial_peak_kwh_rate=0.16, peak_periods=[PeakPeriod(days="Mon-Fri", start_hour=14, end_hour=20)],
+                demand_charge_kw=18.50, net_export_rate=0.06, effective_date="2024-01-01", monthly_fee=30.0,
+            ),
+            "tar_ladwp_r1": Tariff(
+                tariff_id="tar_ladwp_r1", name="LADWP R-1", utility_id="LADWP",
+                customer_class="residential", peak_kwh_rate=0.15, off_peak_kwh_rate=0.11,
+                partial_peak_kwh_rate=0.13, peak_periods=[PeakPeriod(days="Mon-Fri", start_hour=13, end_hour=17)],
+                net_export_rate=0.03, effective_date="2024-01-01", monthly_fee=5.0,
+            ),
+        }
+        self.tariffs = tariffs
+
+        # --- Sites ---
+        sites = {
+            "site_demo_home": Site(
+                site_id="site_demo_home", name="Green Home Solar", address="123 Oak St, Sacramento, CA",
+                utility_id="PGE", tariff_id="tar_pge_tou_c", capacity_kw=10.0,
+                net_metering_enabled=True, status="active", timezone="America/Los_Angeles", created_at="2024-01-15T08:00:00Z",
+            ),
+            "site_demo_warehouse": Site(
+                site_id="site_demo_warehouse", name="Acme Warehouse", address="456 Industrial Blvd, Los Angeles, CA",
+                utility_id="SCE", tariff_id="tar_sce_tou_8", capacity_kw=500.0,
+                net_metering_enabled=False, status="active", timezone="America/Los_Angeles", created_at="2024-02-01T09:00:00Z",
+            ),
+            "site_demo_office": Site(
+                site_id="site_demo_office", name="Bright Office Park", address="789 Commerce Dr, San Jose, CA",
+                utility_id="PGE", tariff_id="tar_pge_e19", capacity_kw=150.0,
+                net_metering_enabled=False, status="active", timezone="America/Los_Angeles", created_at="2024-03-10T10:00:00Z",
+            ),
+            "site_pending": Site(
+                site_id="site_pending", name="New Build Solar", address="321 Elm St, Fresno, CA",
+                utility_id="PGE", tariff_id=None, capacity_kw=8.0,
+                net_metering_enabled=False, status="pending_commissioning", timezone="America/Los_Angeles", created_at="2024-06-01T12:00:00Z",
+            ),
+            "site_retired": Site(
+                site_id="site_retired", name="Old Factory Site", address="555 Industrial Way, Los Angeles, CA",
+                utility_id="LADWP", tariff_id=None, capacity_kw=1000.0,
+                net_metering_enabled=False, status="decommissioned", timezone="America/Los_Angeles", created_at="2023-01-01T00:00:00Z",
+            ),
+        }
+        self.sites = sites
+
+        # --- Assets ---
+        assets: Dict[str, EnergyAsset] = {
+            "asset_bat_1": BatteryAsset(
+                asset_id="asset_bat_1", site_id="site_demo_home", name="Garage Tesla PW2",
+                manufacturer="Tesla", model="Powerwall 2", status="online",
+                capacity_kwh=13.5, usable_capacity_kwh=13.5, max_charge_power_kw=5.0,
+                max_discharge_power_kw=5.0, soc_pct=75.0, current_power_kw=0.0,
+                created_at="2024-01-15T09:00:00Z",
+            ),
+            "asset_sol_1": SolarInverterAsset(
+                asset_id="asset_sol_1", site_id="site_demo_home", name="Roof Array 1",
+                manufacturer="Enphase", model="IQ7+", status="online",
+                peak_power_kw=5.2, current_production_kw=3.1, daily_yield_kwh=12.4, total_yield_kwh=4520.0,
+                created_at="2024-01-15T09:00:00Z",
+            ),
+            "asset_ev_1": EVChargerAsset(
+                asset_id="asset_ev_1", site_id="site_demo_home", name="Driveway Charger",
+                manufacturer="ChargePoint", model="CPH50", status="online",
+                max_power_kw=7.2, connector_type="J1772",
+                created_at="2024-01-20T10:00:00Z",
+            ),
+            "asset_hvac_1": HvacAsset(
+                asset_id="asset_hvac_1", site_id="site_demo_home", name="Upstairs Thermostat",
+                manufacturer="Nest", model="Learning T4", status="online",
+                mode="cool", setpoint_celsius=22.0, ambient_temp_celsius=24.5, outdoor_temp_celsius=32.0,
+                created_at="2024-01-15T09:00:00Z",
+            ),
+            "asset_bat_2": BatteryAsset(
+                asset_id="asset_bat_2", site_id="site_demo_warehouse", name="Battery Bank A",
+                manufacturer="LG", model="RESU Prime", status="online",
+                capacity_kwh=200.0, usable_capacity_kwh=190.0, max_charge_power_kw=100.0,
+                max_discharge_power_kw=100.0, soc_pct=60.0, current_power_kw=0.0,
+                created_at="2024-02-01T10:00:00Z",
+            ),
+            "asset_sol_2": SolarInverterAsset(
+                asset_id="asset_sol_2", site_id="site_demo_warehouse", name="Roof Array South",
+                manufacturer="SolarEdge", model="SE100K", status="online",
+                peak_power_kw=150.0, current_production_kw=85.0, daily_yield_kwh=340.0, total_yield_kwh=52000.0,
+                created_at="2024-02-01T10:00:00Z",
+            ),
+            "asset_sol_3": SolarInverterAsset(
+                asset_id="asset_sol_3", site_id="site_demo_warehouse", name="Roof Array North",
+                manufacturer="SolarEdge", model="SE66.6K", status="online",
+                peak_power_kw=100.0, current_production_kw=40.0, daily_yield_kwh=160.0, total_yield_kwh=24000.0,
+                created_at="2024-02-01T10:00:00Z",
+            ),
+            "asset_ev_2": EVChargerAsset(
+                asset_id="asset_ev_2", site_id="site_demo_office", name="Fleet Charger 1",
+                manufacturer="Tesla", model="Wall Connector", status="online",
+                max_power_kw=11.5, connector_type="NACS",
+                created_at="2024-03-10T11:00:00Z",
+            ),
+            "asset_ev_3": EVChargerAsset(
+                asset_id="asset_ev_3", site_id="site_demo_office", name="Fleet Charger 2",
+                manufacturer="Tesla", model="Wall Connector", status="online",
+                max_power_kw=11.5, connector_type="NACS",
+                created_at="2024-03-10T11:00:00Z",
+            ),
+            "asset_bat_3": BatteryAsset(
+                asset_id="asset_bat_3", site_id="site_demo_office", name="Basement UPS",
+                manufacturer="Tesla", model="Powerpack", status="online",
+                capacity_kwh=27.0, usable_capacity_kwh=25.0, max_charge_power_kw=10.0,
+                max_discharge_power_kw=10.0, soc_pct=95.0, current_power_kw=0.0,
+                created_at="2024-03-10T11:00:00Z",
+            ),
+        }
+        self.assets = assets
+
+        # --- Meters ---
+        meters = {
+            "meter_home": Meter(
+                meter_id="meter_home", site_id="site_demo_home", utility_meter_id="1000123456",
+                direction="net", interval_minutes=15, status="active",
+            ),
+            "meter_wh": Meter(
+                meter_id="meter_wh", site_id="site_demo_warehouse", utility_meter_id="2000789012",
+                direction="net", interval_minutes=15, status="active",
+            ),
+            "meter_off": Meter(
+                meter_id="meter_off", site_id="site_demo_office", utility_meter_id="2000345678",
+                direction="net", interval_minutes=15, status="active",
+            ),
+            "meter_new": Meter(
+                meter_id="meter_new", site_id="site_pending", utility_meter_id=None,
+                direction="net", interval_minutes=15, status="inactive",
+            ),
+            "meter_old": Meter(
+                meter_id="meter_old", site_id="site_retired", utility_meter_id="1000987654",
+                direction="production_only", interval_minutes=60, status="inactive",
+            ),
+        }
+        self.meters = meters
+
+        # --- DR Programs ---
+        drp_summer = DemandResponseProgram(
+            program_id="drp_summer", name="Summer Peak Saver", utility_id="PGE",
+            program_type="price_based", min_reduction_kw=3.0, max_events_per_year=15,
+            max_event_duration_hours=4.0, notification_lead_minutes=30,
+            penalty_for_non_compliance=2.0, incentive_rate=0.50,
+            created_at="2024-01-01T00:00:00Z",
+        )
+        drp_capacity = DemandResponseProgram(
+            program_id="drp_capacity", name="Capacity Bidding Program", utility_id="SCE",
+            program_type="capacity_bidding", min_reduction_kw=50.0, max_events_per_year=30,
+            max_event_duration_hours=6.0, notification_lead_minutes=60,
+            penalty_for_non_compliance=5.0, incentive_rate=0.75,
+            created_at="2024-01-01T00:00:00Z",
+        )
+        drp_emergency = DemandResponseProgram(
+            program_id="drp_emergency", name="Emergency Load Response", utility_id="PGE",
+            program_type="emergency", min_reduction_kw=5.0, max_events_per_year=10,
+            max_event_duration_hours=2.0, notification_lead_minutes=15,
+            penalty_for_non_compliance=10.0, incentive_rate=1.25,
+            created_at="2024-01-01T00:00:00Z",
+        )
+        self.dr_programs = {
+            "drp_summer": drp_summer,
+            "drp_capacity": drp_capacity,
+            "drp_emergency": drp_emergency,
+        }
+
+        # --- Enrollments ---
+        three_months_ago = "2024-04-15T10:00:00Z"
+        six_months_ago = "2024-01-15T10:00:00Z"
+        two_months_ago = "2024-05-15T10:00:00Z"
+        self.enrollments = {
+            "drp_summer": {
+                "site_demo_home": three_months_ago,
+                "site_demo_office": two_months_ago,
+            },
+            "drp_capacity": {
+                "site_demo_warehouse": six_months_ago,
+            },
+        }
+
+        # --- Event counts ---
+        self.event_counts = {
+            "site_demo_home": {"drp_summer": 2},
+            "site_demo_office": {"drp_summer": 1},
+            "site_demo_warehouse": {"drp_capacity": 5},
+        }
+
+        # --- Pre-created DR Event ---
+        # T+45min = 10:45, T+3h45min = 13:45
+        dre_upcoming = DREvent(
+            event_id="dre_upcoming", program_id="drp_summer",
+            site_ids=["site_demo_home", "site_demo_office"],
+            status="scheduled",
+            start_time="2024-07-15T10:45:00Z",
+            end_time="2024-07-15T13:45:00Z",
+            target_reduction_kw=5.0,
+            payload_type="LOAD_SHED", payload_value=5.0,
+            opt_status="pending",
+            created_at="2024-07-15T09:00:00Z",
+        )
+        self.dr_events = {"dre_upcoming": dre_upcoming}
+
+        object.__setattr__(self, "_initialized", True)
+        return self
 
 
 DATABASE_SCHEMA = [
-    PeakPeriod,
-    ScheduleSlot,
-    Site,
-    EnergyAsset,
-    Meter,
-    MeterReading,
-    Tariff,
-    DemandResponseProgram,
-    DREvent,
-    DispatchSchedule,
-    BatteryAction,
-    Alert,
-    GridFlowScenario,
+    PeakPeriod, DispatchSlot, Site, EnergyAssetBase,
+    BatteryAsset, SolarInverterAsset, EVChargerAsset, HvacAsset,
+    Meter, MeterReading, Tariff, DemandResponseProgram, DREvent,
+    DispatchSchedule, DRAction, MeterAlert, EnrollmentRecord,
+    GridFlowState,
 ]
 
+# ===================================================================
+# 2  Environment class
+# ===================================================================
 
-# ---------------------------------------------------------------------------
-# Environment Class
-# ---------------------------------------------------------------------------
+VALID_ASSET_TYPES = {"battery", "solar_inverter", "ev_charger", "hvac"}
+VALID_DR_PROGRAM_TYPES = {"price_based", "incentive_based", "emergency", "capacity_bidding"}
+BATTERY_COMMANDS = {"charge", "discharge", "idle", "auto"}
+
+# Sentinel to distinguish "not passed" from "explicit None" for tariff_id
+_TARIFF_UNCHANGED = "___TARIFF_UNCHANGED___"
+
+# Read-only setting keys per asset type (internal)
+READ_ONLY_KEYS: Dict[str, set] = {
+    "battery": {"soc_pct", "current_power_kw", "charge_discharge_cycles", "type", "asset_id", "site_id", "created_at", "status", "last_telemetry_at"},
+    "solar_inverter": {"current_production_kw", "daily_yield_kwh", "total_yield_kwh", "is_read_only", "type", "asset_id", "site_id", "created_at", "status", "last_telemetry_at"},
+    "ev_charger": {"charging_status", "session_power_kw", "session_energy_kwh", "type", "asset_id", "site_id", "created_at", "status", "last_telemetry_at"},
+    "hvac": {"ambient_temp_celsius", "outdoor_temp_celsius", "type", "asset_id", "site_id", "created_at", "status", "last_telemetry_at"},
+}
+
 
 class GridFlow:
-    """Distributed Energy Resource Management (DERM) platform.
+    """GridFlow — Distributed Energy Resource Management (DERM) Platform.
 
-    Manages customer sites with solar, battery, EV charger, and HVAC assets;
-    enrolled in demand response programs; dispatching batteries against
-    time-of-use tariffs; and monitoring energy production/consumption.
+    All state lives in ``self.config`` (a ``GridFlowState`` instance).
     """
 
     def __init__(self, config: dict):
-        """Initialize the environment; ALL state lives in self.config."""
-        self.config = GridFlowScenario(**config)
+        self.config = GridFlowState(**config)
 
     # ------------------------------------------------------------------
-    # Internal Helpers
+    # Internal helpers
     # ------------------------------------------------------------------
+
+    def _update_event_statuses(self) -> None:
+        """Auto-transition DR events and timeout EV charger sessions."""
+        ct = self.config.current_time
+        ct_min = _time_to_minutes(ct)
+        events_to_update: Dict[str, DREvent] = {}
+        for eid, ev in self.config.dr_events.items():
+            updated = ev.model_copy()
+            start_min = _time_to_minutes(ev.start_time)
+            end_min = _time_to_minutes(ev.end_time)
+            if ev.status == "scheduled" and ct_min >= start_min and end_min > start_min:
+                updated.status = "active"
+            if ev.status == "active" and ct_min >= end_min:
+                updated.status = "completed"
+            if updated.status != ev.status:
+                events_to_update[eid] = updated
+        for eid, ev in events_to_update.items():
+            self.config.dr_events[eid] = ev
+
+        # G46: Auto-stop EV charger sessions after 8 hours of continuous charging
+        for aid in list(self.config.assets.keys()):
+            asset = self.config.assets[aid]
+            if asset.type != "ev_charger":
+                continue
+            ev = asset  # type: ignore[assignment]
+            if ev.charging_status != "charging":
+                continue
+            session_start = ev.settings.get("session_start_time")
+            if session_start is None:
+                continue
+            elapsed = _minutes_from_current(ct, session_start)
+            if elapsed >= 480:
+                # Timeout — automatically stop the session and set faulted
+                ev.charging_status = "faulted"
+                ev.session_power_kw = 0.0
+                new_settings = dict(ev.settings)
+                new_settings["fault_reason"] = "session_timeout"
+                new_settings.pop("session_start_time", None)
+                ev.settings = new_settings
+                self.config.assets[aid] = ev
 
     def _next_id(self, prefix: str, counter_attr: str) -> str:
-        """Generate the next sequential ID."""
-        n = getattr(self.config, counter_attr) + 1
-        setattr(self.config, counter_attr, n)
-        return f"{prefix}{n:03d}"
-
-    def _next_site_id(self) -> str:
-        return self._next_id("site_", "site_counter")
-
-    def _next_asset_id(self) -> str:
-        return self._next_id("asset_", "asset_counter")
-
-    def _next_meter_id(self) -> str:
-        return self._next_id("meter_", "meter_counter")
-
-    def _next_reading_id(self) -> str:
-        return self._next_id("rdg_", "reading_counter")
-
-    def _next_tariff_id(self) -> str:
-        return self._next_id("tariff_", "tariff_counter")
-
-    def _next_program_id(self) -> str:
-        return self._next_id("drprog_", "program_counter")
-
-    def _next_event_id(self) -> str:
-        return self._next_id("drevent_", "event_counter")
-
-    def _next_schedule_id(self) -> str:
-        return self._next_id("sch_", "schedule_counter")
-
-    def _next_action_id(self) -> str:
-        return self._next_id("act_", "action_counter")
-
-    def _next_alert_id(self) -> str:
-        return self._next_id("alert_", "alert_counter")
+        c = getattr(self.config, counter_attr) + 1
+        setattr(self.config, counter_attr, c)
+        return f"{prefix}{c}"
 
     def _get_site(self, site_id: str) -> Site:
-        site = self.config.sites.get(site_id)
-        if not site:
-            raise ValueError(f"Site {site_id} not found")
-        return site
+        s = self.config.sites.get(site_id)
+        if s is None:
+            raise ValueError("SiteNotFound")
+        return s
 
     def _get_asset(self, asset_id: str) -> EnergyAsset:
-        asset = self.config.assets.get(asset_id)
-        if not asset:
-            raise ValueError(f"Asset {asset_id} not found")
-        return asset
+        a = self.config.assets.get(asset_id)
+        if a is None:
+            raise ValueError("AssetNotFound")
+        return a
+
+    def _get_meter(self, meter_id: str) -> Meter:
+        m = self.config.meters.get(meter_id)
+        if m is None:
+            raise ValueError("MeterNotFound")
+        return m
 
     def _get_tariff(self, tariff_id: str) -> Tariff:
-        tariff = self.config.tariffs.get(tariff_id)
-        if not tariff:
-            raise ValueError(f"Tariff {tariff_id} not found")
-        return tariff
+        t = self.config.tariffs.get(tariff_id)
+        if t is None:
+            raise ValueError("TariffNotFound")
+        return t
 
     def _get_program(self, program_id: str) -> DemandResponseProgram:
-        prog = self.config.dr_programs.get(program_id)
-        if not prog:
-            raise ValueError(f"DR program {program_id} not found")
-        return prog
+        p = self.config.dr_programs.get(program_id)
+        if p is None:
+            raise ValueError("ProgramNotFound")
+        return p
 
     def _get_event(self, event_id: str) -> DREvent:
-        event = self.config.dr_events.get(event_id)
-        if not event:
-            raise ValueError(f"DR event {event_id} not found")
-        return event
+        e = self.config.dr_events.get(event_id)
+        if e is None:
+            raise ValueError("EventNotFound")
+        return e
 
-    def _create_alert(self, site_id: str, severity: str, alert_type: str, message: str,
-                      asset_id: Optional[str] = None) -> str:
-        alert_id = self._next_alert_id()
-        alert = Alert(
-            alert_id=alert_id,
-            site_id=site_id,
-            asset_id=asset_id,
-            severity=severity,
-            alert_type=alert_type,
-            message=message,
-            created_at=self.config.current_time,
-        )
-        self.config.alerts[alert_id] = alert
-        return alert_id
-
-    def _check_site_has_active_dr_events(self, site_id: str) -> bool:
-        """Check if a site has any active (scheduled or active) DR events."""
-        for event in self.config.dr_events.values():
-            if site_id in event.site_ids and event.status in ("scheduled", "active"):
+    def _has_dispatchable_assets(self, site_id: str) -> bool:
+        """Check if a site has dispatchable assets (battery or EV charger)."""
+        for a in self.config.assets.values():
+            if a.site_id == site_id and a.type in ("battery", "ev_charger"):
                 return True
         return False
 
-    def _check_site_has_active_schedules(self, site_id: str) -> bool:
-        """Check if a site has any active battery dispatch schedules."""
-        site_assets = [a for a in self.config.assets.values() if a.site_id == site_id]
-        asset_ids = {a.asset_id for a in site_assets}
-        for sch in self.config.dispatch_schedules.values():
-            if sch.asset_id in asset_ids and sch.status == "active":
-                return True
-        return False
-
-    def _count_assets_at_site(self, site_id: str) -> int:
+    def _site_asset_count(self, site_id: str) -> int:
         return sum(1 for a in self.config.assets.values() if a.site_id == site_id)
 
-    def _get_site_asset_summary(self, site_id: str) -> dict:
-        """Gather counts of assets at a site by type."""
-        assets = [a for a in self.config.assets.values() if a.site_id == site_id]
-        return {
-            "total": len(assets),
-            "batteries": sum(1 for a in assets if a.type == "battery"),
-            "solar_inverters": sum(1 for a in assets if a.type == "solar_inverter"),
-            "ev_chargers": sum(1 for a in assets if a.type == "ev_charger"),
-            "hvac": sum(1 for a in assets if a.type == "hvac"),
-        }
-
-    def _get_site_meters(self, site_id: str) -> List[Meter]:
-        return [m for m in self.config.meters.values() if m.site_id == site_id]
-
-    def _count_concurrent_dr_events(self, site_id: str, start_time: str, end_time: str) -> int:
-        """Count scheduled/active DR events whose time window overlaps with the given [start_time, end_time)."""
-        count = 0
-        for event in self.config.dr_events.values():
-            if site_id in event.site_ids and event.status in ("scheduled", "active"):
-                if event.start_time < end_time and event.end_time > start_time:
-                    count += 1
-        return count
-
-    def _count_site_events_in_year(self, site_id: str, year: str) -> int:
-        """Get the count of events a site has had in a given year."""
-        return self.config.site_event_counts.get(site_id, {}).get(year, 0)
-
-    def _increment_site_event_count(self, site_id: str, year: str) -> None:
-        """Increment the annual event count for a site."""
-        if site_id not in self.config.site_event_counts:
-            self.config.site_event_counts[site_id] = {}
-        self.config.site_event_counts[site_id][year] = (
-            self.config.site_event_counts[site_id].get(year, 0) + 1
-        )
-
-    def _validate_site_status_transition(self, site: Site, new_status: str) -> None:
-        """Validate allowed status transitions."""
-        valid = {
-            "pending_commissioning": ("active", "inactive", "decommissioned"),
-            "active": ("inactive", "decommissioned"),
-            "inactive": ("active", "decommissioned"),
-            "decommissioned": (),
-        }
-        allowed = valid.get(site.status, ())
-        if new_status not in allowed:
-            raise ValueError(
-                f"Cannot transition site from '{site.status}' to '{new_status}'. "
-                f"Allowed: {allowed}"
-            )
-
-    def _parse_iso_date(self, iso_str: str) -> str:
-        """Extract YYYY-MM-DD from an ISO 8601 string."""
-        return iso_str[:10]
-
-    def _parse_year(self, iso_str: str) -> str:
-        """Extract YYYY from an ISO 8601 string."""
-        return iso_str[:4]
-
-    def _iso_to_minutes_diff(self, start: str, end: str) -> int:
-        """Compute approximate minutes between two ISO 8601 strings."""
-        try:
-            ds, ts = start.split("T")
-            de, te = end.split("T")
-            sh, sm = int(ts[:2]), int(ts[3:5])
-            eh, em = int(te[:2]), int(te[3:5])
-            return max(0, (eh - sh) * 60 + (em - sm))
-        except Exception:
-            return 0
-
-    def _iso_to_hours_diff(self, start: str, end: str) -> float:
-        """Compute approximate hours between two ISO 8601 strings."""
-        return self._iso_to_minutes_diff(start, end) / 60.0
-
-    def _prune_readings(self) -> None:
-        """Remove meter readings older than 90 days from current_time."""
-        try:
-            cutoff_date = self._parse_iso_date(self.config.current_time)
-            cy = int(cutoff_date[:4])
-            cm = int(cutoff_date[5:7])
-            cd = int(cutoff_date[8:10])
-            # Calculate 90 days ago
-            from datetime import date, timedelta
-            cutoff = date(cy, cm, cd) - timedelta(days=90)
-            cutoff_str = cutoff.isoformat()
-        except Exception:
-            return  # If parsing fails, skip pruning
-
-        to_remove = []
-        for rid, reading in self.config.meter_readings.items():
-            try:
-                reading_date = self._parse_iso_date(reading.start_time)
-                if reading_date < cutoff_str:
-                    to_remove.append(rid)
-            except Exception:
-                continue
-
-        for rid in to_remove:
-            del self.config.meter_readings[rid]
-
-    def _find_default_tariff(self, utility_id: str) -> Optional[str]:
-        """Find the first residential tariff for a utility, or any tariff."""
-        for t in self.config.tariffs.values():
-            if t.utility_id == utility_id and t.customer_class == "residential":
-                return t.tariff_id
-        for t in self.config.tariffs.values():
-            if t.utility_id == utility_id:
-                return t.tariff_id
+    def _find_default_tariff(self, utility_id: str, customer_class: str = "residential") -> Optional[str]:
+        for tid, t in self.config.tariffs.items():
+            if t.utility_id == utility_id and t.customer_class == customer_class:
+                return tid
         return None
 
-    def _advance_battery_actions(self) -> None:
-        """Auto-advance pending battery actions through their lifecycle."""
-        for action in self.config.battery_actions.values():
-            if action.status == "pending":
-                action.status = "acknowledged"
-            elif action.status == "acknowledged":
-                asset = self.config.assets.get(action.asset_id)
-                if asset and asset.type == "battery" and asset.status == "online":
-                    # Apply the action to the battery state
-                    if action.command == "idle":
-                        asset.current_power_kw = 0.0
-                    elif action.command in ("charge", "discharge"):
-                        power = action.power_kw if action.power_kw is not None else (
-                            asset.max_charge_power_kw if action.command == "charge" else asset.max_discharge_power_kw
-                        )
-                        if action.command == "charge":
-                            asset.current_power_kw = -abs(power) if power else 0.0
-                            if action.target_soc_pct is not None:
-                                asset.soc_pct = min(action.target_soc_pct, 100.0)
-                            elif asset.soc_pct is not None:
-                                charge_kwh = (power or 0) * (action.duration_minutes or 15) / 60.0
-                                soc_delta = charge_kwh / (asset.usable_capacity_kwh or asset.capacity_kwh or 10.0) * 100.0
-                                asset.soc_pct = min(100.0, (asset.soc_pct or 50.0) + soc_delta)
-                        else:  # discharge
-                            asset.current_power_kw = abs(power) if power else 0.0
-                            if action.target_soc_pct is not None:
-                                asset.soc_pct = max(action.target_soc_pct, asset.min_soc_pct or 0.0)
-                            elif asset.soc_pct is not None:
-                                discharge_kwh = (power or 0) * (action.duration_minutes or 15) / 60.0
-                                soc_delta = discharge_kwh / (asset.usable_capacity_kwh or asset.capacity_kwh or 10.0) * 100.0
-                                asset.soc_pct = max(asset.min_soc_pct or 0.0, (asset.soc_pct or 50.0) - soc_delta)
-                    action.status = "completed"
-                else:
-                    action.status = "failed"
+    def _auto_transition_site_tariff(self, site: Site) -> None:
+        """Auto-assign default tariff when transitioning to active."""
+        if site.tariff_id is not None:
+            return
+        default = self._find_default_tariff(site.utility_id)
+        if default is not None:
+            site.tariff_id = default
+            self.config.sites[site.site_id] = site
 
-    def _ev_charger_auto_fault_check(self) -> None:
-        """Check all EV chargers and auto-fault those charging for >8 hours."""
-        for asset in self.config.assets.values():
-            if asset.type == "ev_charger" and asset.charging_status == "charging":
-                if asset.session_start_time is not None:
-                    duration_minutes = self._iso_to_minutes_diff(asset.session_start_time, self.config.current_time)
-                    if duration_minutes > 480:  # 8 hours = 480 minutes
-                        asset.charging_status = "faulted"
-                        asset.session_power_kw = 0.0
-                        self._create_alert(
-                            site_id=asset.site_id,
-                            severity="warning",
-                            alert_type="performance",
-                            message=f"EV charger {asset.asset_id} auto-faulted after 8+ hours continuous charging",
-                            asset_id=asset.asset_id,
-                        )
+    def _paginate(self, items: list, page: int, per_page: int) -> dict:
+        """Return dict with 'items', 'total', 'page'."""
+        total = len(items)
+        start = (page - 1) * per_page
+        end = start + per_page
+        return {"items": items[start:end], "total": total, "page": page}
 
-    def _cancel_overlapping_schedule_slots(self, event_start: str, event_end: str, site_ids: List[str]) -> None:
-        """Mark battery schedule slots overlapping with a DR event window as skipped."""
-        site_asset_ids = {
-            a.asset_id for a in self.config.assets.values()
-            if a.site_id in site_ids and a.type == "battery"
-        }
-        for sch in self.config.dispatch_schedules.values():
-            if sch.asset_id not in site_asset_ids or sch.status != "active":
+    def _enabled_site_ids(self, site_id: str) -> list:
+        """Return site_ids that are targeted AND enrolled in the event's program."""
+        # Used for overlap checks
+        return [site_id]
+
+    def _get_asset_type(self, asset: EnergyAsset) -> str:
+        return asset.type  # type: ignore[return-value]
+
+    def _asset_as_dict(self, asset: EnergyAsset) -> dict:
+        return asset.model_dump()
+
+    def _check_name_uniqueness(self, name: str, exclude_site_id: Optional[str] = None) -> None:
+        for sid, s in self.config.sites.items():
+            if sid == exclude_site_id:
                 continue
-            any_skipped = False
-            all_skipped = True
-            for slot in sch.slots:
-                # Check if slot overlaps with event window
-                if slot.start_time < event_end and slot.end_time > event_start:
-                    slot.skipped = True
-                    any_skipped = True
-                elif not slot.skipped:
-                    all_skipped = False
-            if any_skipped:
-                site_id = self.config.assets[sch.asset_id].site_id
-                self._create_alert(
-                    site_id=site_id,
-                    severity="info",
-                    alert_type="compliance",
-                    message=f"Battery schedule {sch.schedule_id} for {sch.asset_id}: "
-                            f"overlapping slots skipped due to conflicting DR event window",
-                    asset_id=sch.asset_id,
-                )
-                if all_skipped:
-                    sch.status = "cancelled"
+            if s.name == name:
+                raise ValueError("DuplicateName")
+
+    def _check_tariff_name_uniqueness(self, name: str, utility_id: str, exclude_id: Optional[str] = None) -> None:
+        for tid, t in self.config.tariffs.items():
+            if tid == exclude_id:
+                continue
+            if t.name == name and t.utility_id == utility_id:
+                raise ValueError("DuplicateTariffName")
+
+    def _count_active_events_for_site(self, site_id: str) -> int:
+        count = 0
+        for ev in self.config.dr_events.values():
+            if site_id in ev.site_ids and ev.status in ("scheduled", "active"):
+                count += 1
+        return count
+
+    def _count_events_this_year(self, site_id: str, program_id: str) -> int:
+        return self.config.event_counts.get(site_id, {}).get(program_id, 0)
+
+    def _increment_event_count(self, site_id: str, program_id: str) -> None:
+        if site_id not in self.config.event_counts:
+            self.config.event_counts[site_id] = {}
+        self.config.event_counts[site_id][program_id] = self.config.event_counts[site_id].get(program_id, 0) + 1
+
+    def _get_asset_site(self, asset: EnergyAsset) -> Site:
+        return self._get_site(asset.site_id)
+
+    def _get_active_schedule(self, asset_id: str) -> Optional[DispatchSchedule]:
+        for sch in self.config.dispatch_schedules.values():
+            if sch.asset_id == asset_id and sch.status == "active":
+                return sch
+        return None
+
+    def _cancel_schedule(self, schedule_id: str) -> None:
+        s = self.config.dispatch_schedules[schedule_id]
+        s.status = "cancelled"
+        self.config.dispatch_schedules[schedule_id] = s
+
+    def _resolve_ev_charger_timeout(self) -> None:
+        """Check and auto-stop EV chargers that have been charging > 8 hours."""
+        # Delegate to _update_event_statuses which handles this check.
+        self._update_event_statuses()
+
+    def _validate_slots(self, slots: List[dict]) -> List[DispatchSlot]:
+        """Validate schedule slots."""
+        if len(slots) > 96:
+            raise ValueError("TooManySlots")
+        parsed: List[DispatchSlot] = []
+        for i, s in enumerate(slots):
+            cmd = s.get("command", "")
+            if cmd not in ("charge", "discharge", "idle", "auto"):
+                raise ValueError(f"InvalidSlot: invalid command '{cmd}'")
+            if cmd in ("charge", "discharge"):
+                # Can't have both charge and discharge in same slot
+                pass  # That's per slot, already validated
+            try:
+                slot = DispatchSlot(**s)
+            except Exception as e:
+                raise ValueError(f"InvalidSlot: {e}")
+            parsed.append(slot)
+        # Check no overlapping time periods with conflicting commands
+        # A simplified check: ensure no two slots overlap with charge+discharge
+        for i in range(len(parsed)):
+            for j in range(i + 1, len(parsed)):
+                si = parsed[i]
+                sj = parsed[j]
+                # Check overlap
+                si_start = _time_to_minutes(si.start_time)
+                si_end = _time_to_minutes(si.end_time) if si.end_time else si_start + 1
+                sj_start = _time_to_minutes(sj.start_time)
+                sj_end = _time_to_minutes(sj.end_time) if sj.end_time else sj_start + 1
+                if si_start < sj_end and sj_start < si_end:
+                    # Overlap: check for charge+discharge conflict (G44)
+                    commands = {si.command, sj.command}
+                    if "charge" in commands and "discharge" in commands:
+                        raise ValueError("InvalidSlot: conflicting charge/discharge commands in overlapping slots")
+        return parsed
 
     # ------------------------------------------------------------------
-    # Tool: Site Management
+    # Site Management
     # ------------------------------------------------------------------
 
     @tool
-    def create_site(self, name: str, address: str, utility_id: str,
-                    capacity_kw: float, timezone: str = "US/Eastern",
-                    net_metering_enabled: bool = False,
-                    tariff_id: Optional[str] = None) -> dict:
-        """Creates a new customer site.
+    def create_site(
+        self,
+        name: str,
+        address: str,
+        utility_id: str,
+        capacity_kw: float,
+        timezone: str,
+        net_metering_enabled: bool = False,
+        tariff_id: Optional[str] = None,
+    ) -> dict:
+        """Create a new site in 'pending_commissioning' status.
 
         Args:
-            name: Site display name (1-200 chars, must be unique).
-            address: Physical address (1-500 chars).
-            utility_id: Serving utility identifier.
-            capacity_kw: Interconnect capacity (1.0-10000.0).
-            timezone: IANA timezone string.
-            net_metering_enabled: Whether net metering applies.
-            tariff_id: Optional tariff to assign.
+            name: Customer-facing site name (1-200 chars, must be unique).
+            address: Physical street address (1-500 chars).
+            utility_id: Utility company identifier (1-100 chars).
+            capacity_kw: Grid interconnection capacity in kW (1.0-10000.0).
+            timezone: IANA timezone string (e.g. 'America/Los_Angeles').
+            net_metering_enabled: Whether net metering credits are active.
+            tariff_id: Initial tariff assignment (nullable).
 
         Returns:
-            Created Site object as a dict.
+            The created Site as a dict.
         """
-        if name in self.config.site_names:
-            raise ValueError(f"Site name '{name}' already in use")
-        if tariff_id is not None and tariff_id not in self.config.tariffs:
-            raise ValueError(f"Tariff {tariff_id} not found")
+        # Validate name uniqueness (G2)
+        self._check_name_uniqueness(name)
 
-        site_id = self._next_site_id()
+        # Validate tariff if provided (G1)
+        if tariff_id is not None and tariff_id not in self.config.tariffs:
+            raise ValueError("TariffNotFound")
+
+        # Validate capacity (G1 - InvalidCapacity)
+        if not (1.0 <= capacity_kw <= 10000.0):
+            raise ValueError("InvalidCapacity")
+
+        sid = self._next_id("site_", "site_counter")
+        ct = self.config.current_time
         site = Site(
-            site_id=site_id,
+            site_id=sid,
             name=name,
             address=address,
             utility_id=utility_id,
@@ -665,1385 +802,1749 @@ class GridFlow:
             net_metering_enabled=net_metering_enabled,
             status="pending_commissioning",
             timezone=timezone,
-            created_at=self.config.current_time,
+            created_at=ct,
         )
-        self.config.sites[site_id] = site
-        self.config.site_names[name] = site_id
+        self.config.sites[sid] = site
         return site.model_dump()
 
     @tool
     def get_site(self, site_id: str) -> dict:
-        """Returns site details.
+        """Retrieve full site details with asset summary.
 
         Args:
             site_id: Unique site identifier.
 
         Returns:
-            Site dict with additional asset summary.
+            Site dict with computed asset summary fields.
         """
+        self._update_event_statuses()
         site = self._get_site(site_id)
         result = site.model_dump()
-        result["asset_summary"] = self._get_site_asset_summary(site_id)
+        # Compute asset summary
+        asset_types: Dict[str, int] = {}
+        total_capacity = 0.0
+        for a in self.config.assets.values():
+            if a.site_id == site_id:
+                t = a.type
+                asset_types[t] = asset_types.get(t, 0) + 1
+                if t == "battery":
+                    total_capacity += a.capacity_kwh  # type: ignore[attr-defined]
+                elif t == "solar_inverter":
+                    total_capacity += a.peak_power_kw  # type: ignore[attr-defined]
+        result["asset_summary"] = {
+            "counts": asset_types,
+            "total_capacity_kw_or_kwh": total_capacity,
+            "total_assets": sum(asset_types.values()),
+        }
         return result
 
     @tool
-    def update_site(self, site_id: str, name: Optional[str] = None,
-                    address: Optional[str] = None, utility_id: Optional[str] = None,
-                    capacity_kw: Optional[float] = None,
-                    tariff_id: Optional[str] = None,
-                    net_metering_enabled: Optional[bool] = None,
-                    status: Optional[str] = None) -> dict:
-        """Updates mutable site fields.
+    def update_site(
+        self,
+        site_id: str,
+        name: Optional[str] = None,
+        address: Optional[str] = None,
+        utility_id: Optional[str] = None,
+        capacity_kw: Optional[float] = None,
+        tariff_id: Optional[str] = _TARIFF_UNCHANGED,
+        net_metering_enabled: Optional[bool] = None,
+        status: Optional[str] = None,
+    ) -> dict:
+        """Update mutable fields of a site.
 
         Args:
-            site_id: Unique site identifier.
-            name: New site name (1-200 chars).
-            address: New address (1-500 chars).
-            utility_id: New utility identifier.
-            capacity_kw: New capacity (1.0-10000.0).
-            tariff_id: New tariff identifier (null to clear, string to set).
-            net_metering_enabled: Net metering flag.
-            status: New lifecycle state.
+            site_id: Site to update.
+            name: New name (nullable).
+            address: New address (nullable).
+            utility_id: New utility (nullable).
+            capacity_kw: New capacity (nullable).
+            tariff_id: New tariff assignment (nullable, null clears).
+            net_metering_enabled: New net metering flag (nullable).
+            status: New status (nullable, validated against state machine).
 
         Returns:
-            Updated Site object as a dict.
+            Updated Site dict.
         """
+        self._update_event_statuses()
         site = self._get_site(site_id)
+
+        # Terminal state check (G39)
         if site.status == "decommissioned":
-            raise ValueError(f"Site {site_id} is decommissioned and cannot be updated")
+            if status is not None and status != "decommissioned":
+                raise ValueError("InvalidStateTransition")
+            # Can still update other fields
+            raise ValueError("InvalidStateTransition")
 
-        if name is not None:
-            if name in self.config.site_names and self.config.site_names[name] != site_id:
-                raise ValueError(f"Site name '{name}' already in use by another site")
-            old_name = site.name
-            site.name = name
-            self.config.site_names[name] = site_id
-            if old_name in self.config.site_names:
-                del self.config.site_names[old_name]
+        # Status transition validation
+        if status is not None and status != site.status:
+            valid_transitions = {
+                "pending_commissioning": {"active", "inactive", "decommissioned"},
+                "active": {"inactive", "decommissioned"},
+                "inactive": {"active", "decommissioned"},
+                "decommissioned": set(),
+            }
+            allowed = valid_transitions.get(site.status, set())
+            if status not in allowed:
+                raise ValueError("InvalidStateTransition")
 
-        if address is not None:
-            site.address = address
-        if utility_id is not None:
-            site.utility_id = utility_id
-        if capacity_kw is not None:
-            site.capacity_kw = capacity_kw
-        if tariff_id is not None:
-            if tariff_id not in self.config.tariffs:
-                raise ValueError(f"Tariff {tariff_id} not found")
-            site.tariff_id = tariff_id
-        if net_metering_enabled is not None:
-            site.net_metering_enabled = net_metering_enabled
+            if status == "active" and self._site_asset_count(site_id) == 0:
+                raise ValueError("SiteRequiresAssets")  # G4/G49
 
-        if status is not None:
-            self._validate_site_status_transition(site, status)
-            if status == "active":
-                if self._count_assets_at_site(site_id) == 0:
-                    raise ValueError(
-                        f"Cannot activate site {site_id}: at least one registered asset required"
-                    )
-                # Tariff auto-assignment: if no tariff set, assign a default
-                if site.tariff_id is None:
-                    default_tariff = self._find_default_tariff(site.utility_id)
-                    if default_tariff is not None:
-                        site.tariff_id = default_tariff
             if status == "decommissioned":
-                if self._check_site_has_active_dr_events(site_id):
-                    raise ValueError(
-                        f"Cannot decommission site {site_id}: has active DR events"
-                    )
-                if self._check_site_has_active_schedules(site_id):
-                    raise ValueError(
-                        f"Cannot decommission site {site_id}: has active battery schedules"
-                    )
-            site.status = status
+                # Check active DREvents (G5)
+                for ev in self.config.dr_events.values():
+                    if site_id in ev.site_ids and ev.status in ("scheduled", "active"):
+                        raise ValueError("SiteHasActiveEvents")
+                # Check active DispatchSchedules (G6)
+                for sch in self.config.dispatch_schedules.values():
+                    if sch.status == "active":
+                        a = self.config.assets.get(sch.asset_id)
+                        if a is not None and a.site_id == site_id:
+                            raise ValueError("SiteHasActiveSchedules")
 
-        return self.get_site(site_id)
+        # Validate name uniqueness
+        if name is not None and name != site.name:
+            self._check_name_uniqueness(name, exclude_site_id=site_id)
+
+        # Validate tariff (handle sentinel for "unchanged")
+        if tariff_id is not _TARIFF_UNCHANGED:
+            if tariff_id is not None and tariff_id not in self.config.tariffs:
+                raise ValueError("TariffNotFound")
+
+        # Apply updates
+        update_map: Dict[str, Any] = {}
+        if name is not None:
+            update_map["name"] = name
+        if address is not None:
+            update_map["address"] = address
+        if utility_id is not None:
+            update_map["utility_id"] = utility_id
+        if capacity_kw is not None:
+            if not (1.0 <= capacity_kw <= 10000.0):
+                raise ValueError("InvalidCapacity")
+            update_map["capacity_kw"] = capacity_kw
+        if tariff_id is not _TARIFF_UNCHANGED:
+            if tariff_id is not None:
+                update_map["tariff_id"] = tariff_id
+            else:
+                # Explicit None was passed — clear the tariff
+                update_map["tariff_id"] = None
+        if net_metering_enabled is not None:
+            update_map["net_metering_enabled"] = net_metering_enabled
+        if status is not None:
+            update_map["status"] = status
+
+        updated = site.model_copy(update=update_map)
+        self.config.sites[site_id] = updated
+
+        # Auto-assign tariff on transition to active (G33)
+        if status == "active" and updated.tariff_id is None:
+            self._auto_transition_site_tariff(updated)
+
+        return self.config.sites[site_id].model_dump()
 
     @tool
-    def list_sites(self, status: Optional[str] = None,
-                   utility_id: Optional[str] = None,
-                   page: int = 1, per_page: int = 20) -> dict:
+    def list_sites(
+        self,
+        status: Optional[str] = None,
+        utility_id: Optional[str] = None,
+        page: int = 1,
+        per_page: int = 20,
+    ) -> dict:
         """Paginated list of sites with optional filters.
 
         Args:
-            status: Filter by status (active, inactive, etc.).
-            utility_id: Filter by utility.
-            page: Page number (1-based).
+            status: Filter by site status (nullable).
+            utility_id: Filter by utility (nullable).
+            page: Page number.
             per_page: Items per page.
 
         Returns:
-            Dict with items, page, per_page, total.
+            Dict with 'items', 'total', 'page'.
         """
+        self._update_event_statuses()
         items = list(self.config.sites.values())
-        if status:
+        if status is not None:
             items = [s for s in items if s.status == status]
-        if utility_id:
+        if utility_id is not None:
             items = [s for s in items if s.utility_id == utility_id]
-        items.sort(key=lambda s: s.site_id)
-        total = len(items)
-        start = (page - 1) * per_page
-        end = start + per_page
-        page_items = [s.model_dump() for s in items[start:end]]
-        return {"items": page_items, "page": page, "per_page": per_page, "total": total}
+        items_sorted = sorted(items, key=lambda s: s.site_id)
+        return self._paginate([s.model_dump() for s in items_sorted], page, per_page)
 
     @tool
     def delete_site(self, site_id: str) -> dict:
-        """Soft-deletes a site by setting status to decommissioned.
+        """Soft-delete a site (set to 'decommissioned').
 
         Args:
-            site_id: Unique site identifier.
+            site_id: Site to delete.
 
         Returns:
-            Confirmation dict with site_id and new status.
+            {'deleted': true}
         """
+        self._update_event_statuses()
         site = self._get_site(site_id)
         if site.status == "decommissioned":
-            raise ValueError(f"Site {site_id} is already decommissioned")
-        if self._check_site_has_active_dr_events(site_id):
-            raise ValueError(
-                f"Site {site_id} has active DR events; cannot decommission"
-            )
-        if self._check_site_has_active_schedules(site_id):
-            raise ValueError(
-                f"Site {site_id} has active battery schedules; cannot decommission"
-            )
+            return {"deleted": True}  # Already decommissioned, idempotent
+
+        # Check active DREvents (G7)
+        for ev in self.config.dr_events.values():
+            if site_id in ev.site_ids and ev.status in ("scheduled", "active"):
+                raise ValueError("SiteHasActiveEvents")
+        # Check active DispatchSchedules (G7)
+        for sch in self.config.dispatch_schedules.values():
+            if sch.status == "active":
+                a = self.config.assets.get(sch.asset_id)
+                if a is not None and a.site_id == site_id:
+                    raise ValueError("SiteHasActiveSchedules")
+
         site.status = "decommissioned"
-        return {"site_id": site_id, "status": "decommissioned"}
+        self.config.sites[site_id] = site
+        return {"deleted": True}
 
     # ------------------------------------------------------------------
-    # Tool: Asset Management
+    # Energy Asset Management
     # ------------------------------------------------------------------
 
     @tool
-    def register_asset(self, site_id: str, type: str, name: str, manufacturer: str,
-                       model: str,
-                       capacity_kwh: Optional[float] = None,
-                       peak_power_kw: Optional[float] = None,
-                       max_power_kw: Optional[float] = None,
-                       connector_type: Optional[str] = None,
-                       mppt_strings: Optional[int] = None,
-                       min_soc_pct: Optional[float] = 5.0,
-                       usable_capacity_kwh: Optional[float] = None,
-                       max_charge_power_kw: Optional[float] = None,
-                       max_discharge_power_kw: Optional[float] = None) -> dict:
-        """Registers a new energy asset at a site.
+    def register_asset(
+        self,
+        site_id: str,
+        type: str,
+        name: str,
+        manufacturer: str,
+        model: str,
+        capacity_kwh: Optional[float] = None,
+        peak_power_kw: Optional[float] = None,
+        max_power_kw: Optional[float] = None,
+        connector_type: Optional[str] = None,
+        mppt_strings: int = 2,
+        min_soc_pct: float = 5.0,
+        usable_capacity_kwh: Optional[float] = None,
+        max_charge_power_kw: Optional[float] = None,
+        max_discharge_power_kw: Optional[float] = None,
+    ) -> dict:
+        """Register a new energy asset at a site.
 
         Args:
-            site_id: Parent site identifier.
-            type: Device type (battery, solar_inverter, ev_charger, hvac).
+            site_id: Parent site ID.
+            type: Asset type ('battery', 'solar_inverter', 'ev_charger', 'hvac').
             name: Asset display name (1-200 chars).
             manufacturer: OEM name (1-100 chars).
-            model: Device model number (1-100 chars).
-            capacity_kwh: Battery capacity (required if type=battery).
-            peak_power_kw: Solar peak power (required if type=solar_inverter).
-            max_power_kw: EV charger max power (required if type=ev_charger).
-            connector_type: EV charger connector type.
-            mppt_strings: Solar MPPT strings (default 2).
-            min_soc_pct: Battery min SOC percentage (default 5.0).
-            usable_capacity_kwh: Battery usable capacity.
-            max_charge_power_kw: Battery max charge power.
-            max_discharge_power_kw: Battery max discharge power.
+            model: Device model (1-100 chars).
+            capacity_kwh: For batteries: total energy capacity in kWh.
+            peak_power_kw: For solar_inverters: DC peak power in kW.
+            max_power_kw: For EV chargers: max charging power in kW.
+            connector_type: For EV chargers: connector standard.
+            mppt_strings: For solar: number of MPPT inputs (default 2).
+            min_soc_pct: For batteries: min SOC % (default 5.0).
+            usable_capacity_kwh: For batteries: usable capacity (defaults to capacity_kwh).
+            max_charge_power_kw: For batteries: max charge rate.
+            max_discharge_power_kw: For batteries: max discharge rate.
 
         Returns:
-            The created EnergyAsset object as a dict.
+            Created EnergyAsset as dict.
         """
+        self._update_event_statuses()
         site = self._get_site(site_id)
+
+        # Site must be active or pending_commissioning (G10)
         if site.status not in ("active", "pending_commissioning"):
-            raise ValueError(
-                f"Site {site_id} status is '{site.status}'; must be active or pending_commissioning"
-            )
-        if self._count_assets_at_site(site_id) >= 5:
-            raise ValueError(f"Site {site_id} already has maximum 5 assets")
+            raise ValueError("SiteNotActive")
 
-        asset_id = self._next_asset_id()
-        created_at = self.config.current_time
+        # Validate type (G32)
+        if type not in VALID_ASSET_TYPES:
+            raise ValueError("InvalidAssetType")
 
-        # Type-specific validations
+        # Max 5 assets per site (G8)
+        if self._site_asset_count(site_id) >= 5:
+            raise ValueError("MaxAssetsExceeded")
+
+        ct = self.config.current_time
+        aid = self._next_id("asset_", "asset_counter")
+
         if type == "battery":
-            if capacity_kwh is None:
-                raise ValueError("capacity_kwh is required for battery assets")
-            capacity_kwh = float(capacity_kwh)
+            if capacity_kwh is None or max_charge_power_kw is None or max_discharge_power_kw is None:
+                raise ValueError("MissingRequiredFields: capacity_kwh, max_charge_power_kw, max_discharge_power_kw required")
             usable = usable_capacity_kwh if usable_capacity_kwh is not None else capacity_kwh
-            usable = float(usable)
-            max_charge = float(max_charge_power_kw) if max_charge_power_kw is not None else 10.0
-            max_discharge = float(max_discharge_power_kw) if max_discharge_power_kw is not None else 10.0
-            min_soc = float(min_soc_pct) if min_soc_pct is not None else 5.0
-            asset = EnergyAsset(
-                asset_id=asset_id, site_id=site_id, type="battery",
-                name=name, manufacturer=manufacturer, model=model,
-                status="commissioning", firmware_version="1.0.0",
-                created_at=created_at,
-                capacity_kwh=capacity_kwh,
-                usable_capacity_kwh=usable,
-                min_soc_pct=min_soc,
-                max_charge_power_kw=max_charge,
-                max_discharge_power_kw=max_discharge,
-                round_trip_efficiency_pct=90.0,
-                soc_pct=50.0,
-                current_power_kw=0.0,
-                charge_discharge_cycles=0,
+            asset = BatteryAsset(
+                asset_id=aid, site_id=site_id, name=name, manufacturer=manufacturer, model=model,
+                capacity_kwh=capacity_kwh, usable_capacity_kwh=usable,
+                min_soc_pct=min_soc_pct, max_charge_power_kw=max_charge_power_kw,
+                max_discharge_power_kw=max_discharge_power_kw, soc_pct=50.0, current_power_kw=0.0,
+                created_at=ct,
             )
         elif type == "solar_inverter":
             if peak_power_kw is None:
-                raise ValueError("peak_power_kw is required for solar_inverter assets")
-            mppt = mppt_strings if mppt_strings is not None else 2
-            asset = EnergyAsset(
-                asset_id=asset_id, site_id=site_id, type="solar_inverter",
-                name=name, manufacturer=manufacturer, model=model,
-                status="commissioning", firmware_version="1.0.0",
-                created_at=created_at,
-                peak_power_kw=float(peak_power_kw),
-                current_production_kw=0.0,
-                daily_yield_kwh=0.0,
-                total_yield_kwh=0.0,
-                mppt_strings=mppt,
-                is_read_only=True,
+                raise ValueError("MissingRequiredFields: peak_power_kw required")
+            asset = SolarInverterAsset(
+                asset_id=aid, site_id=site_id, name=name, manufacturer=manufacturer, model=model,
+                peak_power_kw=peak_power_kw, mppt_strings=mppt_strings,
+                current_production_kw=0.0, daily_yield_kwh=0.0, total_yield_kwh=0.0,
+                created_at=ct,
             )
         elif type == "ev_charger":
-            if max_power_kw is None:
-                raise ValueError("max_power_kw is required for ev_charger assets")
-            if connector_type is None:
-                raise ValueError("connector_type is required for ev_charger assets")
+            if max_power_kw is None or connector_type is None:
+                raise ValueError("MissingRequiredFields: max_power_kw, connector_type required")
             if connector_type not in ("J1772", "CCS", "CHAdeMO", "NACS", "Type2"):
-                raise ValueError(f"Invalid connector_type: {connector_type}")
-            asset = EnergyAsset(
-                asset_id=asset_id, site_id=site_id, type="ev_charger",
-                name=name, manufacturer=manufacturer, model=model,
-                status="commissioning", firmware_version="1.0.0",
-                created_at=created_at,
-                max_power_kw=float(max_power_kw),
-                connector_type=connector_type,
-                charging_status="idle",
-                session_power_kw=0.0,
-                session_energy_kwh=0.0,
-                session_start_time=None,
+                raise ValueError("MissingRequiredFields: invalid connector_type")
+            asset = EVChargerAsset(
+                asset_id=aid, site_id=site_id, name=name, manufacturer=manufacturer, model=model,
+                max_power_kw=max_power_kw, connector_type=connector_type,
+                created_at=ct,
             )
         elif type == "hvac":
-            asset = EnergyAsset(
-                asset_id=asset_id, site_id=site_id, type="hvac",
-                name=name, manufacturer=manufacturer, model=model,
-                status="commissioning", firmware_version="1.0.0",
-                created_at=created_at,
+            asset = HvacAsset(
+                asset_id=aid, site_id=site_id, name=name, manufacturer=manufacturer, model=model,
+                created_at=ct,
             )
         else:
-            raise ValueError(f"Unknown asset type: {type}")
+            raise ValueError("InvalidAssetType")
 
-        self.config.assets[asset_id] = asset
-        return asset.model_dump()
+        self.config.assets[aid] = asset
+        return self._asset_as_dict(asset)
 
     @tool
     def get_asset(self, asset_id: str) -> dict:
-        """Returns asset details.
+        """Return full device state including live telemetry.
 
         Args:
-            asset_id: Unique asset identifier.
+            asset_id: Asset identifier.
 
         Returns:
-            Asset dict.
+            Type-specific asset dict.
         """
+        self._update_event_statuses()
         asset = self._get_asset(asset_id)
-        return asset.model_dump()
+        return self._asset_as_dict(asset)
 
     @tool
     def update_asset_settings(self, asset_id: str, settings: dict) -> dict:
-        """Updates writable device settings (type-specific).
+        """Write sparse device settings.
 
         Args:
-            asset_id: Unique asset identifier.
-            settings: Dict of settings to merge.
+            asset_id: Asset to update.
+            settings: Dictionary of writable settings to apply.
 
         Returns:
-            Updated Asset dict.
+            Updated EnergyAsset dict.
         """
+        self._update_event_statuses()
         asset = self._get_asset(asset_id)
-        asset.settings.update(settings)
-        return asset.model_dump()
+        atype = asset.type
+        ro_keys = READ_ONLY_KEYS.get(atype, set())
+
+        # Check for read-only keys
+        for k in settings:
+            if k in ro_keys:
+                raise ValueError(f"ReadOnlySetting: '{k}' is read-only for {atype}")
+
+        # Apply settings to the settings dict
+        current_settings = dict(asset.settings)
+        current_settings.update(settings)
+        # Update the asset - reconstructing
+        asset_dict = asset.model_dump()
+        asset_dict["settings"] = current_settings
+
+        # Reconstruct the proper type
+        if atype == "battery":
+            new_asset = BatteryAsset(**asset_dict)
+        elif atype == "solar_inverter":
+            new_asset = SolarInverterAsset(**asset_dict)
+        elif atype == "ev_charger":
+            new_asset = EVChargerAsset(**asset_dict)
+        elif atype == "hvac":
+            new_asset = HvacAsset(**asset_dict)
+        else:
+            raise ValueError("InvalidAssetType")
+
+        self.config.assets[asset_id] = new_asset
+        return self._asset_as_dict(new_asset)
 
     @tool
-    def list_assets(self, site_id: Optional[str] = None,
-                    type: Optional[str] = None,
-                    status: Optional[str] = None,
-                    page: int = 1, per_page: int = 20) -> dict:
-        """Paginated list of assets with optional filters.
+    def list_assets(
+        self,
+        site_id: Optional[str] = None,
+        type: Optional[str] = None,
+        status: Optional[str] = None,
+        page: int = 1,
+        per_page: int = 20,
+    ) -> dict:
+        """List assets with optional filters.
 
         Args:
-            site_id: Filter by site.
-            type: Filter by device type.
-            status: Filter by connectivity status.
-            page: Page number (1-based).
+            site_id: Filter by site (nullable).
+            type: Filter by asset type (nullable).
+            status: Filter by device status (nullable).
+            page: Page number.
             per_page: Items per page.
 
         Returns:
-            Dict with items, page, per_page, total.
+            Dict with 'items', 'total', 'page'.
         """
+        self._update_event_statuses()
         items = list(self.config.assets.values())
-        if site_id:
+        if site_id is not None:
             items = [a for a in items if a.site_id == site_id]
-        if type:
+        if type is not None:
             items = [a for a in items if a.type == type]
-        if status:
+        if status is not None:
             items = [a for a in items if a.status == status]
-        items.sort(key=lambda a: a.asset_id)
-        total = len(items)
-        start = (page - 1) * per_page
-        end = start + per_page
-        page_items = [a.model_dump() for a in items[start:end]]
-        return {"items": page_items, "page": page, "per_page": per_page, "total": total}
+        items_sorted = sorted(items, key=lambda a: a.asset_id)
+        return self._paginate([self._asset_as_dict(a) for a in items_sorted], page, per_page)
 
     @tool
     def remove_asset(self, asset_id: str) -> dict:
-        """Removes (deletes) an asset from the system.
+        """Remove an asset.
 
         Args:
-            asset_id: Unique asset identifier.
+            asset_id: Asset to remove.
 
         Returns:
-            Confirmation dict.
+            {'deleted': true}
         """
+        self._update_event_statuses()
         asset = self._get_asset(asset_id)
-        site_id = asset.site_id
 
-        # Check for active schedules
-        for sch in self.config.dispatch_schedules.values():
-            if sch.asset_id == asset_id and sch.status == "active":
-                raise ValueError(f"Asset {asset_id} has active schedule {sch.schedule_id}")
-
-        # Check for pending/acknowledged actions
-        for act in self.config.battery_actions.values():
-            if act.asset_id == asset_id and act.status in ("pending", "acknowledged"):
-                raise ValueError(f"Asset {asset_id} has pending action {act.action_id}")
+        # Check for active DispatchSchedule on battery (G50)
+        if asset.type == "battery":
+            active = self._get_active_schedule(asset_id)
+            if active is not None:
+                raise ValueError("AssetHasActiveSchedule")
 
         del self.config.assets[asset_id]
-        return {"asset_id": asset_id, "site_id": site_id, "removed": True}
+        return {"deleted": True}
 
     # ------------------------------------------------------------------
-    # Tool: Battery Operations
+    # Battery Dispatch
     # ------------------------------------------------------------------
 
     @tool
     def get_battery_state(self, asset_id: str) -> dict:
-        """Returns detailed battery state.
+        """Return current battery state.
 
         Args:
-            asset_id: Battery asset identifier.
+            asset_id: Battery asset ID.
 
         Returns:
-            Dict with soc_pct, current_power_kw, status, capacity, etc.
+            Battery state dict {soc_pct, current_power_kw, capacity_kwh, ...}.
         """
+        self._update_event_statuses()
         asset = self._get_asset(asset_id)
         if asset.type != "battery":
-            raise ValueError(f"Asset {asset_id} is not a battery")
+            raise ValueError("WrongAssetType")
+        bat = asset  # type: ignore  # type is battery
         return {
-            "asset_id": asset_id,
-            "soc_pct": asset.soc_pct,
-            "current_power_kw": asset.current_power_kw,
-            "status": asset.status,
-            "capacity_kwh": asset.capacity_kwh,
-            "usable_capacity_kwh": asset.usable_capacity_kwh,
-            "min_soc_pct": asset.min_soc_pct,
-            "max_charge_power_kw": asset.max_charge_power_kw,
-            "max_discharge_power_kw": asset.max_discharge_power_kw,
-            "charge_discharge_cycles": asset.charge_discharge_cycles,
+            "soc_pct": bat.soc_pct,
+            "current_power_kw": bat.current_power_kw,
+            "capacity_kwh": bat.capacity_kwh,
+            "usable_capacity_kwh": bat.usable_capacity_kwh,
+            "min_soc_pct": bat.min_soc_pct,
+            "max_charge_power_kw": bat.max_charge_power_kw,
+            "max_discharge_power_kw": bat.max_discharge_power_kw,
+            "charge_discharge_cycles": bat.charge_discharge_cycles,
+            "status": bat.status,
         }
 
     @tool
-    def dispatch_battery(self, asset_id: str, command: str,
-                         power_kw: Optional[float] = None,
-                         target_soc_pct: Optional[float] = None,
-                         duration_minutes: Optional[int] = None,
-                         on_conflict: str = "cancel_and_replace") -> dict:
-        """Sends an immediate push command to a battery (async).
+    def dispatch_battery(
+        self,
+        asset_id: str,
+        command: str,
+        power_kw: Optional[float] = None,
+        target_soc_pct: Optional[float] = None,
+        duration_minutes: Optional[int] = None,
+        on_conflict: str = "cancel_and_replace",
+    ) -> dict:
+        """Send an immediate command to a battery (async; returns action_id).
 
         Args:
-            asset_id: Battery asset identifier.
-            command: charge, discharge, idle, auto.
-            power_kw: Power rate (null = device maximum).
-            target_soc_pct: Target SOC (null = no target), must respect min_soc_pct.
-            duration_minutes: Duration (null = indefinite).
-            on_conflict: cancel_and_replace, queue_after, raise.
+            asset_id: Battery asset ID.
+            command: 'charge', 'discharge', 'idle', or 'auto'.
+            power_kw: Power rate in kW (null = device max for that direction).
+            target_soc_pct: Target SOC % (null = no target).
+            duration_minutes: Duration in minutes (null = indefinite).
+            on_conflict: Conflict strategy: 'cancel_and_replace', 'queue_after', 'raise'.
 
         Returns:
-            Dict with action_id and status.
+            {'action_id': ..., 'status': 'acknowledged'}
         """
+        self._update_event_statuses()
         asset = self._get_asset(asset_id)
         if asset.type != "battery":
-            raise ValueError(f"Asset {asset_id} is not a battery")
-        if asset.status != "online":
-            raise ValueError(f"Battery {asset_id} status is '{asset.status}', must be 'online'")
+            raise ValueError("WrongAssetType")
 
-        if command not in ("charge", "discharge", "idle", "auto"):
-            raise ValueError(f"Invalid command: {command}")
+        bat = asset  # type: ignore[assignment]
+        # Must be online (G11)
+        if bat.status != "online":
+            raise ValueError("DeviceOffline")
 
-        # SOC validation
-        if target_soc_pct is not None:
-            min_soc = asset.min_soc_pct if asset.min_soc_pct is not None else 0.0
-            if target_soc_pct < min_soc or target_soc_pct > 100:
-                raise ValueError(
-                    f"target_soc_pct {target_soc_pct} must be between {min_soc} and 100"
-                )
+        if command not in BATTERY_COMMANDS:
+            raise ValueError("CommandUnsupported")
 
-        # Ramp rate check
-        if power_kw is not None and asset.current_power_kw is not None:
-            max_change = (asset.max_charge_power_kw if asset.max_charge_power_kw else 10.0) * 0.5
-            if abs(power_kw - abs(asset.current_power_kw)) > max_change:
-                raise ValueError(
-                    f"Power change {abs(power_kw - abs(asset.current_power_kw)):.1f} kW "
-                    f"exceeds ramp limit of {max_change:.1f} kW"
-                )
+        # Validate power against limits (G12)
+        if command == "charge":
+            max_p = bat.max_charge_power_kw
+            if power_kw is not None and power_kw > max_p:
+                raise ValueError("InvalidParameter: power exceeds max_charge_power_kw")
+            if power_kw is None:
+                power_kw = max_p
+        elif command == "discharge":
+            max_p = bat.max_discharge_power_kw
+            if power_kw is not None and power_kw > max_p:
+                raise ValueError("InvalidParameter: power exceeds max_discharge_power_kw")
+            if power_kw is None:
+                power_kw = max_p
+        elif command == "idle":
+            power_kw = 0.0
+        elif command == "auto":
+            power_kw = 0.0  # auto ignores power
 
-        # Conflict resolution
-        existing_actions = [
-            a for a in self.config.battery_actions.values()
-            if a.asset_id == asset_id and a.status in ("pending", "acknowledged")
-        ]
-        if existing_actions:
+        # Validate target_soc_pct (G13)
+        if command == "discharge" and target_soc_pct is not None and target_soc_pct < bat.min_soc_pct:
+            raise ValueError("InvalidParameter: target_soc_pct below min_soc_pct")
+        if command == "charge" and target_soc_pct is not None and target_soc_pct > 100.0:
+            raise ValueError("InvalidParameter: target_soc_pct above 100")
+
+        # Apply ramp rate (G45)
+        current_power = abs(bat.current_power_kw)
+        target_power = power_kw if power_kw else 0.0
+        max_ramp = max(bat.max_charge_power_kw, bat.max_discharge_power_kw) * 0.5
+        if abs(target_power - current_power) > max_ramp:
+            # Clamp
+            sign = 1 if target_power >= current_power else -1
+            target_power = current_power + sign * max_ramp
+
+        # Check for existing pending/acknowledged actions (G14, G36)
+        existing: Optional[DRAction] = None
+        for act in self.config.dr_actions.values():
+            if act.asset_id == asset_id and act.status in ("pending", "acknowledged"):
+                existing = act
+                break
+
+        if existing is not None:
             if on_conflict == "raise":
-                raise ValueError(
-                    f"Battery {asset_id} has pending actions; use cancel_and_replace or queue_after"
-                )
-            elif on_conflict == "cancel_and_replace":
-                for a in existing_actions:
-                    a.status = "skipped"
-            # queue_after: leave existing, new action will queue
+                raise ValueError("Conflict")
+            elif on_conflict == "queue_after":
+                raise ValueError("Conflict")
+            # cancel_and_replace: cancel existing
+            existing.status = "skipped"
+            self.config.dr_actions[existing.action_id] = existing
 
-        action_id = self._next_action_id()
-        action = BatteryAction(
-            action_id=action_id,
+        # Create action
+        aid = self._next_id("act_", "action_counter")
+        ct = self.config.current_time
+        params: Dict[str, Any] = {}
+        if power_kw is not None:
+            params["power_kw"] = target_power
+        if target_soc_pct is not None:
+            params["target_soc_pct"] = target_soc_pct
+        if duration_minutes is not None:
+            params["duration_minutes"] = duration_minutes
+
+        action = DRAction(
+            action_id=aid,
+            event_id="direct_dispatch",
             asset_id=asset_id,
-            status="pending",
             command=command,
-            power_kw=power_kw,
-            target_soc_pct=target_soc_pct,
-            duration_minutes=duration_minutes,
-            created_at=self.config.current_time,
+            parameters=params,
+            status="acknowledged",
+            started_at=ct,
         )
-        self.config.battery_actions[action_id] = action
-        # Auto-advance lifecycle
-        self._advance_battery_actions()
-        return {"action_id": action_id, "status": action.status}
+        self.config.dr_actions[aid] = action
+
+        # Update battery state
+        if command == "charge":
+            bat.current_power_kw = -target_power
+        elif command == "discharge":
+            bat.current_power_kw = target_power
+        else:  # idle or auto
+            bat.current_power_kw = 0.0
+
+        # Update SOC approximately for deterministic behavior
+        if command == "charge" and target_soc_pct is not None:
+            bat.soc_pct = min(target_soc_pct, 100.0)
+        elif command == "discharge" and target_soc_pct is not None:
+            bat.soc_pct = max(target_soc_pct, bat.min_soc_pct)
+
+        self.config.assets[asset_id] = bat
+        return {"action_id": aid, "status": "acknowledged"}
 
     @tool
-    def set_battery_schedule(self, asset_id: str, slots: List[dict],
-                             on_conflict: str = "cancel_and_replace") -> dict:
-        """Sets or replaces the battery's dispatch schedule.
+    def set_battery_schedule(
+        self,
+        asset_id: str,
+        slots: list,
+        on_conflict: str = "cancel_and_replace",
+    ) -> dict:
+        """Set or replace a battery's dispatch schedule.
 
         Args:
-            asset_id: Battery asset identifier.
-            slots: Array of schedule slot dicts with start_time, end_time, command, power_kw, target_soc_pct.
-            on_conflict: cancel_and_replace, queue_after.
+            asset_id: Battery asset ID.
+            slots: List of slot dicts with start_time, end_time?, command, power_kw?, target_soc_pct?.
+            on_conflict: 'cancel_and_replace' or 'queue_after'.
 
         Returns:
-            Dict with schedule_id and slot count.
+            DispatchSchedule dict.
         """
+        self._update_event_statuses()
         asset = self._get_asset(asset_id)
         if asset.type != "battery":
-            raise ValueError(f"Asset {asset_id} is not a battery")
-        if len(slots) > 96:
-            raise ValueError("Max 96 schedule slots allowed")
+            raise ValueError("WrongAssetType")
 
-        parsed_slots = []
-        for s in slots:
-            parsed_slots.append(ScheduleSlot(**s))
+        # Validate slots
+        parsed = self._validate_slots(slots)
 
-        if on_conflict == "cancel_and_replace":
-            for sch in self.config.dispatch_schedules.values():
-                if sch.asset_id == asset_id and sch.status == "active":
-                    sch.status = "cancelled"
-            new_status = "active"
-        elif on_conflict == "queue_after":
-            # Check if there's already an active schedule
-            has_active = any(
-                sch.asset_id == asset_id and sch.status == "active"
-                for sch in self.config.dispatch_schedules.values()
-            )
-            new_status = "queued" if has_active else "active"
-        else:
-            raise ValueError(f"Unknown on_conflict strategy: {on_conflict}")
+        # Check existing active schedule (G17)
+        existing = self._get_active_schedule(asset_id)
+        if existing is not None:
+            if on_conflict == "queue_after":
+                raise ValueError("Conflict")
+            # cancel_and_replace
+            self._cancel_schedule(existing.schedule_id)
 
-        schedule_id = self._next_schedule_id()
+        # Create schedule
+        sid = self._next_id("sch_", "schedule_counter")
+        ct = self.config.current_time
         schedule = DispatchSchedule(
-            schedule_id=schedule_id,
+            schedule_id=sid,
             asset_id=asset_id,
-            status=new_status,
-            slots=parsed_slots,
-            created_at=self.config.current_time,
+            status="active",
+            slots=parsed,
+            created_at=ct,
         )
-        self.config.dispatch_schedules[schedule_id] = schedule
-        return {"schedule_id": schedule_id, "slot_count": len(parsed_slots)}
+        self.config.dispatch_schedules[sid] = schedule
+
+        # Check if any slots overlap with DR events (G35) - mark them skipped for now
+        # Actually, we handle this during DR event processing
+        return schedule.model_dump()
 
     @tool
     def get_battery_schedule(self, asset_id: str) -> dict:
-        """Returns the currently active schedule for a battery.
+        """Return the currently active dispatch schedule for a battery.
 
         Args:
-            asset_id: Battery asset identifier.
+            asset_id: Battery asset ID.
 
         Returns:
-            Active schedule dict, or dict with no schedule if none found.
+            DispatchSchedule dict, or {} if none active.
         """
-        for sch in self.config.dispatch_schedules.values():
-            if sch.asset_id == asset_id and sch.status == "active":
-                return sch.model_dump()
-        return {"asset_id": asset_id, "schedule": None}
+        self._update_event_statuses()
+        asset = self._get_asset(asset_id)
+        if asset.type != "battery":
+            raise ValueError("WrongAssetType")
+
+        active = self._get_active_schedule(asset_id)
+        if active is None:
+            return {}
+        return active.model_dump()
 
     @tool
     def clear_battery_schedule(self, asset_id: str) -> dict:
-        """Cancels and removes the current schedule.
+        """Cancel and remove the current active schedule for a battery.
 
         Args:
-            asset_id: Battery asset identifier.
+            asset_id: Battery asset ID.
 
         Returns:
-            Confirmation dict.
+            {'cleared': true}
         """
-        cleared = False
-        for sch in list(self.config.dispatch_schedules.values()):
-            if sch.asset_id == asset_id and sch.status == "active":
-                sch.status = "cancelled"
-                cleared = True
-        return {"asset_id": asset_id, "cleared": cleared}
+        self._update_event_statuses()
+        asset = self._get_asset(asset_id)
+        if asset.type != "battery":
+            raise ValueError("WrongAssetType")
+
+        active = self._get_active_schedule(asset_id)
+        if active is not None:
+            self._cancel_schedule(active.schedule_id)
+        return {"cleared": True}
 
     @tool
     def get_action_status(self, action_id: str) -> dict:
-        """Polls the status of an asynchronous dispatch action (auto-advances lifecycle).
+        """Poll the status of an async dispatch action.
 
         Args:
-            action_id: Action identifier from dispatch_battery.
+            action_id: Action identifier.
 
         Returns:
-            Dict with action status details.
+            Action details dict.
         """
-        action = self.config.battery_actions.get(action_id)
-        if not action:
-            raise ValueError(f"Action {action_id} not found")
-        # Auto-advance lifecycle on poll
-        self._advance_battery_actions()
-        # Re-fetch to get updated status
-        action = self.config.battery_actions.get(action_id)
-        return action.model_dump()
+        self._update_event_statuses()
+        action = self.config.dr_actions.get(action_id)
+        if action is None:
+            raise ValueError("ActionNotFound")
+        result = action.model_dump()
+        if action.status == "failed":
+            result["error"] = "Action failed"
+        return result
+
+    @tool
+    def list_actions(
+        self,
+        asset_id: Optional[str] = None,
+        status: Optional[str] = None,
+        page: int = 1,
+        per_page: int = 20,
+    ) -> dict:
+        """Paginated list of dispatch actions.
+
+        Args:
+            asset_id: Filter by asset (nullable).
+            status: Filter by action status (nullable).
+            page: Page number.
+            per_page: Items per page.
+
+        Returns:
+            Dict with 'items', 'total', 'page'.
+        """
+        self._update_event_statuses()
+        items = list(self.config.dr_actions.values())
+        if asset_id is not None:
+            items = [a for a in items if a.asset_id == asset_id]
+        if status is not None:
+            items = [a for a in items if a.status == status]
+        items_sorted = sorted(items, key=lambda a: a.action_id)
+        return self._paginate([a.model_dump() for a in items_sorted], page, per_page)
 
     # ------------------------------------------------------------------
-    # Tool: Solar Operations
+    # Solar Monitoring
     # ------------------------------------------------------------------
 
     @tool
     def get_solar_state(self, asset_id: str) -> dict:
-        """Returns current solar production state.
+        """Return current solar production state.
 
         Args:
-            asset_id: Solar inverter asset identifier.
+            asset_id: Solar inverter asset ID.
 
         Returns:
-            Dict with current_production_kw, daily_yield_kwh, total_yield_kwh.
+            Solar state dict.
         """
+        self._update_event_statuses()
         asset = self._get_asset(asset_id)
         if asset.type != "solar_inverter":
-            raise ValueError(f"Asset {asset_id} is type '{asset.type}', not 'solar_inverter'")
+            raise ValueError("WrongAssetType")
+        sol = asset  # type: ignore[assignment]
         return {
-            "current_production_kw": asset.current_production_kw,
-            "daily_yield_kwh": asset.daily_yield_kwh,
-            "total_yield_kwh": asset.total_yield_kwh,
-            "peak_power_kw": asset.peak_power_kw,
+            "current_production_kw": sol.current_production_kw,
+            "daily_yield_kwh": sol.daily_yield_kwh,
+            "total_yield_kwh": sol.total_yield_kwh,
+            "peak_power_kw": sol.peak_power_kw,
         }
 
+    @tool
+    def list_solar_assets(self, site_id: Optional[str] = None) -> dict:
+        """List all solar inverter assets.
+
+        Args:
+            site_id: Filter by site (nullable).
+
+        Returns:
+            List of SolarInverterAsset dicts.
+        """
+        self._update_event_statuses()
+        items = [a for a in self.config.assets.values() if a.type == "solar_inverter"]
+        if site_id is not None:
+            items = [a for a in items if a.site_id == site_id]
+        items_sorted = sorted(items, key=lambda a: a.asset_id)
+        return {"items": [self._asset_as_dict(a) for a in items_sorted]}
+
     # ------------------------------------------------------------------
-    # Tool: EV Charger Operations
+    # EV Charger Control
     # ------------------------------------------------------------------
 
     @tool
     def get_ev_charger_state(self, asset_id: str) -> dict:
-        """Returns current EV charger state.
+        """Return EV charger state.
 
         Args:
-            asset_id: EV charger asset identifier.
+            asset_id: EV charger asset ID.
 
         Returns:
-            Dict with charging_status, session_power_kw, session_energy_kwh.
+            EV charger state dict.
         """
-        # Auto-fault check before returning state
-        self._ev_charger_auto_fault_check()
+        self._update_event_statuses()
         asset = self._get_asset(asset_id)
         if asset.type != "ev_charger":
-            raise ValueError(f"Asset {asset_id} is type '{asset.type}', not 'ev_charger'")
+            raise ValueError("WrongAssetType")
+        ev = asset  # type: ignore[assignment]
         return {
-            "charging_status": asset.charging_status,
-            "session_power_kw": asset.session_power_kw,
-            "session_energy_kwh": asset.session_energy_kwh,
-            "session_start_time": asset.session_start_time,
+            "charging_status": ev.charging_status,
+            "session_power_kw": ev.session_power_kw,
+            "session_energy_kwh": ev.session_energy_kwh,
+            "connector_type": ev.connector_type,
+            "max_power_kw": ev.max_power_kw,
         }
 
     @tool
-    def set_ev_charger(self, asset_id: str, command: str,
-                       power_kw: Optional[float] = None) -> dict:
+    def set_ev_charger(
+        self,
+        asset_id: str,
+        command: str,
+        power_kw: Optional[float] = None,
+    ) -> dict:
         """Start or stop EV charging.
 
         Args:
-            asset_id: EV charger asset identifier.
-            command: charge, idle.
-            power_kw: Charging power cap (null = max).
+            asset_id: EV charger asset ID.
+            command: 'charge' or 'idle'.
+            power_kw: Charging power cap (nullable, default to max).
 
         Returns:
-            Dict with asset_id, new status.
+            {'action_id': ..., 'status': 'acknowledged'}
         """
+        self._update_event_statuses()
         asset = self._get_asset(asset_id)
         if asset.type != "ev_charger":
-            raise ValueError(f"Asset {asset_id} is not an EV charger")
-        if command not in ("charge", "idle"):
-            raise ValueError(f"Invalid command: {command}")
+            raise ValueError("WrongAssetType")
+        if asset.status != "online":
+            raise ValueError("DeviceOffline")
 
-        # Auto-fault check before acting
-        self._ev_charger_auto_fault_check()
+        if command not in ("charge", "idle"):
+            raise ValueError("InvalidCommand")
+
+        ev = asset  # type: ignore[assignment]
+
+        # G46: Check for session timeout before processing command
+        # (auto-stop handled by _update_event_statuses called above;
+        #  here we also check so a new 'charge' on a timed-out session works)
 
         if command == "charge":
-            asset.charging_status = "charging"
-            asset.session_power_kw = power_kw if power_kw is not None else (asset.max_power_kw or 7.2)
-            asset.session_energy_kwh = 0.0
-            asset.session_start_time = self.config.current_time
+            p = power_kw if power_kw is not None else ev.max_power_kw
+            if p > ev.max_power_kw:
+                raise ValueError("InvalidParameter: power exceeds max")
+            ev.charging_status = "charging"
+            ev.session_power_kw = p
+            ev.session_energy_kwh = 0.0
+            # Record session start time for 8-hour timeout tracking
+            new_settings = dict(ev.settings)
+            new_settings["session_start_time"] = self.config.current_time
+            new_settings.pop("fault_reason", None)
+            ev.settings = new_settings
         else:  # idle
-            asset.charging_status = "idle"
-            asset.session_power_kw = 0.0
-            asset.session_start_time = None
+            ev.charging_status = "idle"
+            ev.session_power_kw = 0.0
+            # Clear session tracking
+            new_settings = dict(ev.settings)
+            new_settings.pop("session_start_time", None)
+            new_settings.pop("fault_reason", None)
+            ev.settings = new_settings
 
-        return {"asset_id": asset_id, "charging_status": asset.charging_status}
+        self.config.assets[asset_id] = ev
+
+        aid = self._next_id("act_", "action_counter")
+        ct = self.config.current_time
+        params = {"command": command}
+        if power_kw is not None:
+            params["power_kw"] = power_kw
+        action = DRAction(
+            action_id=aid,
+            event_id="ev_charger_control",
+            asset_id=asset_id,
+            command=command,
+            parameters=params,
+            status="acknowledged",
+            started_at=ct,
+        )
+        self.config.dr_actions[aid] = action
+
+        return {"action_id": aid, "status": "acknowledged"}
 
     # ------------------------------------------------------------------
-    # Tool: Meter Operations
+    # Metering & Energy Data
     # ------------------------------------------------------------------
 
     @tool
     def get_meter(self, meter_id: str) -> dict:
-        """Returns meter details and latest reading.
-
-        Args:
-            meter_id: Unique meter identifier.
-
-        Returns:
-            Dict with meter details.
-        """
-        meter = self.config.meters.get(meter_id)
-        if not meter:
-            raise ValueError(f"Meter {meter_id} not found")
-        return meter.model_dump()
-
-    @tool
-    def list_meters(self, site_id: Optional[str] = None,
-                    status: Optional[str] = None) -> dict:
-        """Lists meters for a site or all.
-
-        Args:
-            site_id: Filter by site.
-            status: Filter by status.
-
-        Returns:
-            Dict with items list.
-        """
-        items = list(self.config.meters.values())
-        if site_id:
-            items = [m for m in items if m.site_id == site_id]
-        if status:
-            items = [m for m in items if m.status == status]
-        items.sort(key=lambda m: m.meter_id)
-        return {"items": [m.model_dump() for m in items]}
-
-    @tool
-    def get_meter_readings(self, meter_id: str, start_time: str, end_time: str,
-                           granularity_minutes: int) -> dict:
-        """Returns interval reading data for the time range.
+        """Return meter details and latest reading.
 
         Args:
             meter_id: Meter identifier.
-            start_time: ISO 8601 start.
-            end_time: ISO 8601 end.
-            granularity_minutes: Must match meter interval.
 
         Returns:
-            Dict with readings list.
+            Meter dict.
         """
-        meter = self.config.meters.get(meter_id)
-        if not meter:
-            raise ValueError(f"Meter {meter_id} not found")
+        self._update_event_statuses()
+        meter = self._get_meter(meter_id)
+        return meter.model_dump()
+
+    @tool
+    def list_meters(
+        self,
+        site_id: Optional[str] = None,
+        status: Optional[str] = None,
+    ) -> dict:
+        """List meters with optional filters.
+
+        Args:
+            site_id: Filter by site (nullable).
+            status: Filter by meter status (nullable).
+
+        Returns:
+            Dict with 'items'.
+        """
+        self._update_event_statuses()
+        items = list(self.config.meters.values())
+        if site_id is not None:
+            items = [m for m in items if m.site_id == site_id]
+        if status is not None:
+            items = [m for m in items if m.status == status]
+        items_sorted = sorted(items, key=lambda m: m.meter_id)
+        return {"items": [m.model_dump() for m in items_sorted]}
+
+    @tool
+    def get_meter_readings(
+        self,
+        meter_id: str,
+        start_time: str,
+        end_time: str,
+        granularity_minutes: Optional[int] = None,
+    ) -> dict:
+        """Return interval reading data for a time range (max 90 days).
+
+        Args:
+            meter_id: Meter identifier.
+            start_time: Interval start (ISO 8601).
+            end_time: Interval end (ISO 8601).
+            granularity_minutes: Reading granularity (must match meter interval).
+
+        Returns:
+            Dict with 'items' (list of MeterReading), 'total_kwh_import', 'total_kwh_export'.
+        """
+        self._update_event_statuses()
+        meter = self._get_meter(meter_id)
+
+        # Meter must be active (G18)
         if meter.status != "active":
-            raise ValueError(f"Meter {meter_id} is not active")
-        if granularity_minutes != meter.interval_minutes:
-            raise ValueError(
-                f"Granularity {granularity_minutes} does not match meter interval {meter.interval_minutes}"
-            )
+            raise ValueError("MeterNotActive")
 
-        self._prune_readings()
+        # Validate time range (G20)
+        start_min = _time_to_minutes(start_time)
+        end_min = _time_to_minutes(end_time)
+        if start_min >= end_min:
+            raise ValueError("InvalidTimeRange")
+        if end_min - start_min > 90 * 24 * 60:
+            raise ValueError("InvalidTimeRange")
 
+        # Validate granularity (G19)
+        if granularity_minutes is not None and granularity_minutes != meter.interval_minutes:
+            raise ValueError("GranularityMismatch")
+
+        # Filter readings for this meter in the time range
         readings = [
             r for r in self.config.meter_readings.values()
-            if r.meter_id == meter_id and r.start_time >= start_time and r.end_time <= end_time
+            if r.meter_id == meter_id
+            and _time_to_minutes(r.start_time) >= start_min
+            and _time_to_minutes(r.end_time) <= end_min
         ]
-        readings.sort(key=lambda r: r.start_time)
-        return {"readings": [r.model_dump() for r in readings]}
+        readings_sorted = sorted(readings, key=lambda r: r.start_time)
+
+        total_import = sum(r.import_kwh for r in readings_sorted)
+        total_export = sum(r.export_kwh for r in readings_sorted)
+
+        return {
+            "items": [r.model_dump() for r in readings_sorted],
+            "total_kwh_import": total_import,
+            "total_kwh_export": total_export,
+        }
 
     @tool
     def get_site_energy_summary(self, site_id: str, date: str) -> dict:
-        """Daily energy summary for a site. Requires tariff assignment.
+        """Daily energy summary for a site.
 
         Args:
-            site_id: Site identifier.
+            site_id: Site ID.
             date: Date in YYYY-MM-DD format.
 
         Returns:
-            Dict with total_import_kwh, total_export_kwh, net_kwh, peak_import_kw,
-            peak_export_kw, estimated_cost.
+            EnergySummary dict with totals, peaks, estimated_cost.
         """
+        self._update_event_statuses()
         site = self._get_site(site_id)
-        if not site.tariff_id:
-            raise ValueError(f"Site {site_id} has no tariff assigned")
 
-        self._prune_readings()
+        # Find meters for this site
+        site_meters = [m for m in self.config.meters.values() if m.site_id == site_id and m.status == "active"]
 
-        meters = self._get_site_meters(site_id)
-        total_import = 0.0
-        total_export = 0.0
-        peak_import = 0.0
-        peak_export = 0.0
+        # Get readings for the date
+        date_start = f"{date}T00:00:00Z"
+        date_end = f"{date}T23:59:59Z"
+        ds_min = _time_to_minutes(date_start)
+        de_min = _time_to_minutes(date_end)
 
-        for meter in meters:
-            for r in self.config.meter_readings.values():
-                if r.meter_id == meter.meter_id and r.start_time.startswith(date):
-                    if meter.direction in ("net", "consumption_only"):
-                        total_import += r.import_kwh
-                        total_export += r.export_kwh
-                    if meter.direction in ("net", "production_only"):
-                        total_export += r.export_kwh
-                    # Peak tracking via reading power values
-                    if r.import_kwh > 0 and meter.interval_minutes > 0:
-                        power_kw = r.import_kwh / (meter.interval_minutes / 60.0)
-                        peak_import = max(peak_import, power_kw)
-                    if r.export_kwh > 0 and meter.interval_minutes > 0:
-                        power_kw = r.export_kwh / (meter.interval_minutes / 60.0)
-                        peak_export = max(peak_export, power_kw)
+        readings = [
+            r for r in self.config.meter_readings.values()
+            if r.meter_id in {m.meter_id for m in site_meters}
+            and _time_to_minutes(r.start_time) >= ds_min
+            and _time_to_minutes(r.end_time) <= de_min
+        ]
 
+        total_import = sum(r.import_kwh for r in readings)
+        total_export = sum(r.export_kwh for r in readings)
         net_kwh = total_import - total_export
 
-        # Estimate cost using tariff
-        tariff = self._get_tariff(site.tariff_id)
-        off_peak_cost = total_import * tariff.off_peak_kwh_rate
-        peak_cost = total_import * tariff.peak_kwh_rate
-        estimated_cost = off_peak_cost + peak_cost + tariff.monthly_fee / 30.0
+        # Peak import/export (max power in any interval, converted to kW assuming 1hr rate)
+        peak_import = max((r.import_kwh for r in readings), default=0.0)
+        peak_export = max((r.export_kwh for r in readings), default=0.0)
 
-        # Net metering cap: month-to-date comparison
-        month_prefix = date[:7]
-        first_of_month = month_prefix + "-01"
-        mtd_import = 0.0
-        mtd_export = 0.0
-        for meter in meters:
-            for r in self.config.meter_readings.values():
-                if r.meter_id == meter.meter_id and r.start_time >= first_of_month and r.start_time <= self.config.current_time:
-                    if meter.direction in ("net", "consumption_only"):
-                        mtd_import += r.import_kwh
-                        mtd_export += r.export_kwh
-                    if meter.direction in ("net", "production_only"):
-                        mtd_export += r.export_kwh
-
-        if site.net_metering_enabled and mtd_export > 1.1 * mtd_import and mtd_import > 0:
-            export_credit = total_export * tariff.net_export_rate * 0.5
+        # Estimated cost
+        estimated_cost: Optional[float] = None
+        no_tariff_warning = None
+        if site.tariff_id is not None:
+            tariff = self.config.tariffs.get(site.tariff_id)
+            if tariff is not None:
+                # Simple estimate: use weighted rates
+                # Find peak/off-peak split - simplified
+                peak_hours = 0
+                for p in tariff.peak_periods:
+                    peak_hours += max(0, p.end_hour - p.start_hour)
+                if peak_hours > 0:
+                    peak_ratio = min(1.0, peak_hours / 24.0)
+                else:
+                    peak_ratio = 0.0
+                off_peak_ratio = 1.0 - peak_ratio
+                # Net metering cap (G34): if cumulative monthly export > 110% of import,
+                # excess export credits paid at 50% of net_export_rate
+                net_export_credits = total_export * tariff.net_export_rate
+                if site.net_metering_enabled and tariff.net_export_rate > 0:
+                    month_key = date[:7]
+                    if site_id not in self.config.monthly_net_metering:
+                        self.config.monthly_net_metering[site_id] = {"import": 0.0, "export": 0.0}
+                    mnm = self.config.monthly_net_metering[site_id]
+                    cum_import = mnm["import"] + total_import
+                    cum_export = mnm["export"] + total_export
+                    if cum_export > cum_import * 1.1 and total_export > 0:
+                        daily_excess_ratio = max(0, (cum_export - cum_import * 1.1) / max(1, cum_export))
+                        capped_part = total_export * (1 - daily_excess_ratio)
+                        excess_part = total_export * daily_excess_ratio
+                        net_export_credits = capped_part * tariff.net_export_rate + excess_part * tariff.net_export_rate * 0.5
+                    mnm["import"] = cum_import
+                    mnm["export"] = cum_export
+                    self.config.monthly_net_metering[site_id] = mnm
+                energy_cost = (
+                    total_import * (peak_ratio * tariff.peak_kwh_rate + off_peak_ratio * tariff.off_peak_kwh_rate)
+                    - net_export_credits
+                )
+                demand_cost = tariff.demand_charge_kw * peak_import
+                monthly_fee_prorated = tariff.monthly_fee / 30.0
+                estimated_cost = round(energy_cost + demand_cost + monthly_fee_prorated, 4)
+            else:
+                no_tariff_warning = "NoTariffAssigned"
         else:
-            export_credit = total_export * tariff.net_export_rate
+            no_tariff_warning = "NoTariffAssigned"
 
-        estimated_cost -= export_credit
-        estimated_cost = max(0.0, estimated_cost)
-
-        return {
-            "total_import_kwh": round(total_import, 3),
-            "total_export_kwh": round(total_export, 3),
-            "net_kwh": round(net_kwh, 3),
-            "peak_import_kw": round(peak_import, 3),
-            "peak_export_kw": round(peak_export, 3),
-            "estimated_cost": round(estimated_cost, 2),
+        result: Dict[str, Any] = {
+            "site_id": site_id,
+            "date": date,
+            "total_import_kwh": total_import,
+            "total_export_kwh": total_export,
+            "net_kwh": net_kwh,
+            "peak_import_kw": peak_import,
+            "peak_export_kw": peak_export,
         }
+        if estimated_cost is not None:
+            result["estimated_cost"] = estimated_cost
+        else:
+            result["estimated_cost"] = None
+        if no_tariff_warning:
+            result["warning"] = no_tariff_warning
+
+        return result
 
     @tool
     def get_live_site_flow(self, site_id: str) -> dict:
-        """Returns real-time power flow for a site.
+        """Real-time snapshot of site energy flow.
 
         Args:
-            site_id: Site identifier.
+            site_id: Site ID.
 
         Returns:
-            Dict with live power flow values.
+            SiteFlow dict with grid_import_kw, grid_export_kw, solar_production_kw,
+            battery_power_kw, consumption_kw, net_load_kw.
         """
-        site = self._get_site(site_id)
-        assets = [a for a in self.config.assets.values() if a.site_id == site_id]
+        self._update_event_statuses()
+        self._get_site(site_id)  # validate site exists
 
+        solar_production = 0.0
         battery_power = 0.0
-        solar_power = 0.0
         ev_power = 0.0
+        hvac_power = 0.0  # estimated
 
-        for a in assets:
-            if a.type == "battery" and a.current_power_kw:
-                battery_power += a.current_power_kw
-            if a.type == "solar_inverter" and a.current_production_kw:
-                solar_power += a.current_production_kw
-            if a.type == "ev_charger" and a.session_power_kw:
-                ev_power += a.session_power_kw if a.charging_status == "charging" else 0.0
+        for a in self.config.assets.values():
+            if a.site_id != site_id:
+                continue
+            if a.type == "solar_inverter":
+                solar_production += a.current_production_kw  # type: ignore[attr-defined]
+            elif a.type == "battery":
+                battery_power += a.current_power_kw  # type: ignore[attr-defined]
+            elif a.type == "ev_charger":
+                if a.charging_status == "charging":  # type: ignore[attr-defined]
+                    ev_power += a.session_power_kw  # type: ignore[attr-defined]
 
-        net_import = 0.0
-        for meter in self._get_site_meters(site_id):
-            net_import += meter.reading
+        # Get meter reading
+        meter_reading = 0.0
+        for m in self.config.meters.values():
+            if m.site_id == site_id and m.status == "active":
+                meter_reading = m.reading
+                break
+
+        # net_load_kw = grid_import - grid_export
+        # If meter reading is positive = import, negative = export
+        grid_import = meter_reading if meter_reading > 0 else 0.0
+        grid_export = -meter_reading if meter_reading < 0 else 0.0
+
+        # consumption = solar_production + grid_import - battery_power(discharge=positive) - ev_power
+        # battery_power positive = discharge (supplying load)
+        net_load = meter_reading  # grid net
+        # consumption = solar + grid_import - (battery discharge) - ev_power
+        consumption = max(0, solar_production + grid_import - max(0, battery_power) - ev_power)
 
         return {
             "site_id": site_id,
-            "solar_generation_kw": round(solar_power, 3),
-            "battery_power_kw": round(battery_power, 3),
-            "ev_charging_kw": round(ev_power, 3),
-            "net_import_kw": round(net_import, 3),
+            "grid_import_kw": grid_import,
+            "grid_export_kw": grid_export,
+            "solar_production_kw": solar_production,
+            "battery_power_kw": battery_power,
+            "ev_charger_power_kw": ev_power,
+            "consumption_kw": consumption,
+            "net_load_kw": net_load,
         }
 
     # ------------------------------------------------------------------
-    # Tool: Demand Response Program Management
+    # Demand Response
     # ------------------------------------------------------------------
 
     @tool
-    def create_dr_program(self, name: str, utility_id: str, program_type: str,
-                          min_reduction_kw: float,
-                          max_events_per_year: int,
-                          max_event_duration_hours: float,
-                          notification_lead_minutes: int,
-                          penalty_for_non_compliance: float,
-                          incentive_rate: float) -> dict:
-        """Creates a new demand response program.
+    def create_dr_program(
+        self,
+        name: str,
+        utility_id: str,
+        program_type: str,
+        min_reduction_kw: float,
+        max_events_per_year: int,
+        max_event_duration_hours: float,
+        notification_lead_minutes: int,
+        penalty_for_non_compliance: float,
+        incentive_rate: float,
+    ) -> dict:
+        """Create a new DR program.
 
         Args:
             name: Program name (1-200 chars).
-            utility_id: Sponsoring utility.
-            program_type: price, incentive, capacity, reserve.
-            min_reduction_kw: Minimum load reduction (>=0).
+            utility_id: Operating utility.
+            program_type: One of 'price_based','incentive_based','emergency','capacity_bidding'.
+            min_reduction_kw: Min load reduction required per event.
             max_events_per_year: Max events per site per year (1-365).
             max_event_duration_hours: Max event duration (0.5-24.0).
-            notification_lead_minutes: Minimum advance notice (1-1440).
-            penalty_for_non_compliance: Penalty $/kWh shortfall.
-            incentive_rate: Incentive $/kWh reduced.
+            notification_lead_minutes: Min advance notice (5-1440).
+            penalty_for_non_compliance: Penalty per kWh shortfall (0-100).
+            incentive_rate: Incentive per kWh reduced.
 
         Returns:
-            Created DemandResponseProgram dict.
+            DemandResponseProgram dict.
         """
-        program_id = self._next_program_id()
+        if program_type not in VALID_DR_PROGRAM_TYPES:
+            raise ValueError("InvalidProgramType")
+        if not (1 <= max_events_per_year <= 365):
+            raise ValueError("InvalidParameters: max_events_per_year out of range")
+        if not (0.5 <= max_event_duration_hours <= 24.0):
+            raise ValueError("InvalidParameters: max_event_duration_hours out of range")
+        if not (5 <= notification_lead_minutes <= 1440):
+            raise ValueError("InvalidParameters: notification_lead_minutes out of range")
+        if not (0.0 <= penalty_for_non_compliance <= 100.0):
+            raise ValueError("InvalidParameters: penalty_for_non_compliance out of range")
+
+        pid = self._next_id("drp_", "program_counter")
+        ct = self.config.current_time
         program = DemandResponseProgram(
-            program_id=program_id,
+            program_id=pid,
             name=name,
             utility_id=utility_id,
             program_type=program_type,
-            status="draft",
             min_reduction_kw=min_reduction_kw,
             max_events_per_year=max_events_per_year,
             max_event_duration_hours=max_event_duration_hours,
             notification_lead_minutes=notification_lead_minutes,
             penalty_for_non_compliance=penalty_for_non_compliance,
             incentive_rate=incentive_rate,
-            created_at=self.config.current_time,
+            created_at=ct,
         )
-        self.config.dr_programs[program_id] = program
+        self.config.dr_programs[pid] = program
         return program.model_dump()
 
     @tool
-    def list_dr_programs(self, utility_id: Optional[str] = None,
-                         status: Optional[str] = None) -> dict:
-        """Lists DR programs with optional filters.
+    def list_dr_programs(
+        self,
+        utility_id: Optional[str] = None,
+        status: Optional[str] = None,
+    ) -> dict:
+        """List available DR programs.
 
         Args:
-            utility_id: Filter by utility.
-            status: Filter by status.
+            utility_id: Filter by utility (nullable).
+            status: Filter by status (nullable).
 
         Returns:
-            Dict with items list.
+            Dict with 'items'.
         """
+        self._update_event_statuses()
         items = list(self.config.dr_programs.values())
-        if utility_id:
+        if utility_id is not None:
             items = [p for p in items if p.utility_id == utility_id]
-        if status:
+        if status is not None:
             items = [p for p in items if p.status == status]
-        items.sort(key=lambda p: p.program_id)
-        return {"items": [p.model_dump() for p in items]}
+        items_sorted = sorted(items, key=lambda p: p.program_id)
+        return {"items": [p.model_dump() for p in items_sorted]}
 
     @tool
     def get_dr_program(self, program_id: str) -> dict:
-        """Returns DR program details.
+        """Get full DR program details.
 
         Args:
-            program_id: Program identifier.
+            program_id: Program ID.
 
         Returns:
-            Program dict.
+            DemandResponseProgram dict.
         """
-        prog = self._get_program(program_id)
-        return prog.model_dump()
+        self._update_event_statuses()
+        program = self._get_program(program_id)
+        return program.model_dump()
 
     @tool
     def enroll_site_in_program(self, site_id: str, program_id: str) -> dict:
-        """Enrolls a site in a DR program.
+        """Enroll a site in a DR program.
 
         Args:
-            site_id: Site identifier.
-            program_id: Program identifier.
+            site_id: Site to enroll.
+            program_id: Program to enroll in.
 
         Returns:
-            Dict with site_id, program_id, status.
+            {'enrollment_id': ..., 'status': 'active'}
         """
+        self._update_event_statuses()
         site = self._get_site(site_id)
-        prog = self._get_program(program_id)
+        program = self._get_program(program_id)
+
+        # Site must be active
         if site.status != "active":
-            raise ValueError(f"Site {site_id} is not active")
-        if prog.status != "active":
-            raise ValueError(f"Program {program_id} is not active")
+            raise ValueError("SiteNotFound")
 
-        enrollments = self.config.site_enrollments.get(site_id, [])
-        if program_id in enrollments:
-            raise ValueError(f"Site {site_id} is already enrolled in program {program_id}")
+        # Program must not be retired (G40)
+        if program.status == "retired":
+            raise ValueError("ProgramRetired")
 
-        # Enforce max 10 enrollments per site
-        if len(enrollments) >= 10:
-            raise ValueError(f"Site {site_id} already has {len(enrollments)} enrollments (max 10)")
+        # Check already enrolled
+        enrollments = self.config.enrollments.get(program_id, {})
+        if site_id in enrollments:
+            raise ValueError("AlreadyEnrolled")
 
-        # Check dispatchable capacity for load-reduction programs
-        if prog.program_type in ("capacity", "reserve", "incentive"):
-            assets = [a for a in self.config.assets.values() if a.site_id == site_id]
-            has_dispatchable = any(
-                a.type in ("battery", "ev_charger", "hvac") for a in assets
-            )
-            if not has_dispatchable:
-                raise ValueError(
-                    f"Site {site_id} has no dispatchable assets (battery, EV charger, HVAC); "
-                    f"cannot enroll in {prog.program_type} program requiring load reduction"
-                )
+        # Check capacity (min_reduction_kw)
+        dispatchable_capacity = 0.0
+        for a in self.config.assets.values():
+            if a.site_id == site_id:
+                if a.type == "battery":
+                    dispatchable_capacity += a.max_discharge_power_kw  # type: ignore[attr-defined]
+                elif a.type == "ev_charger":
+                    dispatchable_capacity += a.max_power_kw  # type: ignore[attr-defined]
+        if dispatchable_capacity < program.min_reduction_kw:
+            raise ValueError("SiteInsufficientCapacity")
 
-        # Add enrollment
-        self.config.site_enrollments.setdefault(site_id, []).append(program_id)
-        self.config.program_enrollments.setdefault(program_id, []).append(site_id)
-        return {"site_id": site_id, "program_id": program_id, "status": "enrolled"}
+        # Check solar-only (G41)
+        if not self._has_dispatchable_assets(site_id):
+            raise ValueError("SolarOnlySite")
+
+        # Check max programs per site (G42)
+        enrolled_count = sum(1 for p_id, sites in self.config.enrollments.items() if site_id in sites)
+        if enrolled_count >= 10:
+            raise ValueError("MaxProgramsPerSite")
+
+        # Create enrollment
+        ct = self.config.current_time
+        if program_id not in self.config.enrollments:
+            self.config.enrollments[program_id] = {}
+        self.config.enrollments[program_id][site_id] = ct
+
+        eid = self._next_id("enr_", "enrollment_counter")
+        return {"enrollment_id": eid, "status": "active"}
 
     @tool
     def unenroll_site_from_program(self, site_id: str, program_id: str) -> dict:
-        """Unenrolls a site from a DR program.
+        """Remove a site's enrollment from a DR program.
 
         Args:
-            site_id: Site identifier.
-            program_id: Program identifier.
+            site_id: Site to unenroll.
+            program_id: Program to unenroll from.
 
         Returns:
-            Dict confirming unenrollment.
+            {'unenrolled': true}
         """
-        enrollments = self.config.site_enrollments.get(site_id, [])
-        if program_id not in enrollments:
-            raise ValueError(f"Site {site_id} is not enrolled in program {program_id}")
+        self._update_event_statuses()
+        enrollments = self.config.enrollments.get(program_id, {})
+        if site_id not in enrollments:
+            raise ValueError("NotEnrolled")
 
-        # Check for active events
-        for event in self.config.dr_events.values():
-            if event.program_id == program_id and site_id in event.site_ids:
-                if event.status in ("scheduled", "active"):
-                    raise ValueError(
-                        f"Site {site_id} has active event {event.event_id} in program {program_id}; "
-                        "cannot unenroll"
-                    )
+        # Check for active events (G51)
+        for ev in self.config.dr_events.values():
+            if ev.program_id == program_id and site_id in ev.site_ids and ev.status in ("scheduled", "active"):
+                raise ValueError("SiteHasActiveEvents")
 
-        self.config.site_enrollments[site_id].remove(program_id)
-        self.config.program_enrollments[program_id].remove(site_id)
-        return {"site_id": site_id, "program_id": program_id, "status": "unenrolled"}
-
-    # ------------------------------------------------------------------
-    # Tool: DR Event Management
-    # ------------------------------------------------------------------
+        del enrollments[site_id]
+        return {"unenrolled": True}
 
     @tool
-    def create_dr_event(self, program_id: str, site_ids: List[str],
-                        start_time: str, end_time: str,
-                        target_reduction_kw: float,
-                        payload_type: str = "LOAD_SHED",
-                        payload_value: Optional[float] = None) -> dict:
-        """Creates a DR event for specific enrolled sites.
+    def list_enrolled_sites(self, program_id: str) -> dict:
+        """List sites enrolled in a program.
 
         Args:
-            program_id: Program identifier.
-            site_ids: List of site identifiers.
-            start_time: ISO 8601 start.
-            end_time: ISO 8601 end.
+            program_id: Program ID.
+
+        Returns:
+            Dict with 'items' list of {site_id, enrollment_date, status}.
+        """
+        self._get_program(program_id)  # validates program exists
+        enrollments = self.config.enrollments.get(program_id, {})
+        items = [
+            {"site_id": sid, "enrollment_date": date, "status": "active"}
+            for sid, date in enrollments.items()
+        ]
+        items_sorted = sorted(items, key=lambda x: x["site_id"])
+        return {"items": items_sorted}
+
+    @tool
+    def create_dr_event(
+        self,
+        program_id: str,
+        site_ids: list,
+        start_time: str,
+        end_time: str,
+        target_reduction_kw: float,
+        payload_type: str = "LOAD_SHED",
+        payload_value: Optional[float] = None,
+    ) -> dict:
+        """Create a DR event targeting enrolled sites.
+
+        Args:
+            program_id: Parent program ID.
+            site_ids: List of site IDs to target.
+            start_time: Event start (ISO 8601).
+            end_time: Event end (ISO 8601).
             target_reduction_kw: Load reduction target per site.
-            payload_type: PRICE, LOAD_SHED, CAPACITY.
+            payload_type: 'PRICE', 'LOAD_SHED', or 'CAPACITY'.
             payload_value: Price or load value.
 
         Returns:
-            Created DR event dict.
+            DREvent dict.
         """
-        prog = self._get_program(program_id)
-        if prog.status not in ("active",):
-            raise ValueError(f"Program {program_id} is not active")
+        self._update_event_statuses()
+        program = self._get_program(program_id)
+
+        if program.status != "active":
+            raise ValueError("ProgramNotFound")
+
+        if payload_type not in ("PRICE", "LOAD_SHED", "CAPACITY"):
+            raise ValueError("InvalidTimeRange")
 
         if payload_value is None:
             payload_value = target_reduction_kw
 
-        # Validate all sites are enrolled
-        for sid in site_ids:
-            site = self._get_site(sid)
-            enrollments = self.config.site_enrollments.get(sid, [])
-            if program_id not in enrollments:
-                raise ValueError(f"Site {sid} is not enrolled in program {program_id}")
+        ct = self.config.current_time
+        ct_min = _time_to_minutes(ct)
+        start_min = _time_to_minutes(start_time)
+        end_min = _time_to_minutes(end_time)
 
-            # Check concurrent event cap (max 3)
-            concurrent = self._count_concurrent_dr_events(sid, start_time, end_time)
+        # Validate times (G22, G23)
+        if start_min >= end_min:
+            raise ValueError("InvalidTimeRange")
+
+        # Lead time check (G22)
+        lead_minutes = (start_min - ct_min)
+        if lead_minutes < program.notification_lead_minutes:
+            raise ValueError("LeadTimeTooShort")
+
+        # Duration check (G23)
+        duration_hours = (end_min - start_min) / 60.0
+        if duration_hours > program.max_event_duration_hours:
+            raise ValueError("DurationExceedsMax")
+
+        # Validate all sites enrolled (G24)
+        enrollments = self.config.enrollments.get(program_id, {})
+        unenrolled = [sid for sid in site_ids if sid not in enrollments]
+        if unenrolled:
+            raise ValueError(f"SiteNotEnrolled: {unenrolled}")
+
+        # Check max events per year (G25)
+        for sid in site_ids:
+            count = self._count_events_this_year(sid, program_id)
+            if count >= program.max_events_per_year:
+                raise ValueError(f"EventsPerYearExceeded for site {sid}")
+
+        # Check concurrent events limit (G43) - max 3
+        for sid in site_ids:
+            concurrent = 0
+            for ev in self.config.dr_events.values():
+                if sid not in ev.site_ids:
+                    continue
+                if ev.status not in ("scheduled", "active"):
+                    continue
+                ev_s = _time_to_minutes(ev.start_time)
+                ev_e = _time_to_minutes(ev.end_time)
+                # Check overlap
+                if start_min < ev_e and ev_s < end_min:
+                    concurrent += 1
             if concurrent >= 3:
-                raise ValueError(f"Site {sid} already has {concurrent} concurrent DR events")
+                raise ValueError(f"Too many concurrent events for site {sid}")
 
-            # Check annual cap
-            year = self._parse_year(start_time)
-            yearly_count = self._count_site_events_in_year(sid, year)
-            if yearly_count >= prog.max_events_per_year:
-                raise ValueError(
-                    f"Site {sid} has already had {yearly_count} events in {year}, "
-                    f"max is {prog.max_events_per_year}"
-                )
-
-        # Validate notification lead time
-        lead_minutes = self._iso_to_minutes_diff(self.config.current_time, start_time)
-        if lead_minutes < prog.notification_lead_minutes:
-            raise ValueError(
-                f"Notification lead time of {lead_minutes} minutes is less than "
-                f"required {prog.notification_lead_minutes} minutes"
-            )
-
-        # Validate start > current_time
-        if start_time <= self.config.current_time:
-            raise ValueError(
-                f"Start time {start_time} must be after current time {self.config.current_time}"
-            )
-
-        # Validate end_time > start_time
-        if end_time <= start_time:
-            raise ValueError("end_time must be after start_time")
-
-        # Validate max duration
-        duration_hours = self._iso_to_hours_diff(start_time, end_time)
-        if duration_hours > prog.max_event_duration_hours:
-            raise ValueError(
-                f"Event duration {duration_hours:.1f}h exceeds program max {prog.max_event_duration_hours}h"
-            )
-
-        # Validate each site has sufficient battery capacity for the target reduction
+        # Check dispatchable assets (G41)
         for sid in site_ids:
-            site_assets = [a for a in self.config.assets.values() if a.site_id == sid]
-            total_discharge_power = sum(
-                a.max_discharge_power_kw or 0.0 for a in site_assets if a.type == "battery"
-            )
-            if total_discharge_power < target_reduction_kw:
-                raise ValueError(
-                    f"Site {sid} total battery discharge capacity ({total_discharge_power:.1f} kW) "
-                    f"is less than target reduction ({target_reduction_kw:.1f} kW)"
-                )
+            if not self._has_dispatchable_assets(sid):
+                raise ValueError(f"SolarOnlySite: {sid}")
 
-        # DR event takes priority: cancel overlapping battery schedule slots
-        self._cancel_overlapping_schedule_slots(start_time, end_time, site_ids)
-
-        event_id = self._next_event_id()
+        # Create event
+        eid = self._next_id("dre_", "event_counter")
         event = DREvent(
-            event_id=event_id,
+            event_id=eid,
             program_id=program_id,
-            site_ids=site_ids,
+            site_ids=sorted(site_ids),
             status="scheduled",
             start_time=start_time,
             end_time=end_time,
             target_reduction_kw=target_reduction_kw,
             payload_type=payload_type,
             payload_value=payload_value,
-            created_at=self.config.current_time,
+            opt_status="pending",
+            created_at=ct,
         )
-        self.config.dr_events[event_id] = event
+        self.config.dr_events[eid] = event
 
-        # Initialize opt status for each site
-        opt_map: Dict[str, str] = {}
+        # Increment event counts
         for sid in site_ids:
-            opt_map[sid] = "pending"
-        self.config.event_site_opt_status[event_id] = opt_map
+            self._increment_event_count(sid, program_id)
 
-        # Increment site event counts
-        year = self._parse_year(start_time)
-        for sid in site_ids:
-            self._increment_site_event_count(sid, year)
-
+        # G35: Mark overlapping dispatch schedule slots as skipped when DR event takes priority
+        for sch_id, sch in list(self.config.dispatch_schedules.items()):
+            if sch.status != "active":
+                continue
+            asset = self.config.assets.get(sch.asset_id)
+            if asset is None or asset.site_id not in site_ids:
+                continue
+            new_slots = []
+            modified = False
+            for slot in sch.slots:
+                slot_start = _time_to_minutes(slot.start_time)
+                slot_end = _time_to_minutes(slot.end_time) if slot.end_time else slot_start + 15
+                if slot_start < end_min and start_min < slot_end and slot.command == "discharge":
+                    # DR event takes priority — mark as idle
+                    new_slots.append(DispatchSlot(
+                        start_time=slot.start_time,
+                        end_time=slot.end_time,
+                        command="idle",
+                        power_kw=0.0,
+                        target_soc_pct=slot.target_soc_pct,
+                    ))
+                    modified = True
+                else:
+                    new_slots.append(slot)
+            if modified:
+                self.config.dispatch_schedules[sch_id] = sch.model_copy(update={"slots": new_slots})
         return event.model_dump()
 
     @tool
     def get_dr_event(self, event_id: str) -> dict:
-        """Returns event details, site opt statuses, and actual reduction.
+        """Get DR event details.
 
         Args:
-            event_id: Event identifier.
+            event_id: Event ID.
 
         Returns:
-            Dict with event details, site opt status map.
+            DREvent dict.
         """
+        self._update_event_statuses()
         event = self._get_event(event_id)
-        result = event.model_dump()
-        result["site_opt_statuses"] = self.config.event_site_opt_status.get(event_id, {})
-        return result
+        return event.model_dump()
 
     @tool
-    def list_dr_events(self, program_id: Optional[str] = None,
-                       site_id: Optional[str] = None,
-                       status: Optional[str] = None,
-                       from_time: Optional[str] = None,
-                       to_time: Optional[str] = None) -> dict:
-        """Lists DR events with optional filters.
+    def list_dr_events(
+        self,
+        program_id: Optional[str] = None,
+        site_id: Optional[str] = None,
+        status: Optional[str] = None,
+        from_time: Optional[str] = None,
+        to_time: Optional[str] = None,
+    ) -> dict:
+        """List DR events with filters.
 
         Args:
-            program_id: Filter by program.
-            site_id: Filter by site.
-            status: Filter by status.
-            from_time: Filter events starting at or after this time.
-            to_time: Filter events ending at or before this time.
+            program_id: Filter by program (nullable).
+            site_id: Filter by site (nullable).
+            status: Filter by status (nullable).
+            from_time: Start of time range (nullable).
+            to_time: End of time range (nullable).
 
         Returns:
-            Dict with items list.
+            Dict with 'items'.
         """
+        self._update_event_statuses()
         items = list(self.config.dr_events.values())
-        if program_id:
+        if program_id is not None:
             items = [e for e in items if e.program_id == program_id]
-        if site_id:
+        if site_id is not None:
             items = [e for e in items if site_id in e.site_ids]
-        if status:
+        if status is not None:
             items = [e for e in items if e.status == status]
-        if from_time:
-            items = [e for e in items if e.start_time >= from_time]
-        if to_time:
-            items = [e for e in items if e.end_time <= to_time]
-        items.sort(key=lambda e: e.start_time)
-        return {"items": [e.model_dump() for e in items]}
+        if from_time is not None:
+            f_min = _time_to_minutes(from_time)
+            items = [e for e in items if _time_to_minutes(e.start_time) >= f_min]
+        if to_time is not None:
+            t_min = _time_to_minutes(to_time)
+            items = [e for e in items if _time_to_minutes(e.end_time) <= t_min]
+        items_sorted = sorted(items, key=lambda e: e.created_at)
+        return {"items": [e.model_dump() for e in items_sorted]}
 
     @tool
     def opt_site_in_event(self, event_id: str, site_id: str) -> dict:
-        """Opts a site into a DR event (overrides pending opt-out status).
+        """Site voluntarily opts into a DR event.
 
         Args:
-            event_id: Event identifier.
-            site_id: Site identifier.
+            event_id: Event ID.
+            site_id: Site ID.
 
         Returns:
-            Dict confirming opt status.
+            {'opt_status': 'opt_in'}
         """
+        self._update_event_statuses()
         event = self._get_event(event_id)
-        opt_map = self.config.event_site_opt_status.get(event_id, {})
-        if site_id not in opt_map:
-            raise ValueError(f"Site {site_id} is not part of event {event_id}")
-        opt_map[site_id] = "opted_in"
-        return {"event_id": event_id, "site_id": site_id, "opt_status": "opted_in"}
+
+        if event.status != "scheduled":
+            raise ValueError("EventNotSchedulable")  # G26
+
+        if site_id not in event.site_ids:
+            raise ValueError("SiteNotEnrolled")
+
+        # Check enrollment
+        enrollments = self.config.enrollments.get(event.program_id, {})
+        if site_id not in enrollments:
+            raise ValueError("SiteNotEnrolled")
+
+        event.opt_status = "opt_in"
+        self.config.dr_events[event_id] = event
+        return {"opt_status": "opt_in"}
 
     @tool
     def opt_site_out_event(self, event_id: str, site_id: str) -> dict:
-        """Opts a site out of a DR event (opts out of participation).
+        """Site opts out of a DR event.
 
         Args:
-            event_id: Event identifier.
-            site_id: Site identifier.
+            event_id: Event ID.
+            site_id: Site ID.
 
         Returns:
-            Dict confirming opt status.
+            {'opt_status': 'opt_out'}
         """
+        self._update_event_statuses()
         event = self._get_event(event_id)
-        opt_map = self.config.event_site_opt_status.get(event_id, {})
-        if site_id not in opt_map:
-            raise ValueError(f"Site {site_id} is not part of event {event_id}")
-        opt_map[site_id] = "opted_out"
-        return {"event_id": event_id, "site_id": site_id, "opt_status": "opted_out"}
+
+        if site_id not in event.site_ids:
+            raise ValueError("SiteNotEnrolled")
+
+        # Check enrollment
+        enrollments = self.config.enrollments.get(event.program_id, {})
+        if site_id not in enrollments:
+            raise ValueError("SiteNotEnrolled")
+
+        event.opt_status = "opt_out"
+        self.config.dr_events[event_id] = event
+        return {"opt_status": "opt_out"}
 
     @tool
     def cancel_dr_event(self, event_id: str) -> dict:
-        """Cancels a DR event.
+        """Cancel a DR event.
 
         Args:
-            event_id: Event identifier.
+            event_id: Event ID.
 
         Returns:
-            Confirmation dict.
+            DREvent dict with status='cancelled'.
         """
+        self._update_event_statuses()
         event = self._get_event(event_id)
-        if event.status in ("completed", "expired", "cancelled"):
-            raise ValueError(f"Event {event_id} is already '{event.status}'")
-        event.status = "cancelled"
-        return {"event_id": event_id, "status": "cancelled"}
 
-    @tool
-    def activate_dr_event(self, event_id: str) -> dict:
-        """Transitions a DR event from scheduled to active status.
-
-        Args:
-            event_id: Event identifier.
-
-        Returns:
-            Dict with event_id and new status.
-        """
-        event = self._get_event(event_id)
         if event.status != "scheduled":
-            raise ValueError(
-                f"Event {event_id} status is '{event.status}'; can only activate scheduled events"
-            )
-        if event.start_time > self.config.current_time:
-            raise ValueError(
-                f"Event {event_id} starts at {event.start_time}, which is after current time "
-                f"{self.config.current_time}"
-            )
-        event.status = "active"
-        return {"event_id": event_id, "status": "active"}
+            raise ValueError("EventNotSchedulable")  # G27
+
+        event.status = "cancelled"
+        self.config.dr_events[event_id] = event
+        return event.model_dump()
 
     @tool
     def report_event_results(self, event_id: str) -> dict:
-        """Calculates actual reduction from meter readings. Requires 80% meter data coverage.
+        """Calculate DR event results per site.
 
         Args:
-            event_id: Event identifier.
+            event_id: Event ID.
 
         Returns:
-            Dict with actual_reduction_kw, penalty, incentive earned.
+            Dict with 'site_results' list.
         """
+        self._update_event_statuses()
         event = self._get_event(event_id)
-        self._prune_readings()
-        if event.status != "active":
-            if event.status not in ("completed", "expired", "active"):
-                raise ValueError(f"Event {event_id} status is '{event.status}'; cannot report")
 
-        event.status = "completed"
-        prog = self._get_program(event.program_id)
+        if event.status not in ("active", "completed"):
+            raise ValueError("EventNotStarted")  # G28
 
-        total_actual_reduction = 0.0
-        total_penalty = 0.0
-        total_incentive = 0.0
-        coverage_ok = True
+        program = self._get_program(event.program_id)
+        site_results = []
 
         for sid in event.site_ids:
-            meters = self._get_site_meters(sid)
-            if not meters:
+            site = self.config.sites.get(sid)
+            if site is None:
                 continue
 
-            readings_in_window = []
-            for meter in meters:
-                for r in self.config.meter_readings.values():
-                    if r.meter_id == meter.meter_id and r.start_time >= event.start_time and r.end_time <= event.end_time:
-                        if r.quality != "invalid":
-                            readings_in_window.append(r)
+            # Find meter for this site
+            meter = None
+            for m in self.config.meters.values():
+                if m.site_id == sid and m.status == "active":
+                    meter = m
+                    break
 
-            # Coverage check: need at least 80% of expected intervals
-            expected_intervals = 0
-            try:
-                dur_hours = self._iso_to_hours_diff(event.start_time, event.end_time)
-                dur_hours = max(1, dur_hours)
-                for meter in meters:
-                    expected_intervals += int(dur_hours * 60 / max(meter.interval_minutes, 1))
-            except Exception:
-                expected_intervals = len(readings_in_window)
-
-            if expected_intervals > 0 and len(readings_in_window) < 0.8 * expected_intervals:
-                coverage_ok = False
+            if meter is None:
+                site_results.append({
+                    "site_id": sid,
+                    "baseline_kw": 0.0,
+                    "actual_kw": 0.0,
+                    "reduction_kw": 0.0,
+                    "target_kw": event.target_reduction_kw,
+                    "compliance_pct": 0.0,
+                    "error": "No active meter",
+                })
                 continue
 
-            # Baseline: average net import during same hours on previous day
-            baseline_import = 0.0
-            baseline_count = 0
-            for meter in meters:
-                all_readings = sorted(
-                    [r for r in self.config.meter_readings.values()
-                     if r.meter_id == meter.meter_id and r.quality != "invalid"
-                     and r.end_time < event.start_time],
-                    key=lambda x: x.end_time, reverse=True
-                )
-                baseline_readings = all_readings[:5]
-                for br in baseline_readings:
-                    baseline_import += br.import_kwh
-                    baseline_count += 1
+            # Get meter readings during event window
+            ev_start_min = _time_to_minutes(event.start_time)
+            ev_end_min = _time_to_minutes(event.end_time)
+            ev_duration = ev_end_min - ev_start_min
 
-            avg_baseline_kw = (baseline_import / max(baseline_count, 1)) * 60.0 / max(meters[0].interval_minutes if meters else 15, 1)
+            readings = [
+                r for r in self.config.meter_readings.values()
+                if r.meter_id == meter.meter_id
+                and _time_to_minutes(r.start_time) >= ev_start_min
+                and _time_to_minutes(r.end_time) <= ev_end_min
+            ]
 
-            # Actual import during event
-            actual_import = sum(r.import_kwh for r in readings_in_window)
-            total_reading_minutes = sum(
-                meters[0].interval_minutes if meters else 15
-                for _ in readings_in_window
+            # Check data coverage (G29) - at least 80% of duration
+            covered_minutes = sum(
+                _time_to_minutes(r.end_time) - _time_to_minutes(r.start_time)
+                for r in readings
             )
-            actual_kw = actual_import / max(total_reading_minutes / 60.0, 0.1)
+            if covered_minutes < ev_duration * 0.8:
+                site_results.append({
+                    "site_id": sid,
+                    "error": "InsufficientMeterData",
+                })
+                continue
 
-            reduction = avg_baseline_kw - actual_kw
-            if reduction < 0:
-                reduction = 0
+            # Baseline: average consumption during same time-of-day on non-event days
+            # Simplified: use average of available readings' import as baseline
+            if readings:
+                actual_import = sum(r.import_kwh for r in readings)
+                actual_export = sum(r.export_kwh for r in readings)
+                actual_net = actual_import - actual_export
+                # Baseline estimate: assume normal consumption = import (simplified)
+                baseline_load = actual_import / max(1, len(readings)) * (ev_duration / 15.0)  # rough
+            else:
+                baseline_load = 0.0
 
-            site_reduction = reduction
-            total_actual_reduction += site_reduction
+            actual_kw = actual_import / max(1, ev_duration / 60.0) if ev_duration > 0 else 0.0
+            baseline_kw = baseline_load / max(1, ev_duration / 60.0) if ev_duration > 0 else 0.0
+            reduction_kw = max(0, baseline_kw - actual_kw)
+            compliance_pct = (reduction_kw / event.target_reduction_kw * 100) if event.target_reduction_kw > 0 else 0
 
-            # Penalty if reduction < 80% of target
-            if site_reduction < 0.8 * event.target_reduction_kw:
-                shortfall = event.target_reduction_kw - site_reduction
-                penalty_amount = shortfall * prog.penalty_for_non_compliance
-                total_penalty += penalty_amount
+            penalty_amount = None
+            if compliance_pct < 80:
+                shortfall_kw = event.target_reduction_kw - reduction_kw
+                duration_hours = ev_duration / 60.0
+                penalty_amount = program.penalty_for_non_compliance * shortfall_kw * duration_hours
 
-            # Incentive
-            incentive = site_reduction * prog.incentive_rate
-            total_incentive += incentive
+            site_results.append({
+                "site_id": sid,
+                "baseline_kw": round(baseline_kw, 4),
+                "actual_kw": round(actual_kw, 4),
+                "reduction_kw": round(reduction_kw, 4),
+                "target_kw": event.target_reduction_kw,
+                "compliance_pct": round(compliance_pct, 2),
+            })
+            if penalty_amount is not None:
+                site_results[-1]["penalty_amount"] = round(penalty_amount, 4)
 
-        if not coverage_ok:
-            raise ValueError(
-                "Insufficient meter data coverage for event (needs >= 80%)"
-            )
+        # Update event with aggregated actual reduction
+        total_actual = sum(r.get("reduction_kw", 0) for r in site_results if "reduction_kw" in r)
+        event.actual_reduction_kw = total_actual
+        self.config.dr_events[event_id] = event
 
-        event.actual_reduction_kw = total_actual_reduction
-
-        return {
-            "event_id": event_id,
-            "actual_reduction_kw": round(total_actual_reduction, 3),
-            "total_penalty": round(total_penalty, 2),
-            "total_incentive": round(total_incentive, 2),
-            "coverage_ok": coverage_ok,
-        }
+        return {"site_results": site_results}
 
     # ------------------------------------------------------------------
-    # Tool: Tariff Management
+    # Tariff Management
     # ------------------------------------------------------------------
 
     @tool
-    def create_tariff(self, name: str, utility_id: str, customer_class: str,
-                      peak_kwh_rate: float, off_peak_kwh_rate: float,
-                      partial_peak_kwh_rate: float,
-                      peak_periods: List[dict],
-                      demand_charge_kw: float = 0.0,
-                      net_export_rate: float = None,
-                      monthly_fee: float = 0.0,
-                      effective_date: str = None,
-                      expiration_date: Optional[str] = None) -> dict:
-        """Creates a new tariff. Name must be unique per utility.
+    def create_tariff(
+        self,
+        name: str,
+        utility_id: str,
+        customer_class: str = "residential",
+        peak_kwh_rate: float = 0.0,
+        off_peak_kwh_rate: float = 0.0,
+        partial_peak_kwh_rate: float = 0.0,
+        peak_periods: Optional[list] = None,
+        demand_charge_kw: float = 0.0,
+        net_export_rate: float = 0.0,
+        monthly_fee: float = 0.0,
+        effective_date: str = "",
+        expiration_date: Optional[str] = None,
+    ) -> dict:
+        """Create a new tariff.
 
         Args:
-            name: Tariff name.
+            name: Tariff name (unique per utility).
             utility_id: Issuing utility.
-            customer_class: residential, commercial, industrial.
-            peak_kwh_rate: Peak rate.
-            off_peak_kwh_rate: Off-peak rate.
-            partial_peak_kwh_rate: Partial-peak rate.
-            peak_periods: Schedule periods list.
+            customer_class: 'residential', 'commercial', or 'industrial'.
+            peak_kwh_rate: Peak period kWh rate.
+            off_peak_kwh_rate: Off-peak kWh rate.
+            partial_peak_kwh_rate: Partial-peak kWh rate.
+            peak_periods: List of period dicts.
             demand_charge_kw: Demand charge per kW.
             net_export_rate: Export rate.
             monthly_fee: Monthly service fee.
-            effective_date: Effective date (ISO 8601).
-            expiration_date: Expiration date (ISO 8601), nullable.
+            effective_date: Start date (ISO 8601).
+            expiration_date: End date (nullable).
 
         Returns:
-            Created Tariff dict.
+            Tariff dict.
         """
-        if net_export_rate is None:
-            net_export_rate = off_peak_kwh_rate
-        if effective_date is None:
-            effective_date = self._parse_iso_date(self.config.current_time)
+        if customer_class not in ("residential", "commercial", "industrial"):
+            raise ValueError("InvalidPeakPeriods")
 
-        # Check uniqueness per utility
-        ut_map = self.config.tariff_names_by_utility.get(utility_id, {})
-        if name in ut_map:
-            raise ValueError(f"Tariff name '{name}' already exists for utility '{utility_id}'")
+        # Check name uniqueness per utility (G37)
+        self._check_tariff_name_uniqueness(name, utility_id)
 
-        if utility_id not in self.config.tariff_names_by_utility:
-            self.config.tariff_names_by_utility[utility_id] = {}
+        # Validate dates (G38)
+        if expiration_date is not None:
+            eff = _parse_iso(effective_date + "T00:00:00Z")
+            exp = _parse_iso(expiration_date + "T00:00:00Z")
+            if eff > exp:
+                raise ValueError("InvalidDateRange")
 
-        parsed_periods = [PeakPeriod(**p) for p in peak_periods]
+        # Validate peak periods
+        parsed_periods: List[PeakPeriod] = []
+        if peak_periods:
+            for pp in peak_periods:
+                try:
+                    parsed = PeakPeriod(**pp)
+                except Exception as e:
+                    raise ValueError(f"InvalidPeakPeriods: {e}")
+                parsed_periods.append(parsed)
 
-        tariff_id = self._next_tariff_id()
+        tid = self._next_id("tar_", "tariff_counter")
         tariff = Tariff(
-            tariff_id=tariff_id,
+            tariff_id=tid,
             name=name,
             utility_id=utility_id,
             customer_class=customer_class,
@@ -2057,16 +2558,15 @@ class GridFlow:
             effective_date=effective_date,
             expiration_date=expiration_date,
         )
-        self.config.tariffs[tariff_id] = tariff
-        self.config.tariff_names_by_utility[utility_id][name] = tariff_id
+        self.config.tariffs[tid] = tariff
         return tariff.model_dump()
 
     @tool
     def get_tariff(self, tariff_id: str) -> dict:
-        """Retrieves tariff details.
+        """Get tariff details.
 
         Args:
-            tariff_id: Tariff identifier.
+            tariff_id: Tariff ID.
 
         Returns:
             Tariff dict.
@@ -2075,78 +2575,82 @@ class GridFlow:
         return tariff.model_dump()
 
     @tool
-    def list_tariffs(self, utility_id: Optional[str] = None,
-                     customer_class: Optional[str] = None) -> dict:
-        """Lists available tariffs.
+    def list_tariffs(
+        self,
+        utility_id: Optional[str] = None,
+        customer_class: Optional[str] = None,
+    ) -> dict:
+        """List available tariffs.
 
         Args:
-            utility_id: Filter by utility.
-            customer_class: Filter by customer class.
+            utility_id: Filter by utility (nullable).
+            customer_class: Filter by customer class (nullable).
 
         Returns:
-            Dict with items list.
+            Dict with 'items'.
         """
         items = list(self.config.tariffs.values())
-        if utility_id:
+        if utility_id is not None:
             items = [t for t in items if t.utility_id == utility_id]
-        if customer_class:
+        if customer_class is not None:
             items = [t for t in items if t.customer_class == customer_class]
-        items.sort(key=lambda t: t.tariff_id)
-        return {"items": [t.model_dump() for t in items]}
+        items_sorted = sorted(items, key=lambda t: t.tariff_id)
+        return {"items": [t.model_dump() for t in items_sorted]}
 
     # ------------------------------------------------------------------
-    # Tool: Alert Management
+    # Alert Management
     # ------------------------------------------------------------------
 
     @tool
-    def list_alerts(self, site_id: Optional[str] = None,
-                    severity: Optional[str] = None,
-                    alert_type: Optional[str] = None,
-                    resolved: bool = False,
-                    page: int = 1, per_page: int = 20) -> dict:
-        """Paginated list of unresolved alerts with optional filters.
+    def list_alerts(
+        self,
+        site_id: Optional[str] = None,
+        severity: Optional[str] = None,
+        alert_type: Optional[str] = None,
+        resolved: bool = False,
+        page: int = 1,
+        per_page: int = 20,
+    ) -> dict:
+        """List alerts with filters.
 
         Args:
-            site_id: Filter by site.
-            severity: Filter by severity.
-            alert_type: Filter by alert category.
-            resolved: Whether to show resolved alerts (default False).
-            page: Page number (1-based).
+            site_id: Filter by site (nullable).
+            severity: Filter by severity (nullable).
+            alert_type: Filter by alert type (nullable).
+            resolved: If False (default), returns only unresolved alerts (G47).
+            page: Page number.
             per_page: Items per page.
 
         Returns:
-            Dict with items, page, per_page, total.
+            Dict with 'items', 'total', 'page'.
         """
         items = list(self.config.alerts.values())
-        if not resolved:
-            items = [a for a in items if not a.resolved]
-        if site_id:
+        if site_id is not None:
             items = [a for a in items if a.site_id == site_id]
-        if severity:
+        if severity is not None:
             items = [a for a in items if a.severity == severity]
-        if alert_type:
+        if alert_type is not None:
             items = [a for a in items if a.alert_type == alert_type]
-        items.sort(key=lambda a: a.created_at, reverse=True)
-        total = len(items)
-        start = (page - 1) * per_page
-        end = start + per_page
-        page_items = [a.model_dump() for a in items[start:end]]
-        return {"items": page_items, "page": page, "per_page": per_page, "total": total}
+        if not resolved:  # G47: unresolved = acknowledged=false
+            items = [a for a in items if not a.acknowledged]
+        items_sorted = sorted(items, key=lambda a: a.created_at)
+        return self._paginate([a.model_dump() for a in items_sorted], page, per_page)
 
     @tool
     def acknowledge_alert(self, alert_id: str) -> dict:
-        """Acknowledges an alert.
+        """Mark an alert as acknowledged.
 
         Args:
-            alert_id: Alert identifier.
+            alert_id: Alert ID.
 
         Returns:
-            Updated Alert dict.
+            Updated MeterAlert dict.
         """
         alert = self.config.alerts.get(alert_id)
-        if not alert:
-            raise ValueError(f"Alert {alert_id} not found")
-        alert.acknowledged = True
+        if alert is None:
+            raise ValueError("AlertNotFound")
+        alert.acknowledged = True  # G48: idempotent
+        self.config.alerts[alert_id] = alert
         return alert.model_dump()
 
 

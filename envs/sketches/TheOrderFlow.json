@@ -1,0 +1,247 @@
+{
+  "name": "TheOrderFlow",
+  "description": "A simulated electronic exchange trading a single stock (Ticker: ACORN) where the assistant manages a trading account. Hidden market-microstructure mechanics—iceberg orders, cumulative market impact with decay, hidden volatility regimes, and position-dependent margin escalation—must be discovered through iterative experimentation. The goal is to maximize cumulative P&L by strategically placing limit and market orders across advancing rounds.",
+  "domain": "finance",
+  "entities": [
+    {
+      "name": "Exchange",
+      "fields": [
+        {
+          "name": "round_number",
+          "type": "integer",
+          "description": "Current round (1–50). Incremented by advance_round(). Determines background flow intensity and regime transition schedule."
+        },
+        {
+          "name": "mid_price",
+          "type": "float",
+          "description": "Reference price for ACORN; starts at 100.00. Changed by permanent market impact and regime drift."
+        },
+        {
+          "name": "spread",
+          "type": "float",
+          "description": "Current gap between best bid and best ask ($0.10–$2.00). Hidden regime determines base spread; actual spread fluctuates around it due to transient impact."
+        },
+        {
+          "name": "regime",
+          "type": "string",
+          "description": "Hidden regime identifier (calm/volatile/trending_up/trending_down). Never returned by any tool; must be inferred from spread behavior, market_assessment, and narrative hints."
+        },
+        {
+          "name": "cumulative_impact",
+          "type": "float",
+          "description": "Accumulated permanent price impact from the assistant's market orders. Decays by 10% each round. Subtly affects fill prices."
+        },
+        {
+          "name": "background_volume",
+          "type": "integer",
+          "description": "Number of shares randomly traded by background participants each round (500–3000). Higher in volatile regime."
+        },
+        {
+          "name": "luld_band",
+          "type": "float",
+          "description": "Price band for Limit Up-Limit Down circuit breaker. If mid_price moves more than 5% from 100.00, a one-round halt is triggered."
+        }
+      ]
+    },
+    {
+      "name": "OrderBook",
+      "fields": [
+        {
+          "name": "bids",
+          "type": "list",
+          "description": "Top 5 bid levels (price, visible_size, order_id) sorted descending by price. Only the visible tip of iceberg orders is shown."
+        },
+        {
+          "name": "asks",
+          "type": "list",
+          "description": "Top 5 ask levels (price, visible_size, order_id) sorted ascending by price. Only the visible tip of iceberg orders is shown."
+        },
+        {
+          "name": "hidden_bids",
+          "type": "list",
+          "description": "Hidden database of iceberg bid orders (price, total_size, remaining_size, visible_slice_size, order_id). Never returned by any tool; used internally for replenishment."
+        },
+        {
+          "name": "hidden_asks",
+          "type": "list",
+          "description": "Hidden database of iceberg ask orders (price, total_size, remaining_size, visible_slice_size, order_id). Never returned by any tool; used internally for replenishment."
+        },
+        {
+          "name": "depth",
+          "type": "integer",
+          "description": "Always 5; number of visible levels per side."
+        }
+      ]
+    },
+    {
+      "name": "Portfolio",
+      "fields": [
+        {
+          "name": "cash",
+          "type": "float",
+          "description": "Cash balance in USD; starts at 50,000. Changes with fills (buy decreases, sell increases)."
+        },
+        {
+          "name": "holdings",
+          "type": "integer",
+          "description": "Number of shares held (positive = long, negative = short). Starts at 0."
+        },
+        {
+          "name": "realized_pnl",
+          "type": "float",
+          "description": "Cumulative realized profit/loss from closed trades. Starts at 0.0."
+        },
+        {
+          "name": "unrealized_pnl",
+          "type": "float",
+          "description": "Current holdings × (current_mid_price − average_entry_price). Updated each round."
+        },
+        {
+          "name": "margin_used",
+          "type": "float",
+          "description": "Margin usage percentage (0–100). Hidden exact value; only qualitative band returned by get_portfolio(). Computed as abs(holdings) × mid_price × margin_rate / total_equity."
+        },
+        {
+          "name": "margin_status",
+          "type": "string",
+          "description": "Qualitative band: safe/warning/critical/liquidated. Returned by get_portfolio(). Thresholds at 40%, 70%, 90% margin_used."
+        },
+        {
+          "name": "open_orders",
+          "type": "list",
+          "description": "List of the assistant's resting orders (order_id, side, price, quantity, filled_quantity, type)."
+        },
+        {
+          "name": "average_entry_price",
+          "type": "float",
+          "description": "Weighted average fill price of current position; null when holdings == 0."
+        }
+      ]
+    },
+    {
+      "name": "KnownIcebergs",
+      "fields": [
+        {
+          "name": "detected_icebergs",
+          "type": "list",
+          "description": "Catalog of icebergs detected by the assistant via detect_iceberg_pattern(). Each entry includes price_level, side, estimated_total_size, visible_slice, discovered_at_round."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "view_order_book",
+      "description": "Returns the visible order book: top 5 bid levels (price, visible_size) and top 5 ask levels (price, visible_size), plus the current spread, mid_price, last trade price, and a qualitative market assessment ('thin', 'moderate', 'deep', 'erratic'). Never fails.",
+      "parameters": [],
+      "returns": "dict with keys: mid_price, spread, bids (list of dicts), asks (list of dicts), market_assessment (string), last_trade_price (float)."
+    },
+    {
+      "name": "submit_limit_order",
+      "description": "Places a limit order on the given side at the given price and quantity. If the price crosses the best opposite quote, it executes immediately as a marketable limit order, consuming visible and potentially hidden liquidity. Returns confirmation with order_id, side, price, quantity, and immediate_fill details. Rejected with message if price ≤ 0 or quantity ≤ 0. Rejected if insufficient buying power (buy) or insufficient shares (sell). Rejected if margin_status is 'liquidated'.",
+      "parameters": [
+        {
+          "name": "side",
+          "type": "string",
+          "description": "'buy' or 'sell'.",
+          "default": null
+        },
+        {
+          "name": "price",
+          "type": "float",
+          "description": "Limit price in USD (must be positive).",
+          "default": null
+        },
+        {
+          "name": "quantity",
+          "type": "integer",
+          "description": "Number of shares (must be positive).",
+          "default": null
+        }
+      ],
+      "returns": "dict with order_id, side, price, quantity, immediate_fill (dict or null) on success; string error message on failure."
+    },
+    {
+      "name": "submit_market_order",
+      "description": "Immediately executes against resting orders on the opposite side, walking the book until quantity is filled. Returns average fill price, total filled quantity, total cost/proceeds, slippage in bps, and qualitative impact description. Applies temporary spread widening and permanent mid_price movement (sqrt-law impact). If cumulative permanent impact pushes mid_price more than 5% from 100.00, the exchange halts on next advance_round(). Rejected if quantity ≤ 0, insufficient buying power/shares, or margin_status is 'liquidated'. Partial fill if insufficient liquidity.",
+      "parameters": [
+        {
+          "name": "side",
+          "type": "string",
+          "description": "'buy' or 'sell'.",
+          "default": null
+        },
+        {
+          "name": "quantity",
+          "type": "integer",
+          "description": "Number of shares (must be positive).",
+          "default": null
+        }
+      ],
+      "returns": "dict with order_id, side, quantity_filled, average_price, total_cost_or_proceeds, slippage_bps, impact_description (string)."
+    },
+    {
+      "name": "cancel_order",
+      "description": "Cancels a resting limit order by order_id. The cancelled quantity becomes available again (cash or shares unencumbered). Returns success or not-found message. Never fails on unknown order_id.",
+      "parameters": [
+        {
+          "name": "order_id",
+          "type": "string",
+          "description": "Order ID of the resting order to cancel.",
+          "default": null
+        }
+      ],
+      "returns": "string message."
+    },
+    {
+      "name": "get_portfolio",
+      "description": "Returns current portfolio state: cash, holdings, realized_pnl, unrealized_pnl, margin_status (qualitative band), open_orders_count, average_entry_price. Does NOT return exact margin_used percentage. Never fails.",
+      "parameters": [],
+      "returns": "dict with keys: cash, holdings, realized_pnl, unrealized_pnl, margin_status (string), open_orders_count (integer), average_entry_price (float or null)."
+    },
+    {
+      "name": "advance_round",
+      "description": "Advances the simulation by one round. Processes background order flow (may fill the assistant's resting orders), updates mid_price based on regime drift and impact decay, recalculates margin and triggers liquidation at 90% margin_used, checks for LULD halt if mid_price moved >5% from start. Returns a narrative summary including background fills, price movement, spread change, margin status changes, and regime hints (but never the regime name). If margin_status is 'liquidated', returns liquidation message and no state changes. If halt occurs, includes 'Trading halted due to excessive price movement.'",
+      "parameters": [],
+      "returns": "string narrative."
+    },
+    {
+      "name": "inspect_trade_history",
+      "description": "Returns the assistant's last 20 trades (fills). Each entry includes round_number, side, quantity, price, order_type (limit/market), and pnl_contribution. Useful for detecting iceberg fills (fills exceeding visible size). Never fails.",
+      "parameters": [],
+      "returns": "list of dicts, each with round (integer), side, qty (integer), price (float), order_type (string), pnl_contribution (float)."
+    },
+    {
+      "name": "detect_iceberg_pattern",
+      "description": "Queries a specific price level on the given side to check for hidden iceberg liquidity. If an active iceberg exists at that level, returns a detection report with estimated_total_size, visible_slice, refresh_count, and confidence ('LOW', 'MEDIUM', 'HIGH'). If no iceberg, returns negative result. Never fails.",
+      "parameters": [
+        {
+          "name": "price_level",
+          "type": "float",
+          "description": "Price level to probe.",
+          "default": null
+        },
+        {
+          "name": "side",
+          "type": "string",
+          "description": "'bid' or 'ask'.",
+          "default": null
+        }
+      ],
+      "returns": "dict with keys: iceberg_detected (boolean), estimated_total_size (integer or null), visible_slice (integer or null), refresh_count (integer or null), confidence (string)."
+    },
+    {
+      "name": "record_note",
+      "description": "Appends a free-text note to an internal notes list. Not interpreted by the environment. Always returns 'Note recorded.' Never fails.",
+      "parameters": [
+        {
+          "name": "note_text",
+          "type": "string",
+          "description": "Any text to record.",
+          "default": null
+        }
+      ],
+      "returns": "string."
+    }
+  ]
+}

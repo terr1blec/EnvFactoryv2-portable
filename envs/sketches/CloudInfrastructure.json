@@ -1,6 +1,6 @@
 {
   "name": "CloudInfrastructure",
-  "description": "A simulated AWS-like cloud provider where users manage VPCs, subnets, security groups, EC2 instances, EBS volumes, and snapshots. Resources have lifecycle states, dependencies, and quotas.",
+  "description": "A simulated AWS-like cloud platform where users manage VPCs, subnets, security groups, EC2 instances, EBS volumes, snapshots, and key pairs. Resources have lifecycle states, dependencies on other resources, and quota limits. The agent must reason about the dependency graph and state-machine orchestration to perform operations successfully.",
   "domain": "resource",
   "entities": [
     {
@@ -9,17 +9,17 @@
         {
           "name": "region_name",
           "type": "string",
-          "description": "AWS-style region code (e.g., us-east-1)"
+          "description": "AWS-style region code, e.g. 'us-east-1'. Immutable primary key."
         },
         {
           "name": "display_name",
           "type": "string",
-          "description": "Human-readable name"
+          "description": "Human-readable name, e.g. 'US East (N. Virginia)'. Immutable."
         },
         {
           "name": "is_active",
           "type": "boolean",
-          "description": "Whether new resources can be created here"
+          "description": "Whether new resources can be created in this region. Default true, never changes once set."
         }
       ]
     },
@@ -29,17 +29,17 @@
         {
           "name": "zone_id",
           "type": "string",
-          "description": "AZ identifier (e.g., us-east-1a)"
+          "description": "AZ identifier, e.g. 'us-east-1a'. Immutable primary key."
         },
         {
           "name": "region_name",
           "type": "string",
-          "description": "Parent region"
+          "description": "Parent region key. Immutable."
         },
         {
           "name": "is_active",
           "type": "boolean",
-          "description": "Whether new resources can use this AZ"
+          "description": "Whether new resources can use this AZ. Default true, never changes."
         }
       ]
     },
@@ -49,52 +49,52 @@
         {
           "name": "vpc_id",
           "type": "string",
-          "description": "Unique identifier (vpc-xxxxxxxx)"
+          "description": "Auto-generated unique identifier, prefix 'vpc-' + 8 hex chars. Immutable."
         },
         {
           "name": "name",
           "type": "string",
-          "description": "User-assigned name tag"
+          "description": "User-assigned name tag, max 128 chars. Can be set or changed."
         },
         {
           "name": "cidr_block",
           "type": "string",
-          "description": "Primary IPv4 CIDR block"
+          "description": "Primary IPv4 CIDR block, /16 to /28. Immutable once created."
         },
         {
           "name": "region_name",
           "type": "string",
-          "description": "Region this VPC lives in"
+          "description": "Region this VPC belongs to. Immutable."
         },
         {
           "name": "state",
           "type": "string",
-          "description": "pending or available"
+          "description": "Lifecycle state: 'pending' on creation, then transitions to 'available'. Changes only via create and delete operations."
         },
         {
           "name": "instance_tenancy",
           "type": "string",
-          "description": "default or dedicated"
+          "description": "'default' or 'dedicated'. Set at creation, immutable."
         },
         {
           "name": "is_default",
           "type": "boolean",
-          "description": "Whether this is the region default VPC"
+          "description": "Whether this is the region default VPC. Set by the system, never changed by user."
         },
         {
           "name": "enable_dns_support",
           "type": "boolean",
-          "description": "DNS resolution enabled"
+          "description": "DNS resolution enabled. Can be toggled via modify_vpc."
         },
         {
           "name": "enable_dns_hostnames",
           "type": "boolean",
-          "description": "DNS hostnames assigned"
+          "description": "DNS hostnames assigned. Can be toggled."
         },
         {
           "name": "created_at",
           "type": "string",
-          "description": "Creation timestamp"
+          "description": "ISO 8601 timestamp of creation. Immutable."
         }
       ]
     },
@@ -104,47 +104,47 @@
         {
           "name": "subnet_id",
           "type": "string",
-          "description": "Unique identifier (subnet-xxxxxxxx)"
+          "description": "Auto-generated unique identifier, prefix 'subnet-' + 8 hex chars. Immutable."
         },
         {
           "name": "name",
           "type": "string",
-          "description": "User-assigned name tag"
+          "description": "User-assigned name tag, max 128 chars. Can be set."
         },
         {
           "name": "vpc_id",
           "type": "string",
-          "description": "Parent VPC"
+          "description": "Parent VPC. Immutable."
         },
         {
           "name": "cidr_block",
           "type": "string",
-          "description": "IP range for this subnet"
+          "description": "IPv4 CIDR block within VPC CIDR, no overlap with other subnets. Immutable."
         },
         {
           "name": "availability_zone",
           "type": "string",
-          "description": "AZ where this subnet lives"
+          "description": "AZ zone_id. Immutable."
         },
         {
           "name": "map_public_ip_on_launch",
           "type": "boolean",
-          "description": "Auto-assign public IP to instances"
+          "description": "Auto-assign public IP to instances launched in this subnet. Can be changed."
         },
         {
           "name": "available_ip_count",
           "type": "integer",
-          "description": "Number of usable IPs"
+          "description": "Number of usable IPs in the CIDR (computed field, read-only). Updates when CIDR is set."
         },
         {
           "name": "state",
           "type": "string",
-          "description": "pending or available"
+          "description": "'pending' then 'available' on creation, changes only via create/delete."
         },
         {
           "name": "created_at",
           "type": "string",
-          "description": "Creation timestamp"
+          "description": "ISO 8601 timestamp. Immutable."
         }
       ]
     },
@@ -154,32 +154,32 @@
         {
           "name": "security_group_id",
           "type": "string",
-          "description": "Unique identifier (sg-xxxxxxxx)"
+          "description": "Auto-generated unique identifier, prefix 'sg-' + 8 hex chars. Immutable."
         },
         {
           "name": "name",
           "type": "string",
-          "description": "Security group name (unique within VPC)"
+          "description": "Name, unique within VPC, max 255 chars, cannot start with 'sg-'. Immutable after creation."
         },
         {
           "name": "description",
           "type": "string",
-          "description": "Human-readable description"
+          "description": "Human-readable description, max 255 chars. Set at creation, immutable."
         },
         {
           "name": "vpc_id",
           "type": "string",
-          "description": "VPC this SG belongs to"
+          "description": "VPC this SG belongs to. Immutable."
         },
         {
           "name": "is_default",
           "type": "boolean",
-          "description": "Whether this is the VPC default SG"
+          "description": "Whether this is the VPC default SG. Set by system."
         },
         {
           "name": "created_at",
           "type": "string",
-          "description": "Creation timestamp"
+          "description": "ISO 8601 timestamp. Immutable."
         }
       ]
     },
@@ -189,47 +189,47 @@
         {
           "name": "rule_id",
           "type": "string",
-          "description": "Unique identifier (sgr-xxxxxxxx)"
+          "description": "Auto-generated unique identifier, prefix 'sgr-' + 8 hex chars. Immutable."
         },
         {
           "name": "security_group_id",
           "type": "string",
-          "description": "Parent SG"
+          "description": "Parent security group. Immutable."
         },
         {
           "name": "is_egress",
           "type": "boolean",
-          "description": "false=inbound, true=outbound"
+          "description": "false=inbound, true=outbound. Immutable."
         },
         {
           "name": "ip_protocol",
           "type": "string",
-          "description": "tcp, udp, icmp, -1"
+          "description": "Protocol: 'tcp', 'udp', 'icmp', '-1' (all). Immutable."
         },
         {
           "name": "from_port",
           "type": "integer",
-          "description": "Start of port range"
+          "description": "Start of port range, 0-65535. Immutable."
         },
         {
           "name": "to_port",
           "type": "integer",
-          "description": "End of port range"
+          "description": "End of port range, must be >= from_port. Immutable."
         },
         {
           "name": "cidr_ipv4",
           "type": "string",
-          "description": "Source/dest CIDR (nullable)"
+          "description": "Source/dest CIDR. Exactly one of cidr_ipv4 or referenced_sg_id must be set. Immutable."
         },
         {
           "name": "referenced_sg_id",
           "type": "string",
-          "description": "Source/dest SG reference (nullable)"
+          "description": "Source/dest security group ID. Allows self-reference. Immutable."
         },
         {
           "name": "description",
           "type": "string",
-          "description": "Rule description"
+          "description": "Rule description, max 255 chars. Immutable."
         }
       ]
     },
@@ -239,22 +239,22 @@
         {
           "name": "key_name",
           "type": "string",
-          "description": "Key pair name (unique per region)"
+          "description": "Unique per region, alphanumeric + hyphens. Immutable primary key."
         },
         {
           "name": "public_key",
           "type": "string",
-          "description": "SSH RSA public key"
+          "description": "SSH RSA public key in OpenSSH format. Immutable."
         },
         {
           "name": "fingerprint",
           "type": "string",
-          "description": "MD5 hash fingerprint"
+          "description": "MD5 hash of public key, computed on import. Read-only."
         },
         {
           "name": "created_at",
           "type": "string",
-          "description": "Creation timestamp"
+          "description": "ISO 8601 timestamp. Immutable."
         }
       ]
     },
@@ -264,82 +264,87 @@
         {
           "name": "instance_id",
           "type": "string",
-          "description": "Unique identifier (i-xxxxxxxx)"
+          "description": "Auto-generated unique identifier, prefix 'i-' + 8 hex chars. Immutable."
         },
         {
           "name": "name",
           "type": "string",
-          "description": "User-assigned name tag"
+          "description": "User-assigned name tag, max 128 chars."
         },
         {
           "name": "instance_type",
           "type": "string",
-          "description": "Hardware specification"
+          "description": "From reference table (e.g., 't2.micro'). Set at launch, immutable."
         },
         {
           "name": "image_id",
           "type": "string",
-          "description": "Machine image ID"
+          "description": "AMI ID from reference table. Set at launch, immutable."
         },
         {
           "name": "state",
           "type": "string",
-          "description": "Lifecycle state: pending, running, stopping, stopped, shutting-down, terminated"
+          "description": "Lifecycle state: 'pending', 'running', 'stopping', 'stopped', 'shutting-down', 'terminated'. Transitions via run/stop/start/terminate tools."
         },
         {
           "name": "vpc_id",
           "type": "string",
-          "description": "VPC this instance belongs to"
+          "description": "VPC the instance is in. Derived from subnet's VPC, immutable."
         },
         {
           "name": "subnet_id",
           "type": "string",
-          "description": "Subnet for primary ENI"
+          "description": "Subnet for primary ENI. Set at launch, immutable."
         },
         {
           "name": "security_group_ids",
           "type": "list",
-          "description": "SGs applied at launch (max 5)"
+          "description": "List of security group IDs attached at launch. Up to 5. Can be changed via modify_instance_attribute."
         },
         {
           "name": "key_name",
           "type": "string",
-          "description": "SSH key pair name (nullable)"
+          "description": "SSH key pair name, nullable. Set at launch, immutable."
         },
         {
           "name": "private_ip_address",
           "type": "string",
-          "description": "Primary private IPv4"
+          "description": "Primary private IPv4 address. Auto-assigned from subnet or specified at launch, immutable."
         },
         {
           "name": "public_ip_address",
           "type": "string",
-          "description": "Public IPv4 (nullable)"
+          "description": "Public IPv4 address, nullable. Assigned if subnet.map_public_ip_on_launch. Changes on stop/start."
         },
         {
           "name": "availability_zone",
           "type": "string",
-          "description": "AZ where the instance runs"
+          "description": "AZ derived from subnet. Immutable."
         },
         {
           "name": "root_device_type",
           "type": "string",
-          "description": "Always ebs"
+          "description": "Always 'ebs' in this simulation. Immutable."
         },
         {
           "name": "disable_api_termination",
           "type": "boolean",
-          "description": "Termination protection"
+          "description": "Termination protection flag. Can be toggled via modify_instance_attribute."
         },
         {
           "name": "instance_initiated_shutdown_behavior",
           "type": "string",
-          "description": "stop or terminate"
+          "description": "'stop' or 'terminate'. Set at launch, can be changed."
         },
         {
           "name": "launch_time",
           "type": "string",
-          "description": "Launch timestamp"
+          "description": "ISO 8601 timestamp of launch. Immutable."
+        },
+        {
+          "name": "termination_protection",
+          "type": "boolean",
+          "description": "Synonym for disable_api_termination? The report uses both; treat as same field."
         }
       ]
     },
@@ -349,67 +354,67 @@
         {
           "name": "volume_id",
           "type": "string",
-          "description": "Unique identifier (vol-xxxxxxxx)"
+          "description": "Auto-generated unique identifier, prefix 'vol-' + 8 hex chars. Immutable."
         },
         {
           "name": "name",
           "type": "string",
-          "description": "User-assigned name tag"
+          "description": "User-assigned name tag, max 128 chars."
         },
         {
           "name": "size_gb",
           "type": "integer",
-          "description": "Size in GiB"
+          "description": "Size in GiB. Set at creation, immutable."
         },
         {
           "name": "volume_type",
           "type": "string",
-          "description": "gp2, gp3, io1, io2, st1, sc1"
+          "description": "Performance type: 'gp2','gp3','io1','io2','st1','sc1'. Set at creation, immutable."
         },
         {
           "name": "iops",
           "type": "integer",
-          "description": "Provisioned IOPS (volume-type dependent)"
+          "description": "Provisioned IOPS. Required for io1/io2, optional for gp3. Set at creation, immutable."
         },
         {
           "name": "throughput",
           "type": "integer",
-          "description": "MiB/s throughput (gp3 only)"
+          "description": "Throughput in MiB/s, gp3 only. Set at creation, immutable."
         },
         {
           "name": "availability_zone",
           "type": "string",
-          "description": "AZ where volume resides"
+          "description": "AZ zone_id. Must match attached instance's AZ. Set at creation, immutable."
         },
         {
           "name": "state",
           "type": "string",
-          "description": "creating, available, in-use, deleting, deleted, error"
+          "description": "Lifecycle state: 'creating','available','in-use','deleting','deleted','error'. Transitions via create/attach/detach/delete."
         },
         {
           "name": "encrypted",
           "type": "boolean",
-          "description": "Encryption status"
+          "description": "Encryption at rest flag. Set at creation, immutable."
         },
         {
           "name": "snapshot_id",
           "type": "string",
-          "description": "Source snapshot (nullable)"
+          "description": "Source snapshot if created from snapshot, nullable. Immutable."
         },
         {
           "name": "multi_attach_enabled",
           "type": "boolean",
-          "description": "Allow attach to multiple instances"
+          "description": "Only for io1/io2. Set at creation, immutable."
         },
         {
           "name": "delete_on_termination",
           "type": "boolean",
-          "description": "Auto-delete with instance"
+          "description": "Flag for root volumes; true for root, false for additional. Can be set per attachment."
         },
         {
           "name": "created_at",
           "type": "string",
-          "description": "Creation timestamp"
+          "description": "ISO 8601 timestamp. Immutable."
         }
       ]
     },
@@ -419,37 +424,37 @@
         {
           "name": "attachment_id",
           "type": "string",
-          "description": "Unique identifier"
+          "description": "Auto-generated unique identifier. Immutable."
         },
         {
           "name": "volume_id",
           "type": "string",
-          "description": "The volume"
+          "description": "Volume ID. Immutable."
         },
         {
           "name": "instance_id",
           "type": "string",
-          "description": "The instance"
+          "description": "Instance ID. Immutable."
         },
         {
           "name": "device",
           "type": "string",
-          "description": "Block device name (e.g., /dev/sdf)"
+          "description": "Block device name, e.g. '/dev/sdf'. Immutable."
         },
         {
           "name": "state",
           "type": "string",
-          "description": "attaching, attached, detaching, detached"
+          "description": "Attachment state: 'attaching','attached','detaching','detached'. Transitions via attach/detach."
         },
         {
           "name": "attach_time",
           "type": "string",
-          "description": "When attachment was initiated"
+          "description": "ISO 8601 timestamp of attachment initiation. Immutable."
         },
         {
           "name": "delete_on_termination",
           "type": "boolean",
-          "description": "Whether to delete volume with instance"
+          "description": "Whether to delete volume with instance. Can be set per attachment."
         }
       ]
     },
@@ -459,47 +464,47 @@
         {
           "name": "snapshot_id",
           "type": "string",
-          "description": "Unique identifier (snap-xxxxxxxx)"
+          "description": "Auto-generated unique identifier, prefix 'snap-' + 8 hex chars. Immutable."
         },
         {
           "name": "name",
           "type": "string",
-          "description": "User-assigned name tag"
+          "description": "User-assigned name tag, max 128 chars."
         },
         {
           "name": "volume_id",
           "type": "string",
-          "description": "Source volume"
+          "description": "Source volume ID. Immutable."
         },
         {
           "name": "size_gb",
           "type": "integer",
-          "description": "Size of source volume at snapshot time"
+          "description": "Size of source volume at snapshot time, in GiB. Immutable computed field."
         },
         {
           "name": "state",
           "type": "string",
-          "description": "pending, completed, error"
+          "description": "Lifecycle state: 'pending', 'completed', 'error'. Transitions via creation and volume deletion."
         },
         {
           "name": "description",
           "type": "string",
-          "description": "User-provided description"
+          "description": "User-provided description, max 255 chars. Immutable."
         },
         {
           "name": "encrypted",
           "type": "boolean",
-          "description": "Encryption status"
+          "description": "Inherited from source volume. Immutable."
         },
         {
           "name": "start_time",
           "type": "string",
-          "description": "When snapshot was initiated"
+          "description": "ISO 8601 timestamp of snapshot initiation. Immutable."
         },
         {
           "name": "completed_time",
           "type": "string",
-          "description": "When snapshot completed (nullable)"
+          "description": "ISO 8601 timestamp when snapshot completed, nullable. Set on transition to completed."
         }
       ]
     },
@@ -509,719 +514,712 @@
         {
           "name": "resource_type",
           "type": "string",
-          "description": "Type of tagged resource"
+          "description": "Type of tagged resource: 'vpc','subnet','security_group','instance','volume','snapshot'."
         },
         {
           "name": "resource_id",
           "type": "string",
-          "description": "ID of the tagged resource"
+          "description": "ID of the tagged resource."
         },
         {
           "name": "key",
           "type": "string",
-          "description": "Tag key (max 128 chars)"
+          "description": "Tag key, max 128 chars, unique per resource."
         },
         {
           "name": "value",
           "type": "string",
-          "description": "Tag value (max 256 chars)"
+          "description": "Tag value, max 256 chars. Default empty string."
         }
       ]
     }
   ],
   "tools": [
     {
+      "name": "describe_regions",
+      "description": "Lists all regions and their statuses. No preconditions. Returns a list of Region objects. Always succeeds.",
+      "parameters": []
+    },
+    {
+      "name": "describe_availability_zones",
+      "description": "Lists availability zones for a given region. Precondition: region must exist. Returns list of AvailabilityZone objects. InvalidRegion.NotFound on bad region.",
+      "parameters": [
+        {
+          "name": "region_name",
+          "type": "string",
+          "description": "Region to list AZs for.",
+          "default": null
+        }
+      ]
+    },
+    {
       "name": "create_vpc",
-      "description": "Creates a VPC with the specified CIDR block. Returns the VPC object. Validates CIDR format and range, checks VPC quota per region (5). Automatically creates a default security group and default route table.",
+      "description": "Creates a VPC with given CIDR. Preconditions: CIDR valid /16-/28; region must exist; VPC quota in region not exceeded (max 5). Effect: creates VPC in 'pending' state, then auto-transitions to 'available'; creates a default security group and default route table for the VPC. Returns the VPC object. Errors: InvalidCidrBlock, VpcLimitExceeded.",
       "parameters": [
         {
           "name": "cidr_block",
           "type": "string",
-          "description": "IPv4 CIDR (e.g., 10.0.0.0/16); must be /16 to /28",
+          "description": "IPv4 CIDR block, e.g., '10.0.0.0/16'. Must be between /16 and /28.",
           "default": null
         },
         {
           "name": "name",
           "type": "string",
-          "description": "Name tag",
+          "description": "Optional name tag, max 128 chars.",
           "default": null
         },
         {
           "name": "instance_tenancy",
           "type": "string",
-          "description": "default or dedicated",
+          "description": "'default' or 'dedicated'.",
           "default": "default"
         },
         {
           "name": "enable_dns_support",
           "type": "boolean",
-          "description": "Enable DNS resolution",
+          "description": "Enable DNS resolution.",
           "default": true
         },
         {
           "name": "enable_dns_hostnames",
           "type": "boolean",
-          "description": "Enable DNS hostnames",
+          "description": "Enable DNS hostnames.",
           "default": false
         }
       ]
     },
     {
       "name": "delete_vpc",
-      "description": "Deletes a VPC. Fails with DependencyViolation if any subnets, instances, security groups (except default), network interfaces, or gateways remain. Returns confirmation.",
+      "description": "Deletes a VPC. Preconditions: VPC must exist. Effect: deletes VPC only if no subnets, instances, non-default security groups, or network interfaces exist within it. Also auto-deletes the default security group and default route table. Returns confirmation. Errors: InvalidVpcId.NotFound, DependencyViolation (if dependencies exist).",
       "parameters": [
         {
           "name": "vpc_id",
           "type": "string",
-          "description": "VPC to delete",
+          "description": "VPC to delete.",
           "default": null
         }
       ]
     },
     {
       "name": "describe_vpcs",
-      "description": "Lists VPCs with optional filters by VPC IDs or key-value filters.",
+      "description": "Lists VPCs matching optional filters. Precondition: none. Returns list of Vpc objects. Filters: vpc_ids list, filters dict (e.g., state='available'). Unknown filters ignored.",
       "parameters": [
         {
           "name": "vpc_ids",
           "type": "list",
-          "description": "Filter by specific VPC IDs",
+          "description": "Filter by specific VPC IDs.",
           "default": null
         },
         {
           "name": "filters",
           "type": "dict",
-          "description": "Key-value filters (e.g., state=available)",
+          "description": "Key-value filter pairs.",
           "default": null
         }
       ]
     },
     {
       "name": "create_subnet",
-      "description": "Creates a subnet within a VPC. Validates CIDR is within VPC CIDR range and doesn't overlap existing subnets. Validates AZ exists in the VPC's region. Creates subnet in pending then available state.",
+      "description": "Creates a subnet in a VPC. Preconditions: VPC exists and is available; CIDR within VPC CIDR and not overlapping existing subnets; AZ exists in VPC's region; subnet quota per VPC not exceeded (200). Effect: creates subnet in 'pending' then 'available'. Returns Subnet object. Errors: InvalidCidrBlock, InvalidAvailabilityZone, SubnetLimitExceeded, InvalidVpcId.NotFound.",
       "parameters": [
         {
           "name": "vpc_id",
           "type": "string",
-          "description": "Parent VPC",
+          "description": "Parent VPC ID.",
           "default": null
         },
         {
           "name": "cidr_block",
           "type": "string",
-          "description": "IPv4 CIDR within VPC CIDR",
+          "description": "IPv4 CIDR within VPC CIDR.",
           "default": null
         },
         {
           "name": "availability_zone",
           "type": "string",
-          "description": "AZ (e.g., us-east-1a)",
+          "description": "AZ zone ID, e.g. 'us-east-1a'.",
           "default": null
         },
         {
           "name": "name",
           "type": "string",
-          "description": "Name tag",
+          "description": "Optional name tag.",
           "default": null
         },
         {
           "name": "map_public_ip_on_launch",
           "type": "boolean",
-          "description": "Auto-assign public IP",
+          "description": "Auto-assign public IP to instances.",
           "default": false
         }
       ]
     },
     {
       "name": "delete_subnet",
-      "description": "Deletes a subnet. Fails with DependencyViolation if any instances (network interfaces) exist in the subnet.",
+      "description": "Deletes a subnet. Preconditions: subnet exists and no instances (network interfaces) exist in it. Effect: deletes subnet. Errors: InvalidSubnetId.NotFound, DependencyViolation (instances still present).",
       "parameters": [
         {
           "name": "subnet_id",
           "type": "string",
-          "description": "Subnet to delete",
+          "description": "Subnet to delete.",
           "default": null
         }
       ]
     },
     {
       "name": "describe_subnets",
-      "description": "Lists subnets with optional filters.",
+      "description": "Lists subnets matching optional filters. Returns list of Subnet objects.",
       "parameters": [
         {
           "name": "subnet_ids",
           "type": "list",
-          "description": "Filter by subnet IDs",
+          "description": "Filter by subnet IDs.",
           "default": null
         },
         {
           "name": "filters",
           "type": "dict",
-          "description": "Key-value filters",
+          "description": "Key-value filter pairs.",
           "default": null
         }
       ]
     },
     {
       "name": "create_security_group",
-      "description": "Creates a security group. Validates name uniqueness within VPC. Creates empty SG (no inbound rules, default outbound allow-all).",
+      "description": "Creates a security group. Preconditions: VPC exists; name unique within VPC; security group quota per region not exceeded (2500). Effect: creates SG with default outbound allow-all, no inbound rules. Returns SG object. Errors: InvalidGroup.Duplicate, SecurityGroupLimitExceeded, InvalidVpcId.NotFound.",
       "parameters": [
         {
           "name": "name",
           "type": "string",
-          "description": "Unique within VPC; cannot start with sg-",
+          "description": "SG name, unique within VPC, cannot start with 'sg-'.",
           "default": null
         },
         {
           "name": "description",
           "type": "string",
-          "description": "Max 255 chars",
+          "description": "Description, max 255 chars.",
           "default": null
         },
         {
           "name": "vpc_id",
           "type": "string",
-          "description": "VPC to create in",
+          "description": "VPC to create in.",
           "default": null
         }
       ]
     },
     {
       "name": "delete_security_group",
-      "description": "Deletes a security group. Fails if it is the default SG, associated with any resource, or referenced by any rule in another SG.",
+      "description": "Deletes a security group. Preconditions: SG exists, is not the default SG for the VPC, not associated with any resource (instances/ENIs), and not referenced by any rule in any other SG. Effect: deletes SG. Errors: InvalidGroup.NotFound, CannotDeleteDefaultSecurityGroup, DependencyViolation (in use or referenced).",
       "parameters": [
         {
           "name": "security_group_id",
           "type": "string",
-          "description": "SG to delete",
+          "description": "Security group to delete.",
           "default": null
         }
       ]
     },
     {
       "name": "describe_security_groups",
-      "description": "Lists security groups with optional filters.",
+      "description": "Lists security groups matching optional filters. Returns list of SecurityGroup objects.",
       "parameters": [
         {
           "name": "security_group_ids",
           "type": "list",
-          "description": "Filter by IDs",
+          "description": "Filter by SG IDs.",
           "default": null
         },
         {
           "name": "filters",
           "type": "dict",
-          "description": "Key-value filters",
+          "description": "Key-value filter pairs.",
           "default": null
         }
       ]
     },
     {
       "name": "authorize_security_group_ingress",
-      "description": "Adds inbound rules to a security group. Each rule specifies protocol, port range, and source (CIDR or referenced SG). Validates referenced SG exists in same VPC. Max 60 inbound rules per SG.",
+      "description": "Adds inbound rules to a security group. Preconditions: SG exists; rule count (inbound) < 60; if referenced_sg_id given, it must exist in same VPC. Effect: adds each rule to SG. Returns updated SG or confirmation. Errors: InvalidGroup.NotFound, InvalidParameterValue (bad port/protocol), RulesPerSecurityGroupLimitExceeded, InvalidSecurityGroup.NotFound (referenced SG).",
       "parameters": [
         {
           "name": "security_group_id",
           "type": "string",
-          "description": "Target SG",
+          "description": "Target security group.",
           "default": null
         },
         {
           "name": "rules",
           "type": "list",
-          "description": "List of rule dicts: {ip_protocol, from_port, to_port, cidr_ipv4? | referenced_sg_id?, description?}",
+          "description": "List of rule dicts: {ip_protocol, from_port, to_port, cidr_ipv4?, referenced_sg_id?, description?}.",
           "default": null
         }
       ]
     },
     {
       "name": "authorize_security_group_egress",
-      "description": "Adds outbound rules to a security group. Same parameters as ingress but for egress direction.",
+      "description": "Adds outbound rules to a security group. Same behavior as ingress but for egress. Precondition: outbound rule count < 60.",
       "parameters": [
         {
           "name": "security_group_id",
           "type": "string",
-          "description": "Target SG",
+          "description": "Target security group.",
           "default": null
         },
         {
           "name": "rules",
           "type": "list",
-          "description": "List of rule dicts",
+          "description": "List of rule dicts.",
           "default": null
         }
       ]
     },
     {
       "name": "revoke_security_group_ingress",
-      "description": "Removes existing inbound rules. Same parameter structure as authorize.",
+      "description": "Removes inbound rules from a security group. Preconditions: SG exists; rules to remove must exist. Effect: removes matching rules. Errors: InvalidGroup.NotFound, InvalidParameterValue (no matching rule).",
       "parameters": [
         {
           "name": "security_group_id",
           "type": "string",
-          "description": "SG to modify",
+          "description": "Target security group.",
           "default": null
         },
         {
           "name": "rules",
           "type": "list",
-          "description": "Rules to remove",
+          "description": "List of rule dicts to match and remove.",
           "default": null
         }
       ]
     },
     {
       "name": "revoke_security_group_egress",
-      "description": "Removes existing outbound rules.",
+      "description": "Removes outbound rules from a security group. Same behavior as revoke_ingress but for egress.",
       "parameters": [
         {
           "name": "security_group_id",
           "type": "string",
-          "description": "SG to modify",
+          "description": "Target security group.",
           "default": null
         },
         {
           "name": "rules",
           "type": "list",
-          "description": "Rules to remove",
+          "description": "List of rule dicts to match and remove.",
           "default": null
         }
       ]
     },
     {
       "name": "create_key_pair",
-      "description": "Creates an SSH key pair. Generates RSA 2048-bit key. Returns private key (shown once) and stores public key.",
+      "description": "Creates an SSH key pair. Precondition: key_name unique in region. Effect: generates RSA 2048-bit key pair; stores public key; returns private key (shown once) and key pair object. Errors: InvalidKeyPair.Duplicate.",
       "parameters": [
         {
           "name": "key_name",
           "type": "string",
-          "description": "Unique per region; alphanumeric and hyphens",
+          "description": "Name for the key pair, alphanumeric and hyphens only.",
           "default": null
         }
       ]
     },
     {
       "name": "import_key_pair",
-      "description": "Imports an existing public key. Validates format and computes fingerprint.",
+      "description": "Imports an existing public key. Precondition: key_name unique in region; public_key_material in valid OpenSSH format. Effect: stores key, computes fingerprint. Returns key pair object. Errors: InvalidKeyPair.Duplicate, InvalidKeyPair.Format.",
       "parameters": [
         {
           "name": "key_name",
           "type": "string",
-          "description": "Unique per region",
+          "description": "Name for the key pair.",
           "default": null
         },
         {
           "name": "public_key_material",
           "type": "string",
-          "description": "RSA public key in OpenSSH format",
+          "description": "RSA public key in OpenSSH format.",
           "default": null
         }
       ]
     },
     {
       "name": "delete_key_pair",
-      "description": "Deletes a key pair. Only allowed if no running instance uses this key.",
+      "description": "Deletes a key pair. Precondition: key pair exists; no running instance uses this key (simulated constraint). Effect: deletes key pair. Errors: InvalidKeyPair.NotFound, DependencyViolation (instances using key still running).",
       "parameters": [
         {
           "name": "key_name",
           "type": "string",
-          "description": "Key pair to delete",
+          "description": "Key pair to delete.",
           "default": null
         }
       ]
     },
     {
       "name": "run_instances",
-      "description": "Launches one or more EC2 instances. Validates image, instance type, subnet state, SG VPC membership. Creates instances in pending then running state. Auto-assigns private IP. Creates root EBS volume. Checks instance quota (max 20 per region).",
+      "description": "Launches one or more EC2 instances. Preconditions: subnet exists and is available; image_id and instance_type in reference tables; security groups belong to same VPC as subnet; instance quota not exceeded; sufficient capacity (5% simulated failure). Effect: creates instances in 'pending' then 'running'; assigns private IP from subnet; assigns public IP if subnet.map_public_ip_on_launch; creates root EBS volume (8 GiB gp2). Returns list of Instance objects. Errors: InvalidParameterValue, InvalidSubnetId.NotFound, InvalidGroup.NotFound, InstanceLimitExceeded, InsufficientInstanceCapacity.",
       "parameters": [
         {
           "name": "image_id",
           "type": "string",
-          "description": "AMI identifier",
+          "description": "AMI ID from reference table.",
           "default": null
         },
         {
           "name": "instance_type",
           "type": "string",
-          "description": "Hardware type from reference table",
+          "description": "Instance type from reference table.",
           "default": "t2.micro"
         },
         {
           "name": "subnet_id",
           "type": "string",
-          "description": "Subnet to launch into",
+          "description": "Subnet to launch into.",
           "default": null
         },
         {
           "name": "security_group_ids",
           "type": "list",
-          "description": "SGs to assign (max 5)",
+          "description": "List of security group IDs (max 5).",
           "default": null
         },
         {
           "name": "key_name",
           "type": "string",
-          "description": "SSH key pair name",
+          "description": "SSH key pair name.",
           "default": null
         },
         {
           "name": "min_count",
           "type": "integer",
-          "description": "Minimum instances (1-10)",
+          "description": "Minimum number of instances (1-10).",
           "default": 1
         },
         {
           "name": "max_count",
           "type": "integer",
-          "description": "Maximum instances (1-10)",
+          "description": "Maximum number of instances (1-10).",
           "default": 1
         },
         {
           "name": "disable_api_termination",
           "type": "boolean",
-          "description": "Enable termination protection",
+          "description": "Enable termination protection.",
           "default": false
         },
         {
           "name": "instance_initiated_shutdown_behavior",
           "type": "string",
-          "description": "stop or terminate",
+          "description": "'stop' or 'terminate'.",
           "default": "stop"
         },
         {
           "name": "private_ip_address",
           "type": "string",
-          "description": "Specific primary IPv4 (must be from subnet range)",
+          "description": "Specific primary IPv4 (must be from subnet range).",
           "default": null
         },
         {
           "name": "block_device_mappings",
           "type": "list",
-          "description": "Additional EBS volumes to attach at launch",
+          "description": "Additional EBS volumes to attach at launch.",
           "default": null
         },
         {
           "name": "name",
           "type": "string",
-          "description": "Name tag",
+          "description": "Name tag for the instances.",
           "default": null
         }
       ]
     },
     {
       "name": "stop_instances",
-      "description": "Stops one or more running instances. Transitions: running→stopping→stopped. Only EBS-backed instances can be stopped.",
+      "description": "Stops running instances. Preconditions: instances exist and are in 'running' state; instances must be EBS-backed (always true in this simulation). Effect: transitions instances to 'stopping' then 'stopped'. If force=true, skips graceful shutdown. Errors: IncorrectInstanceState, InvalidInstanceId.NotFound.",
       "parameters": [
         {
           "name": "instance_ids",
           "type": "list",
-          "description": "Instances to stop",
+          "description": "List of instance IDs to stop.",
           "default": null
         },
         {
           "name": "force",
           "type": "boolean",
-          "description": "Force stop (skip OS shutdown)",
+          "description": "Force stop, skip OS shutdown.",
           "default": false
         }
       ]
     },
     {
       "name": "start_instances",
-      "description": "Starts one or more stopped instances. Transitions: stopped→pending→running. Public IP may change.",
+      "description": "Starts stopped instances. Preconditions: instances exist and are in 'stopped' state. Effect: transitions to 'pending' then 'running'. New public IP may be assigned if subnet.map_public_ip_on_launch. Errors: IncorrectInstanceState, InvalidInstanceId.NotFound.",
       "parameters": [
         {
           "name": "instance_ids",
           "type": "list",
-          "description": "Instances to start",
+          "description": "List of instance IDs to start.",
           "default": null
         }
       ]
     },
     {
       "name": "terminate_instances",
-      "description": "Terminates one or more instances. Respects termination protection (disable_api_termination). Transitions: running/stopped→shutting-down→terminated. Root volumes with delete_on_termination=true are deleted.",
+      "description": "Terminates instances. Preconditions: instances exist; termination protection must be disabled (disable_api_termination=false). Effect: transitions running/stopped => 'shutting-down' => 'terminated'. Root volumes with delete_on_termination=true are deleted; other volumes detached but preserved. Errors: OperationNotPermitted (termination protection enabled), IncorrectInstanceState (already terminated), InvalidInstanceId.NotFound.",
       "parameters": [
         {
           "name": "instance_ids",
           "type": "list",
-          "description": "Instances to terminate",
-          "default": null
-        }
-      ]
-    },
-    {
-      "name": "modify_instance_attribute",
-      "description": "Modifies instance attributes such as termination protection. Used to disable_api_termination before terminating.",
-      "parameters": [
-        {
-          "name": "instance_id",
-          "type": "string",
-          "description": "Instance ID",
-          "default": null
-        },
-        {
-          "name": "attribute",
-          "type": "string",
-          "description": "Attribute to modify (e.g., disableApiTermination)",
-          "default": null
-        },
-        {
-          "name": "value",
-          "type": "boolean",
-          "description": "New value for the attribute",
+          "description": "List of instance IDs to terminate.",
           "default": null
         }
       ]
     },
     {
       "name": "describe_instances",
-      "description": "Lists instances with optional filters.",
+      "description": "Lists instances matching optional filters. Returns list of Instance objects.",
       "parameters": [
         {
           "name": "instance_ids",
           "type": "list",
-          "description": "Filter by IDs",
+          "description": "Filter by instance IDs.",
           "default": null
         },
         {
           "name": "filters",
           "type": "dict",
-          "description": "Key-value filters",
+          "description": "Key-value filter pairs (e.g., state, vpcId).",
           "default": null
         }
       ]
     },
     {
       "name": "create_volume",
-      "description": "Creates an EBS volume. Validates volume type constraints (size, IOPS, throughput). Creates in creating state, transitions to available.",
+      "description": "Creates an EBS volume. Preconditions: availability_zone exists; size and volume type constraints met (size 1-16384 for gp2, etc.); iops ranges for io1/io2; throughput valid for gp3. Effect: creates volume in 'creating' then 'available'. Can optionally create from snapshot (size defaults to snapshot size). Returns Volume object. Errors: InvalidParameterValue, VolumeLimitExceeded.",
       "parameters": [
         {
           "name": "size_gb",
           "type": "integer",
-          "description": "Size in GiB",
+          "description": "Size in GiB.",
           "default": 8
         },
         {
           "name": "availability_zone",
           "type": "string",
-          "description": "AZ for the volume",
+          "description": "AZ for the volume.",
           "default": null
         },
         {
           "name": "volume_type",
           "type": "string",
-          "description": "gp2, gp3, io1, io2, st1, sc1",
+          "description": "Performance type.",
           "default": "gp2"
         },
         {
           "name": "iops",
           "type": "integer",
-          "description": "IOPS (required for io1/io2; optional for gp3)",
+          "description": "Provisioned IOPS (required for io1/io2).",
           "default": null
         },
         {
           "name": "throughput",
           "type": "integer",
-          "description": "gp3 only (125-2000 MiB/s)",
+          "description": "Throughput in MiB/s (gp3 only).",
           "default": null
         },
         {
           "name": "snapshot_id",
           "type": "string",
-          "description": "Create from snapshot",
+          "description": "Source snapshot to create from.",
           "default": null
         },
         {
           "name": "encrypted",
           "type": "boolean",
-          "description": "Encryption at rest",
+          "description": "Enable encryption.",
           "default": false
         },
         {
           "name": "name",
           "type": "string",
-          "description": "Name tag",
+          "description": "Name tag.",
           "default": null
         }
       ]
     },
     {
       "name": "delete_volume",
-      "description": "Deletes a volume. Only allowed when volume state is available (not attached). Fails with DependencyViolation if in-use.",
+      "description": "Deletes a volume. Preconditions: volume exists and is in 'available' state (not attached). Effect: transitions to 'deleting' then 'deleted'. Errors: InvalidVolume.NotFound, DependencyViolation (volume is attached).",
       "parameters": [
         {
           "name": "volume_id",
           "type": "string",
-          "description": "Volume to delete",
+          "description": "Volume to delete.",
           "default": null
         }
       ]
     },
     {
       "name": "attach_volume",
-      "description": "Attaches a volume to an instance. Validates same AZ, volume state available, instance running or stopped, device name not in use. Transitions volume to in-use.",
+      "description": "Attaches a volume to an instance. Preconditions: volume exists and is 'available'; instance exists and is 'running' or 'stopped'; volume and instance in same AZ; device name not in use; volume not already attached (unless multi-attach). Effect: volume transitions 'available' -> 'attaching' -> 'in-use'; creates VolumeAttachment record. Errors: InvalidParameterValue (AZ mismatch), IncorrectInstanceState, VolumeInUse, InvalidVolume.NotFound, InvalidInstanceId.NotFound.",
       "parameters": [
         {
           "name": "volume_id",
           "type": "string",
-          "description": "Volume to attach",
+          "description": "Volume to attach.",
           "default": null
         },
         {
           "name": "instance_id",
           "type": "string",
-          "description": "Target instance",
+          "description": "Instance to attach to.",
           "default": null
         },
         {
           "name": "device",
           "type": "string",
-          "description": "Block device name",
+          "description": "Block device name, e.g. '/dev/sdf'.",
           "default": "/dev/sdf"
         }
       ]
     },
     {
       "name": "detach_volume",
-      "description": "Detaches a volume from an instance. Volume transitions in-use→detaching→available. Removes VolumeAttachment.",
+      "description": "Detaches a volume from an instance. Preconditions: volume exists and is attached to specified instance (or any if instance_id not given and not multi-attach). Effect: volume transitions 'in-use' -> 'detaching' -> 'available'; removes VolumeAttachment. Errors: InvalidVolume.NotFound, InvalidInstanceId.NotFound (if given), VolumeNotAttached.",
       "parameters": [
         {
           "name": "volume_id",
           "type": "string",
-          "description": "Volume to detach",
+          "description": "Volume to detach.",
           "default": null
         },
         {
           "name": "instance_id",
           "type": "string",
-          "description": "Specific instance (for multi-attach)",
+          "description": "Specific instance for multi-attach volumes.",
           "default": null
         },
         {
           "name": "force",
           "type": "boolean",
-          "description": "Force detachment",
+          "description": "Force detachment.",
           "default": false
         }
       ]
     },
     {
       "name": "describe_volumes",
-      "description": "Lists volumes with optional filters.",
+      "description": "Lists volumes matching optional filters. Returns list of Volume objects.",
       "parameters": [
         {
           "name": "volume_ids",
           "type": "list",
-          "description": "Filter by IDs",
+          "description": "Filter by volume IDs.",
           "default": null
         },
         {
           "name": "filters",
           "type": "dict",
-          "description": "Key-value filters",
+          "description": "Key-value filter pairs.",
           "default": null
         }
       ]
     },
     {
       "name": "create_snapshot",
-      "description": "Creates a snapshot of a volume. Creates in pending state, transitions to completed after simulated delay.",
+      "description": "Creates a snapshot of a volume. Precondition: volume exists. Effect: creates snapshot in 'pending' state; if volume is in-use, snapshot still allowed (crash-consistent). Transitions to 'completed' after simulated delay. Errors: InvalidVolume.NotFound, ConcurrentSnapshotLimitExceeded (if 5 snapshots already pending for the volume).",
       "parameters": [
         {
           "name": "volume_id",
           "type": "string",
-          "description": "Source volume",
+          "description": "Source volume.",
           "default": null
         },
         {
           "name": "description",
           "type": "string",
-          "description": "Description",
+          "description": "Snapshot description.",
           "default": null
         },
         {
           "name": "name",
           "type": "string",
-          "description": "Name tag",
+          "description": "Name tag.",
           "default": null
         }
       ]
     },
     {
       "name": "delete_snapshot",
-      "description": "Deletes a snapshot regardless of state.",
+      "description": "Deletes a snapshot. Precondition: snapshot exists. Effect: deletes snapshot regardless of state (pending snapshots cancelled). Errors: InvalidSnapshot.NotFound.",
       "parameters": [
         {
           "name": "snapshot_id",
           "type": "string",
-          "description": "Snapshot to delete",
+          "description": "Snapshot to delete.",
           "default": null
         }
       ]
     },
     {
       "name": "describe_snapshots",
-      "description": "Lists snapshots with optional filters.",
+      "description": "Lists snapshots matching optional filters. Returns list of Snapshot objects.",
       "parameters": [
         {
           "name": "snapshot_ids",
           "type": "list",
-          "description": "Filter by IDs",
+          "description": "Filter by snapshot IDs.",
           "default": null
         },
         {
           "name": "filters",
           "type": "dict",
-          "description": "Key-value filters",
+          "description": "Key-value filter pairs.",
           "default": null
         }
       ]
     },
     {
       "name": "create_tags",
-      "description": "Adds or overwrites tags on resources. Tags are applied to all specified resources.",
+      "description": "Adds or overwrites tags on resources. Preconditions: all resource IDs exist; tags key-value pairs valid (key max 128, value max 256). Effect: adds/overwrites tags; if a key already exists, value is overwritten. Max 50 tags per resource. Errors: InvalidResource.NotFound, TagLimitExceeded.",
       "parameters": [
         {
           "name": "resources",
           "type": "list",
-          "description": "Resource IDs to tag",
+          "description": "List of resource IDs (mixed types allowed).",
           "default": null
         },
         {
           "name": "tags",
           "type": "dict",
-          "description": "Key-value pairs (max 50 per resource)",
+          "description": "Key-value pairs to set.",
           "default": null
         }
       ]
     },
     {
       "name": "delete_tags",
-      "description": "Deletes tags from resources.",
+      "description": "Deletes tags from resources. Precondition: resources exist. Effect: removes specified tag keys from each resource. Errors: InvalidResource.NotFound.",
       "parameters": [
         {
           "name": "resources",
           "type": "list",
-          "description": "Resource IDs",
+          "description": "List of resource IDs.",
           "default": null
         },
         {
           "name": "keys",
           "type": "list",
-          "description": "Tag keys to delete",
+          "description": "Tag keys to delete.",
           "default": null
         }
       ]
     },
     {
       "name": "describe_tags",
-      "description": "Lists tags with filters.",
+      "description": "Lists tags matching optional filters. Returns list of Tag objects.",
       "parameters": [
         {
           "name": "filters",
           "type": "dict",
-          "description": "Key-value filters",
+          "description": "Key-value filter pairs (e.g., resourceId, key).",
           "default": null
         }
       ]

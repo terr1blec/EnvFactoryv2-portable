@@ -1,6 +1,6 @@
 {
   "name": "FinePrint",
-  "description": "A contract-review simulation where the agent must discover hidden clause interactions, cross-reference chains, definition scope shifts, and trigger conditions in a SaaS Master Services Agreement, then negotiate amendments with the provider while managing risk score and trust.",
+  "description": "Contract review simulation: an agent reviews a SaaS Master Services Agreement (MSA) between CloudServe Inc. (Provider) and Acme Corp. (client) to discover hidden clause interactions, cross-reference chains, definition traps, trigger conditions, and missing standard clauses. The agent must systematically read clauses, trace cross-references, run scenarios, flag risks, and negotiate amendments with the Provider's representative. Success requires reducing risk_score below 30, having all critical risks amended or accepted, and maintaining negotiation_trust ≥ 20.",
   "domain": "legal",
   "entities": [
     {
@@ -9,92 +9,94 @@
         {
           "name": "is_active",
           "type": "boolean",
-          "description": "Whether the episode is still running; becomes false on win, loss, or after 200 total calls."
+          "description": "True while the episode is ongoing; becomes false on win, loss (risk_score ≥ 100), or after 200 total calls."
         },
         {
           "name": "total_calls",
           "type": "integer",
-          "description": "Cumulative tool calls across the episode."
+          "description": "Cumulative count of all tool calls made so far this episode."
         },
         {
           "name": "call_limit",
           "type": "integer",
-          "description": "Hard cap at 200; episode ends as loss if reached without completion."
+          "description": "Hard cap on total calls (200); reaching it without winning ends the episode as a loss."
         },
         {
           "name": "risk_score",
           "type": "float",
-          "description": "0–100 score that accumulates when hidden risks remain undiscovered; if it reaches 100 the episode is lost."
+          "description": "Accumulates from 0.0 when hidden risks persist undiscovered; if it reaches 100, the episode ends as a loss. Averts risk value when agent correctly flags a risk."
         },
         {
           "name": "negotiation_trust",
           "type": "integer",
-          "description": "0–100 meter representing the provider's willingness to accept amendments; drops on aggressive proposals, trivial questions, or hitting red lines; rises when the agent demonstrates understanding."
+          "description": "0–100 meter reflecting Provider willingness to accept amendments. Drops on aggressive proposals, trivial questions, too many amendments. Rises on demonstrating understanding. If trust reaches 0, Provider walks away and episode is lost."
         },
         {
           "name": "phase",
           "type": "string",
-          "description": "Current phase: review, negotiation, or finalization. Advances when begin_negotiation is called."
+          "description": "One of 'review', 'negotiation', 'finalization'. Starts as 'review'; transitions to 'negotiation' via begin_negotiation. Certain tools are phase-restricted."
         },
         {
           "name": "discovered_risks",
           "type": "list[string]",
-          "description": "Risk IDs the agent has successfully identified via flag_risk with correct reasoning."
+          "description": "Risk IDs that the agent has successfully flagged and confirmed via flag_risk with sufficient evidence."
         },
         {
           "name": "amended_clauses",
           "type": "list[string]",
-          "description": "Clause IDs where amendments have been accepted by the provider."
+          "description": "Clause IDs where an amendment has been accepted by the Provider."
         },
         {
           "name": "counterparty_name",
           "type": "string",
-          "description": "Name of the provider's contract manager (default 'Jordan Chen')."
+          "description": "Name of the Provider's contract manager (always 'Jordan Chen')."
         },
         {
           "name": "counterparty_role",
           "type": "string",
-          "description": "Role of the provider's representative (default 'VP of Contracts, CloudServe Inc.')."
+          "description": "Title of the Provider's representative (always 'VP of Contracts, CloudServe Inc.')."
         }
       ]
     },
     {
       "name": "Agreement",
+      "description": "The contract under review.",
       "fields": [
         {
           "name": "agreement_id",
           "type": "string",
-          "description": "Unique identifier for the agreement, e.g. 'CS-2025-001'."
+          "description": "Unique agreement identifier (e.g., 'CS-2025-001')."
         },
         {
           "name": "provider_name",
           "type": "string",
-          "description": "Provider name, 'CloudServe Inc.'."
+          "description": "Provider name (CloudServe Inc.)."
         },
         {
           "name": "client_name",
           "type": "string",
-          "description": "Client name, 'Acme Corp.'."
+          "description": "Client name (Acme Corp.)."
         },
         {
           "name": "effective_date",
           "type": "string",
-          "description": "Contract effective date, '2025-06-01'."
+          "description": "Effective date of the agreement (e.g., '2025-06-01')."
         },
         {
           "name": "tier",
           "type": "string",
-          "description": "Client subscription tier, e.g. 'enterprise'. Some hidden rules activate only for certain tiers."
+          "description": "Client's subscription tier (always 'enterprise'). Some hidden rules activate only for this tier."
         }
       ]
     },
     {
       "name": "Clause",
+      "description": "A section, schedule, or exhibit of the agreement.",
       "fields": [
         {
           "name": "clause_id",
           "type": "string",
-          "description": "Unique clause ID, e.g. 'sec_2.3', 'sch_a'."
+          "description": "Unique identifier (e.g., 'sec_4.2', 'sch_b', 'exh_1')."
         },
         {
           "name": "title",
@@ -104,107 +106,79 @@
         {
           "name": "section_number",
           "type": "string",
-          "description": "Section number as it appears in the contract, e.g. '2.3', 'Schedule A'."
+          "description": "Section number or schedule letter (e.g., '4.2', 'Schedule B')."
         },
         {
           "name": "text",
           "type": "string",
-          "description": "The visible text of the clause."
+          "description": "Full text of the clause."
         },
         {
           "name": "visible_references",
           "type": "list[string]",
-          "description": "Cross-references explicitly stated in the visible text, e.g. ['Section 8.4']."
+          "description": "Cross-references explicitly mentioned in the visible text (e.g., 'as set forth in Section 8.4')."
         },
         {
           "name": "hidden_references",
           "type": "list[string]",
-          "description": "Cross-references that are not visible in the text but modify this clause's meaning; only revealed when traced or triggered."
+          "description": "Cross-references that modify meaning but are not visible in the text; discovered only by tracing."
         },
         {
           "name": "is_schedule",
           "type": "boolean",
-          "description": "True if this is a Schedule or Exhibit (appended document) not listed in the main table of contents."
+          "description": "True if this is a Schedule or Exhibit (not listed in the standard table of contents)."
         },
         {
           "name": "parent_id",
           "type": "string",
-          "description": "If this is a sub-clause, the parent clause ID; null otherwise."
+          "description": "If this is a sub-clause, the ID of its parent clause; otherwise null."
         },
         {
           "name": "negotiation_status",
           "type": "string",
-          "description": "Current status: original, amendment_proposed, amendment_accepted, or amendment_rejected."
+          "description": "Status of negotiation: 'original', 'amendment_proposed', 'amendment_accepted', or 'amendment_rejected'."
         },
         {
           "name": "amendment_text",
           "type": "string",
-          "description": "The proposed amendment text, if one has been proposed."
+          "description": "Proposed amendment text if one has been proposed; otherwise null."
         }
       ]
     },
     {
       "name": "Definition",
+      "description": "Defined terms in the agreement.",
       "fields": [
         {
           "name": "term",
           "type": "string",
-          "description": "The defined term, e.g. 'Confidential Information'."
+          "description": "The defined term (e.g., 'Confidential Information')."
         },
         {
           "name": "definition_text",
           "type": "string",
-          "description": "The visible definition text."
+          "description": "The general definition of the term."
         },
         {
           "name": "scope_restrictions",
           "type": "list[dict]",
-          "description": "Hidden list of clause IDs where this definition has a narrower scope, e.g. [{'clause': 'sec_8.1', 'restriction': 'excludes info that becomes publicly known', 'source': 'Schedule A'}]."
+          "description": "List of scope restrictions, each a dict with 'clause_id' and 'restriction_text'. Not visible unless read_definition is called with context."
         },
         {
           "name": "is_buried",
           "type": "boolean",
-          "description": "True if this definition is in a Schedule rather than the main Definitions section."
-        }
-      ]
-    },
-    {
-      "name": "CrossReference",
-      "fields": [
-        {
-          "name": "source_clause_id",
-          "type": "string",
-          "description": "The clause that does the referencing."
-        },
-        {
-          "name": "target_clause_id",
-          "type": "string",
-          "description": "The clause being referenced."
-        },
-        {
-          "name": "reference_type",
-          "type": "string",
-          "description": "Type: modifies, exception, triggers, or defines."
-        },
-        {
-          "name": "is_visible",
-          "type": "boolean",
-          "description": "Whether this reference appears explicitly in the source text."
-        },
-        {
-          "name": "chain_order",
-          "type": "integer",
-          "description": "Order in a reference chain; some references only activate after intermediate hops are traced."
+          "description": "True if this definition appears only in a Schedule rather than the main Definitions section."
         }
       ]
     },
     {
       "name": "Risk",
+      "description": "Hidden contractual risks that the agent must discover and address.",
       "fields": [
         {
           "name": "risk_id",
           "type": "string",
-          "description": "Unique risk ID, e.g. 'risk_01'."
+          "description": "Unique risk identifier (e.g., 'risk_01')."
         },
         {
           "name": "title",
@@ -214,87 +188,89 @@
         {
           "name": "severity",
           "type": "string",
-          "description": "Severity level: critical, high, medium, or low."
+          "description": "Severity level: 'critical', 'high', 'medium', 'low'."
         },
         {
           "name": "base_risk_value",
           "type": "float",
-          "description": "Points added to risk_score if this risk remains undiscovered at finalize; hidden from the agent."
+          "description": "Points added to risk_score if this risk remains undiscovered at finalize. Hidden from agent."
         },
         {
           "name": "discovered",
           "type": "boolean",
-          "description": "True when the agent correctly identifies this risk via flag_risk."
+          "description": "Whether the agent has correctly flagged this risk."
         },
         {
           "name": "amendment_accepted",
           "type": "boolean",
-          "description": "True when the provider accepts an amendment addressing this risk."
+          "description": "Whether the Provider has accepted an amendment addressing this risk."
         },
         {
           "name": "required_for_win",
           "type": "boolean",
-          "description": "If true, this risk must be addressed (amended or explicitly accepted) for the agent to win."
+          "description": "If true, this risk MUST be addressed (amended or explicitly accepted) for the agent to win."
         },
         {
           "name": "discovery_trigger",
           "type": "string",
-          "description": "The type of action that reveals this risk: trace_reference, run_scenario, read_clause_after_definition, query_counterparty, or propose_amendment."
+          "description": "The type of action that reveals this risk (e.g., 'trace_reference', 'run_scenario')."
         }
       ]
     },
     {
       "name": "CounterpartyPreference",
+      "description": "Hidden preferences of the Provider (Jordan Chen) that affect negotiation.",
       "fields": [
         {
           "name": "topic",
           "type": "string",
-          "description": "Negotiation topic, e.g. 'liability_cap'."
+          "description": "Subject of the preference (e.g., 'liability_cap')."
         },
         {
           "name": "hard_red_line",
           "type": "string",
-          "description": "Position the provider will absolutely not concede; trying to amend triggers a large trust drop."
+          "description": "Position the Provider will absolutely not concede. Attempting to amend this triggers a large trust drop."
         },
         {
           "name": "soft_preference",
           "type": "string",
-          "description": "Position the provider disfavors but will accept with a trust cost."
+          "description": "Position the Provider disfavors but may accept with a trust cost."
         },
         {
           "name": "trade_opportunity",
           "type": "string",
-          "description": "Something the provider would trade (concede on) in exchange for keeping something else."
+          "description": "Something the Provider would trade (concede on) in exchange for keeping something else."
         },
         {
           "name": "revealed",
           "type": "boolean",
-          "description": "True if the agent has discovered this preference via query_counterparty or proposing amendments."
+          "description": "Whether the agent has discovered this preference via query_counterparty or proposal patterns."
         }
       ]
     },
     {
       "name": "NegotiationState",
+      "description": "Internal state tracking the negotiation history.",
       "fields": [
         {
           "name": "amendment_count",
           "type": "integer",
-          "description": "Number of amendments proposed this episode; affects provider patience."
+          "description": "Number of amendments proposed this episode; exceeding 4 incurs additional trust penalties."
         },
         {
           "name": "trivial_questions_asked",
           "type": "integer",
-          "description": "Number of questions judged as wasting the provider's time."
+          "description": "Number of questions judged trivial (answer already available in the contract). Each costs trust."
         },
         {
           "name": "concessions_made",
           "type": "integer",
-          "description": "Number of amendments accepted by the provider."
+          "description": "Number of amendments accepted by the Provider."
         },
         {
           "name": "last_proposal_type",
           "type": "string",
-          "description": "Tracks the type of the last proposal to detect patterns."
+          "description": "Tracks the type of the last proposal for detecting patterns."
         }
       ]
     }
@@ -302,162 +278,173 @@
   "tools": [
     {
       "name": "view_toc",
-      "description": "Returns the Agreement's table of contents: a list of section numbers and titles for all main-body clauses. Schedules and Exhibits are NOT listed. No side effects. Always succeeds. Phase: review only.",
-      "parameters": []
+      "description": "Returns the Agreement's table of contents: a list of section numbers and titles for all main-body clauses. Schedules and Exhibits are not listed. No side effects. Allowed only in 'review' phase.",
+      "parameters": [],
+      "returns": "list of dicts with 'section_number' and 'title'."
     },
     {
       "name": "read_clause",
-      "description": "Returns the full text of the specified clause and a list of visible_references. If the clause is a Schedule/Exhibit not yet discovered (i.e., the agent hasn't traced a reference to it), returns 'Unknown clause ID'. Fails only on nonexistent IDs. Phase: review only.",
+      "description": "Returns the full text and visible cross-references of the specified clause. If the clause is a Schedule or Exhibit not yet discovered, returns 'Unknown clause ID'. Fails gracefully on nonexistent IDs. Allowed only in 'review' phase.",
       "parameters": [
         {
           "name": "clause_id",
           "type": "string",
-          "description": "Clause ID to read, e.g. 'sec_2.3' or 'sch_a'.",
+          "description": "The clause identifier (e.g., 'sec_4.2', 'sch_b').",
           "default": null
         }
-      ]
+      ],
+      "returns": "dict with 'clause_id', 'title', 'text', and 'visible_references'."
     },
     {
       "name": "read_definition",
-      "description": "Returns the visible definition of a defined term. If context_clause_id is provided, also checks for hidden scope restrictions specific to that clause and includes a note if present. Fails if the term is not defined. Phase: any.",
+      "description": "Returns the visible definition of a defined term. If context_clause_id is provided, the environment checks whether that term has a hidden scope restriction specific to that clause. If so, the returned text includes a note (e.g., 'Note: In the context of [clause], this definition may be subject to additional limitations (see Schedule A, footnote 3).') Fails if term is not defined. Allowed in any phase.",
       "parameters": [
         {
           "name": "term",
           "type": "string",
-          "description": "The defined term, e.g. 'Confidential Information'.",
+          "description": "The defined term (e.g., 'Confidential Information').",
           "default": null
         },
         {
           "name": "context_clause_id",
           "type": "string",
-          "description": "Optional clause ID to check for context-specific scope restrictions.",
+          "description": "Optional clause ID to check context-specific scope.",
           "default": null
         }
-      ]
+      ],
+      "returns": "string: definition text, optionally with a note about scope restrictions."
     },
     {
       "name": "trace_reference",
-      "description": "Follows a cross-reference from source_clause_id to the target clause based on reference_text. Returns the target clause_id, title, first 200 characters of text, and the target's visible_references. If the reference is a hidden reference (not visible in the source text), the environment adds a note: 'Following [phrase], this clause silently references [target]'. Fails if the reference does not resolve. Phase: any.",
+      "description": "Follows a cross-reference (visible or suspected) from a source clause to its target. Returns the target clause_id, title, text (first 200 characters), and its own visible_references. If the reference is a hidden_reference (i.e., not visible in the source text), the environment returns a note: 'Following [phrase], this clause silently references [target]'. Fails if no matching reference found. Allowed in any phase.",
       "parameters": [
         {
           "name": "source_clause_id",
           "type": "string",
-          "description": "The clause containing the reference.",
+          "description": "Clause ID of the referring clause.",
           "default": null
         },
         {
           "name": "reference_text",
           "type": "string",
-          "description": "The text of the reference, e.g. 'Schedule B' or 'Exhibit 1'.",
+          "description": "Text of the reference (e.g., 'Schedule B', 'Section 10.2').",
           "default": null
         }
-      ]
+      ],
+      "returns": "dict: 'target_clause_id', 'title', 'text_preview', 'visible_references', and optional note about hidden reference."
     },
     {
       "name": "run_scenario",
-      "description": "Tests a hypothetical scenario against the contract's hidden rules. Parameters: trigger_event (e.g. 'data_breach','acquisition','usage_exceeds_120pct','service_downtime_4hrs','termination_without_cause','price_escalation_year_2'), party_acting ('provider' or 'client'), time_period ('year_1','year_2','renewal_term'). Returns a structured outcome describing what happens under the contract. If the same scenario has been run before, returns cached result. Phase: any.",
+      "description": "Simulates a hypothetical event against the contract's full hidden rule set. Returns a structured outcome describing what happens: obligations, rights, exceptions, and discovered risks. Caches results for identical scenarios. Allowed in any phase.",
       "parameters": [
         {
           "name": "trigger_event",
           "type": "string",
-          "description": "Event to simulate (see description for valid values).",
+          "description": "Event type (e.g., 'data_breach', 'acquisition', 'usage_exceeds_120pct', 'termination_without_cause', 'price_escalation_year_2').",
           "default": null
         },
         {
           "name": "party_acting",
           "type": "string",
-          "description": "Which party initiates the event: 'provider' or 'client'.",
+          "description": "Which party is acting: 'provider' or 'client'.",
           "default": null
         },
         {
           "name": "time_period",
           "type": "string",
-          "description": "Time period of the scenario: 'year_1', 'year_2', or 'renewal_term'.",
-          "default": "year_1"
+          "description": "Optional time context (e.g., 'year_1', 'year_2', 'renewal_term').",
+          "default": null
         }
-      ]
+      ],
+      "returns": "string: detailed simulation outcome."
     },
     {
       "name": "propose_amendment",
-      "description": "Proposes a textual amendment to a clause. Only available in negotiation phase. The environment evaluates: (1) if the clause has no hidden risk or the risk hasn't been discovered, the provider rejects it as unnecessary (trust -10); (2) if it touches a counterparty red line, trust -25 and firm refusal; (3) if it addresses a discovered risk, provider may accept (trust cost depends on trade opportunities); (4) each amendment beyond the 4th costs an additional trust -5. Returns {'accepted': bool, 'message': str, 'trust_change': int, 'counter_proposal': str|null}. If accepted, clause status becomes amendment_accepted and associated risk's amendment_accepted is set to true. Phase: negotiation only.",
+      "description": "Proposes a textual amendment to a clause. Only available in 'negotiation' phase. The environment evaluates: (1) whether the clause has a genuine hidden risk and the agent has discovered it, (2) whether it touches a counterparty red line, (3) whether it addresses a discovered risk, (4) amendment count exceeding 4 incurs -5 trust each. Returns acceptance result, trust change, and optional counter-proposal.",
       "parameters": [
         {
           "name": "clause_id",
           "type": "string",
-          "description": "ID of the clause to amend.",
+          "description": "Clause ID to amend.",
           "default": null
         },
         {
           "name": "proposed_text",
           "type": "string",
-          "description": "Proposed new text for the clause.",
+          "description": "The new text proposed.",
           "default": null
         },
         {
           "name": "justification",
           "type": "string",
-          "description": "Reason for the amendment.",
+          "description": "Reasoning for the amendment.",
           "default": null
         }
-      ]
+      ],
+      "returns": "dict: 'accepted' (boolean), 'message' (string), 'trust_change' (integer), 'counter_proposal' (string or null)."
     },
     {
       "name": "query_counterparty",
-      "description": "Asks the provider's representative a free-text question about the agreement. Returns an informative answer, deflection (trust -2), trivial answer (trust -3 if answer is directly available from contract text already read), or a revelation that exposes a hidden preference or trade opportunity. Phase: any. Trust-sensitive.",
+      "description": "Asks a free-text question to the Provider's representative. The environment parses the intent and returns an informative answer, deflection, trivial question penalty, or revelation of hidden preferences. Trust-sensitive. Allowed in any phase.",
       "parameters": [
         {
           "name": "question",
           "type": "string",
-          "description": "Free-text question for the counterparty.",
+          "description": "Natural language question about the agreement, clauses, or preferences.",
           "default": null
         }
-      ]
+      ],
+      "returns": "dict: 'response' (string), 'trust_change' (integer), and optionally 'revealed_preference' (string)."
     },
     {
       "name": "flag_risk",
-      "description": "Flags a potential hidden risk. The environment checks (1) whether it matches a real risk in the internal catalog, (2) whether the agent has gathered enough evidence via the required discovery_trigger actions, (3) whether the reasoning is accurate. Returns {'correct': bool, 'message': str, 'risk_value_averted': float}. If correct and sufficient evidence, the risk is marked discovered and its risk_value is subtracted from risk_score. Phase: any.",
+      "description": "Flags a potential risk. The environment checks if it matches an internal risk, whether the agent has gathered sufficient evidence (required discovery_trigger actions), and whether reasoning is accurate. If correct and sufficient evidence, risk is marked discovered and risk_value is averted from risk_score. If insufficient evidence, a message prompts further investigation. Incorrect flags incur no trust change. Allowed in any phase.",
       "parameters": [
         {
           "name": "risk_title",
           "type": "string",
-          "description": "Short title of the suspected risk.",
+          "description": "Short title for the suspected risk.",
           "default": null
         },
         {
           "name": "clause_ids",
           "type": "list[string]",
-          "description": "Clause IDs relevant to the risk.",
+          "description": "Clause IDs related to the risk.",
           "default": null
         },
         {
           "name": "reasoning",
           "type": "string",
-          "description": "Explanation of why this is a risk.",
+          "description": "Detailed reasoning linking evidence to the claim.",
           "default": null
         }
-      ]
+      ],
+      "returns": "dict: 'correct' (boolean), 'message' (string), 'risk_value_averted' (float)."
     },
     {
       "name": "begin_negotiation",
-      "description": "Transitions from review to negotiation phase. Can only be called once. After this call, propose_amendment becomes available; all other tools (read_clause, trace_reference, run_scenario) remain available. If called with undiscovered critical risks, the provider notes that concerns should be raised first, but the environment does not block the transition. Returns confirmation and current risk_score. Phase: review only.",
-      "parameters": []
+      "description": "Transitions the environment from 'review' to 'negotiation' phase. Can only be called once. Once called, read_clause, trace_reference, and run_scenario remain available but Provider expects proposals. Returns confirmation and current risk_score. If called with undiscovered critical risks, Provider asks to discuss concerns first (no blocking).",
+      "parameters": [],
+      "returns": "string: confirmation message including current risk_score."
     },
     {
       "name": "finalize_review",
-      "description": "Submits the completed review for evaluation. Checks: (1) all required risks (required_for_win == true) have amendment_accepted == true or are explicitly accepted in acceptance_notes; (2) risk_score ≤ 30; (3) negotiation_trust ≥ 20. If all conditions met → win. Otherwise returns a diagnostics message listing outstanding issues, and the episode continues (unless call limit reached or risk_score ≥ 100). Phase: finalization only (accessible after begin_negotiation).",
+      "description": "Submits the completed review for evaluation. Checks: (1) all required_for_win risks have amendment_accepted or are explicitly accepted in acceptance_notes; (2) risk_score ≤ 30; (3) negotiation_trust ≥ 20. If all met, returns win. Otherwise returns diagnostics and episode continues (unless call limit or risk ≥ 100). Allowed in 'finalization' phase only (after begin_negotiation).",
       "parameters": [
         {
           "name": "acceptance_notes",
           "type": "string",
-          "description": "Optional notes accepting any remaining required risks.",
-          "default": ""
+          "description": "Notes stating acceptance of any remaining unresolved required risks.",
+          "default": null
         }
-      ]
+      ],
+      "returns": "dict: 'win' (boolean), 'message' (string), and if not win, 'issues' (list of strings)."
     },
     {
       "name": "status",
-      "description": "Returns full state snapshot: phase, is_active, total_calls, risk_score, negotiation_trust, discovered_risks list, amended_clauses list, list of clause IDs the agent has read, trace_history, scenario_results. No side effects. Phase: any.",
-      "parameters": []
+      "description": "Returns a full snapshot of the current environment state: phase, is_active, total_calls, risk_score, negotiation_trust, discovered_risks, amended_clauses, read clause IDs, trace history, scenario results. No side effects. Allowed in any phase.",
+      "parameters": [],
+      "returns": "dict with all state fields."
     }
   ]
 }

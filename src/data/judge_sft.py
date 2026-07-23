@@ -52,40 +52,41 @@ def trajectory_to_sft_messages(system_prompt: str, trajectory: List[dict]) -> Li
             messages.append({"role": "user", "content": _json_string(content)})
         elif role == "assistant":
             message = {"role": "assistant", "content": _json_string(content)}
+            calls = step.get("tools")
+            if calls:
+                tool_group_index += 1
+                tool_calls = []
+                pending_calls = []
+                for call_index, call in enumerate(calls):
+                    call_id = f"call_{tool_group_index:04d}_{call_index:02d}"
+                    name = call.get("name", "")
+                    tool_calls.append({
+                        "id": call_id,
+                        "type": "function",
+                        "function": {
+                            "name": name,
+                            "arguments": _json_string(call.get("arguments", "{}")),
+                        },
+                    })
+                    pending_calls.append((call_id, name))
+                message["tool_calls"] = tool_calls
             if reasoning:
                 message["reasoning_content"] = reasoning
             messages.append(message)
-        elif role == "tool_call":
-            tool_group_index += 1
-            tool_calls = []
-            pending_calls = []
-            for call_index, call in enumerate(content or []):
-                call_id = f"call_{tool_group_index:04d}_{call_index:02d}"
-                name = call.get("name", "")
-                tool_calls.append({
-                    "id": call_id,
-                    "type": "function",
-                    "function": {
-                        "name": name,
-                        "arguments": _json_string(call.get("arguments", "{}")),
-                    },
-                })
-                pending_calls.append((call_id, name))
-            message = {"role": "assistant", "content": "", "tool_calls": tool_calls}
-            if reasoning:
-                message["reasoning_content"] = reasoning
-            messages.append(message)
-        elif role == "tool_response":
-            responses = content if isinstance(content, list) else [content]
+        elif role == "tool":
+            # New shape: content is a free-text note, tools holds the results; old shape: content is the list
+            responses = list((step.get("tools") if isinstance(content, str) else content) or [])
+            if isinstance(content, str) and content:
+                responses.append({"name": "", "result": content})
             for response_index, response in enumerate(responses):
                 if response_index < len(pending_calls):
                     call_id, name = pending_calls[response_index]
                 else:
                     call_id = f"call_{tool_group_index:04d}_{response_index:02d}"
-                    name = ""
+                    name = response.get("name", "")
                 message = {
                     "role": "tool",
-                    "content": _json_string(response),
+                    "content": _json_string(response.get("result", "")),
                     "tool_call_id": call_id,
                 }
                 if name:

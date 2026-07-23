@@ -1,0 +1,424 @@
+{
+  "name": "TheGridControl",
+  "description": "A power grid dispatch and cascading failure environment where the assistant operates a 6-bus network as an ISO/RTO system operator over 48 hourly intervals. Hidden generator constraints (must-run, min uptime/downtime, ramp limits), true line thermal ratings, a diurnal wind pattern, N-1 security criteria, congestion costs, and an emissions bonus/penalty must be discovered through probing and inference. The goal is to serve load reliably while minimising cost and cascading risk.",
+  "domain": "energy",
+  "entities": [
+    {
+      "name": "Grid",
+      "fields": [
+        {
+          "name": "grid_id",
+          "type": "string",
+          "description": "Fixed identifier: \"TheGridControl\"."
+        },
+        {
+          "name": "dispatch_hour",
+          "type": "integer",
+          "description": "Current hour of the simulation (1–48). Incremented by advance_hour()."
+        },
+        {
+          "name": "total_operations",
+          "type": "integer",
+          "description": "Cumulative count of state-changing operations."
+        },
+        {
+          "name": "total_load_served_mwh",
+          "type": "float",
+          "description": "Cumulative MWh of load successfully served (never exceeds total demand)."
+        },
+        {
+          "name": "total_fuel_cost",
+          "type": "float",
+          "description": "Cumulative fuel cost from dispatched generation ($)."
+        },
+        {
+          "name": "total_startup_cost",
+          "type": "float",
+          "description": "Cumulative startup costs incurred ($)."
+        },
+        {
+          "name": "total_congestion_cost",
+          "type": "float",
+          "description": "Accumulated congestion rent ($)."
+        },
+        {
+          "name": "total_curtailed_load_mwh",
+          "type": "float",
+          "description": "Load shed due to cascading failure or insufficient generation — primary penalty metric."
+        },
+        {
+          "name": "score",
+          "type": "float",
+          "description": "Computed as total_load_served_mwh * 100 - total_fuel_cost - total_startup_cost * 10 - total_curtailed_load_mwh * 500, then adjusted by emissions bonus/penalty."
+        },
+        {
+          "name": "cascade_active",
+          "type": "boolean",
+          "description": "True when a cascading failure event is in progress; blocks dispatch/commit actions."
+        },
+        {
+          "name": "cascade_timer",
+          "type": "integer",
+          "description": "Countdown while cascade_active; ends when it reaches 0 without new trips."
+        }
+      ]
+    },
+    {
+      "name": "Bus",
+      "fields": [
+        {
+          "name": "bus_id",
+          "type": "string",
+          "description": "Identifier: Bus-1 through Bus-6."
+        },
+        {
+          "name": "voltage_kv",
+          "type": "integer",
+          "description": "Nominal voltage, fixed 138 kV."
+        },
+        {
+          "name": "base_demand_mw",
+          "type": "float",
+          "description": "Forecast base load at this bus for the current hour, visible via get_load_forecast()."
+        },
+        {
+          "name": "actual_demand_mw",
+          "type": "float",
+          "description": "Real load, may deviate from forecast by up to ±5% hidden random noise. Used in power balance."
+        },
+        {
+          "name": "locational_marginal_price",
+          "type": "float",
+          "description": "LMP at this bus for the current hour ($/MWh), visible via get_market_report()."
+        },
+        {
+          "name": "net_injection_mw",
+          "type": "float",
+          "description": "Net MW injected (generation - load); positive = net gen, negative = net load."
+        }
+      ]
+    },
+    {
+      "name": "Generator",
+      "fields": [
+        {
+          "name": "gen_id",
+          "type": "string",
+          "description": "Identifier: Gen-1, Gen-2, Gen-3."
+        },
+        {
+          "name": "bus_id",
+          "type": "string",
+          "description": "Bus where connected."
+        },
+        {
+          "name": "type",
+          "type": "string",
+          "description": "Descriptive type (e.g., Coal/Steam, Gas/CT, Oil/Steam); visible."
+        },
+        {
+          "name": "pmin_mw",
+          "type": "integer",
+          "description": "Minimum stable generation (MW); visible."
+        },
+        {
+          "name": "pmax_mw",
+          "type": "integer",
+          "description": "Maximum output (MW); visible."
+        },
+        {
+          "name": "current_output_mw",
+          "type": "float",
+          "description": "Current dispatched MW output; must be 0 or between pmin and pmax."
+        },
+        {
+          "name": "is_committed",
+          "type": "boolean",
+          "description": "Whether online/synchronized; must be true for output > 0."
+        },
+        {
+          "name": "fuel_cost_a",
+          "type": "float",
+          "description": "Quadratic fuel cost coefficient a ($) — hidden."
+        },
+        {
+          "name": "fuel_cost_b",
+          "type": "float",
+          "description": "Linear coefficient b ($/MWh) — hidden."
+        },
+        {
+          "name": "fuel_cost_c",
+          "type": "float",
+          "description": "Constant coefficient c ($) — hidden."
+        },
+        {
+          "name": "startup_cost",
+          "type": "integer",
+          "description": "Cost to start the unit ($) — hidden."
+        },
+        {
+          "name": "shutdown_cost",
+          "type": "integer",
+          "description": "Cost to shut down ($) — hidden."
+        },
+        {
+          "name": "ramp_up_mw_per_h",
+          "type": "integer",
+          "description": "Maximum MW increase per hour — hidden."
+        },
+        {
+          "name": "ramp_down_mw_per_h",
+          "type": "integer",
+          "description": "Maximum MW decrease per hour — hidden."
+        },
+        {
+          "name": "min_uptime_h",
+          "type": "integer",
+          "description": "Minimum hours online once committed — hidden."
+        },
+        {
+          "name": "min_downtime_h",
+          "type": "integer",
+          "description": "Minimum hours offline once decommitted — hidden."
+        },
+        {
+          "name": "hours_since_commit",
+          "type": "integer",
+          "description": "Hours since last committed; used for min_uptime enforcement — hidden."
+        },
+        {
+          "name": "hours_since_decommit",
+          "type": "integer",
+          "description": "Hours since last decommitted; used for min_downtime enforcement — hidden."
+        },
+        {
+          "name": "is_must_run",
+          "type": "boolean",
+          "description": "Gen-1 is must-run and cannot be decommitted — hidden."
+        },
+        {
+          "name": "co2_rate_lbs_per_mwh",
+          "type": "integer",
+          "description": "Emission factor (lbs CO2/MWh) — hidden."
+        }
+      ]
+    },
+    {
+      "name": "TransmissionLine",
+      "fields": [
+        {
+          "name": "line_id",
+          "type": "string",
+          "description": "Identifier: Line-1 through Line-7."
+        },
+        {
+          "name": "from_bus",
+          "type": "string",
+          "description": "Sending bus."
+        },
+        {
+          "name": "to_bus",
+          "type": "string",
+          "description": "Receiving bus."
+        },
+        {
+          "name": "reactance_pu",
+          "type": "float",
+          "description": "Per-unit reactance; visible."
+        },
+        {
+          "name": "static_rating_mw",
+          "type": "integer",
+          "description": "Conservative nameplate rating (MW); reported by inspect_line(). True limit may be higher."
+        },
+        {
+          "name": "true_thermal_limit_mw",
+          "type": "integer",
+          "description": "Actual physical limit (MW); depends on hidden ambient temperature; higher than static rating by 10–40%."
+        },
+        {
+          "name": "current_flow_mw",
+          "type": "float",
+          "description": "Current real power flow (MW), positive from→to."
+        },
+        {
+          "name": "overload_pct",
+          "type": "float",
+          "description": "Overload % above true_thermal_limit; 0 if below limit."
+        },
+        {
+          "name": "overload_duration_h",
+          "type": "integer",
+          "description": "Consecutive hours overloaded; triggers trip when threshold reached."
+        },
+        {
+          "name": "is_outaged",
+          "type": "boolean",
+          "description": "Whether tripped and out of service."
+        },
+        {
+          "name": "outage_timer",
+          "type": "integer",
+          "description": "Countdown to restoration (hours); line returns when 0."
+        },
+        {
+          "name": "ambient_temp_c",
+          "type": "integer",
+          "description": "Current ambient temperature (°C); hidden, affects true_thermal_limit."
+        }
+      ]
+    },
+    {
+      "name": "WindFarm",
+      "fields": [
+        {
+          "name": "bus_id",
+          "type": "string",
+          "description": "Bus-1."
+        },
+        {
+          "name": "current_output_mw",
+          "type": "float",
+          "description": "Current wind generation (MW); follows hidden diurnal pattern with noise."
+        },
+        {
+          "name": "capacity_mw",
+          "type": "integer",
+          "description": "Installed capacity (40 MW); visible."
+        },
+        {
+          "name": "forecast_mw",
+          "type": "float",
+          "description": "Day-ahead forecast (MW); may be ±20% inaccurate."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "get_grid_status",
+      "description": "Returns a JSON summary of the current grid state: dispatch_hour, cumulative metrics, cascade_active, and lists of all buses (with LMP and net_injection), lines (with current_flow_mw, is_outaged, static_rating), and generators (with current_output_mw, is_committed). Always succeeds.",
+      "parameters": []
+    },
+    {
+      "name": "get_load_forecast",
+      "description": "Returns the total system demand forecast for the current hour and the next 4 hours, plus per-bus distribution fractions (Bus-3:0.20, Bus-4:0.40, Bus-5:0.40) and a breakdown for the current hour. Actual load may deviate by ±5% from forecast. Always succeeds.",
+      "parameters": []
+    },
+    {
+      "name": "inspect_generator",
+      "description": "Returns visible fields for the specified generator: bus_id, type, pmin_mw, pmax_mw, current_output_mw, is_committed, and a qualitative fuel cost description. Does NOT return hidden fields (ramp rates, min uptime/downtime, must-run, exact cost coefficients). If gen_id unknown, returns \"Unknown generator.\" State unchanged.",
+      "parameters": [
+        {
+          "name": "gen_id",
+          "type": "string",
+          "description": "Generator identifier (Gen-1, Gen-2, Gen-3).",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "inspect_line",
+      "description": "Returns from_bus, to_bus, reactance_pu, static_rating_mw, current_flow_mw, is_outaged, and a qualitative overload_status string (\"Normal\", \"Elevated\", \"Overloaded\"). Does NOT return true_thermal_limit_mw. If line_id unknown, returns \"Unknown line.\" State unchanged.",
+      "parameters": [
+        {
+          "name": "line_id",
+          "type": "string",
+          "description": "Line identifier (Line-1 to Line-7).",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "get_wind_forecast",
+      "description": "Returns the day-ahead wind forecast for the current hour and next 4 hours (MW), plus capacity_mw (40). The forecast may be inaccurate (actual wind deviates by up to ±20%). Always succeeds.",
+      "parameters": []
+    },
+    {
+      "name": "commit_generator",
+      "description": "Starts or stops a generator. If action=\"start\" and not already committed: sets is_committed=true, adds startup_cost, sets output to pmin_mw. If action=\"stop\": sets is_committed=false, adds shutdown_cost, sets output=0. Hidden enforcement: must-run (Gen-1) refuses stop; min_uptime violation refuses stop; min_downtime violation refuses start; cascade_active refuses all. Returns confirmation or refusal with reason.",
+      "parameters": [
+        {
+          "name": "gen_id",
+          "type": "string",
+          "description": "Generator identifier.",
+          "default": null
+        },
+        {
+          "name": "action",
+          "type": "string",
+          "description": "\"start\" or \"stop\".",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "dispatch_generator",
+      "description": "Sets a committed generator's output to target_mw. Must be between pmin and pmax (or 0 for committed units). Hidden enforcement: ramp rate limit — if change from previous hour exceeds hidden ramp_up or ramp_down, operation refused and output unchanged. Also refuses if generator not committed or cascade_active. Returns confirmation with new output_mw or refusal with reason.",
+      "parameters": [
+        {
+          "name": "gen_id",
+          "type": "string",
+          "description": "Generator identifier.",
+          "default": null
+        },
+        {
+          "name": "target_mw",
+          "type": "float",
+          "description": "Desired output in MW.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "solve_power_flow",
+      "description": "Key computation step: given current dispatches, actual loads, wind output, and line statuses, solves DC power flow. Computes line flows, LMPs, and checks overloads. If lines exceed overload thresholds (25% for 1h or 10% for 2h), they trip and cascade continues. Records load curtailment if islands form. Returns summary: flows, bus_prices, line trips, cascade flag, load curtailed. On infeasible solution, all load curtailed and blackout logged.",
+      "parameters": []
+    },
+    {
+      "name": "advance_hour",
+      "description": "Increments dispatch_hour by 1. Updates load forecast, wind forecast, actual wind, ambient temperature, line outage timers, generator hours-since timers, and cascade_timer. Ends cascade if no new trips during hour. Returns narrative summary with demand, wind, lines restored, cascade status, and notable events. If hour already 48, returns \"Simulation complete.\"",
+      "parameters": []
+    },
+    {
+      "name": "get_market_report",
+      "description": "Returns current hour's market outcomes: LMPs at each bus, total congestion cost, total fuel cost, total startup costs, load served vs demand, and system_lambda (marginal cost without congestion). Always succeeds.",
+      "parameters": []
+    },
+    {
+      "name": "get_cascade_history",
+      "description": "Returns event log of all cascading failures so far: list of entries with hour, initiating line, trip sequence, total load curtailed, total lines lost. If none, returns \"No cascading failures have occurred yet.\" Always succeeds.",
+      "parameters": []
+    },
+    {
+      "name": "run_diagnostic_test",
+      "description": "Experimentation tool for probing hidden mechanics. Available tests: \"ramp_test\" (params: gen_id, ramp_direction, step_mw) — returns whether step exceeds hidden ramp limit; \"line_push_test\" (params: line_id, target_flow_mw) — safely tests if a flow level would overload or trip the line; \"wind_pattern_test\" (no params) — returns actual wind output for last 24h, can be called once per 6 simulation hours. Invalid test_type returns \"Unknown diagnostic test.\" Cost: one operation per call.",
+      "parameters": [
+        {
+          "name": "test_type",
+          "type": "string",
+          "description": "Type of diagnostic test.",
+          "default": null
+        },
+        {
+          "name": "params",
+          "type": "dict",
+          "description": "Parameters for the test (varies by test_type).",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "record_note",
+      "description": "Appends a free-text note to internal notes list. Not interpreted by environment. Always returns \"Note recorded.\"",
+      "parameters": [
+        {
+          "name": "note_text",
+          "type": "string",
+          "description": "Text to record.",
+          "default": null
+        }
+      ]
+    }
+  ]
+}

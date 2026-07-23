@@ -1,403 +1,621 @@
 """
-PaymentGateway - A Stripe-like payment processing platform environment.
+PaymentGateway — A payment processing environment modeled on the Stripe API.
 
-Implements the full payment lifecycle: customers, payment methods, payment intents,
-charges, refunds, disputes, balance tracking, and balance transactions.
+Handles the full payment lifecycle: customers, payment methods, payment intents,
+charges, refunds, disputes, balance transactions, and fraud detection.
 """
-import copy
-import hashlib
-import re
-import secrets
-import string
-from typing import Any, Dict, List, Optional, Set, Union
 
-from pydantic import BaseModel, Field
+from __future__ import annotations
+
+import re
+import hashlib
+import math
+from typing import Any, Dict, List, Optional, Union
+
+from pydantic import BaseModel, Field, field_validator, model_validator
+from typing_extensions import Self
+
 from src.utils.decorator import tool
 
-
 # ---------------------------------------------------------------------------
-# Constants
+# Helpers (deterministic, no randomness)
 # ---------------------------------------------------------------------------
-SUPPORTED_CURRENCIES = {
-    "usd", "eur", "gbp", "cad", "aud", "jpy", "chf", "cny", "inr", "mxn",
-    "brl", "nzd", "sek", "nok", "dkk", "sgd", "hkd", "krw", "zar", "try",
-    "pln", "thb", "ils", "myr", "php", "clp", "cop", "czk", "huf", "ron",
-}
-ZERO_DECIMAL_CURRENCIES = {"jpy", "krw", "clp", "huf", "vnd"}
 
-EMAIL_REGEX = re.compile(r"^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$")
-
-AUTHORIZATION_EXPIRY_STEPS = 7
-MAX_PARTIAL_CAPTURES = 10
-MAX_PAYMENT_METHODS_PER_CUSTOMER = 50
-DISPUTE_EVIDENCE_DEADLINE_STEPS = 20
-
-
-# ---------------------------------------------------------------------------
-# Helper functions
-# ---------------------------------------------------------------------------
-def _generate_id(prefix: str, length: int = 14) -> str:
-    """Generate a random ID with the given prefix, e.g. cus_AbCdEfGhIjKlMn."""
-    chars = string.ascii_letters + string.digits
-    return prefix + "".join(secrets.choice(chars) for _ in range(length))
-
-
-def _luhn_check(card_number: str) -> bool:
-    """Validate a card number using the Luhn algorithm."""
-    cleaned = card_number.replace(" ", "").replace("-", "")
-    if not cleaned.isdigit():
+def _luhn_check(num_str: str) -> bool:
+    """Validate card number using the Luhn algorithm."""
+    if not num_str.isdigit():
         return False
-    digits = [int(d) for d in cleaned]
+    digits = [int(d) for d in num_str]
+    # Double every second digit from the right
     for i in range(len(digits) - 2, -1, -2):
-        digits[i] *= 2
-        if digits[i] > 9:
-            digits[i] -= 9
+        d = digits[i] * 2
+        digits[i] = d - 9 if d > 9 else d
     return sum(digits) % 10 == 0
 
 
-def _valid_email(email: str) -> bool:
-    """Return True if the email is valid."""
-    return bool(EMAIL_REGEX.match(email))
+def _generate_id(prefix: str, next_id: int) -> str:
+    """Deterministically generate an object ID like pi_A1b2C3d4E5f6G7h8."""
+    raw = f"{prefix}_{next_id}_stripe"
+    h = hashlib.sha256(raw.encode()).hexdigest()[:22]
+    # Ensure it has at least 14 alphanumeric characters
+    return f"{prefix}_{h}"
 
 
-def _valid_statement_descriptor(s: str) -> bool:
-    """Validate a statement descriptor or suffix.
+def _generate_secret(pi_id: str) -> str:
+    """Generate a client_secret for a PaymentIntent."""
+    h = hashlib.sha256(f"secret_{pi_id}".encode()).hexdigest()[:16]
+    return f"{pi_id}_secret_{h}"
 
-    Rules:
-      - Max 22 characters
-      - No <, >, ', ", * or ,
-      - Must not consist entirely of digits
-    """
-    if not s or len(s) > 22:
+
+def _generate_receipt_number(charge_id: str) -> str:
+    """Generate a receipt number for a charge."""
+    h = hashlib.sha256(f"receipt_{charge_id}".encode()).hexdigest()[:12]
+    return f"rcpt_{h}"
+
+
+def _generate_fingerprint(card_number: str) -> str:
+    """Generate a unique card fingerprint."""
+    h = hashlib.sha256(card_number.encode()).hexdigest()[:16]
+    return f"fp_{h}"
+
+
+def _card_brand(num_str: str) -> str:
+    """Determine card brand from the first few digits."""
+    # Amex: 34, 37
+    if num_str.startswith("34") or num_str.startswith("37"):
+        return "amex"
+    # Discover: 6011, 65, 622126-622925, 644-649
+    if (num_str.startswith("6011") or num_str.startswith("65") or
+            (len(num_str) >= 6 and 622126 <= int(num_str[:6]) <= 622925) or
+            num_str.startswith("644") or num_str.startswith("645") or
+            num_str.startswith("646") or num_str.startswith("647") or
+            num_str.startswith("648") or num_str.startswith("649")):
+        return "discover"
+    # Mastercard: 51-55, 2221-2720
+    first_two = int(num_str[:2]) if len(num_str) >= 2 else 0
+    first_four = int(num_str[:4]) if len(num_str) >= 4 else 0
+    if (51 <= first_two <= 55) or (2221 <= first_four <= 2720):
+        return "mastercard"
+    # Visa: 4
+    if num_str.startswith("4"):
+        return "visa"
+    # Diners: 300-305, 36, 38, 39
+    first_three = int(num_str[:3]) if len(num_str) >= 3 else 0
+    if (300 <= first_three <= 305) or num_str.startswith("36") or num_str.startswith("38") or num_str.startswith("39"):
+        return "diners"
+    # JCB: 3528-3589
+    first_four = int(num_str[:4]) if len(num_str) >= 4 else 0
+    if 3528 <= first_four <= 3589:
+        return "jcb"
+    # UnionPay: 62
+    if num_str.startswith("62"):
+        return "unionpay"
+    return "unknown"
+
+
+def _card_country(num_str: str) -> str:
+    """Guess card country based on IIN ranges (simplified)."""
+    # US ranges dominate test cards
+    return "US"
+
+
+def _card_funding(num_str: str) -> str:
+    """Determine funding type based on known test numbers."""
+    known_debit = {
+        "4000056655665556",
+    }
+    if num_str in known_debit:
+        return "debit"
+    return "credit"
+
+
+def _generate_timestamp(counter: int) -> int:
+    """Deterministic 'unix timestamp' derived from counter."""
+    return 1700000000 + counter
+
+
+def _is_valid_email(email: str) -> bool:
+    """Simple email format check."""
+    if not email or len(email) > 512:
         return False
-    forbidden = set("<>'\"*,")
-    if any(c in forbidden for c in s):
-        return False
-    if s.isdigit():
-        return False
-    return True
+    return bool(re.match(r'^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$', email))
 
 
-def _validate_metadata(metadata: dict) -> None:
-    """Validate metadata constraints.
+def _validate_statement_descriptor(value: str) -> Optional[str]:
+    """Validate statement descriptor. Returns error code or None if valid."""
+    if len(value) > 22:
+        return "parameter_invalid_integer"  # Too long
+    if any(ch in value for ch in '<>\'"*'):
+        return "parameter_invalid_integer"  # Restricted chars
+    if value.isdigit():
+        return "parameter_invalid_integer"  # All digits
+    return None
 
-    Raises ValueError on failure.
-    """
-    if not isinstance(metadata, dict):
-        raise ValueError("Metadata must be a dict")
+
+def _validate_metadata(metadata: Dict[str, str]) -> Optional[str]:
+    """Validate metadata constraints. Returns error code or None."""
     if len(metadata) > 20:
-        raise ValueError("Metadata can have at most 20 key-value pairs")
-    total_len = 0
+        return "parameter_invalid_integer"
     for k, v in metadata.items():
         if len(k) > 40:
-            raise ValueError(f"Metadata key '{k}' exceeds 40 characters")
-        if not isinstance(v, str) or len(v) > 500:
-            raise ValueError(f"Metadata value for '{k}' exceeds 500 characters or is not a string")
-        total_len += len(k) + len(v)
-    if total_len > 2000:
-        raise ValueError("Total metadata length exceeds 2000 characters")
+            return "parameter_invalid_integer"
+        if len(v) > 500:
+            return "parameter_invalid_integer"
+    return None
 
 
-def _calculate_fee(amount: int, currency: str) -> int:
-    """Calculate Stripe-like fee: 2.9% + 30 cents (in currency units)."""
-    fee = int(amount * 0.029) + 30
-    return fee
+# ---------------------------------------------------------------------------
+# Reference Data
+# ---------------------------------------------------------------------------
+
+SUPPORTED_CURRENCIES: Dict[str, bool] = {
+    "usd": False, "eur": False, "gbp": False, "jpy": True, "cad": False,
+    "aud": False, "chf": False, "cny": False, "sek": False, "nok": False,
+    "dkk": False, "nzd": False, "inr": False, "brl": False, "hkd": False,
+    "sgd": False, "krw": True, "zar": False, "mxn": False, "try": False,
+    "rub": False, "pln": False, "thb": False, "idr": False, "myr": False,
+    "php": False, "czk": False, "ils": False, "clp": True, "aed": False,
+    "vnd": True,
+}
+
+# Card test numbers and their behaviors
+CARD_BEHAVIORS: Dict[str, Dict[str, Any]] = {
+    "4242424242424242": {"brand": "visa", "funding": "credit", "behavior": "success"},
+    "4000056655665556": {"brand": "visa", "funding": "debit", "behavior": "success"},
+    "5555555555554444": {"brand": "mastercard", "funding": "credit", "behavior": "success"},
+    "2223003122003222": {"brand": "mastercard", "funding": "credit", "behavior": "success"},
+    "378282246310005": {"brand": "amex", "funding": "credit", "behavior": "success"},
+    "371449635398431": {"brand": "amex", "funding": "credit", "behavior": "success"},
+    "6011111111111117": {"brand": "discover", "funding": "credit", "behavior": "success"},
+    "4000000000000002": {"brand": "visa", "funding": "credit", "behavior": "card_declined", "decline_code": "generic_decline"},
+    "4000000000009995": {"brand": "visa", "funding": "credit", "behavior": "insufficient_funds", "decline_code": "insufficient_funds"},
+    "4000000000000069": {"brand": "visa", "funding": "credit", "behavior": "expired_card", "decline_code": "expired_card"},
+    "4000000000000127": {"brand": "visa", "funding": "credit", "behavior": "incorrect_cvc", "decline_code": "incorrect_cvc"},
+    "4000000000000119": {"brand": "visa", "funding": "credit", "behavior": "processing_error", "decline_code": "processing_error"},
+    "4000002760003184": {"brand": "visa", "funding": "credit", "behavior": "requires_action", "decline_code": "authentication_required"},
+    "4000008260003178": {"brand": "visa", "funding": "credit", "behavior": "disputed", "decline_code": None},
+    "4000000000003220": {"brand": "visa", "funding": "credit", "behavior": "cvc_check_failed", "decline_code": "incorrect_cvc"},
+    "4000000000003238": {"brand": "visa", "funding": "credit", "behavior": "address_line1_check_failed", "decline_code": "incorrect_address"},
+    "4000000000003246": {"brand": "visa", "funding": "credit", "behavior": "address_zip_check_failed", "decline_code": "incorrect_zip"},
+    "4000000000003253": {"brand": "visa", "funding": "credit", "behavior": "address_line1_and_zip_check_failed", "decline_code": "incorrect_address"},
+    "4000000000002685": {"brand": "visa", "funding": "credit", "behavior": "charge_declined_high_risk", "decline_code": "generic_decline"},
+}
+
+# Known decline codes
+DECLINE_CODES = [
+    "generic_decline", "insufficient_funds", "expired_card", "stolen_card",
+    "lost_card", "invalid_cvc", "invalid_expiry_month", "invalid_expiry_year",
+    "invalid_number", "incorrect_cvc", "incorrect_number", "incorrect_address",
+    "incorrect_zip", "pickup_card", "transaction_not_allowed", "duplicate_transaction",
+    "card_not_supported", "currency_not_supported", "call_issuer", "authentication_required",
+]
+
+# Dispute reasons
+DISPUTE_REASONS = [
+    "bank_cannot_process", "check_returned", "credit_not_processed",
+    "customer_initiated", "debit_not_authorized", "duplicate", "fraudulent",
+    "general", "incorrect_account_details", "insufficient_funds",
+    "product_not_received", "product_unacceptable", "subscription_canceled",
+    "unrecognized",
+]
+
+# Evidence field names
+EVIDENCE_FIELDS = [
+    "access_activity_log", "billing_address", "cancellation_policy",
+    "cancellation_policy_disclosure", "cancellation_rebuttal",
+    "customer_communication", "customer_email_address", "customer_name",
+    "customer_purchase_ip", "customer_signature",
+    "duplicate_charge_documentation", "duplicate_charge_explanation",
+    "duplicate_charge_id", "product_description", "receipt", "refund_policy",
+    "refund_policy_disclosure", "refund_refusal_explanation", "service_date",
+    "service_documentation", "shipping_address", "shipping_carrier",
+    "shipping_date", "shipping_documentation", "shipping_tracking_number",
+    "uncategorized_file", "uncategorized_text",
+]
+
+VALID_PM_TYPES = ["card", "us_bank_account", "sepa_debit", "ideal"]
+
+VALID_TAX_EXEMPT = ["none", "exempt", "reverse"]
+
+VALID_CAPTURE_METHODS = ["automatic", "manual"]
+VALID_CONFIRMATION_METHODS = ["automatic", "manual"]
+VALID_SETUP_FUTURE_USAGE = ["on_session", "off_session", None]
+
+VALID_CANCELLATION_REASONS = [
+    "duplicate", "fraudulent", "requested_by_customer", "abandoned",
+    "failed_invoice", "void_invoice", "automatic",
+]
+
+VALID_REFUND_REASONS = ["duplicate", "fraudulent", "requested_by_customer", "expired_uncaptured_charge", None]
+
+VALID_REDISPLAY = ["always", "limited", "unspecified"]
+
+PI_STATUSES = [
+    "requires_payment_method", "requires_confirmation", "requires_action",
+    "processing", "requires_capture", "succeeded", "canceled",
+]
+
+REFUND_STATUSES = ["pending", "requires_action", "succeeded", "failed", "canceled"]
+
+DISPUTE_STATUSES = [
+    "warning_needs_response", "warning_under_review", "warning_closed",
+    "needs_response", "under_review", "won", "lost", "prevented",
+]
+
+CHARGE_STATUSES = ["succeeded", "pending", "failed"]
+
+BALANCE_TXN_SOURCE_TYPES = [
+    "charge", "refund", "dispute", "payout", "fee", "adjustment", "transfer", "other",
+]
+
+BALANCE_TXN_TYPES = [
+    "charge", "refund", "dispute", "dispute_reversal", "payout",
+    "payout_failure", "fee", "adjustment", "application_fee",
+    "transfer", "transfer_reversal",
+]
+
+# ---------------------------------------------------------------------------
+# Pydantic Models
+# ---------------------------------------------------------------------------
+
+class Address(BaseModel):
+    """Billing address."""
+    line1: Optional[str] = Field(default=None, max_length=500)
+    city: Optional[str] = Field(default=None, max_length=256)
+    state: Optional[str] = Field(default=None, max_length=256)
+    postal_code: Optional[str] = Field(default=None, max_length=60)
+    country: Optional[str] = Field(default=None, pattern=r'^[A-Z]{2}$')
 
 
-# ===========================================================================
-# DATABASE SCHEMA
-# ===========================================================================
+class BillingDetails(BaseModel):
+    """Billing details for a payment method."""
+    name: Optional[str] = Field(default=None, max_length=256)
+    email: Optional[str] = Field(default=None, max_length=512)
+    phone: Optional[str] = Field(default=None, max_length=20)
+    address: Address = Field(default_factory=Address)
+
+
+class CardDetails(BaseModel):
+    """Card-specific details for a payment method."""
+    brand: str = Field(..., description="Card brand")
+    last4: str = Field(..., pattern=r'^\d{4}$')
+    exp_month: int = Field(..., ge=1, le=12)
+    exp_year: int = Field(..., ge=2024, le=2044)
+    funding: str = Field(default="unknown", pattern=r'^(credit|debit|prepaid|unknown)$')
+    country: str = Field(default="US", pattern=r'^[A-Z]{2}$')
+    fingerprint: str = Field(default="", description="Unique card fingerprint")
+    three_d_secure: Optional[str] = Field(default=None, pattern=r'^(required|optional|not_supported|authenticated|attempted)$')
+
+
+class Outcome(BaseModel):
+    """Charge outcome details."""
+    network_status: str = Field(default="approved_by_network",
+                                 pattern=r'^(approved_by_network|declined_by_network|not_sent_to_network|reversed_after_approval)$')
+    reason: Optional[str] = Field(default=None)
+    risk_level: str = Field(default="normal",
+                             pattern=r'^(normal|elevated|highest|not_assessed|unknown)$')
+    risk_score: Optional[int] = Field(default=None, ge=0, le=100)
+    seller_message: Optional[str] = Field(default=None)
+    type: str = Field(default="authorization", pattern=r'^(authorization|capture|refund|dispute)$')
+
+
+class EvidenceDetails(BaseModel):
+    """Evidence submission tracking for disputes."""
+    due_by: int = Field(default=0, ge=0)
+    has_evidence: bool = Field(default=False)
+    past_due: bool = Field(default=False)
+    submission_count: int = Field(default=0, ge=0)
+
+
+class FeeDetail(BaseModel):
+    """A single fee detail line item."""
+    amount: int = Field(..., ge=0)
+    currency: str = Field(..., pattern=r'^[a-z]{3}$')
+    type: str = Field(default="stripe_fee")
+    description: str = Field(default="")
+
+
+# ---------------------------------------------------------------------------
+# Main Entity Models
+# ---------------------------------------------------------------------------
 
 class Customer(BaseModel):
-    """A customer in the payment system."""
-    customer_id: str = Field(default="", description="Unique identifier, auto-generated format cus_[a-zA-Z0-9]{14,}")
-    name: str = Field(default="", max_length=256, description="Full name or business name, max 256 chars")
-    email: str = Field(default="", max_length=512, description="Customer email, max 512 chars")
-    phone: str = Field(default="", max_length=20, description="Customer phone, max 20 chars")
-    description: str = Field(default="", max_length=256, description="Arbitrary description, max 256 chars")
-    balance: int = Field(default=0, description="Credit/debit balance applied to payments, in cents")
-    currency: Optional[str] = Field(default=None, description="3-letter ISO currency code, lowercase")
-    delinquent: bool = Field(default=False, description="Whether customer has an unpaid past-due invoice")
-    preferred_locales: List[str] = Field(default_factory=list, description="Preferred language codes, max 10 items each 2-5 chars")
-    tax_exempt: str = Field(default="none", description="Tax exemption status: none, exempt, or reverse")
-    metadata: Dict[str, str] = Field(default_factory=dict, description="Key-value metadata")
-    created_at: int = Field(default=0, description="Unix timestamp of creation")
-    livemode: bool = Field(default=False, description="Whether this is a live mode object")
-    is_deleted: bool = Field(default=False, description="Whether the customer has been soft-deleted")
+    """A buyer who can make payments."""
+    customer_id: str = Field(..., description="Unique identifier (cus_...)")
+    name: Optional[str] = Field(default=None, max_length=256)
+    email: Optional[str] = Field(default=None, max_length=512)
+    phone: Optional[str] = Field(default=None, max_length=20)
+    description: str = Field(default="", max_length=256)
+    balance: int = Field(default=0, description="Credit balance in cents")
+    currency: Optional[str] = Field(default=None, pattern=r'^[a-z]{3}$')
+    delinquent: bool = Field(default=False)
+    preferred_locales: List[str] = Field(default_factory=list, max_length=10)
+    tax_exempt: str = Field(default="none", pattern=r'^(none|exempt|reverse)$')
+    created_at: int = Field(default=0, ge=0)
+    livemode: bool = Field(default=True)
+    deleted: bool = Field(default=False)
 
 
 class PaymentMethod(BaseModel):
-    """A payment method (card, bank account, etc.)."""
-    payment_method_id: str = Field(default="", description="Unique identifier, auto-generated format pm_[a-zA-Z0-9]{14,}")
-    customer_id: Optional[str] = Field(default=None, description="ID of the Customer this payment method is attached to")
-    type: str = Field(default="card", description="Type of payment method: card, us_bank_account, sepa_debit, ideal")
-    billing_details: Dict[str, Union[str, Dict, None]] = Field(default_factory=dict, description="Billing information")
-    card: Optional[Dict[str, Union[str, int, None]]] = Field(default=None, description="Card details (for type=card)")
-    allow_redisplay: str = Field(default="unspecified", description="Consent for reusing: always, limited, unspecified")
-    is_blocked: bool = Field(default=False, description="Whether this method or its fingerprint is on the fraud blocklist")
-    metadata: Dict[str, str] = Field(default_factory=dict, description="Key-value metadata")
-    created_at: int = Field(default=0, description="Unix timestamp of creation")
+    """A payment instrument (card, bank account, etc.)."""
+    payment_method_id: str = Field(..., description="Unique identifier (pm_...)")
+    customer_id: Optional[str] = Field(default=None)
+    type: str = Field(..., pattern=r'^(card|us_bank_account|sepa_debit|ideal)$')
+    billing_details: BillingDetails = Field(default_factory=BillingDetails)
+    card: Optional[CardDetails] = Field(default=None)
+    allow_redisplay: str = Field(default="unspecified", pattern=r'^(always|limited|unspecified)$')
+    created_at: int = Field(default=0, ge=0)
+    livemode: bool = Field(default=True)
 
 
 class PaymentIntent(BaseModel):
-    """A payment intent - the core object for tracking payment lifecycle."""
-    payment_intent_id: str = Field(default="", description="Unique identifier, auto-generated format pi_[a-zA-Z0-9]{14,}")
-    amount: int = Field(default=0, ge=50, le=99999999, description="Amount to collect in cents. Min 50, max 99,999,999.")
-    amount_capturable: int = Field(default=0, ge=0, description="Amount that can still be captured")
-    amount_received: int = Field(default=0, ge=0, description="Amount already captured")
-    currency: str = Field(default="usd", description="3-letter ISO currency code, lowercase")
-    customer_id: Optional[str] = Field(default=None, description="ID of the Customer this payment is for")
-    description: str = Field(default="", max_length=256, description="Description shown on receipts")
-    metadata: Dict[str, str] = Field(default_factory=dict, description="Key-value pairs")
-    payment_method_id: Optional[str] = Field(default=None, description="ID of the PaymentMethod to charge")
-    payment_method_types: List[str] = Field(default_factory=lambda: ["card"], description="Allowed payment method types")
-    capture_method: str = Field(default="automatic", description="automatic or manual")
-    confirmation_method: str = Field(default="automatic", description="automatic or manual")
-    setup_future_usage: Optional[str] = Field(default=None, description="on_session, off_session, or null")
-    statement_descriptor: Optional[str] = Field(default=None, description="Text on customer statement")
-    statement_descriptor_suffix: Optional[str] = Field(default=None, description="Suffix for card charges")
-    receipt_email: Optional[str] = Field(default=None, max_length=800, description="Email to send receipt to")
-    status: str = Field(default="requires_payment_method", description="Current status in the payment lifecycle")
-    last_payment_error: Optional[Dict[str, Union[str, Dict, None]]] = Field(default=None, description="Details of last failed attempt")
-    cancellation_reason: Optional[str] = Field(default=None, description="Why payment was canceled")
-    next_action: Optional[Dict[str, Union[str, None]]] = Field(default=None, description="Contains client_secret and redirect_to_url for 3DS")
-    authorized_at: Optional[int] = Field(default=None, description="Step when the PI transitioned to requires_capture")
-    capture_count: int = Field(default=0, ge=0, description="Number of partial captures performed, capped at 10")
-    is_locked: bool = Field(default=False, description="Concurrent operation lock")
-    created_at: int = Field(default=0, description="Unix timestamp of creation")
-    has_charge_balance_txn: bool = Field(default=False, description="Whether a charge-level balance transaction has been created for this PI")
+    """Central object tracking a payment from creation through completion."""
+    payment_intent_id: str = Field(..., description="Unique identifier (pi_...)")
+    amount: int = Field(..., ge=0, le=99999999)
+    amount_capturable: int = Field(default=0, ge=0)
+    amount_received: int = Field(default=0, ge=0)
+    currency: str = Field(..., pattern=r'^[a-z]{3}$')
+    customer_id: Optional[str] = Field(default=None)
+    description: str = Field(default="", max_length=256)
+    metadata: Dict[str, str] = Field(default_factory=dict)
+    payment_method_id: Optional[str] = Field(default=None)
+    payment_method_types: List[str] = Field(default_factory=lambda: ["card"])
+    capture_method: str = Field(default="automatic", pattern=r'^(automatic|manual)$')
+    confirmation_method: str = Field(default="automatic", pattern=r'^(automatic|manual)$')
+    setup_future_usage: Optional[str] = Field(default=None, pattern=r'^(on_session|off_session)$')
+    statement_descriptor: Optional[str] = Field(default=None, max_length=22)
+    statement_descriptor_suffix: Optional[str] = Field(default=None, max_length=22)
+    receipt_email: Optional[str] = Field(default=None, max_length=800)
+    status: str = Field(default="requires_payment_method",
+                        pattern=r'^(requires_payment_method|requires_confirmation|requires_action|processing|requires_capture|succeeded|canceled)$')
+    last_payment_error: Optional[Dict[str, Any]] = Field(default=None)
+    cancellation_reason: Optional[str] = Field(default=None)
+    client_secret: str = Field(default="")
+    created_at: int = Field(default=0, ge=0)
+    livemode: bool = Field(default=True)
+    capture_count: int = Field(default=0, ge=0)
+    created_step: int = Field(default=0, ge=0)
 
 
 class Charge(BaseModel):
-    """A charge represents a successful payment."""
-    charge_id: str = Field(default="", description="Unique identifier, auto-generated format ch_[a-zA-Z0-9]{14,}")
-    payment_intent_id: str = Field(default="", description="Parent PaymentIntent ID")
-    amount: int = Field(default=0, ge=0, description="Total charge amount in cents")
-    amount_captured: int = Field(default=0, ge=0, description="Amount successfully captured")
-    amount_refunded: int = Field(default=0, ge=0, description="Amount refunded so far")
-    captured: bool = Field(default=False, description="Whether charge has been captured")
-    currency: str = Field(default="usd", description="3-letter ISO currency code")
-    customer_id: Optional[str] = Field(default=None, description="Customer charged")
-    description: str = Field(default="", max_length=256, description="Description")
-    disputed: bool = Field(default=False, description="Whether charge is disputed")
-    failure_code: Optional[str] = Field(default=None, description="Error code if failed")
-    failure_message: Optional[str] = Field(default=None, description="Human-readable failure message")
-    fraud_details: Dict[str, str] = Field(default_factory=dict, description="Fraud reporting")
-    metadata: Dict[str, str] = Field(default_factory=dict, description="Key-value metadata")
-    outcome: Dict[str, Union[str, int, None]] = Field(default_factory=dict, description="Network decision")
-    paid: bool = Field(default=False, description="Whether charge was paid")
-    payment_method_id: str = Field(default="", description="Payment method used")
-    receipt_email: Optional[str] = Field(default=None, max_length=800, description="Receipt destination")
-    receipt_number: str = Field(default="", description="Unique receipt reference")
-    refunded: bool = Field(default=False, description="Whether fully refunded")
-    status: str = Field(default="pending", description="succeeded, pending, or failed")
-    created_at: int = Field(default=0, description="Unix timestamp")
-    balance_transaction_created: bool = Field(default=False, description="Whether a balance transaction has been created for this charge")
+    """A successful money movement, created from a PaymentIntent."""
+    charge_id: str = Field(..., description="Unique identifier (ch_...)")
+    payment_intent_id: Optional[str] = Field(default=None)
+    amount: int = Field(..., ge=0)
+    amount_captured: int = Field(default=0, ge=0)
+    amount_refunded: int = Field(default=0, ge=0)
+    captured: bool = Field(default=False)
+    currency: str = Field(..., pattern=r'^[a-z]{3}$')
+    customer_id: Optional[str] = Field(default=None)
+    description: str = Field(default="", max_length=256)
+    disputed: bool = Field(default=False)
+    failure_code: Optional[str] = Field(default=None)
+    failure_message: Optional[str] = Field(default=None)
+    fraud_details: Dict[str, str] = Field(default_factory=dict)
+    metadata: Dict[str, str] = Field(default_factory=dict)
+    outcome: Outcome = Field(default_factory=Outcome)
+    paid: bool = Field(default=True)
+    payment_method_id: Optional[str] = Field(default=None)
+    receipt_email: Optional[str] = Field(default=None, max_length=800)
+    receipt_number: Optional[str] = Field(default=None)
+    refunded: bool = Field(default=False)
+    status: str = Field(default="succeeded",
+                        pattern=r'^(succeeded|pending|failed)$')
+    created_at: int = Field(default=0, ge=0)
 
 
 class Refund(BaseModel):
-    """A refund of a charge."""
-    refund_id: str = Field(default="", description="Unique identifier, auto-generated format re_[a-zA-Z0-9]{14,}")
-    charge_id: str = Field(default="", description="Charge being refunded")
-    payment_intent_id: Optional[str] = Field(default=None, description="PaymentIntent being refunded")
-    amount: int = Field(default=0, ge=0, description="Amount to refund in cents")
-    currency: str = Field(default="usd", description="3-letter ISO currency code")
-    description: str = Field(default="", max_length=256, description="Display text")
-    metadata: Dict[str, str] = Field(default_factory=dict, description="Key-value metadata")
-    reason: Optional[str] = Field(default=None, description="Reason: duplicate, fraudulent, requested_by_customer, etc.")
-    status: str = Field(default="pending", description="pending, requires_action, succeeded, failed, or canceled")
-    failure_reason: Optional[str] = Field(default=None, description="Why refund failed")
-    created_at: int = Field(default=0, description="Unix timestamp")
-    balance_transaction_created: bool = Field(default=False, description="Whether a balance transaction has been created for this refund")
+    """A full or partial refund of a captured charge."""
+    refund_id: str = Field(..., description="Unique identifier (re_...)")
+    charge_id: str = Field(...)
+    payment_intent_id: Optional[str] = Field(default=None)
+    amount: int = Field(..., ge=0)
+    currency: str = Field(..., pattern=r'^[a-z]{3}$')
+    description: str = Field(default="", max_length=256)
+    metadata: Dict[str, str] = Field(default_factory=dict)
+    reason: Optional[str] = Field(default=None, pattern=r'^(duplicate|fraudulent|requested_by_customer|expired_uncaptured_charge)$')
+    status: str = Field(default="pending",
+                        pattern=r'^(pending|requires_action|succeeded|failed|canceled)$')
+    failure_reason: Optional[str] = Field(default=None)
+    created_at: int = Field(default=0, ge=0)
 
 
 class Dispute(BaseModel):
-    """A dispute represents a customer's challenge to a charge."""
-    dispute_id: str = Field(default="", description="Unique identifier, auto-generated format du_[a-zA-Z0-9]{14,}")
-    charge_id: str = Field(default="", description="Disputed charge ID")
-    payment_intent_id: Optional[str] = Field(default=None, description="Parent PaymentIntent ID")
-    amount: int = Field(default=0, ge=0, description="Disputed amount in cents")
-    currency: str = Field(default="usd", description="3-letter ISO currency code")
-    reason: str = Field(default="general", description="Cardholder's reason for the dispute")
+    """A chargeback — when a cardholder questions a charge with their bank."""
+    dispute_id: str = Field(..., description="Unique identifier (du_...)")
+    charge_id: str = Field(...)
+    payment_intent_id: Optional[str] = Field(default=None)
+    amount: int = Field(..., ge=0)
+    currency: str = Field(..., pattern=r'^[a-z]{3}$')
+    reason: str = Field(...)
     status: str = Field(default="needs_response",
-                        description="warning_needs_response, warning_under_review, warning_closed, needs_response, under_review, won, lost, prevented")
-    evidence: Dict[str, str] = Field(default_factory=dict, description="Evidence fields submitted to the issuer")
-    evidence_details: Dict[str, Union[int, bool]] = Field(default_factory=lambda: {
-        "due_by": 0,
-        "has_evidence": False,
-        "past_due": False,
-        "submission_count": 0,
-    }, description="Evidence submission details")
-    is_charge_refundable: bool = Field(default=False, description="Whether charge can still be refunded")
-    metadata: Dict[str, str] = Field(default_factory=dict, description="Key-value metadata")
-    created_at: int = Field(default=0, description="Unix timestamp")
-    balance_transaction_created: bool = Field(default=False, description="Whether a balance transaction has been created for this dispute")
+                        pattern=r'^(warning_needs_response|warning_under_review|warning_closed|needs_response|under_review|won|lost|prevented)$')
+    evidence: Dict[str, str] = Field(default_factory=dict)
+    evidence_details: EvidenceDetails = Field(default_factory=EvidenceDetails)
+    is_charge_refundable: bool = Field(default=True)
+    metadata: Dict[str, str] = Field(default_factory=dict)
+    created_at: int = Field(default=0, ge=0)
+    created_step: int = Field(default=0, ge=0)
+
+
+class BalanceEntry(BaseModel):
+    """A balance amount entry with source type breakdown."""
+    amount: int = Field(default=0)
+    source_types: Dict[str, int] = Field(default_factory=dict)
 
 
 class Balance(BaseModel):
-    """The account balance."""
-    currency: str = Field(default="usd", description="3-letter ISO currency code")
-    available: List[Dict[str, Any]] = Field(default_factory=lambda: [
-        {"amount": 0, "source_types": {"card": 0, "bank_account": 0, "sepa_debit": 0, "ideal": 0}},
-    ], description="Funds available for payout")
-    pending: List[Dict[str, Any]] = Field(default_factory=lambda: [
-        {"amount": 0, "source_types": {"card": 0, "bank_account": 0, "sepa_debit": 0, "ideal": 0}},
-    ], description="Funds being processed")
-    livemode: bool = Field(default=False, description="Live or test mode")
+    """Account balance summary for a currency."""
+    currency: str = Field(..., pattern=r'^[a-z]{3}$')
+    available: List[BalanceEntry] = Field(default_factory=list)
+    pending: List[BalanceEntry] = Field(default_factory=list)
+    livemode: bool = Field(default=True)
 
 
 class BalanceTransaction(BaseModel):
-    """A record of a transaction affecting the account balance."""
-    balance_transaction_id: str = Field(default="", description="Unique identifier, auto-generated format txn_[a-zA-Z0-9]{14,}")
-    amount: int = Field(default=0, description="Net amount of transaction in cents. Negative for debits.")
-    currency: str = Field(default="usd", description="3-letter ISO currency code")
-    description: Optional[str] = Field(default=None, description="Human-readable description")
-    fee: int = Field(default=0, ge=0, description="Stripe fee in cents")
-    fee_details: List[Dict[str, Union[str, int, None]]] = Field(default_factory=list, description="Fee breakdown")
-    net: int = Field(default=0, description="Net impact on balance (amount - fee)")
-    source_id: str = Field(default="", description="Related object ID (charge_id, refund_id, etc.)")
-    source_type: str = Field(default="", description="Category: charge, refund, dispute, payout, fee, adjustment, transfer, other")
-    status: str = Field(default="available", description="available or pending")
-    type: str = Field(default="", description="Detailed type: charge, refund, dispute, dispute_reversal, payout, etc.")
-    created_at: int = Field(default=0, description="Unix timestamp")
+    """Individual financial event on the account balance."""
+    balance_transaction_id: str = Field(..., description="Unique identifier (txn_...)")
+    amount: int = Field(..., description="In cents, negative for debits")
+    currency: str = Field(..., pattern=r'^[a-z]{3}$')
+    description: Optional[str] = Field(default=None)
+    fee: int = Field(default=0, ge=0)
+    fee_details: List[FeeDetail] = Field(default_factory=list)
+    net: int = Field(default=0)
+    source_id: str = Field(default="")
+    source_type: str = Field(default="other", pattern=r'^(charge|refund|dispute|payout|fee|adjustment|transfer|other)$')
+    status: str = Field(default="pending", pattern=r'^(available|pending)$')
+    type: str = Field(default="charge")
+    created_at: int = Field(default=0, ge=0)
 
 
-class PaymentGatewayScenario(BaseModel):
-    """Top-level scenario model holding the full payment gateway state."""
-    current_step: int = Field(default=0, ge=0, description="Current environment step counter (increments with each tool call)")
-    idempotency_keys: Dict[str, Dict[str, Any]] = Field(default_factory=dict, description="Idempotency key store")
-    blocked_fingerprints: Set[str] = Field(default_factory=set, description="Card fingerprints blocked due to fraud")
-    blocked_emails: Set[str] = Field(default_factory=set, description="Customer emails blocked due to fraud")
-    internal_balances: Dict[str, Dict[str, int]] = Field(default_factory=lambda: {
-        "usd": {"available": 0, "pending": 0},
-    }, description="Internal per-currency balance tracking: {currency: {available: int, pending: int}}")
-    customers: Dict[str, Customer] = Field(default_factory=dict, description="Customers keyed by customer_id")
-    payment_methods: Dict[str, PaymentMethod] = Field(default_factory=dict, description="Payment methods keyed by payment_method_id")
-    payment_intents: Dict[str, PaymentIntent] = Field(default_factory=dict, description="Payment intents keyed by payment_intent_id")
-    charges: Dict[str, Charge] = Field(default_factory=dict, description="Charges keyed by charge_id")
-    refunds: Dict[str, Refund] = Field(default_factory=dict, description="Refunds keyed by refund_id")
-    disputes: Dict[str, Dispute] = Field(default_factory=dict, description="Disputes keyed by dispute_id")
-    balance: Balance = Field(default_factory=Balance, description="Account balance")
-    balance_transactions: Dict[str, BalanceTransaction] = Field(default_factory=dict, description="Balance transactions keyed by balance_transaction_id")
+# ---------------------------------------------------------------------------
+# Main State Model
+# ---------------------------------------------------------------------------
+
+class PaymentGatewayState(BaseModel):
+    """Complete state of the PaymentGateway environment."""
+    current_step: int = Field(default=0, ge=0, description="Environment step counter (proxy for time)")
+    next_id_counter: int = Field(default=1, ge=1, description="Monotonic counter for ID generation")
+
+    # Resources
+    customers: Dict[str, Customer] = Field(default_factory=dict)
+    payment_methods: Dict[str, PaymentMethod] = Field(default_factory=dict)
+    payment_intents: Dict[str, PaymentIntent] = Field(default_factory=dict)
+    charges: Dict[str, Charge] = Field(default_factory=dict)
+    refunds: Dict[str, Refund] = Field(default_factory=dict)
+    disputes: Dict[str, Dispute] = Field(default_factory=dict)
+    balance_transactions: Dict[str, BalanceTransaction] = Field(default_factory=dict)
+
+    # Idempotency store: key -> (parameters_snapshot, result)
+    idempotency_keys: Dict[str, Dict[str, Any]] = Field(default_factory=dict)
+
+    # Fraud blocklist: card fingerprints and emails blocked due to fraudulent refunds
+    # Use list for JSON-serializability; convert to set for membership checks
+    blocked_fingerprints: List[str] = Field(default_factory=list)
+    blocked_emails: List[str] = Field(default_factory=list)
+
+    # Lock tracking for concurrent operation protection
+    locked_objects: Dict[str, str] = Field(default_factory=dict)  # object_id -> operation_type
+
+    @model_validator(mode='before')
+    @classmethod
+    def convert_sets(cls, data: Any) -> Any:
+        """Handle list fields from dict input."""
+        if isinstance(data, dict):
+            for field_name in ('blocked_fingerprints', 'blocked_emails'):
+                if field_name in data and data[field_name] is not None and not isinstance(data[field_name], list):
+                    if isinstance(data[field_name], set):
+                        data[field_name] = list(data[field_name])
+        return data
 
 
-DATABASE_SCHEMA = [Customer, PaymentMethod, PaymentIntent, Charge, Refund, Dispute, Balance, BalanceTransaction, PaymentGatewayScenario]
-
-
-# ===========================================================================
-# ENVIRONMENT CLASS
-# ===========================================================================
+# ---------------------------------------------------------------------------
+# Environment Class
+# ---------------------------------------------------------------------------
 
 class PaymentGateway:
-    """A Stripe-like payment processing platform.
+    """A payment processing environment modeled on the Stripe API.
 
     Agents manage customers, payment methods, and the full payment lifecycle
-    including authorization, capture, refunds, and disputes.
+    (authorization, capture, refund, dispute).
     """
 
     def __init__(self, config: dict):
         """Initialize the environment; ALL state lives in self.config."""
-        self.config = PaymentGatewayScenario(**config)
+        self.config = PaymentGatewayState(**config)
 
-    # ------------------------------------------------------------------
-    # Internal helpers
-    # ------------------------------------------------------------------
+    # -----------------------------------------------------------------------
+    # Internal Helpers
+    # -----------------------------------------------------------------------
 
-    def _increment_step(self) -> int:
-        """Increment the step counter and return the new value."""
-        self.config.current_step += 1
-        self._check_authorization_expiry()
-        self._check_dispute_deadlines()
+    def _next_id(self, prefix: str) -> str:
+        """Generate a unique ID deterministically."""
+        nid = self.config.next_id_counter
+        self.config.next_id_counter += 1
+        return _generate_id(prefix, nid)
+
+    def _timestamp(self) -> int:
+        """Return the current simulated timestamp."""
+        return _generate_timestamp(self.config.current_step)
+
+    def _now_step(self) -> int:
+        """Return the current step."""
         return self.config.current_step
 
-    def _check_authorization_expiry(self) -> None:
-        """Cancel any PaymentIntent in requires_capture whose authorization has expired (>7 steps)."""
-        current = self.config.current_step
-        to_cancel = []
-        for pi_id, pi in self.config.payment_intents.items():
-            if pi.status == "requires_capture" and pi.authorized_at is not None:
-                if current - pi.authorized_at > AUTHORIZATION_EXPIRY_STEPS:
-                    to_cancel.append(pi_id)
-        for pi_id in to_cancel:
-            pi = self.config.payment_intents[pi_id]
-            pi.status = "canceled"
-            pi.cancellation_reason = "automatic"
-            pi.amount_capturable = 0
-            # Cancel associated charge if uncaptured
-            for ch in self.config.charges.values():
-                if ch.payment_intent_id == pi_id and not ch.captured:
-                    ch.status = "failed"
-                    ch.failure_code = "expired"
-                    ch.failure_message = "Authorization expired"
+    def _advance_step(self) -> int:
+        """Advance the step counter and return the new value."""
+        self.config.current_step += 1
+        return self.config.current_step
 
-    def _check_dispute_deadlines(self) -> None:
-        """Auto-lose disputes where evidence deadline has passed."""
-        current = self.config.current_step
-        for d in self.config.disputes.values():
-            due_by = d.evidence_details.get("due_by", 0)
-            if due_by > 0 and current > due_by and d.status in ("needs_response", "warning_needs_response"):
-                d.status = "lost"
-                d.evidence_details["past_due"] = True
+    def _check_idempotency(self, key: str, params: dict) -> Optional[Dict[str, Any]]:
+        """Check idempotency key. Returns the result or None if new."""
+        if key in self.config.idempotency_keys:
+            stored = self.config.idempotency_keys[key]
+            # Compare parameters
+            if stored["params"] == params:
+                return stored["result"]
+            else:
+                return {"error": "idempotency_key_in_use", "message": "Idempotency key already used with different parameters"}
+        return None
 
-    def _update_balance(self, currency: str, amount: int, is_pending: bool = False) -> None:
-        """Update the internal balance for a given currency.
+    def _store_idempotency(self, key: str, params: dict, result: Any) -> None:
+        """Store idempotency result."""
+        self.config.idempotency_keys[key] = {"params": params, "result": result}
 
-        Args:
-            currency: The 3-letter ISO currency code.
-            amount: The net amount to add (can be negative).
-            is_pending: If True, update pending balance; otherwise update available.
-        """
-        balances = self.config.internal_balances
-        if currency not in balances:
-            balances[currency] = {"available": 0, "pending": 0}
+    def _lock_object(self, obj_id: str, operation: str) -> bool:
+        """Try to lock an object. Returns True if locked, False if already locked."""
+        if obj_id in self.config.locked_objects:
+            return False
+        self.config.locked_objects[obj_id] = operation
+        return True
 
-        key = "pending" if is_pending else "available"
-        balances[currency][key] += amount
+    def _unlock_object(self, obj_id: str) -> None:
+        """Release a lock on an object."""
+        self.config.locked_objects.pop(obj_id, None)
 
-        # Sync the Balance model for the retrieve_balance endpoint
-        self._sync_balance_model(currency)
+    def _get_customer(self, customer_id: str) -> Optional[Customer]:
+        """Get a customer by ID, returning None if not found or deleted."""
+        c = self.config.customers.get(customer_id)
+        if c is None or c.deleted:
+            return None
+        return c
 
-    def _sync_balance_model(self, currency: str) -> None:
-        """Synchronize the Balance model with internal balances for a given currency."""
-        balances = self.config.internal_balances
-        bal = self.config.balance
+    def _get_payment_method(self, pm_id: str) -> Optional[PaymentMethod]:
+        """Get a payment method by ID."""
+        return self.config.payment_methods.get(pm_id)
 
-        if currency not in balances:
-            return
+    def _get_payment_intent(self, pi_id: str) -> Optional[PaymentIntent]:
+        """Get a payment intent by ID."""
+        return self.config.payment_intents.get(pi_id)
 
-        # Find or create the entry index for this currency
-        entry_idx = None
-        for i, entry in enumerate(bal.available):
-            if entry.get("_currency", "usd") == currency:
-                entry_idx = i
-                break
+    def _get_charge(self, charge_id: str) -> Optional[Charge]:
+        """Get a charge by ID."""
+        return self.config.charges.get(charge_id)
 
-        if entry_idx is None:
-            # Add new entry for this currency
-            bal.available.append({
-                "_currency": currency,
-                "amount": 0,
-                "source_types": {"card": 0, "bank_account": 0, "sepa_debit": 0, "ideal": 0},
-            })
-            bal.pending.append({
-                "_currency": currency,
-                "amount": 0,
-                "source_types": {"card": 0, "bank_account": 0, "sepa_debit": 0, "ideal": 0},
-            })
-            entry_idx = len(bal.available) - 1
+    def _get_refund(self, refund_id: str) -> Optional[Refund]:
+        """Get a refund by ID."""
+        return self.config.refunds.get(refund_id)
 
-        bal.available[entry_idx]["amount"] = balances[currency]["available"]
-        bal.pending[entry_idx]["amount"] = balances[currency]["pending"]
+    def _get_dispute(self, dispute_id: str) -> Optional[Dispute]:
+        """Get a dispute by ID."""
+        return self.config.disputes.get(dispute_id)
 
-    def _create_balance_transaction(self, amount: int, currency: str, source_id: str,
-                                     source_type: str, txn_type: str,
-                                     description: Optional[str] = None,
-                                     status: str = "available", fee: int = 0,
-                                     fee_details: Optional[List[Dict]] = None) -> BalanceTransaction:
-        """Create a balance transaction and update the balance."""
-        txn_id = _generate_id("txn_")
+    def _create_balance_transaction(
+        self,
+        amount: int,
+        currency: str,
+        source_id: str,
+        source_type: str,
+        txn_type: str,
+        description: Optional[str] = None,
+        fee: int = 0,
+        fee_details: Optional[List[FeeDetail]] = None,
+        status: str = "pending",
+    ) -> BalanceTransaction:
+        """Create and store a BalanceTransaction."""
+        txn_id = self._next_id("txn")
         net = amount - fee
-        bt = BalanceTransaction(
+        txn = BalanceTransaction(
             balance_transaction_id=txn_id,
             amount=amount,
             currency=currency,
@@ -409,1671 +627,2039 @@ class PaymentGateway:
             source_type=source_type,
             status=status,
             type=txn_type,
-            created_at=self.config.current_step,
+            created_at=self._timestamp(),
         )
-        self.config.balance_transactions[txn_id] = bt
+        self.config.balance_transactions[txn_id] = txn
+        return txn
 
-        # Update balance
-        is_pending = status == "pending"
-        self._update_balance(currency, net, is_pending=is_pending)
+    def _is_card_blocked(self, fingerprint: str) -> bool:
+        """Check if a card fingerprint is blocked."""
+        return fingerprint in self.config.blocked_fingerprints
 
-        return bt
+    def _is_email_blocked(self, email: str) -> bool:
+        """Check if an email is blocked."""
+        return email in self.config.blocked_emails
 
-    def _get_active_dispute_for_charge(self, charge_id: str) -> Optional[Dispute]:
-        """Return an active dispute for a charge, or None."""
-        for d in self.config.disputes.values():
-            if d.charge_id == charge_id and d.status in (
-                "needs_response", "under_review", "warning_needs_response",
-                "warning_under_review",
-            ):
-                return d
+    def _block_card_fingerprint(self, fingerprint: str) -> None:
+        """Add a card fingerprint to the blocklist."""
+        if fingerprint not in self.config.blocked_fingerprints:
+            self.config.blocked_fingerprints.append(fingerprint)
+
+    def _block_email(self, email: str) -> None:
+        """Add an email to the blocklist."""
+        if email not in self.config.blocked_emails:
+            self.config.blocked_emails.append(email)
+
+    def _resolve_card_from_pm(self, pm_id: str) -> Optional[CardDetails]:
+        """Get card details from a payment method, if it's a card type."""
+        pm = self._get_payment_method(pm_id)
+        if pm and pm.type == "card" and pm.card:
+            return pm.card
         return None
 
-    def _get_charge_for_pi(self, payment_intent_id: str) -> Optional[Charge]:
-        """Get the charge associated with a PaymentIntent."""
-        for ch in self.config.charges.values():
-            if ch.payment_intent_id == payment_intent_id:
-                return ch
-        return None
+    def _paginate(self, items: List[Any], limit: int = 10,
+                  starting_after: Optional[str] = None,
+                  ending_before: Optional[str] = None,
+                  id_field: str = "id") -> Dict[str, Any]:
+        """Apply cursor-based pagination to a sorted list of items."""
+        # Sort items by ID for deterministic ordering
+        sorted_items = sorted(items, key=lambda x: x.get(id_field) if isinstance(x, dict) else getattr(x, id_field, ""))
 
-    def _check_idempotency(self, key: str, params: dict) -> Optional[dict]:
-        """Check idempotency. Returns the cached result if key exists with same params, else None."""
-        if key in self.config.idempotency_keys:
-            cached = self.config.idempotency_keys[key]
-            if cached.get("params") == params:
-                return copy.deepcopy(cached.get("result"))
-            else:
-                raise ValueError("idempotency_key_in_use: Key already used with different parameters")
-        return None
+        if starting_after:
+            idx = -1
+            for i, item in enumerate(sorted_items):
+                item_id = item.get(id_field) if isinstance(item, dict) else getattr(item, id_field, "")
+                if item_id == starting_after:
+                    idx = i
+                    break
+            if idx >= 0:
+                sorted_items = sorted_items[idx + 1:]
 
-    def _store_idempotency(self, key: str, params: dict, result: dict) -> None:
-        """Store an idempotent result."""
-        self.config.idempotency_keys[key] = {"params": params, "result": copy.deepcopy(result)}
+        if ending_before:
+            idx = -1
+            for i, item in enumerate(sorted_items):
+                item_id = item.get(id_field) if isinstance(item, dict) else getattr(item, id_field, "")
+                if item_id == ending_before:
+                    idx = i
+                    break
+            if idx >= 0:
+                sorted_items = sorted_items[:idx]
 
-    def _validate_currency(self, currency: str) -> None:
-        """Validate that a currency is supported."""
-        if currency not in SUPPORTED_CURRENCIES:
-            raise ValueError(f"Unsupported currency: {currency}. Supported: {', '.join(sorted(SUPPORTED_CURRENCIES))}")
+        has_more = len(sorted_items) > limit
+        page = sorted_items[:limit]
 
-    def _validate_amount_for_currency(self, amount: int, currency: str) -> None:
-        """Validate amount constraints for a currency.
+        return {
+            "data": [item.model_dump() if hasattr(item, 'model_dump') else item for item in page],
+            "has_more": has_more,
+        }
 
-        - Minimum 50, maximum 99,999,999 in the currency's smallest unit.
-        - For zero-decimal currencies (JPY, KRW, CLP, HUF, VND), the amount
-          represents whole units in native currency (already an integer).
-        """
-        if amount < 50:
-            raise ValueError(f"Amount must be at least 50 cents (got {amount})")
-        if amount > 99999999:
-            raise ValueError(f"Amount must be at most 99,999,999 cents (got {amount})")
-        # For zero-decimal currencies, the amount is already in whole native units
-        # since we store everything as integers. No extra conversion needed.
+    def _check_authorization_expiry(self) -> None:
+        """Check and expire authorizations that are past 7 steps."""
+        for pi in list(self.config.payment_intents.values()):
+            if pi.status == "requires_capture":
+                steps_held = self.config.current_step - pi.created_step
+                if steps_held >= 7:
+                    pi.status = "canceled"
+                    pi.cancellation_reason = "abandoned"
 
-    def _check_blocked(self, email: str, fingerprint: Optional[str] = None) -> None:
-        """Check if email or fingerprint is blocklisted."""
-        if email in self.config.blocked_emails:
-            raise ValueError(f"Customer email '{email}' is blocklisted due to fraud")
-        if fingerprint and fingerprint in self.config.blocked_fingerprints:
-            raise ValueError(f"Card fingerprint is blocklisted due to fraud")
+    def _check_dispute_deadlines(self) -> None:
+        """Check and auto-lose disputes past their evidence deadlines."""
+        for dispute in list(self.config.disputes.values()):
+            if dispute.status in ("needs_response", "warning_needs_response", "under_review", "warning_under_review"):
+                if dispute.evidence_details.due_by > 0:
+                    if self.config.current_step >= dispute.evidence_details.due_by:
+                        if not dispute.evidence_details.has_evidence or dispute.status in ("needs_response", "warning_needs_response"):
+                            dispute.status = "lost"
+                            dispute.evidence_details.past_due = True
 
-    def _get_card_fingerprint(self, card: Dict[str, Union[str, int, None]]) -> str:
-        """Generate a consistent fingerprint from card details."""
-        number = str(card.get("number", ""))
-        last4 = number[-4:] if len(number) >= 4 else number
-        exp = f"{card.get('exp_month', '')}{card.get('exp_year', '')}"
-        raw = f"fp_{last4}{exp}"
-        return "fp_" + hashlib.md5(raw.encode()).hexdigest()[:12]
-
-    def _ensure_single_charge_balance_txn(self, charge: Charge, pi: PaymentIntent) -> None:
-        """Create exactly one balance transaction per charge, idempotently.
-
-        Only creates the transaction on the first invocation for a given charge.
-        """
-        if charge.balance_transaction_created:
-            return
-        fee = _calculate_fee(charge.amount_captured, charge.currency)
-        self._create_balance_transaction(
-            amount=charge.amount_captured,
-            currency=charge.currency,
-            source_id=charge.charge_id,
-            source_type="charge",
-            txn_type="charge",
-            description=f"Charge for {pi.description or 'payment'}",
-            status="available",
-            fee=fee,
-            fee_details=[{"amount": fee, "currency": charge.currency, "type": "stripe_fee",
-                          "description": "Processing fee"}],
-        )
-        charge.balance_transaction_created = True
-
-    # ======================================================================
-    # TOOLS - Customers
-    # ======================================================================
+    # -----------------------------------------------------------------------
+    # Customer Tools
+    # -----------------------------------------------------------------------
 
     @tool
-    def create_customer(self, name: Optional[str] = None, email: Optional[str] = None,
-                         phone: Optional[str] = None, description: str = "",
-                         balance: int = 0, currency: Optional[str] = None,
-                         preferred_locales: Optional[List[str]] = None,
-                         tax_exempt: str = "none",
-                         metadata: Optional[Dict[str, str]] = None) -> dict:
-        """Creates a new Customer.
+    def create_customer(
+        self,
+        name: Optional[str] = None,
+        email: Optional[str] = None,
+        phone: Optional[str] = None,
+        description: str = "",
+        balance: int = 0,
+        currency: Optional[str] = None,
+        preferred_locales: Optional[List[str]] = None,
+        tax_exempt: str = "none",
+        metadata: Optional[Dict[str, str]] = None,
+    ) -> dict:
+        """Create a new Customer object.
 
         Args:
-            name: Full name or business name. Max 256 chars.
-            email: Customer email. Max 512 chars, valid email format.
-            phone: Phone number. Max 20 chars.
-            description: Arbitrary description. Max 256 chars.
-            balance: Credit/debit balance in cents. Positive = credit owed to customer.
-            currency: 3-letter ISO currency code. Must be supported.
-            preferred_locales: Language codes. Max 10 items, each 2-5 chars.
-            tax_exempt: none, exempt, or reverse.
-            metadata: Key-value pairs. Max 20 keys, each key ≤40 chars, each value ≤500 chars.
+            name: Full name or business name (max 256 chars).
+            email: Customer email (must be valid format).
+            phone: Phone number.
+            description: Arbitrary description.
+            balance: Credit balance in cents.
+            currency: 3-letter ISO currency code.
+            preferred_locales: List of language codes (max 10).
+            tax_exempt: Tax exemption status (none, exempt, reverse).
+            metadata: Key-value metadata.
 
         Returns:
-            Dictionary with the created customer object.
+            The created Customer object.
+
+        Raises:
+            parameter_invalid_empty: If name is blank.
+            email_invalid: If email format is invalid or email is blocked.
+            parameter_invalid_integer: If metadata constraints violated.
         """
-        self._increment_step()
+        # Validate name
+        if name is not None and name.strip() == "":
+            return {"error": "parameter_invalid_empty", "message": "Name cannot be empty"}
 
-        if email is not None and email != "" and not _valid_email(email):
-            raise ValueError(f"Invalid email format: {email}")
-        if email and len(email) > 512:
-            raise ValueError("Email must be at most 512 characters")
-        if name and len(name) > 256:
-            raise ValueError("Name must be at most 256 characters")
-        if phone and len(phone) > 20:
-            raise ValueError("Phone must be at most 20 characters")
-        if len(description) > 256:
-            raise ValueError("Description must be at most 256 characters")
-        if tax_exempt not in ("none", "exempt", "reverse"):
-            raise ValueError("tax_exempt must be one of: none, exempt, reverse")
+        # Validate email format
+        if email is not None and email != "":
+            if not _is_valid_email(email):
+                return {"error": "email_invalid", "message": "Invalid email format"}
+            # Check blocklist
+            if self._is_email_blocked(email):
+                return {"error": "email_invalid", "message": "Email is blocked"}
 
-        if currency is not None:
-            self._validate_currency(currency)
+        # Validate currency if provided
+        if currency is not None and currency not in SUPPORTED_CURRENCIES:
+            return {"error": "currency_not_supported", "message": f"Currency '{currency}' is not supported"}
 
-        if preferred_locales is None:
-            preferred_locales = []
-        if len(preferred_locales) > 10:
-            raise ValueError("preferred_locales can have at most 10 items")
-        for loc in preferred_locales:
-            if len(loc) < 2 or len(loc) > 5:
-                raise ValueError(f"Locale '{loc}' must be 2-5 characters")
+        # Validate tax_exempt
+        if tax_exempt not in VALID_TAX_EXEMPT:
+            return {"error": "parameter_invalid_integer", "message": f"Invalid tax_exempt: {tax_exempt}"}
 
-        if metadata is None:
-            metadata = {}
-        _validate_metadata(metadata)
+        # Validate metadata
+        meta = metadata or {}
+        meta_err = _validate_metadata(meta)
+        if meta_err:
+            return {"error": meta_err, "message": "Metadata constraints violated"}
 
-        cid = _generate_id("cus_")
+        # Create customer
+        cid = self._next_id("cus")
         customer = Customer(
             customer_id=cid,
-            name=name or "",
-            email=email or "",
-            phone=phone or "",
+            name=name,
+            email=email,
+            phone=phone,
             description=description,
             balance=balance,
             currency=currency,
-            delinquent=False,
-            preferred_locales=preferred_locales,
+            preferred_locales=preferred_locales or [],
             tax_exempt=tax_exempt,
-            metadata=metadata,
-            created_at=self.config.current_step,
-            livemode=False,
-            is_deleted=False,
+            created_at=self._timestamp(),
         )
         self.config.customers[cid] = customer
         return customer.model_dump()
 
     @tool
     def retrieve_customer(self, customer_id: str) -> dict:
-        """Retrieves a Customer by ID.
+        """Retrieve a Customer by ID.
 
         Args:
-            customer_id: The ID of the customer to retrieve.
+            customer_id: ID of the customer to retrieve.
 
         Returns:
-            Dictionary with the customer object.
+            Customer object.
+
+        Raises:
+            resource_missing: If customer not found.
         """
-        self._increment_step()
-        if customer_id not in self.config.customers:
-            raise ValueError(f"Customer not found: {customer_id}")
-        return self.config.customers[customer_id].model_dump()
+        customer = self._get_customer(customer_id)
+        if customer is None:
+            return {"error": "resource_missing", "message": f"Customer '{customer_id}' not found"}
+        return customer.model_dump()
 
     @tool
-    def update_customer(self, customer_id: str, name: Optional[str] = None,
-                         email: Optional[str] = None, phone: Optional[str] = None,
-                         description: Optional[str] = None, balance: Optional[int] = None,
-                         currency: Optional[str] = None,
-                         preferred_locales: Optional[List[str]] = None,
-                         tax_exempt: Optional[str] = None,
-                         metadata: Optional[Dict[str, str]] = None) -> dict:
-        """Updates an existing Customer. Only provided fields are changed.
+    def update_customer(
+        self,
+        customer_id: str,
+        name: Optional[str] = None,
+        email: Optional[str] = None,
+        phone: Optional[str] = None,
+        description: Optional[str] = None,
+        balance: Optional[int] = None,
+        currency: Optional[str] = None,
+        preferred_locales: Optional[List[str]] = None,
+        tax_exempt: Optional[str] = None,
+        metadata: Optional[Dict[str, str]] = None,
+    ) -> dict:
+        """Update specified fields on an existing Customer.
 
         Args:
-            customer_id: The ID of the customer to update.
-            name: New name.
-            email: New email.
-            phone: New phone.
+            customer_id: ID of the customer to update.
+            name: New name (max 256 chars).
+            email: New email (must be valid format).
+            phone: New phone number.
             description: New description.
-            balance: New balance.
-            currency: New currency.
+            balance: New credit balance in cents.
+            currency: New 3-letter ISO currency.
             preferred_locales: New preferred locales.
             tax_exempt: New tax exemption status.
-            metadata: New metadata. Replaces existing metadata.
+            metadata: New metadata (merged with existing).
 
         Returns:
-            Dictionary with the updated customer object.
+            Updated Customer object.
+
+        Raises:
+            resource_missing: If customer not found.
+            email_invalid: If email format is invalid.
+            parameter_invalid_empty: If name is blank.
         """
-        self._increment_step()
-        if customer_id not in self.config.customers:
-            raise ValueError(f"Customer not found: {customer_id}")
-        cust = self.config.customers[customer_id]
-        if cust.is_deleted:
-            raise ValueError(f"Customer {customer_id} has been deleted")
+        customer = self._get_customer(customer_id)
+        if customer is None:
+            return {"error": "resource_missing", "message": f"Customer '{customer_id}' not found"}
 
-        if name is not None:
-            if len(name) > 256:
-                raise ValueError("Name must be at most 256 characters")
-            cust.name = name
+        # Validate name
+        if name is not None and name.strip() == "":
+            return {"error": "parameter_invalid_empty", "message": "Name cannot be empty"}
+
+        # Validate email
         if email is not None:
-            if len(email) > 512:
-                raise ValueError("Email must be at most 512 characters")
-            if email and not _valid_email(email):
-                raise ValueError(f"Invalid email format: {email}")
-            cust.email = email
-        if phone is not None:
-            if len(phone) > 20:
-                raise ValueError("Phone must be at most 20 characters")
-            cust.phone = phone
-        if description is not None:
-            if len(description) > 256:
-                raise ValueError("Description must be at most 256 characters")
-            cust.description = description
-        if balance is not None:
-            cust.balance = balance
-        if currency is not None:
-            self._validate_currency(currency)
-            cust.currency = currency
-        if preferred_locales is not None:
-            if len(preferred_locales) > 10:
-                raise ValueError("preferred_locales can have at most 10 items")
-            for loc in preferred_locales:
-                if len(loc) < 2 or len(loc) > 5:
-                    raise ValueError(f"Locale '{loc}' must be 2-5 characters")
-            cust.preferred_locales = preferred_locales
-        if tax_exempt is not None:
-            if tax_exempt not in ("none", "exempt", "reverse"):
-                raise ValueError("tax_exempt must be one of: none, exempt, reverse")
-            cust.tax_exempt = tax_exempt
-        if metadata is not None:
-            _validate_metadata(metadata)
-            cust.metadata = metadata
+            if email != "" and not _is_valid_email(email):
+                return {"error": "email_invalid", "message": "Invalid email format"}
+            if email != "" and self._is_email_blocked(email):
+                return {"error": "email_invalid", "message": "Email is blocked"}
 
-        return cust.model_dump()
+        # Validate currency
+        if currency is not None and currency not in SUPPORTED_CURRENCIES:
+            return {"error": "currency_not_supported", "message": f"Currency '{currency}' is not supported"}
+
+        # Validate tax_exempt
+        if tax_exempt is not None and tax_exempt not in VALID_TAX_EXEMPT:
+            return {"error": "parameter_invalid_integer", "message": f"Invalid tax_exempt: {tax_exempt}"}
+
+        # Validate metadata
+        if metadata is not None:
+            meta_err = _validate_metadata(metadata)
+            if meta_err:
+                return {"error": meta_err, "message": "Metadata constraints violated"}
+
+        # Update fields
+        if name is not None:
+            customer.name = name
+        if email is not None:
+            customer.email = email
+        if phone is not None:
+            customer.phone = phone
+        if description is not None:
+            customer.description = description
+        if balance is not None:
+            customer.balance = balance
+        if currency is not None:
+            customer.currency = currency
+        if preferred_locales is not None:
+            customer.preferred_locales = preferred_locales[:10]
+        if tax_exempt is not None:
+            customer.tax_exempt = tax_exempt
+        if metadata is not None:
+            customer.metadata = metadata
+
+        return customer.model_dump()
 
     @tool
     def delete_customer(self, customer_id: str) -> dict:
-        """Deletes a Customer. Fails if there are active PaymentIntents or unpaid invoices.
-        Detaches all PaymentMethods.
+        """Delete a Customer.
+
+        Fails if the customer has any PaymentIntent not in canceled, succeeded,
+        or failed status.
 
         Args:
-            customer_id: The ID of the customer to delete.
+            customer_id: ID of the customer to delete.
 
         Returns:
-            Dictionary with deletion confirmation.
+            Confirmation dict: {id: customer_id, deleted: true}
+
+        Raises:
+            resource_missing: If customer not found.
+            Various validation errors if customer has active resources.
         """
-        self._increment_step()
-        if customer_id not in self.config.customers:
-            raise ValueError(f"Customer not found: {customer_id}")
-        cust = self.config.customers[customer_id]
-        if cust.is_deleted:
-            raise ValueError(f"Customer {customer_id} is already deleted")
+        customer = self._get_customer(customer_id)
+        if customer is None:
+            return {"error": "resource_missing", "message": f"Customer '{customer_id}' not found"}
 
-        # Check for active PaymentIntents
+        # Check for active PaymentIntents (G5)
         for pi in self.config.payment_intents.values():
-            if pi.customer_id == customer_id and pi.status not in (
-                "succeeded", "canceled"
-            ):
-                raise ValueError(f"Customer {customer_id} has active PaymentIntent {pi.payment_intent_id}")
+            if pi.customer_id == customer_id and pi.status not in ("canceled", "succeeded", "failed"):
+                return {"error": "payment_intent_unexpected_state",
+                        "message": f"Cannot delete customer with active PaymentIntent '{pi.payment_intent_id}' in status '{pi.status}'"}
 
-        # Check for unpaid invoices (delinquent flag)
-        if cust.delinquent:
-            raise ValueError(f"Customer {customer_id} has unpaid past-due invoices")
-
-        # Detach all PaymentMethods attached to this customer
-        for pm in self.config.payment_methods.values():
+        # Detach all payment methods
+        for pm in list(self.config.payment_methods.values()):
             if pm.customer_id == customer_id:
                 pm.customer_id = None
 
-        # Soft delete
-        cust.is_deleted = True
+        # Mark as deleted
+        customer.deleted = True
+
         return {"id": customer_id, "deleted": True}
 
     @tool
-    def list_customers(self, limit: int = 10, starting_after: Optional[str] = None,
-                        ending_before: Optional[str] = None,
-                        email: Optional[str] = None) -> dict:
-        """Lists Customers with cursor-based pagination.
+    def list_customers(
+        self,
+        limit: int = 10,
+        starting_after: Optional[str] = None,
+        ending_before: Optional[str] = None,
+        email: Optional[str] = None,
+    ) -> dict:
+        """List Customers with cursor-based pagination.
 
         Args:
-            limit: Number of items to return. 1-100.
-            starting_after: Cursor for pagination. Returns items after this ID.
-            ending_before: Cursor for pagination. Returns items before this ID.
-            email: Filter customers by email.
+            limit: Max results (1-100, default 10).
+            starting_after: Cursor for forward pagination.
+            ending_before: Cursor for backward pagination.
+            email: Filter by email.
 
         Returns:
-            Dictionary with data (list of customers) and has_more flag.
+            Dict with 'data' (list of Customer objects) and 'has_more' (bool).
         """
-        self._increment_step()
-        if limit < 1 or limit > 100:
-            raise ValueError("limit must be between 1 and 100")
+        limit = max(1, min(100, limit))
 
-        customers = sorted(self.config.customers.values(), key=lambda c: c.customer_id)
+        items = [c for c in self.config.customers.values() if not c.deleted]
 
-        if email:
-            customers = [c for c in customers if c.email == email]
+        if email is not None:
+            items = [c for c in items if c.email == email]
 
-        if starting_after:
-            idx = next((i for i, c in enumerate(customers) if c.customer_id == starting_after), -1)
-            if idx >= 0:
-                customers = customers[idx + 1:]
-        elif ending_before:
-            idx = next((i for i, c in enumerate(customers) if c.customer_id == ending_before), -1)
-            if idx >= 0:
-                customers = customers[:idx]
+        return self._paginate(items, limit, starting_after, ending_before, "customer_id")
 
-        customers = customers[:limit]
-        has_more = len(customers) == limit
-
-        return {"data": [c.model_dump() for c in customers], "has_more": has_more}
-
-    # ======================================================================
-    # TOOLS - Payment Methods
-    # ======================================================================
+    # -----------------------------------------------------------------------
+    # Payment Method Tools
+    # -----------------------------------------------------------------------
 
     @tool
-    def create_payment_method(self, type: str = "card",
-                               billing_details: Optional[Dict[str, Union[str, Dict, None]]] = None,
-                               metadata: Optional[Dict[str, str]] = None,
-                               card: Optional[Dict[str, Union[str, int, None]]] = None,
-                               allow_redisplay: str = "unspecified") -> dict:
-        """Creates a PaymentMethod. For type=card, validates via Luhn algorithm.
+    def create_payment_method(
+        self,
+        type: str,
+        billing_details: Optional[Dict[str, Any]] = None,
+        metadata: Optional[Dict[str, str]] = None,
+        card: Optional[Dict[str, Any]] = None,
+        us_bank_account: Optional[Dict[str, Any]] = None,
+        sepa_debit: Optional[Dict[str, Any]] = None,
+        ideal: Optional[Dict[str, Any]] = None,
+        allow_redisplay: str = "unspecified",
+    ) -> dict:
+        """Create a PaymentMethod.
+
+        For type=card, validates card number (Luhn), exp_month (1-12),
+        exp_year (current to current+20). Derives brand, last4, fingerprint,
+        country, funding.
 
         Args:
-            type: Payment method type: card, us_bank_account, sepa_debit, ideal.
-            billing_details: Billing information: name, email, phone, address.
+            type: Payment method type (card, us_bank_account, sepa_debit, ideal).
+            billing_details: Billing details dict with name, email, phone, address fields.
             metadata: Key-value metadata.
-            card: Card details: number, exp_month (1-12), exp_year (current to current+20), cvc.
-            allow_redisplay: Consent for reusing: always, limited, unspecified.
+            card: Card details dict with number, exp_month, exp_year, cvc.
+            us_bank_account: US bank account details.
+            sepa_debit: SEPA debit details.
+            ideal: iDEAL details.
+            allow_redisplay: Reuse consent (always, limited, unspecified).
 
         Returns:
-            Dictionary with the created payment method (masked details).
-        """
-        self._increment_step()
-        if type not in ("card", "us_bank_account", "sepa_debit", "ideal"):
-            raise ValueError("type must be one of: card, us_bank_account, sepa_debit, ideal")
-        if allow_redisplay not in ("always", "limited", "unspecified"):
-            raise ValueError("allow_redisplay must be one of: always, limited, unspecified")
+            Created PaymentMethod object (never returns full card number).
 
-        if billing_details is None:
-            billing_details = {}
-        if metadata is None:
-            metadata = {}
-        _validate_metadata(metadata)
+        Raises:
+            parameter_missing: If type is missing.
+            payment_method_unsupported_type: If type is not supported.
+            invalid_number: If card number fails Luhn check.
+            invalid_expiry_month: If exp_month outside 1-12.
+            invalid_expiry_year: If exp_year in far future.
+            expired_card: If expiry in past.
+            incorrect_cvc: If CVC is not 3-4 digits.
+        """
+        if type not in VALID_PM_TYPES:
+            return {"error": "payment_method_unsupported_type", "message": f"Unsupported payment method type: {type}"}
+
+        # Validate metadata
+        meta = metadata or {}
+        meta_err = _validate_metadata(meta)
+        if meta_err:
+            return {"error": meta_err, "message": "Metadata constraints violated"}
+
+        if allow_redisplay not in VALID_REDISPLAY:
+            return {"error": "parameter_invalid_integer", "message": f"Invalid allow_redisplay: {allow_redisplay}"}
+
+        pm_id = self._next_id("pm")
+
+        # Parse billing details
+        bd = BillingDetails()
+        if billing_details:
+            bd_kwargs = {}
+            if "name" in billing_details:
+                bd_kwargs["name"] = billing_details.get("name")
+            if "email" in billing_details:
+                bd_kwargs["email"] = billing_details.get("email")
+            if "phone" in billing_details:
+                bd_kwargs["phone"] = billing_details.get("phone")
+            if "address" in billing_details and isinstance(billing_details["address"], dict):
+                addr = billing_details["address"]
+                bd_kwargs["address"] = Address(
+                    line1=addr.get("line1"),
+                    city=addr.get("city"),
+                    state=addr.get("state"),
+                    postal_code=addr.get("postal_code"),
+                    country=addr.get("country"),
+                )
+            if bd_kwargs:
+                bd = BillingDetails(**bd_kwargs)
 
         card_details = None
+
         if type == "card":
             if card is None:
-                raise ValueError("Card details required for type=card")
-            number = card.get("number", "")
-            if not number or not isinstance(number, str) or not number.replace(" ", "").isdigit():
-                raise ValueError("Invalid card number")
-            cleaned_number = number.replace(" ", "")
-            if len(cleaned_number) < 13 or len(cleaned_number) > 19:
-                raise ValueError("Invalid card number length")
-            if not _luhn_check(cleaned_number):
-                raise ValueError("Card number failed Luhn check")
+                return {"error": "parameter_missing", "message": "Card details required for type=card"}
 
+            number = str(card.get("number", ""))
             exp_month = card.get("exp_month")
             exp_year = card.get("exp_year")
+            cvc = str(card.get("cvc", ""))
+
+            # Validate card number via Luhn
+            if not number or not _luhn_check(number):
+                return {"error": "invalid_number", "message": "Card number failed Luhn check"}
+
+            # Validate exp_month (1-12)
             if not isinstance(exp_month, int) or exp_month < 1 or exp_month > 12:
-                raise ValueError("exp_month must be 1-12")
+                return {"error": "invalid_expiry_month", "message": "Expiry month must be between 1 and 12"}
+
+            # Validate exp_year (current to current+20)
+            current_year = 2024  # Simulated current year
             if not isinstance(exp_year, int):
-                raise ValueError("exp_year is required")
-            if exp_year < 2024 or exp_year > 2099:
-                raise ValueError("exp_year must be between 2024 and 2099")
+                return {"error": "invalid_expiry_year", "message": "Invalid expiry year"}
+            if exp_year < current_year:
+                return {"error": "expired_card", "message": "Card has expired"}
+            if exp_year > current_year + 20:
+                return {"error": "invalid_expiry_year", "message": "Expiry year too far in the future"}
 
-            last4 = cleaned_number[-4:]
-            first_digit = cleaned_number[0]
-            if first_digit == "4":
-                brand = "visa"
-            elif first_digit == "5":
-                brand = "mastercard"
-            elif first_digit == "3":
-                brand = "amex"
-            elif first_digit == "6":
-                brand = "discover"
-            else:
-                brand = "unknown"
+            # Validate CVC (3-4 digits)
+            if cvc and not (len(cvc) in (3, 4) and cvc.isdigit()):
+                return {"error": "incorrect_cvc", "message": "CVC must be 3 or 4 digits"}
 
-            card_details = {
-                "brand": brand,
-                "last4": last4,
-                "exp_month": exp_month,
-                "exp_year": exp_year,
-                "funding": "credit",
-                "country": "US",
-                "fingerprint": self._get_card_fingerprint(card),
-                "three_d_secure": "not_supported",
-            }
+            # Derive brand, last4, fingerprint, country, funding
+            brand = _card_brand(number)
+            last4 = number[-4:]
+            fingerprint = _generate_fingerprint(number)
+            country = _card_country(number)
+            funding = _card_funding(number)
 
-        pm_id = _generate_id("pm_")
+            # Check if this card fingerprint is blocked
+            if self._is_card_blocked(fingerprint):
+                return {"error": "card_decline_rate_limit_exceeded", "message": "Card fingerprint is blocked"}
+
+            card_details = CardDetails(
+                brand=brand,
+                last4=last4,
+                exp_month=exp_month,
+                exp_year=exp_year,
+                funding=funding,
+                country=country,
+                fingerprint=fingerprint,
+            )
+
         pm = PaymentMethod(
             payment_method_id=pm_id,
-            customer_id=None,
             type=type,
-            billing_details=billing_details,
+            billing_details=bd,
             card=card_details,
             allow_redisplay=allow_redisplay,
-            metadata=metadata,
-            is_blocked=False,
-            created_at=self.config.current_step,
+            created_at=self._timestamp(),
         )
         self.config.payment_methods[pm_id] = pm
         return pm.model_dump()
 
     @tool
     def retrieve_payment_method(self, payment_method_id: str) -> dict:
-        """Retrieves a PaymentMethod by ID.
+        """Retrieve a PaymentMethod by ID.
 
         Args:
-            payment_method_id: The ID of the payment method to retrieve.
+            payment_method_id: ID of the payment method.
 
         Returns:
-            Dictionary with the payment method.
+            PaymentMethod object.
+
+        Raises:
+            resource_missing: If not found.
         """
-        self._increment_step()
-        if payment_method_id not in self.config.payment_methods:
-            raise ValueError(f"PaymentMethod not found: {payment_method_id}")
-        return self.config.payment_methods[payment_method_id].model_dump()
+        pm = self._get_payment_method(payment_method_id)
+        if pm is None:
+            return {"error": "resource_missing", "message": f"PaymentMethod '{payment_method_id}' not found"}
+        return pm.model_dump()
 
     @tool
-    def update_payment_method(self, payment_method_id: str,
-                               billing_details: Optional[Dict[str, Union[str, Dict, None]]] = None,
-                               metadata: Optional[Dict[str, str]] = None,
-                               allow_redisplay: Optional[str] = None) -> dict:
-        """Updates a PaymentMethod. Card details cannot be changed after creation.
+    def update_payment_method(
+        self,
+        payment_method_id: str,
+        billing_details: Optional[Dict[str, Any]] = None,
+        metadata: Optional[Dict[str, str]] = None,
+        allow_redisplay: Optional[str] = None,
+    ) -> dict:
+        """Update mutable fields on a PaymentMethod.
+
+        Card details cannot be changed after creation.
 
         Args:
-            payment_method_id: The ID of the payment method to update.
-            billing_details: New billing details.
-            metadata: New metadata.
-            allow_redisplay: New redisplay consent.
+            payment_method_id: ID of the payment method.
+            billing_details: Updated billing details.
+            metadata: Updated metadata.
+            allow_redisplay: Updated reuse consent.
 
         Returns:
-            Dictionary with the updated payment method.
+            Updated PaymentMethod object.
+
+        Raises:
+            resource_missing: If not found.
+            payment_method_invalid_parameter: If invalid parameters.
         """
-        self._increment_step()
-        if payment_method_id not in self.config.payment_methods:
-            raise ValueError(f"PaymentMethod not found: {payment_method_id}")
-        pm = self.config.payment_methods[payment_method_id]
+        pm = self._get_payment_method(payment_method_id)
+        if pm is None:
+            return {"error": "resource_missing", "message": f"PaymentMethod '{payment_method_id}' not found"}
 
         if billing_details is not None:
-            pm.billing_details = billing_details
+            bd_kwargs = {}
+            if "name" in billing_details:
+                bd_kwargs["name"] = billing_details["name"]
+            if "email" in billing_details:
+                bd_kwargs["email"] = billing_details["email"]
+            if "phone" in billing_details:
+                bd_kwargs["phone"] = billing_details["phone"]
+            if "address" in billing_details and isinstance(billing_details["address"], dict):
+                addr = billing_details["address"]
+                bd_kwargs["address"] = Address(
+                    line1=addr.get("line1"),
+                    city=addr.get("city"),
+                    state=addr.get("state"),
+                    postal_code=addr.get("postal_code"),
+                    country=addr.get("country"),
+                )
+            if bd_kwargs:
+                pm.billing_details = BillingDetails(**bd_kwargs)
+
         if metadata is not None:
-            _validate_metadata(metadata)
+            meta_err = _validate_metadata(metadata)
+            if meta_err:
+                return {"error": meta_err, "message": "Metadata constraints violated"}
             pm.metadata = metadata
+
         if allow_redisplay is not None:
-            if allow_redisplay not in ("always", "limited", "unspecified"):
-                raise ValueError("allow_redisplay must be one of: always, limited, unspecified")
+            if allow_redisplay not in VALID_REDISPLAY:
+                return {"error": "payment_method_invalid_parameter", "message": f"Invalid allow_redisplay: {allow_redisplay}"}
             pm.allow_redisplay = allow_redisplay
 
         return pm.model_dump()
 
     @tool
     def attach_payment_method(self, payment_method_id: str, customer_id: str) -> dict:
-        """Attaches a PaymentMethod to a Customer. Validates customer max limit (50).
+        """Attach a PaymentMethod to a Customer.
+
+        If already attached to a different customer, detaches first.
 
         Args:
-            payment_method_id: The ID of the payment method to attach.
-            customer_id: The ID of the customer to attach to.
+            payment_method_id: ID of the payment method.
+            customer_id: ID of the customer.
 
         Returns:
-            Dictionary with the updated payment method.
+            Updated PaymentMethod with customer_id set.
+
+        Raises:
+            resource_missing: If PM or customer not found.
+            customer_max_payment_methods: If customer already has 50 PMs.
         """
-        self._increment_step()
-        if payment_method_id not in self.config.payment_methods:
-            raise ValueError(f"PaymentMethod not found: {payment_method_id}")
-        if customer_id not in self.config.customers:
-            raise ValueError(f"Customer not found: {customer_id}")
-        cust = self.config.customers[customer_id]
-        if cust.is_deleted:
-            raise ValueError(f"Customer {customer_id} has been deleted")
+        pm = self._get_payment_method(payment_method_id)
+        if pm is None:
+            return {"error": "resource_missing", "message": f"PaymentMethod '{payment_method_id}' not found"}
 
-        pm = self.config.payment_methods[payment_method_id]
-        if pm.is_blocked:
-            raise ValueError(f"PaymentMethod {payment_method_id} is blocked")
+        customer = self._get_customer(customer_id)
+        if customer is None:
+            return {"error": "resource_missing", "message": f"Customer '{customer_id}' not found"}
 
-        # Count currently attached payment methods (excluding this one if already attached)
-        attached_count = sum(1 for p in self.config.payment_methods.values()
-                             if p.customer_id == customer_id and p.payment_method_id != payment_method_id)
-        if attached_count >= MAX_PAYMENT_METHODS_PER_CUSTOMER:
-            raise ValueError(f"Customer can have at most {MAX_PAYMENT_METHODS_PER_CUSTOMER} payment methods")
+        # Count current PMs for this customer
+        current_pms = sum(1 for p in self.config.payment_methods.values() if p.customer_id == customer_id)
+        if current_pms >= 50:
+            return {"error": "customer_max_payment_methods",
+                    "message": "Customer already has the maximum of 50 payment methods"}
+
+        # If already attached to another customer, detach first (G62)
+        if pm.customer_id is not None and pm.customer_id != customer_id:
+            pm.customer_id = None
 
         pm.customer_id = customer_id
         return pm.model_dump()
 
     @tool
     def detach_payment_method(self, payment_method_id: str) -> dict:
-        """Detaches a PaymentMethod from its Customer.
+        """Detach a PaymentMethod from its Customer.
 
         Args:
-            payment_method_id: The ID of the payment method to detach.
+            payment_method_id: ID of the payment method.
 
         Returns:
-            Dictionary with the updated payment method.
+            Updated PaymentMethod with customer_id = null.
+
+        Raises:
+            resource_missing: If PM not found.
         """
-        self._increment_step()
-        if payment_method_id not in self.config.payment_methods:
-            raise ValueError(f"PaymentMethod not found: {payment_method_id}")
-        pm = self.config.payment_methods[payment_method_id]
+        pm = self._get_payment_method(payment_method_id)
+        if pm is None:
+            return {"error": "resource_missing", "message": f"PaymentMethod '{payment_method_id}' not found"}
+
         pm.customer_id = None
         return pm.model_dump()
 
     @tool
-    def list_payment_methods(self, customer_id: Optional[str] = None,
-                              type: Optional[str] = None, limit: int = 10,
-                              starting_after: Optional[str] = None) -> dict:
-        """Lists PaymentMethods with pagination.
+    def list_payment_methods(
+        self,
+        customer_id: Optional[str] = None,
+        type: Optional[str] = None,
+        limit: int = 10,
+        starting_after: Optional[str] = None,
+    ) -> dict:
+        """List PaymentMethods with optional filters.
 
         Args:
-            customer_id: Filter by customer ID.
-            type: Filter by payment method type.
-            limit: Number of items. 1-100.
+            customer_id: Filter by customer.
+            type: Filter by type.
+            limit: Max results (1-100, default 10).
             starting_after: Cursor for pagination.
 
         Returns:
-            Dictionary with data and has_more flag.
+            Dict with 'data' (list of PaymentMethod objects) and 'has_more'.
         """
-        self._increment_step()
-        if limit < 1 or limit > 100:
-            raise ValueError("limit must be between 1 and 100")
+        limit = max(1, min(100, limit))
 
-        methods = list(self.config.payment_methods.values())
-        if customer_id:
-            methods = [m for m in methods if m.customer_id == customer_id]
-        if type:
-            methods = [m for m in methods if m.type == type]
-
-        methods.sort(key=lambda m: m.payment_method_id)
-
-        if starting_after:
-            idx = next((i for i, m in enumerate(methods) if m.payment_method_id == starting_after), -1)
-            if idx >= 0:
-                methods = methods[idx + 1:]
-
-        methods = methods[:limit]
-        has_more = len(methods) == limit
-
-        return {"data": [m.model_dump() for m in methods], "has_more": has_more}
-
-    # ======================================================================
-    # TOOLS - Payment Intents
-    # ======================================================================
-
-    @tool
-    def create_payment_intent(self, amount: int, currency: str = "usd",
-                               customer_id: Optional[str] = None,
-                               payment_method_id: Optional[str] = None,
-                               payment_method_types: Optional[List[str]] = None,
-                               capture_method: str = "automatic",
-                               confirmation_method: str = "automatic",
-                               setup_future_usage: Optional[str] = None,
-                               description: str = "",
-                               statement_descriptor: Optional[str] = None,
-                               statement_descriptor_suffix: Optional[str] = None,
-                               receipt_email: Optional[str] = None,
-                               metadata: Optional[Dict[str, str]] = None,
-                               idempotency_key: Optional[str] = None) -> dict:
-        """Creates a PaymentIntent in requires_payment_method status.
-
-        Args:
-            amount: Amount to collect in cents. Min 50, max 99,999,999.
-            currency: 3-letter ISO currency code. Must be supported.
-            customer_id: Customer this payment is for. Must exist and not be deleted.
-            payment_method_id: Payment method to charge. Must not be blocked.
-            payment_method_types: Allowed types. At least 1 from valid types.
-            capture_method: automatic or manual.
-            confirmation_method: automatic or manual.
-            setup_future_usage: on_session, off_session, or null.
-            description: Description for receipts. Max 256 chars.
-            statement_descriptor: Statement text. Max 22 chars, no < > ' " * , not all digits.
-            statement_descriptor_suffix: Suffix for card charges. Same restrictions.
-            receipt_email: Email for receipt. Max 800 chars, valid format.
-            metadata: Key-value metadata.
-            idempotency_key: Unique key for idempotency.
-
-        Returns:
-            Dictionary with the created PaymentIntent.
-        """
-        step = self._increment_step()
-
-        # Idempotency
-        if idempotency_key:
-            params = locals().copy()
-            params.pop("self")
-            params.pop("idempotency_key")
-            cached = self._check_idempotency(idempotency_key, params)
-            if cached is not None:
-                return cached
-
-        # Validations
-        self._validate_currency(currency)
-        self._validate_amount_for_currency(amount, currency)
-
-        if payment_method_types is None:
-            payment_method_types = ["card"]
-        if len(payment_method_types) < 1:
-            raise ValueError("At least one payment_method_type is required")
-        valid_types = {"card", "us_bank_account", "sepa_debit", "ideal"}
-        for pmt in payment_method_types:
-            if pmt not in valid_types:
-                raise ValueError(f"Invalid payment method type: {pmt}. Valid: {', '.join(valid_types)}")
-
-        if capture_method not in ("automatic", "manual"):
-            raise ValueError("capture_method must be automatic or manual")
-        if confirmation_method not in ("automatic", "manual"):
-            raise ValueError("confirmation_method must be automatic or manual")
-
-        if setup_future_usage is not None:
-            if setup_future_usage not in ("on_session", "off_session"):
-                raise ValueError("setup_future_usage must be on_session, off_session, or null")
-            if customer_id is None:
-                raise ValueError("setup_future_usage requires a customer_id")
+        items = list(self.config.payment_methods.values())
 
         if customer_id is not None:
-            if customer_id not in self.config.customers:
-                raise ValueError(f"Customer not found: {customer_id}")
-            if self.config.customers[customer_id].is_deleted:
-                raise ValueError(f"Customer {customer_id} has been deleted")
+            items = [pm for pm in items if pm.customer_id == customer_id]
+        if type is not None:
+            items = [pm for pm in items if pm.type == type]
 
+        return self._paginate(items, limit, starting_after, id_field="payment_method_id")
+
+    # -----------------------------------------------------------------------
+    # PaymentIntent Tools
+    # -----------------------------------------------------------------------
+
+    @tool
+    def create_payment_intent(
+        self,
+        amount: int,
+        currency: str,
+        customer_id: Optional[str] = None,
+        payment_method_id: Optional[str] = None,
+        payment_method_types: Optional[List[str]] = None,
+        capture_method: str = "automatic",
+        confirmation_method: str = "automatic",
+        setup_future_usage: Optional[str] = None,
+        description: str = "",
+        statement_descriptor: Optional[str] = None,
+        statement_descriptor_suffix: Optional[str] = None,
+        receipt_email: Optional[str] = None,
+        metadata: Optional[Dict[str, str]] = None,
+        idempotency_key: Optional[str] = None,
+    ) -> dict:
+        """Create a PaymentIntent in requires_payment_method status.
+
+        Args:
+            amount: Amount in cents. Min 50 (USD), max 99,999,999.
+            currency: 3-letter ISO currency code (lowercase).
+            customer_id: Customer ID (optional).
+            payment_method_id: Payment method ID (optional).
+            payment_method_types: Allowed PM types (default ["card"]).
+            capture_method: 'automatic' or 'manual'.
+            confirmation_method: 'automatic' or 'manual'.
+            setup_future_usage: 'on_session', 'off_session', or null.
+            description: Description (max 256 chars).
+            statement_descriptor: Text on statement (max 22 chars, no <>'\"*).
+            statement_descriptor_suffix: Suffix for card charges.
+            receipt_email: Receipt destination.
+            metadata: Key-value metadata.
+            idempotency_key: Idempotency key (1-255 chars).
+
+        Returns:
+            PaymentIntent object.
+
+        Raises:
+            parameter_missing: If amount or currency missing.
+            amount_too_small: If amount < 50 for standard currencies.
+            amount_too_large: If amount > 99,999,999.
+            currency_not_supported: If currency not supported.
+            resource_missing: If customer or PM not found.
+            payment_intent_invalid_parameter: If setup_future_usage without customer.
+        """
+        # Idempotency check
+        if idempotency_key:
+            idem_result = self._check_idempotency(idempotency_key, {
+                "amount": amount, "currency": currency, "customer_id": customer_id,
+                "payment_method_id": payment_method_id,
+                "payment_method_types": payment_method_types,
+                "capture_method": capture_method, "confirmation_method": confirmation_method,
+                "setup_future_usage": setup_future_usage, "description": description,
+                "statement_descriptor": statement_descriptor,
+                "statement_descriptor_suffix": statement_descriptor_suffix,
+                "receipt_email": receipt_email, "metadata": metadata,
+            })
+            if idem_result is not None:
+                return idem_result
+
+        # Validate required params
+        if amount is None:
+            return {"error": "parameter_missing", "message": "Amount is required"}
+        if currency is None:
+            return {"error": "parameter_missing", "message": "Currency is required"}
+
+        currency = currency.lower()
+
+        # Validate currency
+        if currency not in SUPPORTED_CURRENCIES:
+            return {"error": "currency_not_supported", "message": f"Currency '{currency}' is not supported"}
+
+        # Validate amount range (C1) — currency-aware minimum
+        is_zero_decimal = SUPPORTED_CURRENCIES.get(currency, False)
+        min_amount = 1 if is_zero_decimal else 50
+        if amount < min_amount:
+            return {"error": "amount_too_small",
+                    "message": f"Amount {amount} is below minimum ({min_amount}) for currency {currency}"}
+        if amount > 99999999:
+            return {"error": "amount_too_large", "message": f"Amount {amount} exceeds maximum (99999999)"}
+
+        # Validate customer if provided
+        if customer_id is not None:
+            customer = self._get_customer(customer_id)
+            if customer is None:
+                return {"error": "resource_missing", "message": f"Customer '{customer_id}' not found"}
+
+        # Validate payment method if provided
         if payment_method_id is not None:
-            if payment_method_id not in self.config.payment_methods:
-                raise ValueError(f"PaymentMethod not found: {payment_method_id}")
-            pm = self.config.payment_methods[payment_method_id]
-            if pm.is_blocked:
-                raise ValueError(f"PaymentMethod {payment_method_id} is blocked")
+            pm = self._get_payment_method(payment_method_id)
+            if pm is None:
+                return {"error": "resource_missing", "message": f"PaymentMethod '{payment_method_id}' not found"}
 
-            # Check blocklist against customer
-            if pm.card and pm.card.get("fingerprint"):
-                fingerprint = str(pm.card["fingerprint"])
-                if customer_id and customer_id in self.config.customers:
-                    cust = self.config.customers[customer_id]
-                    self._check_blocked(cust.email, fingerprint)
-                else:
-                    if fingerprint in self.config.blocked_fingerprints:
-                        raise ValueError(f"Card fingerprint is blocklisted due to fraud")
+        # Validate capture_method
+        if capture_method not in VALID_CAPTURE_METHODS:
+            return {"error": "payment_intent_invalid_parameter", "message": f"Invalid capture_method: {capture_method}"}
 
-        if len(description) > 256:
-            raise ValueError("Description must be at most 256 characters")
+        # Validate confirmation_method
+        if confirmation_method not in VALID_CONFIRMATION_METHODS:
+            return {"error": "payment_intent_invalid_parameter", "message": f"Invalid confirmation_method: {confirmation_method}"}
 
-        if statement_descriptor is not None and not _valid_statement_descriptor(statement_descriptor):
-            raise ValueError("Invalid statement_descriptor")
-        if statement_descriptor_suffix is not None and not _valid_statement_descriptor(statement_descriptor_suffix):
-            raise ValueError("Invalid statement_descriptor_suffix")
+        # Validate setup_future_usage requires customer_id (G19)
+        if setup_future_usage is not None and setup_future_usage in ("on_session", "off_session"):
+            if customer_id is None:
+                return {"error": "payment_intent_invalid_parameter",
+                        "message": "setup_future_usage requires a customer_id"}
+            if setup_future_usage not in ("on_session", "off_session"):
+                return {"error": "payment_intent_invalid_parameter",
+                        "message": f"Invalid setup_future_usage: {setup_future_usage}"}
 
-        # Combined descriptor check for card charges
-        if statement_descriptor and statement_descriptor_suffix:
-            combined = statement_descriptor + statement_descriptor_suffix
-            if len(combined) > 22:
-                raise ValueError("Combined statement_descriptor and suffix must not exceed 22 characters")
+        # Validate statement_descriptor (R7)
+        if statement_descriptor is not None:
+            err = _validate_statement_descriptor(statement_descriptor)
+            if err:
+                return {"error": err, "message": "Invalid statement descriptor"}
 
+        if statement_descriptor_suffix is not None:
+            err = _validate_statement_descriptor(statement_descriptor_suffix)
+            if err:
+                return {"error": err, "message": "Invalid statement descriptor suffix"}
+
+        # Validate receipt_email
         if receipt_email is not None and receipt_email != "":
-            if len(receipt_email) > 800:
-                raise ValueError("receipt_email must be at most 800 characters")
-            if not _valid_email(receipt_email):
-                raise ValueError(f"Invalid receipt_email format: {receipt_email}")
+            if not _is_valid_email(receipt_email):
+                return {"error": "parameter_invalid_integer", "message": "Invalid receipt email format"}
 
-        if metadata is None:
-            metadata = {}
-        _validate_metadata(metadata)
+        # Validate metadata
+        meta = metadata or {}
+        meta_err = _validate_metadata(meta)
+        if meta_err:
+            return {"error": meta_err, "message": "Metadata constraints violated"}
 
-        # Create PaymentIntent
-        pi_id = _generate_id("pi_")
+        # Validate payment_method_types
+        pmt = payment_method_types or ["card"]
+        for t in pmt:
+            if t not in VALID_PM_TYPES:
+                return {"error": "payment_intent_invalid_parameter", "message": f"Invalid payment method type: {t}"}
+
+        pi_id = self._next_id("pi")
+        client_secret = _generate_secret(pi_id)
+
         pi = PaymentIntent(
             payment_intent_id=pi_id,
             amount=amount,
-            amount_capturable=0,
+            amount_capturable=amount if capture_method == "manual" else 0,
             amount_received=0,
             currency=currency,
             customer_id=customer_id,
             description=description,
-            metadata=metadata,
+            metadata=meta,
             payment_method_id=payment_method_id,
-            payment_method_types=payment_method_types,
+            payment_method_types=pmt,
             capture_method=capture_method,
             confirmation_method=confirmation_method,
             setup_future_usage=setup_future_usage,
             statement_descriptor=statement_descriptor,
             statement_descriptor_suffix=statement_descriptor_suffix,
-            receipt_email=receipt_email if receipt_email else None,
+            receipt_email=receipt_email,
             status="requires_payment_method",
-            created_at=step,
+            client_secret=client_secret,
+            created_at=self._timestamp(),
+            created_step=self._now_step(),
         )
         self.config.payment_intents[pi_id] = pi
 
         result = pi.model_dump()
+
+        # Store idempotency
         if idempotency_key:
-            self._store_idempotency(idempotency_key, params, result)
+            self._store_idempotency(idempotency_key, {
+                "amount": amount, "currency": currency, "customer_id": customer_id,
+                "payment_method_id": payment_method_id,
+                "payment_method_types": payment_method_types,
+                "capture_method": capture_method, "confirmation_method": confirmation_method,
+                "setup_future_usage": setup_future_usage, "description": description,
+                "statement_descriptor": statement_descriptor,
+                "statement_descriptor_suffix": statement_descriptor_suffix,
+                "receipt_email": receipt_email, "metadata": metadata,
+            }, result)
 
         return result
 
     @tool
     def retrieve_payment_intent(self, payment_intent_id: str) -> dict:
-        """Retrieves a PaymentIntent by ID.
+        """Retrieve a PaymentIntent by ID.
 
         Args:
-            payment_intent_id: The ID of the payment intent to retrieve.
+            payment_intent_id: ID of the payment intent.
 
         Returns:
-            Dictionary with the PaymentIntent.
+            PaymentIntent object.
+
+        Raises:
+            resource_missing: If not found.
         """
-        self._increment_step()
-        if payment_intent_id not in self.config.payment_intents:
-            raise ValueError(f"PaymentIntent not found: {payment_intent_id}")
-        return self.config.payment_intents[payment_intent_id].model_dump()
+        pi = self._get_payment_intent(payment_intent_id)
+        if pi is None:
+            return {"error": "resource_missing", "message": f"PaymentIntent '{payment_intent_id}' not found"}
+        return pi.model_dump()
 
     @tool
-    def update_payment_intent(self, payment_intent_id: str, amount: Optional[int] = None,
-                               description: Optional[str] = None,
-                               metadata: Optional[Dict[str, str]] = None,
-                               payment_method_id: Optional[str] = None,
-                               payment_method_types: Optional[List[str]] = None,
-                               capture_method: Optional[str] = None,
-                               setup_future_usage: Optional[str] = None,
-                               statement_descriptor: Optional[str] = None,
-                               statement_descriptor_suffix: Optional[str] = None,
-                               receipt_email: Optional[str] = None) -> dict:
-        """Updates a PaymentIntent.
+    def update_payment_intent(
+        self,
+        payment_intent_id: str,
+        amount: Optional[int] = None,
+        currency: Optional[str] = None,
+        description: Optional[str] = None,
+        metadata: Optional[Dict[str, str]] = None,
+        payment_method_id: Optional[str] = None,
+        payment_method_types: Optional[List[str]] = None,
+        capture_method: Optional[str] = None,
+        setup_future_usage: Optional[str] = None,
+        statement_descriptor: Optional[str] = None,
+        statement_descriptor_suffix: Optional[str] = None,
+        receipt_email: Optional[str] = None,
+    ) -> dict:
+        """Update mutable fields on a PaymentIntent.
+
+        Cannot update amount if status is succeeded, processing, canceled, or
+        requires_capture (unless reducing amount_capturable).
+        Currency cannot be changed after creation.
 
         Args:
-            payment_intent_id: The ID of the payment intent to update.
-            amount: New amount. Cannot increase in certain states.
+            payment_intent_id: ID of the payment intent.
+            amount: New amount.
+            currency: Cannot change after creation.
             description: New description.
             metadata: New metadata.
             payment_method_id: New payment method.
-            payment_method_types: New allowed types.
+            payment_method_types: New PM types.
             capture_method: New capture method.
-            setup_future_usage: New future usage setting.
+            setup_future_usage: New setup future usage.
             statement_descriptor: New statement descriptor.
             statement_descriptor_suffix: New suffix.
             receipt_email: New receipt email.
 
         Returns:
-            Dictionary with the updated PaymentIntent.
+            Updated PaymentIntent object.
+
+        Raises:
+            resource_missing: If not found.
+            payment_intent_unexpected_state: If status doesn't allow update.
+            payment_intent_invalid_parameter: If invalid params.
         """
-        self._increment_step()
-        if payment_intent_id not in self.config.payment_intents:
-            raise ValueError(f"PaymentIntent not found: {payment_intent_id}")
-        pi = self.config.payment_intents[payment_intent_id]
+        pi = self._get_payment_intent(payment_intent_id)
+        if pi is None:
+            return {"error": "resource_missing", "message": f"PaymentIntent '{payment_intent_id}' not found"}
 
-        if pi.status in ("succeeded", "canceled", "processing"):
-            raise ValueError(f"Cannot update PaymentIntent in {pi.status} status")
+        # Currency cannot be changed (G55)
+        if currency is not None and currency != pi.currency:
+            return {"error": "payment_intent_invalid_parameter", "message": "Currency cannot be changed after creation"}
 
+        # Check if status allows updates
+        if pi.status in ("succeeded", "processing", "canceled"):
+            if amount is not None:
+                return {"error": "payment_intent_unexpected_state",
+                        "message": f"Cannot update amount in status '{pi.status}'"}
+            if currency is not None:
+                return {"error": "payment_intent_unexpected_state",
+                        "message": f"Cannot update currency in status '{pi.status}'"}
+
+        # Validate amount
         if amount is not None:
-            if pi.status in ("requires_capture",) and amount > pi.amount:
-                raise ValueError("Cannot increase amount after payment has started processing")
-            self._validate_amount_for_currency(amount, pi.currency)
+            is_zero_decimal = SUPPORTED_CURRENCIES.get(pi.currency, False)
+            min_amount = 1 if is_zero_decimal else 50
+            if amount < min_amount:
+                return {"error": "amount_too_small",
+                        "message": f"Amount {amount} is below minimum ({min_amount}) for currency {pi.currency}"}
+            if amount > 99999999:
+                return {"error": "amount_too_large", "message": f"Amount {amount} exceeds maximum"}
             pi.amount = amount
-            if pi.status == "requires_capture":
-                captured_so_far = pi.amount_received
-                pi.amount_capturable = amount - captured_so_far
 
-        if description is not None:
-            if len(description) > 256:
-                raise ValueError("Description must be at most 256 characters")
-            pi.description = description
-
-        if metadata is not None:
-            _validate_metadata(metadata)
-            pi.metadata = metadata
-
-        if payment_method_id is not None:
-            if payment_method_id not in self.config.payment_methods:
-                raise ValueError(f"PaymentMethod not found: {payment_method_id}")
-            pm = self.config.payment_methods[payment_method_id]
-            if pm.is_blocked:
-                raise ValueError(f"PaymentMethod {payment_method_id} is blocked")
-            pi.payment_method_id = payment_method_id
-
-        if payment_method_types is not None:
-            if len(payment_method_types) < 1:
-                raise ValueError("At least one payment_method_type is required")
-            valid_types = {"card", "us_bank_account", "sepa_debit", "ideal"}
-            for pmt in payment_method_types:
-                if pmt not in valid_types:
-                    raise ValueError(f"Invalid payment method type: {pmt}")
-            pi.payment_method_types = payment_method_types
-
-        if capture_method is not None:
-            if capture_method not in ("automatic", "manual"):
-                raise ValueError("capture_method must be automatic or manual")
-            pi.capture_method = capture_method
-
-        if setup_future_usage is not None:
-            if setup_future_usage not in ("on_session", "off_session", ""):
-                raise ValueError("setup_future_usage must be on_session, off_session, or null")
-            if setup_future_usage in ("on_session", "off_session") and pi.customer_id is None:
-                raise ValueError("setup_future_usage requires a customer_id")
-            pi.setup_future_usage = setup_future_usage if setup_future_usage else None
-
+        # Validate statement descriptor
         if statement_descriptor is not None:
-            if not _valid_statement_descriptor(statement_descriptor):
-                raise ValueError("Invalid statement_descriptor")
+            err = _validate_statement_descriptor(statement_descriptor)
+            if err:
+                return {"error": err, "message": "Invalid statement descriptor"}
             pi.statement_descriptor = statement_descriptor
 
         if statement_descriptor_suffix is not None:
-            if not _valid_statement_descriptor(statement_descriptor_suffix):
-                raise ValueError("Invalid statement_descriptor_suffix")
+            err = _validate_statement_descriptor(statement_descriptor_suffix)
+            if err:
+                return {"error": err, "message": "Invalid statement descriptor suffix"}
             pi.statement_descriptor_suffix = statement_descriptor_suffix
 
-        # Combined descriptor check
-        if pi.statement_descriptor and pi.statement_descriptor_suffix:
-            combined = pi.statement_descriptor + pi.statement_descriptor_suffix
-            if len(combined) > 22:
-                raise ValueError("Combined statement_descriptor and suffix must not exceed 22 characters")
+        # Validate metadata
+        if metadata is not None:
+            meta_err = _validate_metadata(metadata)
+            if meta_err:
+                return {"error": meta_err, "message": "Metadata constraints violated"}
+            pi.metadata = metadata
 
+        # Update simple fields
+        if description is not None:
+            pi.description = description
+        if payment_method_id is not None:
+            pi.payment_method_id = payment_method_id
+        if payment_method_types is not None:
+            for t in payment_method_types:
+                if t not in VALID_PM_TYPES:
+                    return {"error": "payment_intent_invalid_parameter", "message": f"Invalid PM type: {t}"}
+            pi.payment_method_types = payment_method_types
+        if capture_method is not None:
+            if capture_method not in VALID_CAPTURE_METHODS:
+                return {"error": "payment_intent_invalid_parameter", "message": f"Invalid capture_method: {capture_method}"}
+            pi.capture_method = capture_method
+        if setup_future_usage is not None:
+            if setup_future_usage not in ("on_session", "off_session", None):
+                return {"error": "payment_intent_invalid_parameter", "message": f"Invalid setup_future_usage: {setup_future_usage}"}
+            if pi.customer_id is None:
+                return {"error": "payment_intent_invalid_parameter",
+                        "message": "setup_future_usage requires a customer_id"}
+            pi.setup_future_usage = setup_future_usage
         if receipt_email is not None:
-            if len(receipt_email) > 800:
-                raise ValueError("receipt_email must be at most 800 characters")
-            if receipt_email and not _valid_email(receipt_email):
-                raise ValueError(f"Invalid receipt_email format: {receipt_email}")
-            pi.receipt_email = receipt_email if receipt_email else None
+            if receipt_email != "" and not _is_valid_email(receipt_email):
+                return {"error": "parameter_invalid_integer", "message": "Invalid receipt email format"}
+            pi.receipt_email = receipt_email
 
         return pi.model_dump()
 
     @tool
-    def confirm_payment_intent(self, payment_intent_id: str,
-                                payment_method_id: Optional[str] = None,
-                                receipt_email: Optional[str] = None,
-                                return_url: Optional[str] = None,
-                                setup_future_usage: Optional[str] = None,
-                                off_session: bool = False,
-                                error_on_requires_action: bool = False,
-                                idempotency_key: Optional[str] = None) -> dict:
-        """Confirms the PaymentIntent. Handles authentication and transitions.
+    def confirm_payment_intent(
+        self,
+        payment_intent_id: str,
+        payment_method_id: Optional[str] = None,
+        receipt_email: Optional[str] = None,
+        return_url: Optional[str] = None,
+        setup_future_usage: Optional[str] = None,
+        mandate_data: Optional[Dict[str, Any]] = None,
+        off_session: bool = False,
+        error_on_requires_action: bool = False,
+        idempotency_key: Optional[str] = None,
+    ) -> dict:
+        """Confirm a PaymentIntent, transitioning it through the lifecycle.
+
+        If capture_method=automatic, captures immediately and creates a Charge.
+        If capture_method=manual, enters requires_capture (authorization hold).
+        If 3DS required, returns requires_action unless error_on_requires_action=true.
 
         Args:
-            payment_intent_id: The ID of the payment intent to confirm.
-            payment_method_id: Override payment method. Must match customer on intent.
-            receipt_email: Receipt email override.
-            return_url: URL to return to after 3DS authentication.
-            setup_future_usage: on_session or off_session.
-            off_session: Set true for customer-not-present payments.
-            error_on_requires_action: If true, fails with authentication_required.
-            idempotency_key: Unique key for idempotency.
+            payment_intent_id: ID of the payment intent.
+            payment_method_id: Payment method to use (optional if already set).
+            receipt_email: Receipt email destination.
+            return_url: URL for 3DS redirect.
+            setup_future_usage: Set up for future usage.
+            mandate_data: Mandate data.
+            off_session: Whether customer is not present.
+            error_on_requires_action: If true, fail on 3DS requirement.
+            idempotency_key: Idempotency key.
 
         Returns:
-            Dictionary with the confirmed PaymentIntent.
+            Updated PaymentIntent object.
+
+        Raises:
+            resource_missing: If PI not found.
+            payment_intent_unexpected_state: If wrong state.
+            card_declined, expired_card, etc.: Card decline errors.
         """
-        step = self._increment_step()
-
-        # Idempotency
+        # Idempotency check
         if idempotency_key:
-            params = locals().copy()
-            params.pop("self")
-            params.pop("idempotency_key")
-            cached = self._check_idempotency(idempotency_key, params)
-            if cached is not None:
-                return cached
+            idem_result = self._check_idempotency(idempotency_key, {
+                "payment_intent_id": payment_intent_id, "payment_method_id": payment_method_id,
+                "receipt_email": receipt_email, "return_url": return_url,
+                "setup_future_usage": setup_future_usage,
+                "off_session": off_session, "error_on_requires_action": error_on_requires_action,
+            })
+            if idem_result is not None:
+                return idem_result
 
-        if payment_intent_id not in self.config.payment_intents:
-            raise ValueError(f"PaymentIntent not found: {payment_intent_id}")
-        pi = self.config.payment_intents[payment_intent_id]
+        pi = self._get_payment_intent(payment_intent_id)
+        if pi is None:
+            return {"error": "resource_missing", "message": f"PaymentIntent '{payment_intent_id}' not found"}
 
-        # Lock check
-        if pi.is_locked:
-            raise ValueError(f"PaymentIntent {payment_intent_id} is currently locked by another operation")
-        pi.is_locked = True
+        # Check if PI is in confirmable state
+        if pi.status not in ("requires_payment_method", "requires_confirmation"):
+            return {"error": "payment_intent_unexpected_state",
+                    "message": f"Cannot confirm PaymentIntent in status '{pi.status}'"}
 
-        try:
-            if pi.status != "requires_payment_method":
-                raise ValueError(f"Cannot confirm PaymentIntent in {pi.status} status")
+        # Use provided PM or existing one
+        pm_id = payment_method_id or pi.payment_method_id
+        if pm_id is None:
+            return {"error": "payment_intent_unexpected_state",
+                    "message": "No payment method provided"}
 
-            # Validate customer still exists and is not deleted
-            if pi.customer_id is not None:
-                if pi.customer_id not in self.config.customers:
-                    raise ValueError(f"Customer {pi.customer_id} not found")
-                cust = self.config.customers[pi.customer_id]
-                if cust.is_deleted:
-                    raise ValueError(f"Customer {pi.customer_id} has been deleted")
+        # Get the payment method
+        pm = self._get_payment_method(pm_id)
+        if pm is None:
+            return {"error": "resource_missing", "message": f"PaymentMethod '{pm_id}' not found"}
 
-            # Resolve payment method
-            final_pm_id = payment_method_id or pi.payment_method_id
-            if final_pm_id is None:
-                raise ValueError("This PaymentIntent requires a payment method")
+        # Validate PM belongs to same customer (D6, G63)
+        if pi.customer_id and pm.customer_id and pm.customer_id != pi.customer_id:
+            return {"error": "payment_intent_incompatible_payment_method",
+                    "message": "PaymentMethod does not belong to the PaymentIntent's customer"}
 
-            if final_pm_id not in self.config.payment_methods:
-                raise ValueError(f"PaymentMethod not found: {final_pm_id}")
-            pm = self.config.payment_methods[final_pm_id]
-            if pm.is_blocked:
-                raise ValueError(f"PaymentMethod {final_pm_id} is blocked")
+        # Advance step (after preconditions)
+        self._advance_step()
 
-            # Check blocklist
-            if pm.card and pm.card.get("fingerprint"):
-                fingerprint = str(pm.card["fingerprint"])
-                if fingerprint in self.config.blocked_fingerprints:
-                    raise ValueError(f"Card fingerprint is blocklisted due to fraud")
-                if pi.customer_id and pi.customer_id in self.config.customers:
-                    cust = self.config.customers[pi.customer_id]
-                    if cust.email in self.config.blocked_emails:
-                        raise ValueError(f"Customer email '{cust.email}' is blocklisted")
+        # Check for auth expiry
+        self._check_authorization_expiry()
 
-            # Validate customer + payment method match
-            if pi.customer_id and pm.customer_id and pm.customer_id != pi.customer_id:
-                raise ValueError("PaymentMethod is attached to a different customer")
+        # Attach PM to PI
+        pi.payment_method_id = pm_id
+        if receipt_email:
+            pi.receipt_email = receipt_email
 
-            # If payment_method_id is provided as override, update PI
-            if payment_method_id:
-                pi.payment_method_id = payment_method_id
+        # Check card fingerprint blocklist
+        if pm.type == "card" and pm.card:
+            if self._is_card_blocked(pm.card.fingerprint):
+                return {"error": "card_decline_rate_limit_exceeded",
+                        "message": "Card fingerprint is blocked due to fraudulent refund"}
 
-            if receipt_email is not None:
-                if len(receipt_email) > 800:
-                    raise ValueError("receipt_email must be at most 800 characters")
-                if receipt_email and not _valid_email(receipt_email):
-                    raise ValueError(f"Invalid receipt_email format: {receipt_email}")
-                pi.receipt_email = receipt_email if receipt_email else None
+        # Determine card behavior
+        decline_error = None
+        requires_3ds = False
 
-            if setup_future_usage is not None:
-                if setup_future_usage not in ("on_session", "off_session"):
-                    raise ValueError("setup_future_usage must be on_session or off_session")
-                pi.setup_future_usage = setup_future_usage
+        if pm.type == "card" and pm.card:
+            # We need to map back to the card number to check behavior
+            # Since we only store last4/fingerprint, we check fingerprint
+            # Actually, we need to check the known test numbers.
+            # The fingerprint is derived from the number, so let's check
+            # behaviors by looking up in our test data.
+            # For simplicity, we'll check based on the card last4 + brand combination
+            # against known behaviors.
 
-            # Check if 3DS authentication is needed
-            needs_3ds = False
-            if off_session and pm.type == "card" and pm.card:
-                three_d_secure = str(pm.card.get("three_d_secure", "not_supported"))
-                if three_d_secure in ("required", "recommended"):
-                    needs_3ds = True
+            # Find the card number by matching fingerprint
+            # Since we derived fingerprint deterministically, we can reverse-lookup
+            card_number = None
+            for num, info in CARD_BEHAVIORS.items():
+                if _generate_fingerprint(num) == pm.card.fingerprint:
+                    card_number = num
+                    break
 
-            if needs_3ds:
-                if error_on_requires_action:
-                    pi.last_payment_error = {
-                        "type": "authentication_required",
-                        "code": "authentication_required",
-                        "message": "This payment requires 3D Secure authentication.",
-                        "payment_method": {"type": "card"},
-                    }
-                    # Stay in requires_payment_method
-                    result = pi.model_dump()
-                    if idempotency_key:
-                        self._store_idempotency(idempotency_key, params, result)
-                    return result
-                else:
-                    # Set to requires_action for 3DS
-                    pi.status = "requires_action"
-                    pi.next_action = {
-                        "type": "redirect_to_url",
-                        "client_secret": "cs_" + secrets.token_hex(16),
-                        "redirect_to_url": return_url or "https://example.com/authenticate",
-                    }
-                    result = pi.model_dump()
-                    if idempotency_key:
-                        self._store_idempotency(idempotency_key, params, result)
-                    return result
+            if card_number is not None:
+                behavior_info = CARD_BEHAVIORS.get(card_number, {})
+                behavior = behavior_info.get("behavior", "success")
 
-            # Process the confirmation
-            if pi.capture_method == "manual":
-                # Authorization only
-                pi.status = "requires_capture"
-                pi.amount_capturable = pi.amount
-                pi.amount_received = 0
-                pi.authorized_at = step
-            else:
-                # Automatic capture
-                pi.status = "succeeded"
-                pi.amount_capturable = 0
-                pi.amount_received = pi.amount
+                if behavior == "requires_action":
+                    requires_3ds = True
+                elif behavior != "success":
+                    decline_code = behavior_info.get("decline_code", "generic_decline")
+                    decline_error = decline_code
 
-                # Create charge
-                charge_id = _generate_id("ch_")
-                receipt_number = f"RC-{secrets.token_hex(6).upper()}"
-                charge = Charge(
-                    charge_id=charge_id,
-                    payment_intent_id=pi.payment_intent_id,
-                    amount=pi.amount,
-                    amount_captured=pi.amount,
-                    amount_refunded=0,
-                    captured=True,
-                    currency=pi.currency,
-                    customer_id=pi.customer_id,
-                    description=pi.description,
-                    disputed=False,
-                    fraud_details={},
-                    metadata=pi.metadata,
-                    outcome={
-                        "network_status": "approved_by_network",
-                        "reason": None,
-                        "risk_level": "normal",
-                        "risk_score": 0,
-                        "seller_message": "Payment complete.",
-                    },
-                    paid=True,
-                    payment_method_id=final_pm_id,
-                    receipt_email=pi.receipt_email,
-                    receipt_number=receipt_number,
-                    refunded=False,
-                    status="succeeded",
-                    created_at=step,
-                )
-                self.config.charges[charge_id] = charge
+        # Handle 3DS / requires_action
+        if requires_3ds:
+            if error_on_requires_action:
+                return {"error": "authentication_required",
+                        "message": "This payment requires 3DS authentication",
+                        "payment_intent": pi.model_dump()}
 
-                # Create exactly one balance transaction for the charge
-                self._ensure_single_charge_balance_txn(charge, pi)
+            # Handle off_session with 3DS required (R8, G26)
+            if off_session:
+                return {"error": "authentication_required",
+                        "message": "Off-session payment requires 3DS authentication",
+                        "payment_intent": pi.model_dump()}
 
+            pi.status = "requires_action"
             result = pi.model_dump()
+
             if idempotency_key:
-                self._store_idempotency(idempotency_key, params, result)
+                self._store_idempotency(idempotency_key, {
+                    "payment_intent_id": payment_intent_id, "payment_method_id": payment_method_id,
+                    "receipt_email": receipt_email, "return_url": return_url,
+                    "setup_future_usage": setup_future_usage,
+                    "off_session": off_session, "error_on_requires_action": error_on_requires_action,
+                }, result)
             return result
 
-        finally:
-            pi.is_locked = False
-
-    @tool
-    def capture_payment_intent(self, payment_intent_id: str,
-                                amount_to_capture: Optional[int] = None,
-                                idempotency_key: Optional[str] = None) -> dict:
-        """Captures funds for a PaymentIntent in requires_capture status.
-
-        Supports partial capture up to 10 times. Fails if 7-step authorization has expired.
-        Only ONE BalanceTransaction is created per charge (on the first capture).
-
-        Args:
-            payment_intent_id: The ID of the payment intent to capture.
-            amount_to_capture: Amount to capture in cents. If None, captures full amount_capturable.
-            idempotency_key: Unique key for idempotency.
-
-        Returns:
-            Dictionary with the captured PaymentIntent.
-        """
-        step = self._increment_step()
-
-        # Idempotency
-        if idempotency_key:
-            params = locals().copy()
-            params.pop("self")
-            params.pop("idempotency_key")
-            cached = self._check_idempotency(idempotency_key, params)
-            if cached is not None:
-                return cached
-
-        if payment_intent_id not in self.config.payment_intents:
-            raise ValueError(f"PaymentIntent not found: {payment_intent_id}")
-        pi = self.config.payment_intents[payment_intent_id]
-
-        # Lock check
-        if pi.is_locked:
-            raise ValueError(f"PaymentIntent {payment_intent_id} is currently locked by another operation")
-        pi.is_locked = True
-
-        try:
-            if pi.status != "requires_capture":
-                raise ValueError(f"Cannot capture PaymentIntent in {pi.status} status. Must be requires_capture.")
-
-            # Check authorization expiry
-            if pi.authorized_at is not None:
-                if step - pi.authorized_at > AUTHORIZATION_EXPIRY_STEPS:
-                    pi.status = "canceled"
-                    pi.cancellation_reason = "automatic"
-                    raise ValueError("Authorization has expired. PaymentIntent has been canceled.")
-
-            # Check capture count
-            if pi.capture_count >= MAX_PARTIAL_CAPTURES:
-                raise ValueError(f"Maximum of {MAX_PARTIAL_CAPTURES} partial captures reached")
-
-            # Determine capture amount
-            if amount_to_capture is None:
-                capture_amount = pi.amount_capturable
-            else:
-                if amount_to_capture <= 0:
-                    raise ValueError("amount_to_capture must be positive")
-                if amount_to_capture > pi.amount_capturable:
-                    raise ValueError(f"Cannot capture {amount_to_capture}, only {pi.amount_capturable} available")
-                capture_amount = amount_to_capture
-
-            if capture_amount <= 0:
-                raise ValueError("Nothing to capture")
-
-            # Update PI
-            pi.amount_capturable -= capture_amount
-            pi.amount_received += capture_amount
-            pi.capture_count += 1
-
-            # Find or create charge — balance transaction is created ONCE only
-            charge = self._get_charge_for_pi(payment_intent_id)
-            if charge is None:
-                charge_id = _generate_id("ch_")
-                receipt_number = f"RC-{secrets.token_hex(6).upper()}"
-                charge = Charge(
-                    charge_id=charge_id,
-                    payment_intent_id=pi.payment_intent_id,
-                    amount=pi.amount,
-                    amount_captured=capture_amount,
-                    amount_refunded=0,
-                    captured=True,
-                    currency=pi.currency,
-                    customer_id=pi.customer_id,
-                    description=pi.description,
-                    disputed=False,
-                    fraud_details={},
-                    metadata=pi.metadata,
-                    outcome={
-                        "network_status": "approved_by_network",
-                        "reason": None,
-                        "risk_level": "normal",
-                        "risk_score": 0,
-                        "seller_message": "Payment complete.",
-                    },
-                    paid=True,
-                    payment_method_id=pi.payment_method_id or "",
-                    receipt_email=pi.receipt_email,
-                    receipt_number=receipt_number,
-                    refunded=False,
-                    status="succeeded",
-                    created_at=step,
-                )
-                self.config.charges[charge_id] = charge
-                # First capture → create the single BalanceTransaction for this charge
-                self._ensure_single_charge_balance_txn(charge, pi)
-            else:
-                charge.amount_captured += capture_amount
-                if charge.amount_captured >= charge.amount:
-                    charge.captured = True
-                # No additional BalanceTransaction for partial captures —
-                # the original one already accounts for the total captured amount.
-
-            # Update status if fully captured
-            if pi.amount_capturable <= 0:
-                pi.status = "succeeded"
-
+        # Handle card decline (G24, G25)
+        if decline_error:
+            pi.status = "requires_payment_method"
+            pi.last_payment_error = {
+                "type": "card_error",
+                "code": decline_error,
+                "decline_code": decline_error,
+                "message": f"Card was declined: {decline_error}",
+            }
             result = pi.model_dump()
+
             if idempotency_key:
-                self._store_idempotency(idempotency_key, params, result)
+                self._store_idempotency(idempotency_key, {
+                    "payment_intent_id": payment_intent_id, "payment_method_id": payment_method_id,
+                    "receipt_email": receipt_email, "return_url": return_url,
+                    "setup_future_usage": setup_future_usage,
+                    "off_session": off_session, "error_on_requires_action": error_on_requires_action,
+                }, result)
             return result
 
-        finally:
-            pi.is_locked = False
+        # Payment succeeds - determine capture flow
+        charge_id = self._next_id("ch")
 
-    @tool
-    def cancel_payment_intent(self, payment_intent_id: str,
-                               cancellation_reason: Optional[str] = None,
-                               idempotency_key: Optional[str] = None) -> dict:
-        """Cancels a PaymentIntent.
+        # Check if this card should trigger a dispute after success
+        trigger_dispute = False
+        if card_number is not None:
+            behavior_info = CARD_BEHAVIORS.get(card_number, {})
+            if behavior_info.get("behavior") == "disputed":
+                trigger_dispute = True
 
-        Only if status is not succeeded, processing, or already canceled.
+        if pi.capture_method == "automatic":
+            # Automatic capture
+            charge = Charge(
+                charge_id=charge_id,
+                payment_intent_id=pi.payment_intent_id,
+                amount=pi.amount,
+                amount_captured=pi.amount,
+                captured=True,
+                currency=pi.currency,
+                customer_id=pi.customer_id,
+                description=pi.description,
+                paid=True,
+                payment_method_id=pm_id,
+                receipt_email=pi.receipt_email,
+                receipt_number=_generate_receipt_number(charge_id),
+                status="succeeded",
+                outcome=Outcome(network_status="approved_by_network"),
+                created_at=self._timestamp(),
+            )
+            self.config.charges[charge_id] = charge
 
-        Args:
-            payment_intent_id: The ID of the payment intent to cancel.
-            cancellation_reason: duplicate, fraudulent, requested_by_customer, or abandoned.
-            idempotency_key: Unique key for idempotency.
+            pi.amount_received = pi.amount
+            pi.amount_capturable = 0
+            pi.status = "succeeded"
 
-        Returns:
-            Dictionary with the canceled PaymentIntent.
-        """
-        self._increment_step()
+            # Create BalanceTransaction (G57)
+            fee = max(1, int(pi.amount * 0.029 + 30))  # 2.9% + $0.30
+            self._create_balance_transaction(
+                amount=pi.amount,
+                currency=pi.currency,
+                source_id=charge_id,
+                source_type="charge",
+                txn_type="charge",
+                description=f"Charge for {pi.description or 'payment'}",
+                fee=fee,
+                fee_details=[FeeDetail(amount=fee, currency=pi.currency)],
+                status="available",
+            )
 
-        if idempotency_key:
-            params = locals().copy()
-            params.pop("self")
-            params.pop("idempotency_key")
-            cached = self._check_idempotency(idempotency_key, params)
-            if cached is not None:
-                return cached
+        else:
+            # Manual capture - authorization only
+            charge = Charge(
+                charge_id=charge_id,
+                payment_intent_id=pi.payment_intent_id,
+                amount=pi.amount,
+                amount_captured=0,
+                captured=False,
+                currency=pi.currency,
+                customer_id=pi.customer_id,
+                description=pi.description,
+                paid=False,
+                payment_method_id=pm_id,
+                receipt_email=pi.receipt_email,
+                receipt_number=_generate_receipt_number(charge_id),
+                status="pending",
+                outcome=Outcome(network_status="approved_by_network"),
+                created_at=self._timestamp(),
+            )
+            self.config.charges[charge_id] = charge
 
-        if payment_intent_id not in self.config.payment_intents:
-            raise ValueError(f"PaymentIntent not found: {payment_intent_id}")
-        pi = self.config.payment_intents[payment_intent_id]
+            pi.amount_capturable = pi.amount
+            pi.status = "requires_capture"
 
-        if pi.status in ("succeeded", "processing", "canceled"):
-            raise ValueError(f"Cannot cancel PaymentIntent in {pi.status} status")
-
-        valid_reasons = {"duplicate", "fraudulent", "requested_by_customer", "abandoned"}
-        if cancellation_reason is not None and cancellation_reason not in valid_reasons:
-            raise ValueError(f"cancellation_reason must be one of: {', '.join(valid_reasons)}")
-
-        pi.status = "canceled"
-        pi.cancellation_reason = cancellation_reason or "abandoned"
+        # Trigger dispute if this card is known to cause disputes
+        if trigger_dispute:
+            self._create_dispute_for_charge(charge_id, reason="fraudulent")
 
         result = pi.model_dump()
+
         if idempotency_key:
-            self._store_idempotency(idempotency_key, params, result)
+            self._store_idempotency(idempotency_key, {
+                "payment_intent_id": payment_intent_id, "payment_method_id": payment_method_id,
+                "receipt_email": receipt_email, "return_url": return_url,
+                "setup_future_usage": setup_future_usage,
+                "off_session": off_session, "error_on_requires_action": error_on_requires_action,
+            }, result)
+
         return result
 
     @tool
-    def list_payment_intents(self, customer_id: Optional[str] = None,
-                              limit: int = 10, starting_after: Optional[str] = None,
-                              ending_before: Optional[str] = None) -> dict:
-        """Lists PaymentIntents with pagination.
+    def capture_payment_intent(
+        self,
+        payment_intent_id: str,
+        amount_to_capture: Optional[int] = None,
+        idempotency_key: Optional[str] = None,
+    ) -> dict:
+        """Capture funds for a PaymentIntent in requires_capture status.
+
+        If amount_to_capture is null, captures the full amount_capturable.
+        Partial capture: reduces amount_capturable, leaves PI in requires_capture
+        if remaining > 0. Creates a Charge record.
 
         Args:
-            customer_id: Filter by customer ID.
-            limit: Number of items. 1-100.
-            starting_after: Cursor for pagination.
-            ending_before: Cursor for pagination.
+            payment_intent_id: ID of the payment intent.
+            amount_to_capture: Amount to capture (null = full remaining).
+            idempotency_key: Idempotency key.
 
         Returns:
-            Dictionary with data and has_more flag.
+            Updated PaymentIntent object.
+
+        Raises:
+            resource_missing: If PI not found.
+            payment_intent_unexpected_state: If not requires_capture.
+            charge_expired_for_capture: If auth expired (7+ steps).
+            charge_already_captured: If already captured 10 times.
+            amount_too_small: If partial capture below minimum.
         """
-        self._increment_step()
-        if limit < 1 or limit > 100:
-            raise ValueError("limit must be between 1 and 100")
+        # Idempotency check
+        if idempotency_key:
+            idem_result = self._check_idempotency(idempotency_key, {
+                "payment_intent_id": payment_intent_id,
+                "amount_to_capture": amount_to_capture,
+            })
+            if idem_result is not None:
+                return idem_result
 
-        pis = list(self.config.payment_intents.values())
-        if customer_id:
-            pis = [p for p in pis if p.customer_id == customer_id]
+        pi = self._get_payment_intent(payment_intent_id)
+        if pi is None:
+            return {"error": "resource_missing", "message": f"PaymentIntent '{payment_intent_id}' not found"}
 
-        pis.sort(key=lambda p: p.payment_intent_id)
+        # Check status (D2, G27)
+        if pi.status != "requires_capture":
+            return {"error": "payment_intent_unexpected_state",
+                    "message": f"Cannot capture PaymentIntent in status '{pi.status}'"}
 
-        if starting_after:
-            idx = next((i for i, p in enumerate(pis) if p.payment_intent_id == starting_after), -1)
-            if idx >= 0:
-                pis = pis[idx + 1:]
-        elif ending_before:
-            idx = next((i for i, p in enumerate(pis) if p.payment_intent_id == ending_before), -1)
-            if idx >= 0:
-                pis = pis[:idx]
+        # Advance step (after preconditions)
+        self._advance_step()
 
-        pis = pis[:limit]
-        has_more = len(pis) == limit
+        # Check for auth expiry
+        self._check_authorization_expiry()
 
-        return {"data": [p.model_dump() for p in pis], "has_more": has_more}
+        # Check auth expiry (R1, G29)
+        steps_held = self.config.current_step - pi.created_step
+        if steps_held >= 7:
+            pi.status = "canceled"
+            pi.cancellation_reason = "abandoned"
+            return {"error": "charge_expired_for_capture",
+                    "message": "Authorization has expired (7 step limit)",
+                    "payment_intent": pi.model_dump()}
 
-    # ======================================================================
-    # TOOLS - Refunds
-    # ======================================================================
+        # Check multicapture limit (C10, G31)
+        if pi.capture_count >= 10:
+            return {"error": "charge_already_captured",
+                    "message": "PaymentIntent has already been captured the maximum of 10 times"}
 
-    @tool
-    def create_refund(self, charge_id: Optional[str] = None,
-                       payment_intent_id: Optional[str] = None,
-                       amount: Optional[int] = None,
-                       reason: Optional[str] = None,
-                       metadata: Optional[Dict[str, str]] = None,
-                       idempotency_key: Optional[str] = None) -> dict:
-        """Creates a refund against a charge.
+        # Determine capture amount
+        if amount_to_capture is None:
+            capture_amount = pi.amount_capturable
+        else:
+            capture_amount = amount_to_capture
 
-        Validates charge is captured, not disputed, and refund is within remaining amount.
-        A refund with reason=fraudulent will blocklist the card fingerprint and customer email.
+        if capture_amount <= 0:
+            return {"error": "amount_too_small", "message": "Capture amount must be positive"}
 
-        Args:
-            charge_id: Charge to refund. Mutually exclusive with payment_intent_id.
-            payment_intent_id: PaymentIntent to refund. Mutually exclusive with charge_id.
-            amount: Amount in cents. If None, refunds full remaining unrefunded amount.
-            reason: duplicate, fraudulent, or requested_by_customer.
-            metadata: Key-value metadata.
-            idempotency_key: Unique key for idempotency.
+        if capture_amount > pi.amount_capturable:
+            return {"error": "invalid_charge_amount",
+                    "message": f"Capture amount {capture_amount} exceeds capturable amount {pi.amount_capturable}"}
 
-        Returns:
-            Dictionary with the created Refund.
-        """
-        step = self._increment_step()
+        # Perform capture
+        pi.amount_capturable -= capture_amount
+        pi.amount_received += capture_amount
+        pi.capture_count += 1
+
+        # Create/update charge (G64)
+        existing_charge = None
+        for ch in self.config.charges.values():
+            if ch.payment_intent_id == pi.payment_intent_id:
+                if not ch.captured or ch.amount_captured < ch.amount:
+                    existing_charge = ch
+                    break
+
+        if existing_charge is None:
+            charge_id = self._next_id("ch")
+            charge = Charge(
+                charge_id=charge_id,
+                payment_intent_id=pi.payment_intent_id,
+                amount=pi.amount,
+                amount_captured=capture_amount,
+                captured=True,
+                currency=pi.currency,
+                customer_id=pi.customer_id,
+                description=pi.description,
+                paid=True,
+                payment_method_id=pi.payment_method_id,
+                receipt_number=_generate_receipt_number(charge_id),
+                status="succeeded",
+                outcome=Outcome(network_status="approved_by_network"),
+                created_at=self._timestamp(),
+            )
+            self.config.charges[charge_id] = charge
+        else:
+            existing_charge.amount_captured += capture_amount
+            existing_charge.captured = True
+            if existing_charge.amount_captured >= existing_charge.amount:
+                existing_charge.amount_captured = existing_charge.amount
+
+        # Create BalanceTransaction
+        fee = max(1, int(capture_amount * 0.029 + 30))
+        self._create_balance_transaction(
+            amount=capture_amount,
+            currency=pi.currency,
+            source_id=charge_id if existing_charge is None else existing_charge.charge_id,
+            source_type="charge",
+            txn_type="charge",
+            description=f"Capture for {pi.description or 'payment'}",
+            fee=fee,
+            fee_details=[FeeDetail(amount=fee, currency=pi.currency)],
+            status="available",
+        )
+
+        # Update PI status
+        if pi.amount_capturable <= 0:
+            pi.status = "succeeded"
+
+        result = pi.model_dump()
 
         if idempotency_key:
-            params = locals().copy()
-            params.pop("self")
-            params.pop("idempotency_key")
-            cached = self._check_idempotency(idempotency_key, params)
-            if cached is not None:
-                return cached
+            self._store_idempotency(idempotency_key, {
+                "payment_intent_id": payment_intent_id,
+                "amount_to_capture": amount_to_capture,
+            }, result)
 
+        return result
+
+    @tool
+    def cancel_payment_intent(
+        self,
+        payment_intent_id: str,
+        cancellation_reason: Optional[str] = None,
+        idempotency_key: Optional[str] = None,
+    ) -> dict:
+        """Cancel a PaymentIntent.
+
+        Can only cancel if status is not succeeded, processing, or canceled.
+
+        Args:
+            payment_intent_id: ID of the payment intent.
+            cancellation_reason: Reason for cancellation.
+            idempotency_key: Idempotency key.
+
+        Returns:
+            Canceled PaymentIntent object.
+
+        Raises:
+            resource_missing: If PI not found.
+            payment_intent_unexpected_state: If already in terminal state.
+        """
+        if idempotency_key:
+            idem_result = self._check_idempotency(idempotency_key, {
+                "payment_intent_id": payment_intent_id,
+                "cancellation_reason": cancellation_reason,
+            })
+            if idem_result is not None:
+                return idem_result
+
+        pi = self._get_payment_intent(payment_intent_id)
+        if pi is None:
+            return {"error": "resource_missing", "message": f"PaymentIntent '{payment_intent_id}' not found"}
+
+        if pi.status in ("succeeded", "processing", "canceled"):
+            return {"error": "payment_intent_unexpected_state",
+                    "message": f"Cannot cancel PaymentIntent in status '{pi.status}'"}
+
+        self._advance_step()
+        self._check_authorization_expiry()
+
+        pi.status = "canceled"
+        if cancellation_reason and cancellation_reason in VALID_CANCELLATION_REASONS:
+            pi.cancellation_reason = cancellation_reason
+        elif cancellation_reason:
+            pi.cancellation_reason = cancellation_reason
+        else:
+            pi.cancellation_reason = "abandoned"
+
+        result = pi.model_dump()
+
+        if idempotency_key:
+            self._store_idempotency(idempotency_key, {
+                "payment_intent_id": payment_intent_id,
+                "cancellation_reason": cancellation_reason,
+            }, result)
+
+        return result
+
+    @tool
+    def list_payment_intents(
+        self,
+        customer_id: Optional[str] = None,
+        limit: int = 10,
+        starting_after: Optional[str] = None,
+        ending_before: Optional[str] = None,
+    ) -> dict:
+        """List PaymentIntents with pagination.
+
+        Args:
+            customer_id: Filter by customer.
+            limit: Max results (1-100, default 10).
+            starting_after: Cursor for forward pagination.
+            ending_before: Cursor for backward pagination.
+
+        Returns:
+            Dict with 'data' and 'has_more'.
+        """
+        limit = max(1, min(100, limit))
+
+        items = list(self.config.payment_intents.values())
+
+        if customer_id is not None:
+            items = [pi for pi in items if pi.customer_id == customer_id]
+
+        return self._paginate(items, limit, starting_after, ending_before, "payment_intent_id")
+
+    # -----------------------------------------------------------------------
+    # Refund Tools
+    # -----------------------------------------------------------------------
+
+    @tool
+    def create_refund(
+        self,
+        charge_id: Optional[str] = None,
+        payment_intent_id: Optional[str] = None,
+        amount: Optional[int] = None,
+        reason: Optional[str] = None,
+        metadata: Optional[Dict[str, str]] = None,
+        idempotency_key: Optional[str] = None,
+    ) -> dict:
+        """Create a refund against a charge.
+
+        charge_id and payment_intent_id are mutually exclusive.
+
+        Args:
+            charge_id: Charge to refund.
+            payment_intent_id: PaymentIntent to refund (alternative).
+            amount: Amount to refund (null = full remaining).
+            reason: Reason (duplicate, fraudulent, requested_by_customer).
+            metadata: Key-value metadata.
+            idempotency_key: Idempotency key.
+
+        Returns:
+            Refund object.
+
+        Raises:
+            resource_missing: If charge/PI not found.
+            charge_already_refunded: If fully refunded.
+            invalid_charge_amount: If amount > remaining.
+            refund_disputed_payment: If charge is disputed.
+        """
+        if idempotency_key:
+            idem_result = self._check_idempotency(idempotency_key, {
+                "charge_id": charge_id, "payment_intent_id": payment_intent_id,
+                "amount": amount, "reason": reason, "metadata": metadata,
+            })
+            if idem_result is not None:
+                return idem_result
+
+        self._advance_step()
+        self._check_dispute_deadlines()
+
+        # Validate mutual exclusivity
         if charge_id and payment_intent_id:
-            raise ValueError("charge_id and payment_intent_id are mutually exclusive")
+            return {"error": "parameter_missing", "message": "Provide either charge_id or payment_intent_id, not both"}
         if not charge_id and not payment_intent_id:
-            raise ValueError("Either charge_id or payment_intent_id is required")
+            return {"error": "parameter_missing", "message": "Either charge_id or payment_intent_id is required"}
 
         # Resolve charge
-        resolved_charge: Optional[Charge] = None
+        target_charge = None
         if charge_id:
-            if charge_id not in self.config.charges:
-                raise ValueError(f"Charge not found: {charge_id}")
-            resolved_charge = self.config.charges[charge_id]
-        else:
-            if payment_intent_id not in self.config.payment_intents:
-                raise ValueError(f"PaymentIntent not found: {payment_intent_id}")
-            resolved_charge = self._get_charge_for_pi(payment_intent_id)
-            if resolved_charge is None:
-                raise ValueError(f"No charge found for PaymentIntent {payment_intent_id}")
+            target_charge = self._get_charge(charge_id)
+            if target_charge is None:
+                return {"error": "resource_missing", "message": f"Charge '{charge_id}' not found"}
+        elif payment_intent_id:
+            pi = self._get_payment_intent(payment_intent_id)
+            if pi is None:
+                return {"error": "resource_missing", "message": f"PaymentIntent '{payment_intent_id}' not found"}
+            # Find charge for this PI
+            for ch in self.config.charges.values():
+                if ch.payment_intent_id == payment_intent_id and ch.captured:
+                    target_charge = ch
+                    break
+            if target_charge is None:
+                return {"error": "resource_missing", "message": f"No captured charge found for PaymentIntent '{payment_intent_id}'"}
 
-        # Validate charge is captured
-        if not resolved_charge.captured:
-            raise ValueError("Cannot refund an uncaptured charge")
+        # Validate charge is captured (D3, G35)
+        if not target_charge.captured:
+            return {"error": "charge_uncaptured",
+                    "message": "Cannot refund an uncaptured charge"}
 
-        # Check if charge is fully refunded
-        if resolved_charge.amount_refunded >= resolved_charge.amount_captured:
-            raise ValueError("Charge has already been fully refunded")
+        # Check if charge is disputed (R3, G38)
+        if target_charge.disputed:
+            # Check if there's an active dispute
+            for dispute in self.config.disputes.values():
+                if dispute.charge_id == target_charge.charge_id and dispute.status in (
+                    "needs_response", "under_review", "warning_needs_response",
+                    "warning_under_review"
+                ):
+                    return {"error": "refund_disputed_payment",
+                            "message": "Cannot refund a disputed charge while dispute is active"}
 
-        # Check for active dispute
-        active_dispute = self._get_active_dispute_for_charge(resolved_charge.charge_id)
-        if active_dispute is not None:
-            raise ValueError("Cannot refund a charge with an active dispute")
+        # Check if fully refunded (R4, G36)
+        remaining = target_charge.amount_captured - target_charge.amount_refunded
+        if remaining <= 0:
+            return {"error": "charge_already_refunded",
+                    "message": "Charge has already been fully refunded"}
 
         # Determine refund amount
-        remaining = resolved_charge.amount_captured - resolved_charge.amount_refunded
-        refund_amount = amount if amount is not None else remaining
-        if refund_amount <= 0:
-            raise ValueError("Refund amount must be positive")
-        if refund_amount > remaining:
-            raise ValueError(f"Refund amount {refund_amount} exceeds remaining unrefunded amount {remaining}")
+        if amount is None:
+            refund_amount = remaining
+        else:
+            if amount <= 0:
+                return {"error": "invalid_charge_amount", "message": "Refund amount must be positive"}
+            if amount > remaining:
+                return {"error": "invalid_charge_amount",
+                        "message": f"Refund amount {amount} exceeds remaining unrefunded {remaining}"}
+            refund_amount = amount
 
-        if metadata is None:
-            metadata = {}
-        _validate_metadata(metadata)
+        # Validate reason
+        if reason is not None and reason not in ("duplicate", "fraudulent", "requested_by_customer", "expired_uncaptured_charge"):
+            return {"error": "parameter_invalid_integer", "message": f"Invalid reason: {reason}"}
 
-        valid_reasons = {"duplicate", "fraudulent", "requested_by_customer", "expired_uncaptured_charge"}
-        if reason is not None and reason not in valid_reasons:
-            raise ValueError(f"reason must be one of: {', '.join(valid_reasons)}")
-
-        # Currency must match charge
-        refund_currency = resolved_charge.currency
+        # Validate metadata
+        meta = metadata or {}
+        meta_err = _validate_metadata(meta)
+        if meta_err:
+            return {"error": meta_err, "message": "Metadata constraints violated"}
 
         # Create refund
-        refund_id = _generate_id("re_")
+        refund_id = self._next_id("re")
         refund = Refund(
             refund_id=refund_id,
-            charge_id=resolved_charge.charge_id,
-            payment_intent_id=resolved_charge.payment_intent_id,
+            charge_id=target_charge.charge_id,
+            payment_intent_id=target_charge.payment_intent_id,
             amount=refund_amount,
-            currency=refund_currency,
-            description="",
-            metadata=metadata,
+            currency=target_charge.currency,
+            metadata=meta,
             reason=reason,
-            status="succeeded",  # Immediate settlement in this simplified model
-            created_at=step,
+            status="pending",
+            created_at=self._timestamp(),
         )
         self.config.refunds[refund_id] = refund
 
-        # Update charge
-        resolved_charge.amount_refunded += refund_amount
-        if resolved_charge.amount_refunded >= resolved_charge.amount_captured:
-            resolved_charge.refunded = True
+        # Update charge amounts
+        target_charge.amount_refunded += refund_amount
+        if target_charge.amount_refunded >= target_charge.amount_captured:
+            target_charge.refunded = True
 
-        # Update PaymentIntent amount_received (reflects captured minus refunded)
-        pi_id = resolved_charge.payment_intent_id
-        if pi_id in self.config.payment_intents:
-            pi = self.config.payment_intents[pi_id]
-            pi.amount_received = resolved_charge.amount_captured - resolved_charge.amount_refunded
+        # Create BalanceTransaction (G58)
+        self._create_balance_transaction(
+            amount=-refund_amount,
+            currency=target_charge.currency,
+            source_id=refund_id,
+            source_type="refund",
+            txn_type="refund",
+            description=f"Refund for {target_charge.description or 'charge'}",
+            fee=0,
+            status="available",
+        )
 
-        # Create exactly one balance transaction for this refund
-        if not refund.balance_transaction_created:
-            self._create_balance_transaction(
-                amount=-refund_amount,
-                currency=refund_currency,
-                source_id=refund_id,
-                source_type="refund",
-                txn_type="refund",
-                description=f"Refund for {resolved_charge.description or 'charge'}",
-                status="available",
-                fee=0,
-            )
-            refund.balance_transaction_created = True
-
-        # Handle fraudulent reason - blocklist
+        # Handle fraudulent refund blocklist (R10, G49)
         if reason == "fraudulent":
-            pm_id = resolved_charge.payment_method_id
-            if pm_id in self.config.payment_methods:
-                pm = self.config.payment_methods[pm_id]
-                pm.is_blocked = True
-                if pm.card and pm.card.get("fingerprint"):
-                    self.config.blocked_fingerprints.add(str(pm.card["fingerprint"]))
-            # Block customer email
-            if resolved_charge.customer_id and resolved_charge.customer_id in self.config.customers:
-                cust = self.config.customers[resolved_charge.customer_id]
-                if cust.email:
-                    self.config.blocked_emails.add(cust.email)
+            # Find the card fingerprint from the payment method
+            if target_charge.payment_method_id:
+                pm = self._get_payment_method(target_charge.payment_method_id)
+                if pm and pm.type == "card" and pm.card:
+                    self._block_card_fingerprint(pm.card.fingerprint)
+
+            # Block the customer's email
+            if target_charge.customer_id:
+                customer = self._get_customer(target_charge.customer_id)
+                if customer and customer.email:
+                    self._block_email(customer.email)
 
         result = refund.model_dump()
+
         if idempotency_key:
-            self._store_idempotency(idempotency_key, params, result)
+            self._store_idempotency(idempotency_key, {
+                "charge_id": charge_id, "payment_intent_id": payment_intent_id,
+                "amount": amount, "reason": reason, "metadata": metadata,
+            }, result)
+
         return result
 
     @tool
     def retrieve_refund(self, refund_id: str) -> dict:
-        """Retrieves a Refund by ID.
+        """Retrieve a Refund by ID.
 
         Args:
-            refund_id: The ID of the refund to retrieve.
+            refund_id: ID of the refund.
 
         Returns:
-            Dictionary with the Refund.
+            Refund object.
+
+        Raises:
+            resource_missing: If not found.
         """
-        self._increment_step()
-        if refund_id not in self.config.refunds:
-            raise ValueError(f"Refund not found: {refund_id}")
-        return self.config.refunds[refund_id].model_dump()
+        refund = self._get_refund(refund_id)
+        if refund is None:
+            return {"error": "resource_missing", "message": f"Refund '{refund_id}' not found"}
+        return refund.model_dump()
 
     @tool
     def update_refund(self, refund_id: str, metadata: Optional[Dict[str, str]] = None) -> dict:
-        """Updates a Refund's metadata only.
+        """Update metadata on a refund.
 
         Args:
-            refund_id: The ID of the refund to update.
+            refund_id: ID of the refund.
             metadata: New metadata.
 
         Returns:
-            Dictionary with the updated Refund.
+            Updated Refund object.
+
+        Raises:
+            resource_missing: If not found.
         """
-        self._increment_step()
-        if refund_id not in self.config.refunds:
-            raise ValueError(f"Refund not found: {refund_id}")
-        refund = self.config.refunds[refund_id]
+        refund = self._get_refund(refund_id)
+        if refund is None:
+            return {"error": "resource_missing", "message": f"Refund '{refund_id}' not found"}
+
         if metadata is not None:
-            _validate_metadata(metadata)
+            meta_err = _validate_metadata(metadata)
+            if meta_err:
+                return {"error": meta_err, "message": "Metadata constraints violated"}
             refund.metadata = metadata
+
         return refund.model_dump()
 
     @tool
     def cancel_refund(self, refund_id: str) -> dict:
-        """Cancels a pending refund. Only works while refund is pending.
+        """Cancel a pending refund.
+
+        Only works if status is pending.
 
         Args:
-            refund_id: The ID of the refund to cancel.
+            refund_id: ID of the refund.
 
         Returns:
-            Dictionary with the canceled Refund.
+            Canceled Refund object.
+
+        Raises:
+            resource_missing: If not found.
+            status_transition_invalid: If not pending.
         """
-        self._increment_step()
-        if refund_id not in self.config.refunds:
-            raise ValueError(f"Refund not found: {refund_id}")
-        refund = self.config.refunds[refund_id]
+        refund = self._get_refund(refund_id)
+        if refund is None:
+            return {"error": "resource_missing", "message": f"Refund '{refund_id}' not found"}
+
         if refund.status != "pending":
-            raise ValueError(f"Cannot cancel refund in {refund.status} status. Only pending refunds can be canceled.")
+            return {"error": "status_transition_invalid",
+                    "message": f"Cannot cancel refund in status '{refund.status}'"}
 
         refund.status = "canceled"
 
-        # Restore charge's refunded amount
-        if refund.charge_id in self.config.charges:
-            charge = self.config.charges[refund.charge_id]
+        # Revert the charge amounts
+        charge = self._get_charge(refund.charge_id)
+        if charge:
             charge.amount_refunded -= refund.amount
-            if charge.amount_refunded < charge.amount_captured:
-                charge.refunded = False
+            if charge.amount_refunded < 0:
+                charge.amount_refunded = 0
+            charge.refunded = False
 
         return refund.model_dump()
 
     @tool
-    def list_refunds(self, charge_id: Optional[str] = None,
-                      payment_intent_id: Optional[str] = None,
-                      limit: int = 10,
-                      starting_after: Optional[str] = None) -> dict:
-        """Lists Refunds with pagination.
+    def list_refunds(
+        self,
+        charge_id: Optional[str] = None,
+        payment_intent_id: Optional[str] = None,
+        limit: int = 10,
+        starting_after: Optional[str] = None,
+    ) -> dict:
+        """List Refunds with pagination.
 
         Args:
-            charge_id: Filter by charge ID.
-            payment_intent_id: Filter by payment intent ID.
-            limit: Number of items. 1-100.
+            charge_id: Filter by charge.
+            payment_intent_id: Filter by PaymentIntent.
+            limit: Max results (1-100, default 10).
             starting_after: Cursor for pagination.
 
         Returns:
-            Dictionary with data and has_more flag.
+            Dict with 'data' and 'has_more'.
         """
-        self._increment_step()
-        if limit < 1 or limit > 100:
-            raise ValueError("limit must be between 1 and 100")
+        limit = max(1, min(100, limit))
 
-        refunds = list(self.config.refunds.values())
-        if charge_id:
-            refunds = [r for r in refunds if r.charge_id == charge_id]
-        if payment_intent_id:
-            refunds = [r for r in refunds if r.payment_intent_id == payment_intent_id]
+        items = list(self.config.refunds.values())
 
-        refunds.sort(key=lambda r: r.refund_id)
+        if charge_id is not None:
+            items = [r for r in items if r.charge_id == charge_id]
+        if payment_intent_id is not None:
+            items = [r for r in items if r.payment_intent_id == payment_intent_id]
 
-        if starting_after:
-            idx = next((i for i, r in enumerate(refunds) if r.refund_id == starting_after), -1)
-            if idx >= 0:
-                refunds = refunds[idx + 1:]
+        return self._paginate(items, limit, starting_after, id_field="refund_id")
 
-        refunds = refunds[:limit]
-        has_more = len(refunds) == limit
-
-        return {"data": [r.model_dump() for r in refunds], "has_more": has_more}
-
-    # ======================================================================
-    # TOOLS - Disputes
-    # ======================================================================
+    # -----------------------------------------------------------------------
+    # Dispute Tools
+    # -----------------------------------------------------------------------
 
     @tool
     def retrieve_dispute(self, dispute_id: str) -> dict:
-        """Retrieves a Dispute by ID.
+        """Retrieve a Dispute by ID.
 
         Args:
-            dispute_id: The ID of the dispute to retrieve.
+            dispute_id: ID of the dispute.
 
         Returns:
-            Dictionary with the Dispute.
+            Dispute object.
+
+        Raises:
+            resource_missing: If not found.
         """
-        self._increment_step()
-        if dispute_id not in self.config.disputes:
-            raise ValueError(f"Dispute not found: {dispute_id}")
-        return self.config.disputes[dispute_id].model_dump()
+        dispute = self._get_dispute(dispute_id)
+        if dispute is None:
+            return {"error": "resource_missing", "message": f"Dispute '{dispute_id}' not found"}
+        return dispute.model_dump()
 
     @tool
-    def update_dispute(self, dispute_id: str, evidence: Optional[Dict[str, str]] = None,
-                        metadata: Optional[Dict[str, str]] = None,
-                        submit: bool = False) -> dict:
-        """Updates evidence or metadata on a dispute. Submit evidence to the issuer for review.
+    def update_dispute(
+        self,
+        dispute_id: str,
+        evidence: Optional[Dict[str, str]] = None,
+        metadata: Optional[Dict[str, str]] = None,
+        submit: bool = False,
+    ) -> dict:
+        """Update evidence or metadata on a dispute.
+
+        If evidence is provided, replaces all evidence fields.
+        If submit=true, transitions to under_review.
 
         Args:
-            dispute_id: The ID of the dispute to update.
-            evidence: Evidence fields. Replaces existing. Combined 150,000 char limit.
+            dispute_id: ID of the dispute.
+            evidence: Evidence fields (dict of field_name -> value).
             metadata: New metadata.
-            submit: If true, submits evidence immediately to issuer. Transition to under_review.
+            submit: If true, submit evidence immediately.
 
         Returns:
-            Dictionary with the updated Dispute.
+            Updated Dispute object.
+
+        Raises:
+            resource_missing: If not found.
+            status_transition_invalid: If wrong status.
+            parameter_invalid_integer: If evidence too large.
         """
-        self._increment_step()
-        if dispute_id not in self.config.disputes:
-            raise ValueError(f"Dispute not found: {dispute_id}")
-        dispute = self.config.disputes[dispute_id]
+        dispute = self._get_dispute(dispute_id)
+        if dispute is None:
+            return {"error": "resource_missing", "message": f"Dispute '{dispute_id}' not found"}
 
+        # Check status allows update (G43)
         if dispute.status in ("won", "lost", "prevented", "warning_closed"):
-            raise ValueError(f"Cannot update dispute in {dispute.status} status")
+            return {"error": "status_transition_invalid",
+                    "message": f"Cannot update dispute in status '{dispute.status}'"}
 
-        # Check if past due
-        due_by = dispute.evidence_details.get("due_by", 0)
-        if due_by > 0 and self.config.current_step > due_by:
-            dispute.status = "lost"
-            dispute.evidence_details["past_due"] = True
-            raise ValueError("Evidence deadline has passed. Dispute has been lost.")
+        if submit and dispute.status not in ("needs_response", "warning_needs_response"):
+            return {"error": "status_transition_invalid",
+                    "message": f"Cannot submit evidence in status '{dispute.status}'"}
 
+        # Update evidence if provided
         if evidence is not None:
-            total_evidence_chars = sum(len(v) for v in evidence.values() if isinstance(v, str))
-            if total_evidence_chars > 150000:
-                raise ValueError(f"Combined evidence fields exceed 150,000 characters (got {total_evidence_chars})")
-            dispute.evidence = evidence
+            total_chars = sum(len(v or "") for k, v in evidence.items() if isinstance(v, str))
+            if total_chars > 150000:
+                return {"error": "parameter_invalid_integer",
+                        "message": "Combined evidence exceeds 150,000 character limit"}
 
+            # Validate evidence field names
+            for k in evidence:
+                if k not in EVIDENCE_FIELDS:
+                    return {"error": "parameter_invalid_integer",
+                            "message": f"Unknown evidence field: {k}"}
+
+            # Replace evidence
+            dispute.evidence = {k: v for k, v in evidence.items() if v is not None}
+            dispute.evidence_details.has_evidence = bool(dispute.evidence)
+
+        # Update metadata
         if metadata is not None:
-            _validate_metadata(metadata)
+            meta_err = _validate_metadata(metadata)
+            if meta_err:
+                return {"error": meta_err, "message": "Metadata constraints violated"}
             dispute.metadata = metadata
 
+        # Submit evidence
         if submit:
-            dispute.evidence_details["has_evidence"] = True
-            dispute.evidence_details["submission_count"] += 1
             dispute.status = "under_review"
+            dispute.evidence_details.submission_count += 1
 
+        self._check_dispute_deadlines()
         return dispute.model_dump()
 
     @tool
     def close_dispute(self, dispute_id: str) -> dict:
-        """Accepts the dispute. Forgoes evidence submission. Status becomes lost.
+        """Accept a dispute and transition to lost.
 
         Args:
-            dispute_id: The ID of the dispute to close.
+            dispute_id: ID of the dispute.
 
         Returns:
-            Dictionary with the updated Dispute.
+            Closed Dispute object (status=lost).
+
+        Raises:
+            resource_missing: If not found.
+            status_transition_invalid: If already resolved.
         """
-        self._increment_step()
-        if dispute_id not in self.config.disputes:
-            raise ValueError(f"Dispute not found: {dispute_id}")
-        dispute = self.config.disputes[dispute_id]
+        dispute = self._get_dispute(dispute_id)
+        if dispute is None:
+            return {"error": "resource_missing", "message": f"Dispute '{dispute_id}' not found"}
 
         if dispute.status in ("won", "lost", "prevented", "warning_closed"):
-            raise ValueError(f"Cannot close dispute in {dispute.status} status")
+            return {"error": "status_transition_invalid",
+                    "message": f"Cannot close dispute in status '{dispute.status}'"}
 
         dispute.status = "lost"
         return dispute.model_dump()
 
     @tool
-    def list_disputes(self, limit: int = 10, starting_after: Optional[str] = None,
-                       ending_before: Optional[str] = None) -> dict:
-        """Lists Disputes with pagination.
+    def list_disputes(
+        self,
+        limit: int = 10,
+        starting_after: Optional[str] = None,
+        ending_before: Optional[str] = None,
+    ) -> dict:
+        """List Disputes with pagination.
 
         Args:
-            limit: Number of items. 1-100.
-            starting_after: Cursor for pagination.
-            ending_before: Cursor for pagination.
+            limit: Max results (1-100, default 10).
+            starting_after: Cursor for forward pagination.
+            ending_before: Cursor for backward pagination.
 
         Returns:
-            Dictionary with data and has_more flag.
+            Dict with 'data' and 'has_more'.
         """
-        self._increment_step()
-        if limit < 1 or limit > 100:
-            raise ValueError("limit must be between 1 and 100")
+        limit = max(1, min(100, limit))
 
-        disputes = list(self.config.disputes.values())
-        disputes.sort(key=lambda d: d.dispute_id)
+        items = list(self.config.disputes.values())
+        return self._paginate(items, limit, starting_after, ending_before, "dispute_id")
 
-        if starting_after:
-            idx = next((i for i, d in enumerate(disputes) if d.dispute_id == starting_after), -1)
-            if idx >= 0:
-                disputes = disputes[idx + 1:]
-        elif ending_before:
-            idx = next((i for i, d in enumerate(disputes) if d.dispute_id == ending_before), -1)
-            if idx >= 0:
-                disputes = disputes[:idx]
-
-        disputes = disputes[:limit]
-        has_more = len(disputes) == limit
-
-        return {"data": [d.model_dump() for d in disputes], "has_more": has_more}
-
-    # ======================================================================
-    # TOOLS - Balance
-    # ======================================================================
+    # -----------------------------------------------------------------------
+    # Balance Tools
+    # -----------------------------------------------------------------------
 
     @tool
     def retrieve_balance(self) -> dict:
-        """Retrieves the account balance, showing available and pending funds per currency.
+        """Retrieve the account balance.
+
+        Returns available and pending funds per currency, derived from
+        BalanceTransactions.
 
         Returns:
-            Dictionary with the Balance object.
+            List of Balance objects (one per currency with activity).
         """
-        self._increment_step()
-        # Sync all known currencies to the model
-        for currency in list(self.config.internal_balances.keys()):
-            self._sync_balance_model(currency)
-        return self.config.balance.model_dump()
+        # Group balance transactions by currency
+        currency_txns: Dict[str, List[BalanceTransaction]] = {}
+        for txn in self.config.balance_transactions.values():
+            cur = txn.currency
+            if cur not in currency_txns:
+                currency_txns[cur] = []
+            currency_txns[cur].append(txn)
+
+        balances = []
+        for currency, txns in sorted(currency_txns.items()):
+            available_amount = 0
+            pending_amount = 0
+            available_sources: Dict[str, int] = {}
+            pending_sources: Dict[str, int] = {}
+
+            for txn in txns:
+                if txn.status == "available":
+                    available_amount += txn.net
+                    src = txn.source_type
+                    available_sources[src] = available_sources.get(src, 0) + txn.net
+                else:
+                    pending_amount += txn.net
+                    src = txn.source_type
+                    pending_sources[src] = pending_sources.get(src, 0) + txn.net
+
+            balance = Balance(
+                currency=currency,
+                available=[BalanceEntry(amount=available_amount, source_types=available_sources)],
+                pending=[BalanceEntry(amount=pending_amount, source_types=pending_sources)],
+            )
+            balances.append(balance.model_dump())
+
+        return {"data": balances, "object": "balance"}
 
     @tool
-    def list_balance_transactions(self, payout_id: Optional[str] = None,
-                                   limit: int = 10,
-                                   starting_after: Optional[str] = None,
-                                   ending_before: Optional[str] = None,
-                                   type: Optional[str] = None) -> dict:
-        """Lists BalanceTransactions with pagination.
+    def list_balance_transactions(
+        self,
+        payout_id: Optional[str] = None,
+        limit: int = 10,
+        starting_after: Optional[str] = None,
+        ending_before: Optional[str] = None,
+        type: Optional[str] = None,
+    ) -> dict:
+        """List BalanceTransactions with pagination.
 
         Args:
-            payout_id: Filter by payout ID.
-            limit: Number of items. 1-100.
-            starting_after: Cursor for pagination.
-            ending_before: Cursor for pagination.
+            payout_id: Filter by payout.
+            limit: Max results (1-100, default 10).
+            starting_after: Cursor for forward pagination.
+            ending_before: Cursor for backward pagination.
             type: Filter by transaction type.
 
         Returns:
-            Dictionary with data and has_more flag.
+            Dict with 'data' and 'has_more'.
         """
-        self._increment_step()
-        if limit < 1 or limit > 100:
-            raise ValueError("limit must be between 1 and 100")
+        limit = max(1, min(100, limit))
 
-        txs = list(self.config.balance_transactions.values())
-        if type:
-            txs = [t for t in txs if t.type == type]
+        items = list(self.config.balance_transactions.values())
 
-        txs.sort(key=lambda t: t.balance_transaction_id)
+        if payout_id is not None:
+            items = [t for t in items if t.source_id == payout_id]
+        if type is not None:
+            items = [t for t in items if t.type == type]
 
-        if starting_after:
-            idx = next((i for i, t in enumerate(txs) if t.balance_transaction_id == starting_after), -1)
-            if idx >= 0:
-                txs = txs[idx + 1:]
-        elif ending_before:
-            idx = next((i for i, t in enumerate(txs) if t.balance_transaction_id == ending_before), -1)
-            if idx >= 0:
-                txs = txs[:idx]
+        return self._paginate(items, limit, starting_after, ending_before, "balance_transaction_id")
 
-        txs = txs[:limit]
-        has_more = len(txs) == limit
+    # -----------------------------------------------------------------------
+    # Simulated dispute creation (for testing disputed charges)
+    # -----------------------------------------------------------------------
 
-        return {"data": [t.model_dump() for t in txs], "has_more": has_more}
+    def _create_dispute_for_charge(self, charge_id: str, reason: str = "fraudulent") -> Optional[Dispute]:
+        """Simulate a dispute being created for a charge (background process).
 
+        This is not a tool but an internal method for testing.
+        """
+        charge = self._get_charge(charge_id)
+        if charge is None or not charge.captured:
+            return None
+
+        # Check if dispute already exists
+        for d in self.config.disputes.values():
+            if d.charge_id == charge_id and d.status not in ("won", "lost", "prevented", "warning_closed"):
+                return None
+
+        dispute_id = self._next_id("du")
+        now_step = self._now_step()
+
+        dispute = Dispute(
+            dispute_id=dispute_id,
+            charge_id=charge_id,
+            payment_intent_id=charge.payment_intent_id,
+            amount=charge.amount_captured - charge.amount_refunded,
+            currency=charge.currency,
+            reason=reason,
+            status="needs_response",
+            evidence_details=EvidenceDetails(
+                due_by=now_step + 7,  # 7 steps deadline (G47)
+                has_evidence=False,
+                past_due=False,
+                submission_count=0,
+            ),
+            is_charge_refundable=True,
+            created_at=self._timestamp(),
+            created_step=now_step,
+        )
+        self.config.disputes[dispute_id] = dispute
+
+        # Mark charge as disputed (G66)
+        charge.disputed = True
+
+        # Create balance transaction for dispute fee
+        dispute_fee = 1500  # $15.00 dispute fee in cents
+        self._create_balance_transaction(
+            amount=-dispute_fee,
+            currency=charge.currency,
+            source_id=dispute_id,
+            source_type="dispute",
+            txn_type="dispute",
+            description=f"Dispute fee for {charge.description or 'charge'}",
+            fee=dispute_fee,
+            fee_details=[FeeDetail(amount=dispute_fee, currency=charge.currency, type="dispute_fee")],
+            status="pending",
+        )
+
+        return dispute
+
+
+# ---------------------------------------------------------------------------
+# Module Exports
+# ---------------------------------------------------------------------------
+
+DATABASE_SCHEMA = [
+    Address, BillingDetails, CardDetails, Outcome, EvidenceDetails, FeeDetail,
+    Customer, PaymentMethod, PaymentIntent, Charge, Refund, Dispute,
+    BalanceEntry, Balance, BalanceTransaction,
+    PaymentGatewayState,
+]
 
 TOOL_CLASS = PaymentGateway

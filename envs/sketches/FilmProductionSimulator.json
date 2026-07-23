@@ -1,0 +1,417 @@
+{
+  "name": "FilmProductionSimulator",
+  "description": "A film production scheduling-and-budget simulation where the agent acts as line producer. The agent must schedule 12 scenes, assign cast, allocate crew departments, choose locations, and manage a $500,000 budget to achieve a target quality score of 75/100. Hidden mechanics include actor chemistry networks, availability windows, crew fatigue accumulation, location permit expiry, post-production buffer pressure, and department budget thresholds. Discovery requires iterative probing via `test_screening`, `schedule_scene` failures, and comparing final quality breakdowns.",
+  "domain": "film",
+  "entities": [
+    {
+      "name": "ProductionState",
+      "fields": [
+        {
+          "name": "is_active",
+          "type": "boolean",
+          "description": "True while the episode is ongoing. Set to false after produce_film is called successfully or call_limit (200) exceeded."
+        },
+        {
+          "name": "current_day",
+          "type": "integer",
+          "description": "Current production day (1-30). Advances when scenes are scheduled on later days; initially 1."
+        },
+        {
+          "name": "total_budget",
+          "type": "float",
+          "description": "Total production budget ($500,000). Fixed."
+        },
+        {
+          "name": "remaining_budget",
+          "type": "float",
+          "description": "Unspent budget after scheduling scenes, test screenings, and budget adjustments. Decreases on schedule_scene and test_screening."
+        },
+        {
+          "name": "scenes_completed",
+          "type": "integer",
+          "description": "Number of scenes successfully scheduled (0-12). Must reach 12 for produce_film to succeed."
+        },
+        {
+          "name": "total_calls",
+          "type": "integer",
+          "description": "Cumulative tool call count, incremented on every call. Episode ends as loss if reaches 200 before success."
+        },
+        {
+          "name": "call_limit",
+          "type": "integer",
+          "description": "Maximum allowed tool calls (200). Fixed."
+        },
+        {
+          "name": "target_quality",
+          "type": "integer",
+          "description": "Minimum overall quality score required for success (75). Fixed."
+        },
+        {
+          "name": "film_produced",
+          "type": "boolean",
+          "description": "True after produce_film is called and film is completed. No further scheduling allowed."
+        },
+        {
+          "name": "final_quality_score",
+          "type": "integer",
+          "description": "The overall_score from the final quality breakdown, populated after produce_film."
+        },
+        {
+          "name": "schedule_locked",
+          "type": "boolean",
+          "description": "True after produce_film is called; blocks schedule_scene and remove_scene."
+        },
+        {
+          "name": "episode_script_id",
+          "type": "string",
+          "description": "Identifies which script scenario is active (e.g., 'Concrete Horizons'), determining scene, cast, and location details plus hidden values."
+        }
+      ]
+    },
+    {
+      "name": "Scene",
+      "fields": [
+        {
+          "name": "scene_id",
+          "type": "string",
+          "description": "Unique identifier (scene_01 through scene_12)."
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "description": "Short description (e.g., 'Opening: City Street Morning')."
+        },
+        {
+          "name": "duration_days",
+          "type": "float",
+          "description": "Number of consecutive shooting days required (0.5, 1.0, or 1.5)."
+        },
+        {
+          "name": "required_cast",
+          "type": "list[string]",
+          "description": "List of cast_member IDs needed for this scene (e.g., ['cast_01','cast_03'])."
+        },
+        {
+          "name": "requires_post_heavy",
+          "type": "boolean",
+          "description": "True if the scene requires significant VFX/post-work, making it sensitive to late scheduling."
+        },
+        {
+          "name": "preferred_location_type",
+          "type": "string",
+          "description": "Indoor or outdoor. No penalty for mismatch, but matching enables certain hidden chemistry bonuses."
+        },
+        {
+          "name": "story_order",
+          "type": "integer",
+          "description": "Scene's position in the screenplay (1-12). Used in narrative coherence quality calculation."
+        }
+      ]
+    },
+    {
+      "name": "CastMember",
+      "fields": [
+        {
+          "name": "cast_id",
+          "type": "string",
+          "description": "Unique identifier (cast_01 through cast_07)."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Actor name (e.g., 'Jordan Hayes')."
+        },
+        {
+          "name": "daily_rate",
+          "type": "float",
+          "description": "Per-day actor fee in USD ($232-$500)."
+        },
+        {
+          "name": "tier",
+          "type": "string",
+          "description": "'lead', 'supporting', or 'ensemble'. Leads cost more and appear in more scenes."
+        },
+        {
+          "name": "strength",
+          "type": "integer",
+          "description": "Base acting quality contribution (1-10). Visible to agent."
+        },
+        {
+          "name": "hidden_available_start",
+          "type": "integer",
+          "description": "First day the actor is available (1-30). Hidden."
+        },
+        {
+          "name": "hidden_available_end",
+          "type": "integer",
+          "description": "Last day the actor is available (1-30). Hidden."
+        },
+        {
+          "name": "hidden_chemistry_map",
+          "type": "dict",
+          "description": "Maps another cast_id to an integer bonus/penalty (-5 to +15) that applies when both appear in the same scene. Hidden."
+        }
+      ]
+    },
+    {
+      "name": "CrewDepartment",
+      "fields": [
+        {
+          "name": "dept_id",
+          "type": "string",
+          "description": "Unique identifier: 'camera', 'grip_electric', 'art', 'sound', 'costume'."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Display name (e.g., 'Camera Department')."
+        },
+        {
+          "name": "base_daily_cost",
+          "type": "float",
+          "description": "Fixed cost per shooting day this department works ($600-$2,200)."
+        },
+        {
+          "name": "quality_multiplier",
+          "type": "float",
+          "description": "How much this department contributes to quality (0.7-1.0). Visible."
+        },
+        {
+          "name": "fatigue_counter",
+          "type": "integer",
+          "description": "Consecutive days worked without a rest day. Hidden; increments on schedule_scene."
+        },
+        {
+          "name": "fatigue_threshold",
+          "type": "integer",
+          "description": "Consecutive days after which fatigue penalties begin (6). Hidden."
+        },
+        {
+          "name": "fatigue_penalty_per_day",
+          "type": "float",
+          "description": "Quality contribution reduced by this fraction per day above threshold (0.02). Hidden."
+        }
+      ]
+    },
+    {
+      "name": "Location",
+      "fields": [
+        {
+          "name": "location_id",
+          "type": "string",
+          "description": "Unique identifier (loc_01 through loc_05)."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Display name (e.g., 'Riverside Warehouse')."
+        },
+        {
+          "name": "type",
+          "type": "string",
+          "description": "'indoor' or 'outdoor'."
+        },
+        {
+          "name": "daily_cost",
+          "type": "float",
+          "description": "Per-day location fee ($400-$1,200)."
+        },
+        {
+          "name": "hidden_permit_start",
+          "type": "integer",
+          "description": "First day the location's permit is valid. Hidden."
+        },
+        {
+          "name": "hidden_permit_end",
+          "type": "integer",
+          "description": "Last day the location's permit is valid. Hidden."
+        }
+      ]
+    },
+    {
+      "name": "ScheduleEntry",
+      "fields": [
+        {
+          "name": "entry_id",
+          "type": "integer",
+          "description": "Auto-incrementing identifier."
+        },
+        {
+          "name": "scene_id",
+          "type": "string",
+          "description": "Which scene is scheduled."
+        },
+        {
+          "name": "start_day",
+          "type": "integer",
+          "description": "First day of shooting this scene."
+        },
+        {
+          "name": "assigned_cast",
+          "type": "list[string]",
+          "description": "cast_id values assigned to the scene's required roles."
+        },
+        {
+          "name": "assigned_depts",
+          "type": "list[string]",
+          "description": "dept_id values working the scene (all 5 departments every scene day)."
+        },
+        {
+          "name": "location_id",
+          "type": "string",
+          "description": "Location used."
+        },
+        {
+          "name": "daily_cost",
+          "type": "float",
+          "description": "Total per-day cost (cast rates + department costs + location fee)."
+        },
+        {
+          "name": "scene_quality_contribution",
+          "type": "float",
+          "description": "Quality points this scene contributed; computed after produce_film."
+        }
+      ]
+    },
+    {
+      "name": "QualityBreakdown",
+      "fields": [
+        {
+          "name": "acting_score",
+          "type": "integer",
+          "description": "0-100 sub-score from cast strength and chemistry."
+        },
+        {
+          "name": "cinematography_score",
+          "type": "integer",
+          "description": "0-100 sub-score from camera department, affected by fatigue and budget allocation."
+        },
+        {
+          "name": "sound_score",
+          "type": "integer",
+          "description": "0-100 sub-score from sound department, affected by fatigue."
+        },
+        {
+          "name": "production_design_score",
+          "type": "integer",
+          "description": "0-100 sub-score from art department, fatigue, and location-type appropriateness."
+        },
+        {
+          "name": "post_production_score",
+          "type": "integer",
+          "description": "0-100 sub-score penalized if post-heavy scenes are scheduled too close to wrap (last 5 days)."
+        },
+        {
+          "name": "narrative_coherence_score",
+          "type": "integer",
+          "description": "0-100 based on deviation of shooting order from story order."
+        },
+        {
+          "name": "overall_score",
+          "type": "integer",
+          "description": "Weighted average of all sub-scores (acting 20%, cinematography 15%, sound 10%, production_design 15%, post_production 15%, narrative_coherence 10%, budget_efficiency 15%)."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "view_script",
+      "description": "Returns the list of all 12 Scene objects with visible fields (scene_id, title, duration_days, required_cast, requires_post_heavy, preferred_location_type, story_order). No side effects. Always succeeds.",
+      "parameters": []
+    },
+    {
+      "name": "view_cast",
+      "description": "Returns the list of all 7 CastMember objects with visible fields (cast_id, name, daily_rate, tier, strength). Hidden fields (hidden_available_start, hidden_available_end, hidden_chemistry_map) are not returned. No side effects.",
+      "parameters": []
+    },
+    {
+      "name": "view_crew",
+      "description": "Returns the list of all 5 CrewDepartment objects with visible fields (dept_id, name, base_daily_cost, quality_multiplier). Hidden fields (fatigue_counter, fatigue_threshold, fatigue_penalty_per_day) not returned. No side effects.",
+      "parameters": []
+    },
+    {
+      "name": "view_locations",
+      "description": "Returns the list of all 5 Location objects with visible fields (location_id, name, type, daily_cost). Hidden fields (hidden_permit_start, hidden_permit_end) not returned. No side effects.",
+      "parameters": []
+    },
+    {
+      "name": "view_budget",
+      "description": "Returns a budget topsheet showing total_budget, remaining_budget, and a breakdown table of spending per department (cast, camera, grip_electric, art, sound, costume, locations, post_production) and how much remains in each. No side effects.",
+      "parameters": []
+    },
+    {
+      "name": "adjust_budget",
+      "description": "Moves budget between departments. Parameters: department_id (one of 'cast', 'camera', 'grip_electric', 'art', 'sound', 'costume', 'locations', 'post_production'), amount (float, positive to increase that department's allocation, negative to decrease). Validates that the source department has sufficient funds. Total budget across departments is conserved. Fails if amount would make any department's allocation negative or if total post_production allocation would drop below 5% of total budget. Returns the updated budget topsheet. Each department has a hidden minimum effective threshold; if its allocation falls below that threshold, that department's quality contribution is multiplied by 0.5 in the final computation.",
+      "parameters": [
+        {
+          "name": "department_id",
+          "type": "string",
+          "description": "Identifier of the department to adjust. Must be one of: 'cast', 'camera', 'grip_electric', 'art', 'sound', 'costume', 'locations', 'post_production'."
+        },
+        {
+          "name": "amount",
+          "type": "float",
+          "description": "Amount to add (positive) or subtract (negative) from the department's allocation. The difference is taken from or added to an implicit 'reserve' pool, but functionally the tool redistributes budget; the source department with sufficient funds is automatically chosen."
+        }
+      ]
+    },
+    {
+      "name": "schedule_scene",
+      "description": "Schedules a scene for shooting. Checks: (1) Each assigned cast member must be available on all days of the shoot; if not, fails with message '[Actor Name] is unavailable on day [X] — prior commitment conflicts.' (2) The location's permit window must cover the full shoot; if not, fails with message 'Location [name] permit not valid for day [X] — permits run from day [A] to day [B].' which reveals the exact permit window for that location. (3) The scene must not overlap any previously scheduled scene. (4) Sufficient remaining budget must exist to cover total cost (daily_cost * duration_days). On success: creates a ScheduleEntry, deducts total cost from remaining_budget, advances current_day to start_day + duration_days if later, increments scenes_completed. Increments fatigue_counter for each CrewDepartment. Returns the ScheduleEntry summary.",
+      "parameters": [
+        {
+          "name": "scene_id",
+          "type": "string",
+          "description": "ID of the scene to schedule (e.g., 'scene_01')."
+        },
+        {
+          "name": "start_day",
+          "type": "integer",
+          "description": "Day shooting begins. Must be >= current_day and <= 30."
+        },
+        {
+          "name": "cast_assignments",
+          "type": "dict",
+          "description": "Mapping from required cast role cast_id (from scene's required_cast) to the assigned cast member ID. Must exactly cover all required cast."
+        },
+        {
+          "name": "location_id",
+          "type": "string",
+          "description": "Location ID for the shoot (e.g., 'loc_02')."
+        }
+      ]
+    },
+    {
+      "name": "remove_scene",
+      "description": "Removes a previously scheduled scene from the schedule. Refunds 80% of its cost to remaining_budget (20% restocking penalty). Resets crew fatigue counters appropriately (decrements counters for days no longer worked). Fails if the scene's shooting days are in the past relative to current_day (i.e., start_day < current_day and start_day + duration_days - 1 < current_day). Returns success message with refund amount.",
+      "parameters": [
+        {
+          "name": "entry_id",
+          "type": "integer",
+          "description": "ID of the ScheduleEntry to remove."
+        }
+      ]
+    },
+    {
+      "name": "view_schedule",
+      "description": "Returns a chronologically ordered list of all ScheduleEntry objects with full visible details (entry_id, scene_id, start_day, assigned_cast, assigned_depts, location_id, daily_cost). Also returns current_day, scenes_completed, and a calendar view showing occupied days. No side effects.",
+      "parameters": []
+    },
+    {
+      "name": "test_screening",
+      "description": "Runs a mid-production quality assessment. Costs $15,000 from remaining_budget. Fails if remaining_budget < $15,000 or if fewer than 6 scenes have been scheduled. Returns a QualityBreakdown computed from only scenes scheduled so far. Acts as the primary discovery tool: provides partial insight into hidden mechanics (e.g., lower acting_score than expected reveals chemistry penalties; lower cinematography_score reveals fatigue; post_production_score is 'N/A' until all 12 scenes are scheduled).",
+      "parameters": []
+    },
+    {
+      "name": "produce_film",
+      "description": "Locks the schedule and computes the final film quality. Precondition: scenes_completed == 12 and schedule_locked == false. Computes the full QualityBreakdown using all schedules, applying: actor chemistry bonuses/penalties per scene, crew fatigue penalties on cinematography/sound/production design scores, budget efficiency multipliers (if a department's allocation is below its hidden threshold, its contribution is halved), narrative coherence penalty (based on shooting order vs. story order), and post-production penalty (each post-heavy scene ending in the last 5 days reduces post_production_score by 10). Sets film_produced=true, schedule_locked=true, is_active=false. Returns the full QualityBreakdown. If overall_score >= 75, episode is won.",
+      "parameters": []
+    },
+    {
+      "name": "status",
+      "description": "Returns a read-only snapshot of ProductionState fields: is_active, current_day, remaining_budget, scenes_completed, total_calls, call_limit, target_quality, film_produced, schedule_locked. No side effects.",
+      "parameters": []
+    }
+  ]
+}

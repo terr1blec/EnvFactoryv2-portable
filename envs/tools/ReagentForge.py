@@ -1,761 +1,645 @@
 """
-ReagentForge — a chemistry laboratory synthesis discovery environment
-where the agent must discover a hidden reaction network to synthesize
-a target compound (Copper(II) Sulfate).
+ReagentForge — a chemistry laboratory synthesis discovery environment.
+
+The agent discovers a hidden reaction network by systematically mixing substances,
+controlling temperature, using catalysts, and managing contamination, in order to
+synthesize a target compound (Copper(II) Sulfate).
 """
 
-from pydantic import BaseModel, Field
+from __future__ import annotations
+
 from typing import Dict, List, Optional
 
+from pydantic import BaseModel, Field
 from src.utils.decorator import tool
 
-# ---------------------------------------------------------------------------
-# Internal hidden reaction data (not exposed to the agent via any tool)
-# ---------------------------------------------------------------------------
 
-_REACTIONS = [
-    # R1: Cu + S -> CuS  (hot)
-    {
-        "reactants": {"copper": 1.0, "sulfur": 1.0},
-        "products": {"copper_sulfide": 1.0},
-        "required_temperature": "hot",
-        "catalyst_required": None,
-        "hazard": None,
-        "yield_base": 0.90,
-    },
-    # R2: 2CuS + 3O2 -> 2CuO + 2SO2  (very_hot, toxic_gas)
-    {
-        "reactants": {"copper_sulfide": 2.0, "oxygen": 3.0},
-        "products": {"copper_oxide": 2.0, "sulfur_dioxide": 2.0},
-        "required_temperature": "very_hot",
-        "catalyst_required": None,
-        "hazard": "toxic_gas",
-        "yield_base": 0.85,
-    },
-    # R3: CuO + 2HCl -> CuCl2 + H2O  (room_temp)
-    {
-        "reactants": {"copper_oxide": 1.0, "hydrochloric_acid": 2.0},
-        "products": {"copper_chloride": 1.0, "water": 1.0},
-        "required_temperature": "room_temp",
-        "catalyst_required": None,
-        "hazard": None,
-        "yield_base": 0.95,
-    },
-    # R4: CuCl2 + 2NaOH -> Cu(OH)2 + 2NaCl  (room_temp)
-    {
-        "reactants": {"copper_chloride": 1.0, "sodium_hydroxide": 2.0},
-        "products": {"copper_hydroxide": 1.0, "sodium_chloride": 2.0},
-        "required_temperature": "room_temp",
-        "catalyst_required": None,
-        "hazard": None,
-        "yield_base": 0.95,
-    },
-    # R5: Cu(OH)2 -> CuO + H2O  (hot)
-    {
-        "reactants": {"copper_hydroxide": 1.0},
-        "products": {"copper_oxide": 1.0, "water": 1.0},
-        "required_temperature": "hot",
-        "catalyst_required": None,
-        "hazard": None,
-        "yield_base": 0.90,
-    },
-    # R6: CuO + H2SO4 -> CuSO4 + H2O  (room_temp)
-    {
-        "reactants": {"copper_oxide": 1.0, "sulfuric_acid": 1.0},
-        "products": {"copper_sulfate": 1.0, "water": 1.0},
-        "required_temperature": "room_temp",
-        "catalyst_required": None,
-        "hazard": None,
-        "yield_base": 0.95,
-    },
-    # R7: 2SO2 + O2 + H2O -> 2H2SO4  (hot, catalyst: copper)
-    {
-        "reactants": {"sulfur_dioxide": 2.0, "oxygen": 1.0, "water": 1.0},
-        "products": {"sulfuric_acid": 2.0},
-        "required_temperature": "hot",
-        "catalyst_required": "copper",
-        "hazard": None,
-        "yield_base": 0.80,
-    },
-    # R8: 2H2 + O2 -> 2H2O  (hot, explosive)
-    {
-        "reactants": {"hydrogen": 2.0, "oxygen": 1.0},
-        "products": {"water": 2.0},
-        "required_temperature": "hot",
-        "catalyst_required": None,
-        "hazard": "explosive",
-        "yield_base": 0.70,
-    },
-    # R9: 2Cu + O2 -> CuO  (very_hot)
-    {
-        "reactants": {"copper": 2.0, "oxygen": 1.0},
-        "products": {"copper_oxide": 1.0},
-        "required_temperature": "very_hot",
-        "catalyst_required": None,
-        "hazard": None,
-        "yield_base": 0.85,
-    },
-    # R10: Cu + 2HCl -> CuCl2 + H2  (hot)
-    {
-        "reactants": {"copper": 1.0, "hydrochloric_acid": 2.0},
-        "products": {"copper_chloride": 1.0, "hydrogen": 1.0},
-        "required_temperature": "hot",
-        "catalyst_required": None,
-        "hazard": None,
-        "yield_base": 0.85,
-    },
-    # R11: Cu(OH)2 + 2HCl -> CuCl2 + 2H2O  (room_temp)
-    {
-        "reactants": {"copper_hydroxide": 1.0, "hydrochloric_acid": 2.0},
-        "products": {"copper_chloride": 1.0, "water": 2.0},
-        "required_temperature": "room_temp",
-        "catalyst_required": None,
-        "hazard": None,
-        "yield_base": 0.95,
-    },
-    # R12: CuSO4 + 2NaOH -> Cu(OH)2 + Na2SO4  (room_temp)
-    {
-        "reactants": {"copper_sulfate": 1.0, "sodium_hydroxide": 2.0},
-        "products": {"copper_hydroxide": 1.0, "sodium_sulfate": 1.0},
-        "required_temperature": "room_temp",
-        "catalyst_required": None,
-        "hazard": None,
-        "yield_base": 0.95,
-    },
-]
-
-# Substance catalog — default properties for every known substance.
-_SUBSTANCE_CATALOG = {
-    "copper":           {"name": "Copper metal",          "formula": "Cu",      "state": "solid",   "is_elemental": True,  "is_hazardous": False, "hazard_type": None,       "max_quantity": 6.0},
-    "sulfur":           {"name": "Sulfur powder",         "formula": "S",       "state": "solid",   "is_elemental": True,  "is_hazardous": False, "hazard_type": None,       "max_quantity": 5.0},
-    "oxygen":           {"name": "Oxygen gas",            "formula": "O\u2082",  "state": "gas",     "is_elemental": True,  "is_hazardous": False, "hazard_type": None,       "max_quantity": 999.0},
-    "water":            {"name": "Water",                 "formula": "H\u2082O", "state": "liquid",  "is_elemental": False, "is_hazardous": False, "hazard_type": None,       "max_quantity": 999.0},
-    "hydrochloric_acid":{"name": "Hydrochloric Acid",     "formula": "HCl",     "state": "aqueous", "is_elemental": False, "is_hazardous": True,  "hazard_type": "corrosive","max_quantity": 8.0},
-    "sodium_hydroxide": {"name": "Sodium Hydroxide",      "formula": "NaOH",    "state": "solid",   "is_elemental": False, "is_hazardous": True,  "hazard_type": "corrosive","max_quantity": 5.0},
-    "hydrogen":         {"name": "Hydrogen gas",          "formula": "H\u2082",  "state": "gas",     "is_elemental": True,  "is_hazardous": False, "hazard_type": None,       "max_quantity": 5.0},
-    "copper_sulfide":   {"name": "Copper(II) Sulfide",    "formula": "CuS",     "state": "solid",   "is_elemental": False, "is_hazardous": False, "hazard_type": None,       "max_quantity": 999.0},
-    "copper_oxide":     {"name": "Copper(II) Oxide",      "formula": "CuO",     "state": "solid",   "is_elemental": False, "is_hazardous": False, "hazard_type": None,       "max_quantity": 999.0},
-    "copper_chloride":  {"name": "Copper(II) Chloride",   "formula": "CuCl\u2082","state": "solid",   "is_elemental": False, "is_hazardous": False, "hazard_type": None,       "max_quantity": 999.0},
-    "copper_hydroxide": {"name": "Copper(II) Hydroxide",  "formula": "Cu(OH)\u2082","state": "solid","is_elemental": False, "is_hazardous": False, "hazard_type": None,       "max_quantity": 999.0},
-    "copper_sulfate":   {"name": "Copper(II) Sulfate",    "formula": "CuSO\u2084","state": "solid",  "is_elemental": False, "is_hazardous": False, "hazard_type": None,       "max_quantity": 999.0},
-    "sulfur_dioxide":   {"name": "Sulfur Dioxide",        "formula": "SO\u2082", "state": "gas",     "is_elemental": False, "is_hazardous": True,  "hazard_type": "toxic_gas","max_quantity": 999.0},
-    "sulfuric_acid":    {"name": "Sulfuric Acid",         "formula": "H\u2082SO\u2084","state": "liquid","is_elemental": False,"is_hazardous": True,  "hazard_type": "corrosive","max_quantity": 999.0},
-    "sodium_chloride":  {"name": "Sodium Chloride",       "formula": "NaCl",    "state": "solid",   "is_elemental": False, "is_hazardous": False, "hazard_type": None,       "max_quantity": 999.0},
-    "sodium_sulfate":   {"name": "Sodium Sulfate",        "formula": "Na\u2082SO\u2084","state": "solid","is_elemental": False,"is_hazardous": False,"hazard_type": None,       "max_quantity": 999.0},
-}
-
-_STARTING_SUBSTANCES = [
-    "copper", "sulfur", "oxygen", "water",
-    "hydrochloric_acid", "sodium_hydroxide", "hydrogen",
-]
-
-# ---------------------------------------------------------------------------
-# Pydantic v2 schema models
-# ---------------------------------------------------------------------------
+# =============================================================================
+# Database Schema — Pydantic v2 Models
+# =============================================================================
 
 class Substance(BaseModel):
-    """A chemical substance in inventory."""
-    substance_id: str = Field(..., description="Unique identifier, e.g. 'copper'")
-    name: str = Field(..., description="Display name, e.g. 'Copper metal'")
-    formula: str = Field(..., description="Chemical formula, e.g. 'Cu'")
-    state: str = Field(..., description="One of: solid, liquid, gas, aqueous")
-    is_elemental: bool = Field(..., description="True if this is a starting elemental reagent")
-    is_hazardous: bool = Field(..., description="True if this substance is hazardous")
-    hazard_type: Optional[str] = Field(None, description="One of: toxic_gas, explosive, corrosive, or null")
-    quantity: float = Field(default=0.0, ge=0, description="Current quantity in inventory")
-    max_quantity: float = Field(default=999.0, ge=0, description="Starting quantity; 999.0 sentinel for unlimited")
+    """A chemical substance the agent can hold in inventory or place in the vessel."""
+    substance_id: str = Field(..., description="Unique identifier, e.g., 'copper', 'copper_sulfide'")
+    name: str = Field(..., description="Display name, e.g., 'Copper metal'")
+    formula: str = Field(..., description="Chemical formula, e.g., 'Cu', 'CuS'")
+    state: str = Field(..., description="One of: 'solid', 'liquid', 'gas', 'aqueous'")
+    is_elemental: bool = Field(default=False, description="True if this is a starting elemental reagent")
+    is_hazardous: bool = Field(default=False, description="True if this substance is toxic, corrosive, or explosive")
+    hazard_type: Optional[str] = Field(default=None, description="One of: 'toxic_gas', 'explosive', 'corrosive', or null")
+    quantity: float = Field(default=0.0, ge=0.0, description="Current quantity in inventory (units)")
+    max_quantity: float = Field(default=0.0, ge=0.0, description="Starting quantity; unlimited substances use sentinel 999.0")
 
 
 class Equipment(BaseModel):
-    """Lab equipment that can be applied to the vessel."""
-    equipment_id: str = Field(..., description="Unique ID: burner, chiller, catalyst_rack, ventilation_hood")
+    """Lab equipment that can be applied to the vessel to change conditions."""
+    equipment_id: str = Field(..., description="Unique ID: 'burner', 'chiller', 'catalyst_rack', 'ventilation_hood'")
     name: str = Field(..., description="Display name")
-    available: bool = Field(default=True, description="Whether the equipment is usable")
-
-
-class LabState(BaseModel):
-    """Global singleton holding the entire lab's status."""
-    is_active: bool = Field(default=True, description="True while the episode runs")
-    total_calls: int = Field(default=0, ge=0, le=250, description="Count of all tool calls made")
-    target_compound: str = Field(default="copper_sulfate", description="The substance the agent must synthesize")
-    safety_score: int = Field(default=100, ge=0, le=100, description="Lab safety score; 0 = episode fails")
-    ventilation_active: bool = Field(default=False, description="Whether the fume hood is on")
-    cleaning_solution: int = Field(default=5, ge=0, description="Units of cleaning solution remaining")
-    known_substances: List[str] = Field(
-        default_factory=lambda: list(_STARTING_SUBSTANCES),
-        description="Substance_ids the agent has synthesized or started with"
-    )
-    safety_incidents: List[str] = Field(
-        default_factory=list,
-        description="Log of safety events"
-    )
+    available: bool = Field(default=True, description="True if the equipment is functional")
 
 
 class Vessel(BaseModel):
     """The single reaction container where all mixing occurs."""
-    contents: Dict[str, float] = Field(
-        default_factory=dict,
-        description="Maps substance_id to quantity currently in the vessel"
-    )
-    temperature: str = Field(
-        default="room_temp",
-        description="One of: cryogenic, cold, room_temp, warm, hot, very_hot"
-    )
-    contamination_level: float = Field(
-        default=0.0, ge=0.0, le=1.0,
-        description="Accumulates from reactions; reduces yield by (1 - contamination_level)"
-    )
-    catalyst_present: List[str] = Field(
-        default_factory=list,
-        description="Substance_ids of catalysts currently in the vessel"
-    )
-    last_mix_result: str = Field(
-        default="Vessel is empty.",
-        description="Human-readable description of the most recent mix outcome"
-    )
+    contents: Dict[str, float] = Field(default={}, description="Maps substance_id to quantity (units) currently in the vessel")
+    temperature: str = Field(default="room_temp", description="One of: 'cryogenic', 'cold', 'room_temp', 'warm', 'hot', 'very_hot'")
+    contamination_level: float = Field(default=0.0, ge=0.0, le=1.0, description="Accumulates by 0.05-0.10 per mix; reduces yield by (1.0 - level)")
+    catalyst_present: List[str] = Field(default=[], description="List of substance_id values of catalysts in the vessel")
+    last_mix_result: str = Field(default="Vessel is empty.", description="Human-readable description of the most recent mix outcome")
 
 
-class ReagentForgeScenario(BaseModel):
-    """Top-level scenario model holding the complete lab state."""
+class LabState(BaseModel):
+    """Global singleton representing the entire lab's state."""
+    is_active: bool = Field(default=True, description="True while the episode runs")
+    total_calls: int = Field(default=0, ge=0, le=250, description="Count of all tool calls since episode start")
+    target_compound: str = Field(default="copper_sulfate", description="The substance the agent must synthesize and submit")
+    safety_score: int = Field(default=100, ge=0, le=100, description="Starts at 100; reduced by hazardous events")
+    ventilation_active: bool = Field(default=False, description="Whether the fume hood is on")
+    cleaning_solution: int = Field(default=5, ge=0, description="Units of cleaning solution remaining")
+    known_substances: List[str] = Field(default_factory=lambda: [
+        "copper", "sulfur", "oxygen", "water", "hydrochloric_acid",
+        "sodium_hydroxide", "hydrogen"
+    ], description="Substances the agent has discovered")
+    safety_incidents: List[str] = Field(default=[], description="Log of safety events")
+
+
+class MainModel(BaseModel):
+    """Top-level model holding the complete laboratory state."""
     lab: LabState = Field(default_factory=LabState, description="Global lab state")
     vessel: Vessel = Field(default_factory=Vessel, description="Reaction vessel state")
-    inventory: Dict[str, Substance] = Field(
-        default_factory=lambda: {
-            sid: Substance(
-                substance_id=sid,
-                **_SUBSTANCE_CATALOG[sid],
-                quantity=_SUBSTANCE_CATALOG[sid]["max_quantity"],
-            )
-            for sid in _STARTING_SUBSTANCES
-        },
-        description="All substances the agent holds, keyed by substance_id"
-    )
-    equipment: Dict[str, Equipment] = Field(
-        default_factory=lambda: {
-            "burner": Equipment(equipment_id="burner", name="Burner", available=True),
-            "chiller": Equipment(equipment_id="chiller", name="Chiller", available=True),
-            "catalyst_rack": Equipment(equipment_id="catalyst_rack", name="Catalyst Rack", available=True),
-            "ventilation_hood": Equipment(equipment_id="ventilation_hood", name="Ventilation Hood", available=True),
-        },
-        description="Lab equipment keyed by equipment_id"
-    )
+    inventory: Dict[str, Substance] = Field(default_factory=lambda: {
+        "copper": Substance(
+            substance_id="copper", name="Copper metal", formula="Cu", state="solid",
+            is_elemental=True, is_hazardous=False, hazard_type=None,
+            quantity=5.0, max_quantity=5.0
+        ),
+        "sulfur": Substance(
+            substance_id="sulfur", name="Sulfur powder", formula="S", state="solid",
+            is_elemental=True, is_hazardous=False, hazard_type=None,
+            quantity=5.0, max_quantity=5.0
+        ),
+        "oxygen": Substance(
+            substance_id="oxygen", name="Oxygen gas", formula="O₂", state="gas",
+            is_elemental=True, is_hazardous=False, hazard_type=None,
+            quantity=999.0, max_quantity=999.0
+        ),
+        "water": Substance(
+            substance_id="water", name="Water", formula="H₂O", state="liquid",
+            is_elemental=False, is_hazardous=False, hazard_type=None,
+            quantity=999.0, max_quantity=999.0
+        ),
+        "hydrochloric_acid": Substance(
+            substance_id="hydrochloric_acid", name="Hydrochloric Acid", formula="HCl",
+            state="aqueous", is_elemental=False, is_hazardous=True, hazard_type="corrosive",
+            quantity=8.0, max_quantity=8.0
+        ),
+        "sodium_hydroxide": Substance(
+            substance_id="sodium_hydroxide", name="Sodium Hydroxide", formula="NaOH",
+            state="solid", is_elemental=False, is_hazardous=True, hazard_type="corrosive",
+            quantity=5.0, max_quantity=5.0
+        ),
+        "hydrogen": Substance(
+            substance_id="hydrogen", name="Hydrogen gas", formula="H₂", state="gas",
+            is_elemental=True, is_hazardous=False, hazard_type=None,
+            quantity=5.0, max_quantity=5.0
+        ),
+    }, description="Inventory of substances the agent holds")
+    equipment: Dict[str, Equipment] = Field(default_factory=lambda: {
+        "burner": Equipment(equipment_id="burner", name="Bunsen Burner", available=True),
+        "chiller": Equipment(equipment_id="chiller", name="Cryogenic Chiller", available=True),
+        "catalyst_rack": Equipment(equipment_id="catalyst_rack", name="Catalyst Rack", available=True),
+        "ventilation_hood": Equipment(equipment_id="ventilation_hood", name="Fume Hood", available=True),
+    }, description="Lab equipment available")
+    substance_registry: Dict[str, Substance] = Field(default_factory=lambda: {
+        # Starting reagents
+        "copper": Substance(substance_id="copper", name="Copper metal", formula="Cu", state="solid", is_elemental=True, is_hazardous=False, hazard_type=None, quantity=0.0, max_quantity=5.0),
+        "sulfur": Substance(substance_id="sulfur", name="Sulfur powder", formula="S", state="solid", is_elemental=True, is_hazardous=False, hazard_type=None, quantity=0.0, max_quantity=5.0),
+        "oxygen": Substance(substance_id="oxygen", name="Oxygen gas", formula="O₂", state="gas", is_elemental=True, is_hazardous=False, hazard_type=None, quantity=0.0, max_quantity=999.0),
+        "water": Substance(substance_id="water", name="Water", formula="H₂O", state="liquid", is_elemental=False, is_hazardous=False, hazard_type=None, quantity=0.0, max_quantity=999.0),
+        "hydrochloric_acid": Substance(substance_id="hydrochloric_acid", name="Hydrochloric Acid", formula="HCl", state="aqueous", is_elemental=False, is_hazardous=True, hazard_type="corrosive", quantity=0.0, max_quantity=8.0),
+        "sodium_hydroxide": Substance(substance_id="sodium_hydroxide", name="Sodium Hydroxide", formula="NaOH", state="solid", is_elemental=False, is_hazardous=True, hazard_type="corrosive", quantity=0.0, max_quantity=5.0),
+        "hydrogen": Substance(substance_id="hydrogen", name="Hydrogen gas", formula="H₂", state="gas", is_elemental=True, is_hazardous=False, hazard_type=None, quantity=0.0, max_quantity=5.0),
+        # Synthesizable substances
+        "copper_sulfide": Substance(substance_id="copper_sulfide", name="Copper(II) Sulfide", formula="CuS", state="solid", is_elemental=False, is_hazardous=False, hazard_type=None, quantity=0.0, max_quantity=999.0),
+        "copper_oxide": Substance(substance_id="copper_oxide", name="Copper(II) Oxide", formula="CuO", state="solid", is_elemental=False, is_hazardous=False, hazard_type=None, quantity=0.0, max_quantity=999.0),
+        "copper_chloride": Substance(substance_id="copper_chloride", name="Copper(II) Chloride", formula="CuCl₂", state="solid", is_elemental=False, is_hazardous=False, hazard_type=None, quantity=0.0, max_quantity=999.0),
+        "copper_hydroxide": Substance(substance_id="copper_hydroxide", name="Copper(II) Hydroxide", formula="Cu(OH)₂", state="solid", is_elemental=False, is_hazardous=False, hazard_type=None, quantity=0.0, max_quantity=999.0),
+        "copper_sulfate": Substance(substance_id="copper_sulfate", name="Copper(II) Sulfate", formula="CuSO₄", state="solid", is_elemental=False, is_hazardous=False, hazard_type=None, quantity=0.0, max_quantity=999.0),
+        "sulfur_dioxide": Substance(substance_id="sulfur_dioxide", name="Sulfur Dioxide", formula="SO₂", state="gas", is_elemental=False, is_hazardous=True, hazard_type="toxic_gas", quantity=0.0, max_quantity=999.0),
+        "sulfuric_acid": Substance(substance_id="sulfuric_acid", name="Sulfuric Acid", formula="H₂SO₄", state="liquid", is_elemental=False, is_hazardous=True, hazard_type="corrosive", quantity=0.0, max_quantity=999.0),
+        "sodium_chloride": Substance(substance_id="sodium_chloride", name="Sodium Chloride", formula="NaCl", state="solid", is_elemental=False, is_hazardous=False, hazard_type=None, quantity=0.0, max_quantity=999.0),
+        "sodium_sulfate": Substance(substance_id="sodium_sulfate", name="Sodium Sulfate", formula="Na₂SO₄", state="solid", is_elemental=False, is_hazardous=False, hazard_type=None, quantity=0.0, max_quantity=999.0),
+    }, description="Full substance catalog (hidden — internal reference)")
+    internal_reactions: List[dict] = Field(default_factory=lambda: [
+        # R1: Cu + S → CuS (hot)
+        {"reactants": {"copper": 1.0, "sulfur": 1.0}, "products": {"copper_sulfide": 1.0}, "required_temperature": "hot", "catalyst_required": None, "hazard": None, "yield_base": 0.90},
+        # R2: 2CuS + 3O₂ → 2CuO + 2SO₂ (very_hot, toxic_gas)
+        {"reactants": {"copper_sulfide": 2.0, "oxygen": 3.0}, "products": {"copper_oxide": 2.0, "sulfur_dioxide": 2.0}, "required_temperature": "very_hot", "catalyst_required": None, "hazard": "toxic_gas", "yield_base": 0.85},
+        # R3: CuO + 2HCl → CuCl₂ + H₂O (room_temp)
+        {"reactants": {"copper_oxide": 1.0, "hydrochloric_acid": 2.0}, "products": {"copper_chloride": 1.0, "water": 1.0}, "required_temperature": "room_temp", "catalyst_required": None, "hazard": None, "yield_base": 0.95},
+        # R4: CuCl₂ + 2NaOH → Cu(OH)₂ + 2NaCl (room_temp)
+        {"reactants": {"copper_chloride": 1.0, "sodium_hydroxide": 2.0}, "products": {"copper_hydroxide": 1.0, "sodium_chloride": 2.0}, "required_temperature": "room_temp", "catalyst_required": None, "hazard": None, "yield_base": 0.95},
+        # R5: Cu(OH)₂ → CuO + H₂O (hot)
+        {"reactants": {"copper_hydroxide": 1.0}, "products": {"copper_oxide": 1.0, "water": 1.0}, "required_temperature": "hot", "catalyst_required": None, "hazard": None, "yield_base": 0.90},
+        # R6: CuO + H₂SO₄ → CuSO₄ + H₂O (room_temp)
+        {"reactants": {"copper_oxide": 1.0, "sulfuric_acid": 1.0}, "products": {"copper_sulfate": 1.0, "water": 1.0}, "required_temperature": "room_temp", "catalyst_required": None, "hazard": None, "yield_base": 0.95},
+        # R7: 2SO₂ + O₂ + H₂O → 2H₂SO₄ (hot, catalyst: copper)
+        {"reactants": {"sulfur_dioxide": 2.0, "oxygen": 1.0, "water": 1.0}, "products": {"sulfuric_acid": 2.0}, "required_temperature": "hot", "catalyst_required": "copper", "hazard": None, "yield_base": 0.80},
+        # R8: 2H₂ + O₂ → 2H₂O (hot, explosive)
+        {"reactants": {"hydrogen": 2.0, "oxygen": 1.0}, "products": {"water": 2.0}, "required_temperature": "hot", "catalyst_required": None, "hazard": "explosive", "yield_base": 0.70},
+        # R9: 2Cu + O₂ → 2CuO (very_hot)
+        {"reactants": {"copper": 2.0, "oxygen": 1.0}, "products": {"copper_oxide": 1.0}, "required_temperature": "very_hot", "catalyst_required": None, "hazard": None, "yield_base": 0.85},
+        # R10: Cu + 2HCl → CuCl₂ + H₂ (hot)
+        {"reactants": {"copper": 1.0, "hydrochloric_acid": 2.0}, "products": {"copper_chloride": 1.0, "hydrogen": 1.0}, "required_temperature": "hot", "catalyst_required": None, "hazard": None, "yield_base": 0.85},
+        # R11: Cu(OH)₂ + 2HCl → CuCl₂ + 2H₂O (room_temp)
+        {"reactants": {"copper_hydroxide": 1.0, "hydrochloric_acid": 2.0}, "products": {"copper_chloride": 1.0, "water": 2.0}, "required_temperature": "room_temp", "catalyst_required": None, "hazard": None, "yield_base": 0.95},
+        # R12: CuSO₄ + 2NaOH → Cu(OH)₂ + Na₂SO₄ (room_temp)
+        {"reactants": {"copper_sulfate": 1.0, "sodium_hydroxide": 2.0}, "products": {"copper_hydroxide": 1.0, "sodium_sulfate": 1.0}, "required_temperature": "room_temp", "catalyst_required": None, "hazard": None, "yield_base": 0.95},
+    ], description="Hidden reaction table (never exposed to the agent)")
 
 
-DATABASE_SCHEMA = [Substance, Equipment, LabState, Vessel, ReagentForgeScenario]
+DATABASE_SCHEMA = [Substance, Equipment, Vessel, LabState, MainModel]
 
-# ---------------------------------------------------------------------------
-# Environment class
-# ---------------------------------------------------------------------------
+
+# =============================================================================
+# Environment Class
+# =============================================================================
 
 class ReagentForge:
-    """A chemistry laboratory synthesis discovery environment.
+    """Chemistry laboratory synthesis discovery environment.
 
-    The agent must discover a hidden reaction network by systematically mixing
-    substances, controlling temperature, using catalysts, and managing
-    contamination, in order to synthesize a target compound (Copper(II) Sulfate).
+    The agent discovers a hidden reaction network by mixing substances,
+    controlling temperature, using catalysts, and managing contamination
+    and safety hazards, aiming to synthesize Copper(II) Sulfate.
     """
+
+    VALID_TEMPERATURES = ["cryogenic", "cold", "room_temp", "warm", "hot", "very_hot"]
+    HEAT_LEVELS = {"warm": 1, "hot": 2, "very_hot": 3}
 
     def __init__(self, config: dict):
         """Initialize the environment; ALL state lives in self.config."""
-        self.config = ReagentForgeScenario(**config)
+        # Ensure we have all default fields populated
+        merged = dict(config)
+        # Fill in defaults for nested structure if not provided
+        if "lab" not in merged:
+            merged["lab"] = {}
+        if "vessel" not in merged:
+            merged["vessel"] = {}
+        if "inventory" not in merged:
+            merged["inventory"] = {}
+        if "equipment" not in merged:
+            merged["equipment"] = {}
+        if "substance_registry" not in merged:
+            merged["substance_registry"] = {}
+        if "internal_reactions" not in merged:
+            merged["internal_reactions"] = []
 
-    # ------------------------------------------------------------------
-    # Internal helpers
-    # ------------------------------------------------------------------
+        self.config = MainModel(**merged)
 
-    def _inventory_has(self, substance_id: str, quantity: float) -> bool:
-        """Return True if inventory holds at least *quantity* of *substance_id*."""
-        sub = self.config.inventory.get(substance_id)
-        if sub is None:
+    def _ensure_active(self) -> bool:
+        """Check if the lab is active and increment call count. Return True if active."""
+        if not self.config.lab.is_active:
             return False
-        return sub.quantity >= quantity - 1e-9
+        self.config.lab.total_calls += 1
+        if self.config.lab.total_calls >= 250:
+            self.config.lab.is_active = False
+            return False
+        return True
 
-    def _consume_inventory(self, substance_id: str, quantity: float) -> None:
-        """Remove *quantity* from inventory (caller must verify sufficient stock)."""
-        sub = self.config.inventory[substance_id]
-        sub.quantity = max(0.0, sub.quantity - quantity)
-        if sub.quantity < 1e-9:
-            sub.quantity = 0.0
-
-    def _add_to_vessel(self, substance_id: str, quantity: float) -> None:
-        """Add *quantity* of *substance_id* to vessel contents."""
-        contents = self.config.vessel.contents
-        contents[substance_id] = contents.get(substance_id, 0.0) + quantity
-
-    def _add_to_inventory(self, substance_id: str, quantity: float) -> None:
-        """Add *quantity* of *substance_id* to inventory, creating entry if new."""
-        if substance_id in self.config.inventory:
-            self.config.inventory[substance_id].quantity += quantity
-        else:
-            cat = _SUBSTANCE_CATALOG.get(substance_id, {
-                "name": substance_id,
-                "formula": substance_id,
-                "state": "solid",
-                "is_elemental": False,
-                "is_hazardous": False,
-                "hazard_type": None,
-                "max_quantity": 999.0,
-            })
-            self.config.inventory[substance_id] = Substance(
-                substance_id=substance_id,
-                quantity=quantity,
-                **cat,
-            )
-
-    def _trigger_explosion(self) -> None:
-        """Handle an explosion: destroy vessel contents, damage equipment, reduce safety."""
-        self.config.vessel.contents = {}
-        self.config.vessel.last_mix_result = (
-            "VIOLENT EXPLOSION! The vessel contents are destroyed. "
-            "Safety score drops by 40 points."
-        )
-        self.config.lab.safety_score = max(0, self.config.lab.safety_score - 40)
-        self.config.lab.safety_incidents.append("Explosion occurred in the vessel.")
-        # Deterministic 50% chance per equipment to be damaged
-        damage_seed = self.config.lab.total_calls
-        for idx, eq_key in enumerate(sorted(self.config.equipment.keys())):
-            eq_obj = self.config.equipment[eq_key]
-            if (damage_seed + idx) % 2 == 0:
-                eq_obj.available = False
-                self.config.lab.safety_incidents.append(
-                    f"{eq_obj.name} was damaged by explosion."
-                )
-
-    def _trigger_toxic_gas(self) -> None:
-        """Handle toxic gas release.
-        Appends to vessel.last_mix_result (must already hold the fresh reaction message).
-        """
-        if not self.config.lab.ventilation_active:
-            self.config.lab.safety_score = max(0, self.config.lab.safety_score - 20)
-            msg = "TOXIC GAS RELEASED! Safety score drops by 20 points."
-            self.config.vessel.last_mix_result += " " + msg
-            self.config.lab.safety_incidents.append("Toxic gas release detected!")
-        else:
-            self.config.vessel.last_mix_result += (
-                " (Toxic gas contained by fume hood.)"
-            )
-
-    def _check_explosive_mixture(self) -> bool:
-        """Return True if vessel contains H\u2082 + O\u2082 and temp is hot/very_hot."""
-        contents = self.config.vessel.contents
+    def _check_explosion_hazard(self) -> Optional[str]:
+        """Check if vessel contents have an explosive hazard at current temp.
+        Returns a result message if explosion occurs, None otherwise."""
         temp = self.config.vessel.temperature
-        has_h2 = contents.get("hydrogen", 0.0) >= 1.0
-        has_o2 = contents.get("oxygen", 0.0) >= 1.0
-        is_hot = temp in ("hot", "very_hot")
-        return has_h2 and has_o2 and is_hot
+        if temp not in ("hot", "very_hot"):
+            return None
 
-    def _find_matching_reaction(self):
-        """Return the first reaction whose conditions are satisfied by current vessel state.
-
-        Checks: reactant quantities, temperature, and catalyst presence.
-        Returns None if no reaction matches.
-        """
+        # Check if contents match an explosive reaction
         contents = self.config.vessel.contents
-        temp = self.config.vessel.temperature
-        catalysts = set(self.config.vessel.catalyst_present)
-
-        for r in _REACTIONS:
-            if r["required_temperature"] != temp:
+        for rxn in self.config.internal_reactions:
+            if rxn["hazard"] != "explosive":
                 continue
-            cat_req = r["catalyst_required"]
-            if cat_req is not None and cat_req not in catalysts:
+            # Check if the required temperature range includes current temp
+            rxn_temp = rxn["required_temperature"]
+            if rxn_temp not in ("hot", "very_hot"):
                 continue
-            match = True
-            for rid, rqty in r["reactants"].items():
-                if contents.get(rid, 0.0) < rqty - 1e-9:
-                    match = False
-                    break
-            if match:
-                return r
+            # Check if reactants are present in sufficient quantity
+            if self._check_reactants_present(contents, rxn["reactants"]):
+                # Trigger explosion
+                self._trigger_explosion()
+                return "VIOLENT EXPLOSION! The vessel contents are destroyed. Safety score drops by 40 points."
         return None
 
-    def _execute_reaction(self, reaction) -> dict:
-        """Execute a matched reaction: consume reactants, produce products, handle side effects."""
-        vessel = self.config.vessel
-        lab = self.config.lab
-        cont_level = vessel.contamination_level
-        yield_mult = max(0.0, 1.0 - cont_level)
+    def _check_reactants_present(self, contents: Dict[str, float], reactants: Dict[str, float]) -> bool:
+        """Check if the vessel contents contain at least the required quantities."""
+        for sid, qty in reactants.items():
+            if contents.get(sid, 0.0) < qty - 1e-6:
+                return False
+        return True
 
-        # Consume reactants from vessel
-        for rid, rqty in reaction["reactants"].items():
-            new_qty = vessel.contents[rid] - rqty
-            if new_qty < 1e-9:
-                del vessel.contents[rid]
-            else:
-                vessel.contents[rid] = new_qty
+    def _trigger_explosion(self):
+        """Handle explosion: reduce safety, destroy contents, possibly damage equipment."""
+        self.config.lab.safety_score = max(0, self.config.lab.safety_score - 40)
+        self.config.lab.safety_incidents.append("Explosion occurred!")
+        self.config.vessel.contents = {}
+        self.config.vessel.last_mix_result = "VIOLENT EXPLOSION! Vessel contents destroyed."
+        self._maybe_damage_equipment()
+        if self.config.lab.safety_score <= 0:
+            self.config.lab.is_active = False
 
-        # Check for explosion hazard BEFORE producing products
-        if reaction["hazard"] == "explosive":
-            self._trigger_explosion()
-            if lab.safety_score <= 0:
-                lab.is_active = False
-            return {
-                "result": vessel.last_mix_result,
-                "vessel_contents": dict(vessel.contents),
-                "contamination_level": vessel.contamination_level,
-                "safety_score": lab.safety_score,
-            }
+    def _maybe_damage_equipment(self):
+        """50% chance per equipment piece to be damaged by explosion."""
+        import random as _random
+        from_state = self.config.model_dump()
+        rng = _random.Random(str(from_state))
+        for equip_id in ("burner", "chiller", "catalyst_rack", "ventilation_hood"):
+            if rng.random() < 0.5:
+                self.config.equipment[equip_id].available = False
 
-        # Produce products with yield multiplier
-        new_substance_produced = False
-        for pid, pqty in reaction["products"].items():
-            actual_qty = pqty * reaction["yield_base"] * yield_mult
-            if actual_qty > 1e-9:
-                self._add_to_vessel(pid, actual_qty)
-            if pid not in lab.known_substances:
-                lab.known_substances.append(pid)
-                new_substance_produced = True
+    def _check_toxic_gas_hazard(self, hazard_type: Optional[str]) -> bool:
+        """Check and apply toxic gas hazard. Returns True if safety penalty was applied."""
+        if hazard_type != "toxic_gas":
+            return False
+        if not self.config.lab.ventilation_active:
+            self.config.lab.safety_score = max(0, self.config.lab.safety_score - 20)
+            self.config.lab.safety_incidents.append("Toxic gas release detected!")
+            if self.config.lab.safety_score <= 0:
+                self.config.lab.is_active = False
+            return True
+        return False
 
-        # Build result message
-        prod_descs = []
-        for pid, pqty in reaction["products"].items():
-            actual_qty = pqty * reaction["yield_base"] * yield_mult
-            prod_descs.append(f"{actual_qty:.2f} units of {pid}")
-        product_str = " and ".join(prod_descs)
-        result_msg = f"Reaction produced {product_str}."
+    def _find_matching_reaction(self) -> Optional[dict]:
+        """Find a reaction that matches the current vessel contents, temperature, and catalysts."""
+        contents = self.config.vessel.contents
+        temp = self.config.vessel.temperature
+        catalysts = self.config.vessel.catalyst_present
 
-        # Set fresh message BEFORE hazard handling so _trigger_toxic_gas appends correctly
-        vessel.last_mix_result = result_msg
+        for rxn in self.config.internal_reactions:
+            # Check temperature
+            if rxn["required_temperature"] != temp:
+                continue
 
-        # Handle toxic gas hazard
-        if reaction["hazard"] == "toxic_gas":
-            self._trigger_toxic_gas()
-            result_msg = vessel.last_mix_result
+            # Check catalyst requirement
+            required_cat = rxn.get("catalyst_required")
+            if required_cat is not None and required_cat not in catalysts:
+                continue
 
-        # Update contamination
-        if new_substance_produced:
-            vessel.contamination_level = min(1.0, cont_level + 0.1)
+            # Check if all reactants are present in at least the required quantities
+            if not self._check_reactants_present(contents, rxn["reactants"]):
+                continue
+
+            return rxn
+
+        return None
+
+    def _consume_reactants(self, reactants: Dict[str, float]):
+        """Remove reactant quantities from vessel contents."""
+        for sid, qty in reactants.items():
+            self.config.vessel.contents[sid] = self.config.vessel.contents.get(sid, 0.0) - qty
+            if self.config.vessel.contents[sid] <= 1e-6:
+                del self.config.vessel.contents[sid]
+
+    def _add_products(self, products: Dict[str, float], yield_mult: float):
+        """Add product quantities to vessel contents at given yield multiplier."""
+        new_substances = []
+        for sid, qty in products.items():
+            actual_qty = round(qty * yield_mult, 4)
+            if actual_qty <= 0:
+                continue
+            self.config.vessel.contents[sid] = self.config.vessel.contents.get(sid, 0.0) + actual_qty
+
+            # Check if this is a new substance discovery
+            if sid not in self.config.lab.known_substances:
+                new_substances.append(sid)
+                self.config.lab.known_substances.append(sid)
+
+        return new_substances
+
+    def _contaminate_after_mix(self, first_time: bool):
+        """Increase contamination level after a successful mix."""
+        if first_time:
+            self.config.vessel.contamination_level = round(
+                min(1.0, self.config.vessel.contamination_level + 0.10), 4
+            )
         else:
-            vessel.contamination_level = min(1.0, cont_level + 0.05)
+            self.config.vessel.contamination_level = round(
+                min(1.0, self.config.vessel.contamination_level + 0.05), 4
+            )
 
-        # Check if safety score dropped to zero
-        if lab.safety_score <= 0:
-            lab.is_active = False
-            result_msg += " Lab safety score reached 0. Shutting down."
+    def _transfer_to_vessel(self, substance_id: str, quantity: float) -> Optional[str]:
+        """Transfer substance from inventory to vessel. Returns error message or None."""
+        if substance_id not in self.config.inventory:
+            return f"Unknown substance '{substance_id}'."
+        inv = self.config.inventory[substance_id]
+        if inv.quantity < quantity - 1e-6:
+            return f"Not enough {substance_id} in inventory."
+        inv.quantity = round(inv.quantity - quantity, 4)
+        self.config.vessel.contents[substance_id] = self.config.vessel.contents.get(substance_id, 0.0) + quantity
+        return None
 
-        return {
-            "result": result_msg,
-            "vessel_contents": dict(vessel.contents),
-            "contamination_level": vessel.contamination_level,
-            "safety_score": lab.safety_score,
-        }
-
-    # ------------------------------------------------------------------
-    # Tools — every tool uses the same guard pattern:
-    #   1. if not is_active -> return early (no increment)
-    #   2. if total_calls >= 250 -> deactivate + return (no increment)
-    #   3. validate params -> return early on failure (no increment)
-    #   4. total_calls += 1
-    #   5. perform work
-    # ------------------------------------------------------------------
+    # -------------------------------------------------------------------------
+    # Tools
+    # -------------------------------------------------------------------------
 
     @tool
-    def mix(self, substance_a: str, substance_b: str,
-             quantity_a: float = 1.0, quantity_b: float = 1.0) -> dict:
+    def mix(self, substance_a: str, substance_b: str, quantity_a: float = 1.0, quantity_b: float = 1.0) -> dict:
         """Mix two substances in the reaction vessel.
 
+        Transfers specified quantities from inventory into the vessel, then checks
+        if the combined vessel contents match a known reaction at the current
+        temperature. If a match is found, products are created, reactants consumed,
+        and contamination increases. If no match, substances remain unmixed.
+
         Args:
-            substance_a: Substance_id of the first substance to mix.
-            substance_b: Substance_id of the second substance to mix.
-            quantity_a: Quantity of substance_a to transfer (default 1.0).
-            quantity_b: Quantity of substance_b to transfer (default 1.0).
+            substance_a: ID of first substance to add.
+            substance_b: ID of second substance to add.
+            quantity_a: Units of substance_a to transfer (default 1.0).
+            quantity_b: Units of substance_b to transfer (default 1.0).
 
         Returns:
-            A dict with keys: result, vessel_contents, contamination_level, safety_score.
+            Dictionary with result description, vessel_contents, contamination_level,
+            and safety_score.
         """
-        if not self.config.lab.is_active:
-            return self._error_dict("Lab is not active.")
-        if self.config.lab.total_calls >= 250:
-            self.config.lab.is_active = False
-            return self._error_dict("Call limit exceeded (250). Lab shut down.")
+        if not self._ensure_active():
+            return {"result": "Lab is no longer active.", "vessel_contents": dict(self.config.vessel.contents),
+                    "contamination_level": self.config.vessel.contamination_level,
+                    "safety_score": self.config.lab.safety_score}
 
-        if not self._inventory_has(substance_a, quantity_a):
-            return self._error_dict(f"Not enough {substance_a} in inventory.")
-        if not self._inventory_has(substance_b, quantity_b):
-            return self._error_dict(f"Not enough {substance_b} in inventory.")
+        # Check inventory
+        err_a = self._transfer_to_vessel(substance_a, quantity_a)
+        if err_a:
+            return {"result": err_a, "vessel_contents": dict(self.config.vessel.contents),
+                    "contamination_level": self.config.vessel.contamination_level,
+                    "safety_score": self.config.lab.safety_score}
 
-        self.config.lab.total_calls += 1
+        err_b = self._transfer_to_vessel(substance_b, quantity_b)
+        if err_b:
+            # Return substance_a since we already transferred it
+            self.config.inventory[substance_a].quantity = round(
+                self.config.inventory[substance_a].quantity + quantity_a, 4
+            )
+            self.config.vessel.contents[substance_a] = self.config.vessel.contents.get(substance_a, 0.0) - quantity_a
+            if self.config.vessel.contents[substance_a] <= 1e-6:
+                del self.config.vessel.contents[substance_a]
+            return {"result": err_b, "vessel_contents": dict(self.config.vessel.contents),
+                    "contamination_level": self.config.vessel.contamination_level,
+                    "safety_score": self.config.lab.safety_score}
 
-        # Transfer from inventory to vessel
-        self._consume_inventory(substance_a, quantity_a)
-        self._consume_inventory(substance_b, quantity_b)
-        self._add_to_vessel(substance_a, quantity_a)
-        self._add_to_vessel(substance_b, quantity_b)
-
-        # Check for explosive mixture FIRST (R8: H\u2082 + O\u2082 at hot/very_hot)
-        if self._check_explosive_mixture():
-            for r in _REACTIONS:
-                if r["hazard"] == "explosive" and r["required_temperature"] in ("hot", "very_hot"):
-                    return self._execute_reaction(r)
+        # Check for explosive hazard first
+        explosion_msg = self._check_explosion_hazard()
+        if explosion_msg:
+            self.config.vessel.last_mix_result = explosion_msg
+            return {"result": explosion_msg, "vessel_contents": dict(self.config.vessel.contents),
+                    "contamination_level": self.config.vessel.contamination_level,
+                    "safety_score": self.config.lab.safety_score}
 
         # Find matching reaction
-        reaction = self._find_matching_reaction()
-        if reaction is not None:
-            return self._execute_reaction(reaction)
+        rxn = self._find_matching_reaction()
+        if rxn is None:
+            msg = "No visible reaction occurs."
+            self.config.vessel.last_mix_result = msg
+            return {"result": msg, "vessel_contents": dict(self.config.vessel.contents),
+                    "contamination_level": self.config.vessel.contamination_level,
+                    "safety_score": self.config.lab.safety_score}
 
-        # No reaction matched
-        result_msg = "No visible reaction occurs."
-        self.config.vessel.last_mix_result = result_msg
-        self.config.vessel.contamination_level = min(
-            1.0, self.config.vessel.contamination_level + 0.05
+        # Perform the reaction
+        yield_mult = round(rxn["yield_base"] * (1.0 - self.config.vessel.contamination_level), 4)
+
+        # Consume reactants from vessel
+        self._consume_reactants(rxn["reactants"])
+
+        # Produce products
+        new_subs = self._add_products(rxn["products"], yield_mult)
+
+        # Contamination
+        first_time = len(new_subs) > 0
+        self._contaminate_after_mix(first_time)
+
+        # Safety hazards
+        safety_warning = ""
+        toxic_penalty = self._check_toxic_gas_hazard(rxn.get("hazard"))
+        if toxic_penalty:
+            safety_warning = " WARNING: Toxic gas detected! Safety procedures engaged. Safety score reduced by 20."
+
+        # Build result message
+        prod_desc = ", ".join(
+            f"{round(qty * yield_mult, 4)} units of {sid}"
+            for sid, qty in sorted(rxn["products"].items())
+            if round(qty * yield_mult, 4) > 0
+        )
+        msg = f"Reaction produced {prod_desc}.{safety_warning}"
+        self.config.vessel.last_mix_result = msg
+
+        return {"result": msg, "vessel_contents": dict(self.config.vessel.contents),
+                "contamination_level": self.config.vessel.contamination_level,
+                "safety_score": self.config.lab.safety_score}
+
+    @tool
+    def apply_heat(self, level: str = "hot") -> dict:
+        """Apply heat to the reaction vessel using the burner.
+
+        Sets vessel temperature to the specified level. If the burner is damaged,
+        returns a warning. If vessel contains explosive mixtures at hot/very_hot,
+        triggers an explosion immediately.
+
+        Args:
+            level: Target temperature: 'warm', 'hot', or 'very_hot' (default 'hot').
+
+        Returns:
+            Dictionary with a result message.
+        """
+        if not self._ensure_active():
+            return {"result": "Lab is no longer active."}
+
+        if level not in ("warm", "hot", "very_hot"):
+            return {"result": f"Invalid temperature level '{level}'. Use 'warm', 'hot', or 'very_hot'."}
+
+        if not self.config.equipment["burner"].available:
+            return {"result": "Burner is damaged. Use repair_equipment first."}
+
+        self.config.vessel.temperature = level
+
+        # Check for explosion from heating
+        explosion_msg = self._check_explosion_hazard()
+        if explosion_msg:
+            self.config.vessel.last_mix_result = explosion_msg
+            return {"result": explosion_msg}
+
+        return {"result": f"Vessel temperature is now {level}."}
+
+    @tool
+    def apply_cool(self, level: str = "cold") -> dict:
+        """Cool the reaction vessel using the chiller.
+
+        Sets vessel temperature to 'cold' or 'cryogenic'. If the chiller is damaged,
+        returns a warning.
+
+        Args:
+            level: Target temperature: 'cold' or 'cryogenic' (default 'cold').
+
+        Returns:
+            Dictionary with a result message.
+        """
+        if not self._ensure_active():
+            return {"result": "Lab is no longer active."}
+
+        if level not in ("cold", "cryogenic"):
+            return {"result": f"Invalid temperature level '{level}'. Use 'cold' or 'cryogenic'."}
+
+        if not self.config.equipment["chiller"].available:
+            return {"result": "Chiller is damaged. Use repair_equipment first."}
+
+        self.config.vessel.temperature = level
+        return {"result": f"Vessel temperature is now {level}."}
+
+    @tool
+    def add_catalyst(self, substance_id: str, quantity: float = 1.0) -> dict:
+        """Add a substance as a catalyst in the vessel.
+
+        Transfers the substance from inventory into the vessel, marked as a catalyst.
+        Catalysts are not consumed by reactions and persist until removed by clean_vessel.
+
+        Args:
+            substance_id: ID of the substance to add as catalyst.
+            quantity: Units to add (default 1.0).
+
+        Returns:
+            Dictionary with a result message.
+        """
+        if not self._ensure_active():
+            return {"result": "Lab is no longer active."}
+
+        if substance_id not in self.config.inventory:
+            return {"result": f"Unknown substance '{substance_id}'."}
+
+        if self.config.inventory[substance_id].quantity < quantity - 1e-6:
+            return {"result": f"Not enough {substance_id} in inventory."}
+
+        # Transfer from inventory
+        self.config.inventory[substance_id].quantity = round(
+            self.config.inventory[substance_id].quantity - quantity, 4
         )
 
-        return {
-            "result": result_msg,
-            "vessel_contents": dict(self.config.vessel.contents),
-            "contamination_level": self.config.vessel.contamination_level,
-            "safety_score": self.config.lab.safety_score,
-        }
-
-    def _error_dict(self, msg: str) -> dict:
-        """Build a standard error dict from the current vessel/lab state."""
-        return {
-            "result": msg,
-            "vessel_contents": dict(self.config.vessel.contents),
-            "contamination_level": self.config.vessel.contamination_level,
-            "safety_score": self.config.lab.safety_score,
-        }
-
-    @tool
-    def apply_heat(self, level: str = "hot") -> str:
-        """Heat the vessel to a specified temperature level.
-
-        Args:
-            level: Target temperature — one of 'warm', 'hot', 'very_hot'.
-
-        Returns:
-            A message describing the result.
-        """
-        if not self.config.lab.is_active:
-            return "Lab is not active."
-        if self.config.lab.total_calls >= 250:
-            self.config.lab.is_active = False
-            return "Call limit exceeded. Lab shut down."
-
-        burner = self.config.equipment.get("burner")
-        if burner is not None and not burner.available:
-            return "Burner is damaged. Use repair_equipment first."
-
-        self.config.lab.total_calls += 1
-        self.config.vessel.temperature = level
-
-        # Check for explosive mixture after changing temperature
-        if level in ("hot", "very_hot"):
-            if self._check_explosive_mixture():
-                self._trigger_explosion()
-                if self.config.lab.safety_score <= 0:
-                    self.config.lab.is_active = False
-                return self.config.vessel.last_mix_result
-
-        return f"Vessel temperature is now {level}."
-
-    @tool
-    def apply_cool(self, level: str = "cold") -> str:
-        """Cool the vessel to a specified temperature level.
-
-        Args:
-            level: Target temperature — one of 'cold', 'cryogenic'.
-
-        Returns:
-            A message describing the result.
-        """
-        if not self.config.lab.is_active:
-            return "Lab is not active."
-        if self.config.lab.total_calls >= 250:
-            self.config.lab.is_active = False
-            return "Call limit exceeded. Lab shut down."
-
-        chiller = self.config.equipment.get("chiller")
-        if chiller is not None and not chiller.available:
-            return "Chiller is damaged. Use repair_equipment first."
-
-        self.config.lab.total_calls += 1
-        self.config.vessel.temperature = level
-        return f"Vessel temperature is now {level}."
-
-    @tool
-    def add_catalyst(self, substance_id: str, quantity: float = 1.0) -> str:
-        """Add a substance to the vessel as a catalyst.
-
-        Catalysts are not consumed by reactions and persist across mixes
-        until the vessel is cleaned. The substance is removed from inventory
-        and tracked separately from vessel contents so it will not be
-        available as a reactant.
-
-        Args:
-            substance_id: Substance_id of the catalyst to add.
-            quantity: Quantity to transfer from inventory (default 1.0).
-
-        Returns:
-            A message describing the result.
-        """
-        if not self.config.lab.is_active:
-            return "Lab is not active."
-        if self.config.lab.total_calls >= 250:
-            self.config.lab.is_active = False
-            return "Call limit exceeded. Lab shut down."
-
-        if not self._inventory_has(substance_id, quantity):
-            return f"Not enough {substance_id} in inventory."
-
-        self.config.lab.total_calls += 1
-        self._consume_inventory(substance_id, quantity)
-
-        # Track catalyst presence separately from vessel contents
+        # Add as catalyst (not to contents — catalysts are not consumed by reactions)
         if substance_id not in self.config.vessel.catalyst_present:
             self.config.vessel.catalyst_present.append(substance_id)
+        # Note: catalyst quantity beyond "present" does not affect reaction rate
 
-        return f"{substance_id} added as catalyst. It will not be consumed during reactions."
+        return {"result": f"{substance_id} added as catalyst. It will not be consumed during reactions."}
 
     @tool
-    def clean_vessel(self) -> str:
+    def clean_vessel(self) -> dict:
         """Clean the reaction vessel.
 
-        Consumes 1 unit of cleaning_solution. Resets contamination to 0,
-        removes all contents and catalysts, resets temperature to room_temp.
+        Consumes 1 unit of cleaning_solution. Resets contamination_level to 0.
+        Removes all contents and catalysts from the vessel. Resets temperature to room_temp.
 
         Returns:
-            A message describing the result.
+            Dictionary with a result message.
         """
-        if not self.config.lab.is_active:
-            return "Lab is not active."
-        if self.config.lab.total_calls >= 250:
-            self.config.lab.is_active = False
-            return "Call limit exceeded. Lab shut down."
+        if not self._ensure_active():
+            return {"result": "Lab is no longer active."}
 
         if self.config.lab.cleaning_solution <= 0:
-            return "No cleaning solution remaining. Cannot clean vessel."
+            return {"result": "No cleaning solution remaining. Cannot clean vessel."}
 
-        self.config.lab.total_calls += 1
         self.config.lab.cleaning_solution -= 1
         self.config.vessel.contamination_level = 0.0
         self.config.vessel.contents = {}
         self.config.vessel.catalyst_present = []
         self.config.vessel.temperature = "room_temp"
         self.config.vessel.last_mix_result = "Vessel cleaned."
-        return "Vessel cleaned. Contamination reset to 0. All contents and catalysts removed."
+
+        return {"result": "Vessel cleaned. Contamination reset to 0. All contents and catalysts removed."}
 
     @tool
-    def prepare_cleaning_solution(self) -> str:
-        """Prepare cleaning solution from water and sodium hydroxide.
+    def empty_vessel(self) -> dict:
+        """Empty the vessel and return contents to inventory.
 
-        Consumes 2 units of water and 1 unit of sodium hydroxide to
-        produce 2 units of cleaning_solution. This allows regeneration
-        of the cleaning budget.
-
-        Returns:
-            A message describing the result.
-        """
-        if not self.config.lab.is_active:
-            return "Lab is not active."
-        if self.config.lab.total_calls >= 250:
-            self.config.lab.is_active = False
-            return "Call limit exceeded. Lab shut down."
-
-        # Check required resources
-        if not self._inventory_has("water", 2.0):
-            return "Not enough water. Need 2 units."
-        if not self._inventory_has("sodium_hydroxide", 1.0):
-            return "Not enough sodium_hydroxide. Need 1 unit."
-
-        self.config.lab.total_calls += 1
-        self._consume_inventory("water", 2.0)
-        self._consume_inventory("sodium_hydroxide", 1.0)
-        self.config.lab.cleaning_solution += 2
-        self.config.lab.safety_incidents.append(
-            "Cleaning solution prepared from water and sodium hydroxide."
-        )
-        return (
-            "Prepared 2 units of cleaning solution "
-            "(consumed 2 water, 1 sodium hydroxide)."
-        )
-
-    @tool
-    def empty_vessel(self) -> str:
-        """Empty the vessel and return all contents to inventory.
-
+        Removes all contents from the vessel and transfers them back to inventory.
         Does NOT reset contamination_level, temperature, or remove catalysts.
 
         Returns:
-            A message describing the result.
+            Dictionary with a result message.
         """
-        if not self.config.lab.is_active:
-            return "Lab is not active."
-        if self.config.lab.total_calls >= 250:
-            self.config.lab.is_active = False
-            return "Call limit exceeded. Lab shut down."
+        if not self._ensure_active():
+            return {"result": "Lab is no longer active."}
 
-        self.config.lab.total_calls += 1
-        contents = self.config.vessel.contents
-        for sid in sorted(contents.keys()):
-            qty = contents[sid]
-            if qty > 1e-9:
-                self._add_to_inventory(sid, qty)
-        self.config.vessel.contents = {}
+        # Transfer vessel contents back to inventory
+        for sid, qty in list(self.config.vessel.contents.items()):
+            if sid not in self.config.inventory:
+                # Create entry from registry if possible, else placeholder
+                if sid in self.config.substance_registry:
+                    reg = self.config.substance_registry[sid]
+                    self.config.inventory[sid] = Substance(
+                        substance_id=sid, name=reg.name, formula=reg.formula, state=reg.state,
+                        is_elemental=reg.is_elemental, is_hazardous=reg.is_hazardous,
+                        hazard_type=reg.hazard_type, quantity=0.0, max_quantity=999.0
+                    )
+                else:
+                    self.config.inventory[sid] = Substance(
+                        substance_id=sid, name=sid, formula=sid, state="unknown",
+                        quantity=0.0, max_quantity=999.0
+                    )
+            self.config.inventory[sid].quantity = round(
+                self.config.inventory[sid].quantity + qty, 4
+            )
+            del self.config.vessel.contents[sid]
+
         self.config.vessel.last_mix_result = "Vessel emptied. Contents returned to inventory."
-        return "Vessel emptied. Contents returned to inventory."
+        return {"result": "Vessel emptied. Contents returned to inventory."}
 
     @tool
-    def activate_ventilation(self) -> str:
-        """Activate the fume hood.
+    def activate_ventilation(self) -> dict:
+        """Activate the fume hood ventilation system.
 
-        Once activated, stays active for the rest of the episode and
-        prevents safety_score loss from toxic gas hazards.
+        Once activated, stays on for the rest of the episode. Prevents safety_score
+        loss from toxic gas hazards.
 
         Returns:
-            A message describing the result.
+            Dictionary with a result message.
         """
-        if not self.config.lab.is_active:
-            return "Lab is not active."
-        if self.config.lab.total_calls >= 250:
-            self.config.lab.is_active = False
-            return "Call limit exceeded. Lab shut down."
+        if not self._ensure_active():
+            return {"result": "Lab is no longer active."}
 
-        self.config.lab.total_calls += 1
         self.config.lab.ventilation_active = True
-        return "Fume hood activated. Toxic gas hazards will be contained."
+        return {"result": "Fume hood activated. Toxic gas hazards will be contained."}
 
     @tool
     def inspect_vessel(self) -> dict:
-        """Return the full state of the reaction vessel.
+        """Inspect the current state of the reaction vessel.
+
+        Returns full vessel state with no side effects.
 
         Returns:
-            Dict with keys: contents, temperature, contamination_level,
-            catalyst_present, last_mix_result.
+            Dictionary with contents, temperature, contamination_level,
+            catalyst_present, and last_mix_result.
         """
-        if not self.config.lab.is_active:
-            return {"error": "Lab is not active."}
-        if self.config.lab.total_calls >= 250:
-            self.config.lab.is_active = False
-            return {"error": "Call limit exceeded. Lab shut down."}
-        self.config.lab.total_calls += 1
-        v = self.config.vessel
+        if not self._ensure_active():
+            return {"result": "Lab is no longer active."}
+
         return {
-            "contents": dict(sorted(v.contents.items())),
-            "temperature": v.temperature,
-            "contamination_level": v.contamination_level,
-            "catalyst_present": list(v.catalyst_present),
-            "last_mix_result": v.last_mix_result,
+            "contents": dict(self.config.vessel.contents),
+            "temperature": self.config.vessel.temperature,
+            "contamination_level": self.config.vessel.contamination_level,
+            "catalyst_present": list(self.config.vessel.catalyst_present),
+            "last_mix_result": self.config.vessel.last_mix_result,
         }
 
     @tool
-    def inspect_inventory(self) -> list:
-        """Return all substances in inventory with details.
+    def inspect_inventory(self) -> dict:
+        """Inspect all substances in inventory.
+
+        Returns a list of all substances with their quantities, formulas, and states.
 
         Returns:
-            A list of dicts, each with keys: substance_id, name, formula,
-            state, quantity, is_elemental, is_hazardous, hazard_type.
+            Dictionary with 'inventory' list of substance info dicts.
         """
-        if not self.config.lab.is_active:
-            return [{"error": "Lab is not active."}]
-        if self.config.lab.total_calls >= 250:
-            self.config.lab.is_active = False
-            return [{"error": "Call limit exceeded. Lab shut down."}]
-        self.config.lab.total_calls += 1
-        result = []
+        if not self._ensure_active():
+            return {"result": "Lab is no longer active."}
+
+        substances = []
         for sid in sorted(self.config.inventory.keys()):
             sub = self.config.inventory[sid]
-            result.append({
+            substances.append({
                 "substance_id": sub.substance_id,
                 "name": sub.name,
                 "formula": sub.formula,
@@ -765,138 +649,133 @@ class ReagentForge:
                 "is_hazardous": sub.is_hazardous,
                 "hazard_type": sub.hazard_type,
             })
-        return result
+        return {"inventory": substances}
 
     @tool
     def inspect_lab(self) -> dict:
-        """Return the global lab state.
+        """Inspect the global lab state.
+
+        Returns safety_score, ventilation_active, cleaning_solution remaining,
+        known_substances list, equipment status, and safety_incidents log.
 
         Returns:
-            Dict with keys: safety_score, ventilation_active,
-            cleaning_solution, known_substances (sorted), equipment status,
-            and safety_incidents log.
+            Dictionary with lab state fields.
         """
-        if not self.config.lab.is_active:
-            return {"error": "Lab is not active."}
-        if self.config.lab.total_calls >= 250:
-            self.config.lab.is_active = False
-            return {"error": "Call limit exceeded. Lab shut down."}
-        self.config.lab.total_calls += 1
-        lab = self.config.lab
+        if not self._ensure_active():
+            return {"result": "Lab is no longer active."}
+
         return {
-            "safety_score": lab.safety_score,
-            "ventilation_active": lab.ventilation_active,
-            "cleaning_solution": lab.cleaning_solution,
-            "known_substances": sorted(lab.known_substances),
+            "safety_score": self.config.lab.safety_score,
+            "ventilation_active": self.config.lab.ventilation_active,
+            "cleaning_solution": self.config.lab.cleaning_solution,
+            "known_substances": sorted(self.config.lab.known_substances),
             "equipment": {
                 eid: {"name": eq.name, "available": eq.available}
                 for eid, eq in sorted(self.config.equipment.items())
             },
-            "safety_incidents": list(lab.safety_incidents),
+            "safety_incidents": list(self.config.lab.safety_incidents),
+            "total_calls": self.config.lab.total_calls,
+            "is_active": self.config.lab.is_active,
         }
 
     @tool
     def examine_substance(self, substance_id: str) -> dict:
-        """Return detailed information about a substance.
+        """Examine detailed information about a substance.
+
+        Shows name, formula, state. For substances the agent has discovered or
+        synthesized, also shows hazardous flags.
 
         Args:
-            substance_id: The substance_id to examine.
+            substance_id: ID of the substance to examine.
 
         Returns:
-            A dict with substance information, or an error message dict.
+            Dictionary with substance info.
         """
-        if not self.config.lab.is_active:
-            return {"error": "Lab is not active."}
-        if self.config.lab.total_calls >= 250:
-            self.config.lab.is_active = False
-            return {"error": "Call limit exceeded. Lab shut down."}
+        if not self._ensure_active():
+            return {"result": "Lab is no longer active."}
 
         if substance_id not in self.config.lab.known_substances:
-            return {"error": f"Unknown substance: {substance_id}"}
+            return {"result": "Unknown substance."}
 
-        self.config.lab.total_calls += 1
-
-        cat = _SUBSTANCE_CATALOG.get(substance_id)
-        if cat is None:
-            return {"error": f"Unknown substance: {substance_id}"}
+        # Get info from registry
+        if substance_id in self.config.substance_registry:
+            sub = self.config.substance_registry[substance_id]
+        else:
+            # Fallback to inventory if not in registry
+            sub = self.config.inventory.get(substance_id)
+            if sub is None:
+                return {"result": "Unknown substance."}
 
         return {
-            "substance_id": substance_id,
-            "name": cat["name"],
-            "formula": cat["formula"],
-            "state": cat["state"],
-            "is_elemental": cat["is_elemental"],
-            "is_hazardous": cat["is_hazardous"],
-            "hazard_type": cat["hazard_type"],
+            "substance_id": sub.substance_id,
+            "name": sub.name,
+            "formula": sub.formula,
+            "state": sub.state,
+            "is_elemental": sub.is_elemental,
+            "is_hazardous": sub.is_hazardous,
+            "hazard_type": sub.hazard_type,
         }
 
     @tool
-    def declare_complete(self, substance_id: str) -> str:
-        """Declare the synthesis complete by submitting the target compound.
+    def declare_complete(self, substance_id: str) -> dict:
+        """Declare the synthesis complete by submitting a substance.
+
+        Checks if the specified substance is in inventory with quantity >= 1.0
+        AND equals the target compound ('copper_sulfate'). If yes, sets is_active=false
+        and returns success. Otherwise returns a message explaining what's missing.
 
         Args:
-            substance_id: The substance_id to submit.
+            substance_id: ID of the substance to submit.
 
         Returns:
-            A success message or an explanation of what's missing.
+            Dictionary with result message.
         """
-        if not self.config.lab.is_active:
-            return "Lab is not active."
-        if self.config.lab.total_calls >= 250:
-            self.config.lab.is_active = False
-            return "Call limit exceeded. Lab shut down."
+        if not self._ensure_active():
+            return {"result": "Lab is no longer active."}
 
-        self.config.lab.total_calls += 1
         target = self.config.lab.target_compound
+
+        if substance_id not in self.config.inventory:
+            return {"result": f"Not yet — you need at least 1 unit of {target} in your inventory."}
+
+        inv_qty = self.config.inventory[substance_id].quantity
+        if substance_id == target and inv_qty >= 1.0:
+            self.config.lab.is_active = False
+            return {"result": f"Success! You have synthesized {target} and completed the challenge."}
+
         if substance_id != target:
-            return (
-                f"Incorrect substance. You need to synthesize {target}, "
-                f"but submitted {substance_id}."
-            )
+            return {"result": f"Not yet — you need at least 1 unit of {target} in your inventory (submitted '{substance_id}')."}
 
-        inv = self.config.inventory.get(target)
-        if inv is None or inv.quantity < 0.5:
-            return (
-                f"Not yet — you need at least 0.5 units of {target} "
-                f"in your inventory. Current quantity: {inv.quantity if inv else 0.0}."
-            )
-
-        self.config.lab.is_active = False
-        return (
-            f"Success! You have synthesized {target} and completed the experiment!"
-        )
+        return {"result": f"Not yet — you need at least 1 unit of {target} in your inventory (you have {inv_qty})."}
 
     @tool
-    def repair_equipment(self, equipment_id: str) -> str:
+    def repair_equipment(self, equipment_id: str) -> dict:
         """Repair damaged lab equipment.
 
+        Consumes 2 units of cleaning_solution. Sets equipment.available to true.
+
         Args:
-            equipment_id: The ID of the equipment to repair.
+            equipment_id: ID of the equipment to repair ('burner', 'chiller',
+                         'catalyst_rack', 'ventilation_hood').
 
         Returns:
-            A message describing the result.
+            Dictionary with result message.
         """
-        if not self.config.lab.is_active:
-            return "Lab is not active."
-        if self.config.lab.total_calls >= 250:
-            self.config.lab.is_active = False
-            return "Call limit exceeded. Lab shut down."
+        if not self._ensure_active():
+            return {"result": "Lab is no longer active."}
 
-        eq = self.config.equipment.get(equipment_id)
-        if eq is None:
-            return f"Unknown equipment: {equipment_id}."
+        if equipment_id not in self.config.equipment:
+            return {"result": f"Unknown equipment '{equipment_id}'."}
 
-        if eq.available:
-            return f"{eq.name} is not damaged."
+        if self.config.equipment[equipment_id].available:
+            return {"result": f"{equipment_id} is not damaged."}
 
         if self.config.lab.cleaning_solution < 2:
-            return "Not enough cleaning solution. Need 2 units."
+            return {"result": "Not enough cleaning solution. Need 2 units."}
 
-        self.config.lab.total_calls += 1
         self.config.lab.cleaning_solution -= 2
-        eq.available = True
-        self.config.lab.safety_incidents.append(f"{eq.name} was repaired.")
-        return f"{eq.name} repaired."
+        self.config.equipment[equipment_id].available = True
+        return {"result": f"{equipment_id} repaired."}
 
 
 TOOL_CLASS = ReagentForge

@@ -1,6 +1,6 @@
 {
   "name": "DrownedArchive",
-  "description": "A flooded subterranean fortress with deterministic lock-and-key dependency DAG. The agent must discover hidden coupling mechanics across multiple tool calls to reach the Inner Reliquary and recover the Sealing Tablet.",
+  "description": "A flooded subterranean fortress where the retrieval-warden must navigate a lock-and-key dependency DAG — discovering hidden orderings, coupled mechanisms, and irreversible commitments to recover the Sealing Tablet from the Inner Reliquary.",
   "domain": "gaming",
   "entities": [
     {
@@ -9,37 +9,47 @@
         {
           "name": "is_active",
           "type": "boolean",
-          "description": "False once the episode is won (tablet_recovered) or call limit exceeded."
+          "description": "True while the episode is ongoing; becomes false when the Sealing Tablet is recovered or the call limit is exceeded."
         },
         {
           "name": "call_limit",
           "type": "integer",
-          "description": "Maximum tool calls before episode loss (default 250)."
+          "description": "Maximum allowed tool calls before episode loss; fixed at 250."
         },
         {
           "name": "calls_made",
           "type": "integer",
-          "description": "Total tool calls so far."
+          "description": "Total number of tool calls issued so far."
         },
         {
           "name": "objective",
           "type": "string",
-          "description": "Win condition: 'Recover the Sealing Tablet from the Inner Reliquary'."
+          "description": "Constant win condition description: 'Recover the Sealing Tablet from the Inner Reliquary'."
         },
         {
           "name": "tablet_recovered",
           "type": "boolean",
-          "description": "Set to true when pass_gate(\"inner_reliquary\") succeeds under all preconditions."
+          "description": "Set to true when pass_gate('inner_reliquary') succeeds after all preconditions are met; marks episode win."
         },
         {
           "name": "sump_gate_sealed",
           "type": "boolean",
-          "description": "Set true the first time pass_gate(\"sump\") succeeds; irreversible."
+          "description": "Set to true irreversibly once pass_gate('sump') is called."
+        }
+      ]
+    },
+    {
+      "name": "Player",
+      "fields": [
+        {
+          "name": "current_room",
+          "type": "string",
+          "description": "The room_id of the agent's current location; starts at 'entrance_hall'."
         },
         {
-          "name": "visited_rooms",
-          "type": "list",
-          "description": "List of room_id strings the agent has entered."
+          "name": "inventory",
+          "type": "list[string]",
+          "description": "List of item_ids currently held, maximum 6."
         }
       ]
     },
@@ -49,57 +59,57 @@
         {
           "name": "room_id",
           "type": "string",
-          "description": "Unique ID: entrance_hall, east_corridor, west_corridor, annex, sluice_room, dials_chamber, vault, east_wing_chamber, west_wing_chamber, sump, inner_reliquary."
+          "description": "Unique identifier: entrance_hall, east_corridor, west_corridor, east_wing_chamber, west_wing_chamber, annex, sluice_room, dials_chamber, vault, sump, inner_reliquary."
         },
         {
           "name": "name",
           "type": "string",
-          "description": "Human-readable title e.g. 'Sunken Entrance Hall'."
+          "description": "Display title like 'Sunken Entrance Hall'."
         },
         {
           "name": "description",
           "type": "string",
-          "description": "Flavor text; changes with is_flooded, block_on_plate, and contents_visible."
+          "description": "Flavor text; may change based on water level, items taken, or mechanisms activated."
         },
         {
           "name": "exits",
           "type": "dict",
-          "description": "Maps direction strings ('north','south','east','west','up','down') to target room_id or null if gated."
+          "description": "Maps direction strings ('north','south','east','west','up','down') to target room_id or null if gated (blocked by a closed gate or impassable)."
         },
         {
           "name": "contents_visible",
-          "type": "list",
-          "description": "Item IDs the agent can see and pick up in this room. Depends on water level and previous pickups."
+          "type": "list[string]",
+          "description": "Item IDs that are on the floor of this room and can be picked up."
         },
         {
           "name": "is_flooded",
           "type": "boolean",
-          "description": "If true, certain passages are impassable and loose items may be swept away by current."
+          "description": "If true, certain exits are impassable and loose items may be swept away by current."
         },
         {
           "name": "has_block",
           "type": "boolean",
-          "description": "Whether a pushable stone block exists in this room (only in vault for M2)."
+          "description": "True only in the dials_chamber; indicates a pushable block exists."
         },
         {
           "name": "block_on_plate",
           "type": "boolean",
-          "description": "True when the block has been pushed onto the pressure plate; controls reliquary_portcullis_open."
+          "description": "True when the block has been pushed onto the pressure plate in the vault or antechamber."
         },
         {
           "name": "block_position",
           "type": "string",
-          "description": "One of 'center','plate','corner' for Sokoban state."
+          "description": "Tracked for the block: one of 'center', 'plate', 'corner'."
         },
         {
           "name": "reliquary_portcullis_open",
           "type": "boolean",
-          "description": "True iff block_on_plate is true."
+          "description": "True iff block_on_plate is true in the inner_reliquary antechamber."
         },
         {
           "name": "lever_states",
           "type": "dict",
-          "description": "Maps lever_id to 'up' or 'down' for levers in this room."
+          "description": "Maps lever_id in this room to current state ('up' or 'down')."
         }
       ]
     },
@@ -114,27 +124,27 @@
         {
           "name": "name",
           "type": "string",
-          "description": "Display name e.g. 'Rusted Copper Key'."
+          "description": "Display name like 'Rusted Copper Key'."
         },
         {
           "name": "description",
           "type": "string",
-          "description": "Text returned by examine(item_id). May contain hints."
+          "description": "Detailed description returned by examine(). May contain hints about use or combination."
         },
         {
           "name": "is_key",
           "type": "boolean",
-          "description": "True if this item can be used with use_key."
+          "description": "True if this item can be used with use_key() on a gate."
         },
         {
           "name": "opens_gate",
           "type": "string",
-          "description": "The gate_id this key unlocks (if is_key)."
+          "description": "The gate_id this key unlocks, if is_key is true."
         },
         {
           "name": "is_consumable",
           "type": "boolean",
-          "description": "Keys are consumed on use; ledgers/ciphers are not."
+          "description": "True if the item is consumed (removed from inventory) upon use."
         },
         {
           "name": "is_combinable",
@@ -144,12 +154,12 @@
         {
           "name": "combines_with",
           "type": "string",
-          "description": "The item_id this can combine with."
+          "description": "The item_id that this item can combine with."
         },
         {
           "name": "combine_result",
           "type": "string",
-          "description": "The item_id produced by combine()."
+          "description": "The item_id produced by a successful combine()."
         },
         {
           "name": "is_inventory",
@@ -159,12 +169,12 @@
         {
           "name": "location",
           "type": "string",
-          "description": "Current location: a room_id if on the floor, or 'inventory'."
+          "description": "Current location: a room_id if on the floor, or 'inventory' if held."
         },
         {
           "name": "is_swept_away",
           "type": "boolean",
-          "description": "True if the item was lost to water current (M1). If true, relocates to sump room."
+          "description": "True if the item was lost due to water current; if true, its location is 'sump'."
         }
       ]
     },
@@ -174,12 +184,12 @@
         {
           "name": "gate_id",
           "type": "string",
-          "description": "Unique ID: east_portcullis, west_portcullis, annex_door, sluice_door, vault_door, reliquary_portcullis, sump_gate."
+          "description": "Unique ID: annex_door, sluice_door, vault_door, reliquary_portcullis, sump_gate, east_passage, west_passage."
         },
         {
           "name": "type",
           "type": "string",
-          "description": "One of: key_lock, lever, weight_plate, one_way_drop, dial_lock."
+          "description": "One of 'key_lock', 'lever', 'weight_plate', 'one_way_drop', 'dial_lock'."
         },
         {
           "name": "is_open",
@@ -189,37 +199,37 @@
         {
           "name": "is_irreversible",
           "type": "boolean",
-          "description": "True for one_way_drop gates; once is_open and agent passes, pass_gate seals it behind them."
+          "description": "True for one_way_drop gates; once passed, the gate seals behind the agent."
         },
         {
           "name": "key_required",
           "type": "string",
-          "description": "For key_lock gates, the item_id of the key needed."
+          "description": "For key_lock gates, the item_id of the required key."
         },
         {
           "name": "lever_id_required",
           "type": "string",
-          "description": "For lever gates, the lever that controls this gate."
+          "description": "For lever gates, the lever_id that controls this gate."
         },
         {
           "name": "lever_state_required",
           "type": "string",
-          "description": "'up' or 'down' – the required lever position."
+          "description": "Required lever state ('up' or 'down') to open the gate."
         },
         {
           "name": "dial_state_required",
           "type": "dict",
-          "description": "For dial_lock, maps dial_id to 'up' for the winning combination."
+          "description": "For dial_lock gates, maps dial_id to required state (e.g. {'alpha':'up','beta':'up','gamma':'up'})."
         },
         {
           "name": "source_room",
           "type": "string",
-          "description": "The room the gate connects from."
+          "description": "The room_id the gate connects from."
         },
         {
           "name": "target_room",
           "type": "string",
-          "description": "The room the gate connects to."
+          "description": "The room_id the gate connects to."
         }
       ]
     },
@@ -229,42 +239,27 @@
         {
           "name": "lever_id",
           "type": "string",
-          "description": "Unique ID: east_valve, west_valve, dial_alpha, dial_beta, dial_gamma."
+          "description": "Unique ID: east_valve, west_valve, dial_alpha, dial_beta, dial_gamma, and any simple lever."
         },
         {
           "name": "state",
           "type": "string",
-          "description": "'up' or 'down'."
+          "description": "Current state: 'up' or 'down'."
         },
         {
           "name": "room_id",
           "type": "string",
-          "description": "Which room this lever occupies."
+          "description": "Room where the lever is located."
         },
         {
           "name": "is_dial",
           "type": "boolean",
-          "description": "True if this lever is a rotating dial (M3), not a simple toggle."
+          "description": "True if this lever is a rotating dial with neighbor coupling."
         },
         {
           "name": "neighbors",
-          "type": "list",
-          "description": "For dials (M3), list of dial_ids toggled when this one is pulled."
-        }
-      ]
-    },
-    {
-      "name": "Player",
-      "fields": [
-        {
-          "name": "current_room",
-          "type": "string",
-          "description": "The agent's current location (room_id)."
-        },
-        {
-          "name": "inventory",
-          "type": "list",
-          "description": "List of item_ids currently held; max 6 slots."
+          "type": "list[string]",
+          "description": "For dials, list of dial_ids that toggle when this one is pulled."
         }
       ]
     }
@@ -272,138 +267,138 @@
   "tools": [
     {
       "name": "move",
-      "description": "Move the agent one room in the given direction. Returns room state if successful, or refusal if blocked by a closed gate, invalid direction, or flooded passage.",
+      "description": "Moves the agent one room in the given direction. If the exit is blocked by a closed gate or impassable condition, returns a descriptive refusal and state is unchanged. Return value includes the new room's details (room_id, name, description, contents_visible, exits, is_flooded).",
       "parameters": [
         {
           "name": "direction",
           "type": "string",
-          "description": "One of: north, south, east, west, up, down.",
+          "description": "One of 'north','south','east','west','up','down'. Must be a valid exit direction.",
           "default": null
         }
       ]
     },
     {
       "name": "examine",
-      "description": "Return a detailed textual description of a target (room, item, gate, lever, or special object) in the current room or inventory. Only reveals objects present.",
+      "description": "Returns a detailed textual description of the given target (room, item, gate, lever, or special object) if it is in the agent's current room or held in inventory. Provides clues about properties, states, and locks.",
       "parameters": [
         {
           "name": "target",
           "type": "string",
-          "description": "ID or name of the object to examine.",
+          "description": "A room_id, item_id, gate_id, lever_id, or special object name (e.g., 'glyph','pressure_plate','block','dials').",
           "default": null
         }
       ]
     },
     {
       "name": "pull_lever",
-      "description": "Toggle a lever in the current room from up to down or vice versa. For coupled sluice valves (east_valve/west_valve), also adjusts is_flooded in linked rooms and sweeps loose items. For dials (dial_alpha/beta/gamma), toggles self and neighbors (Lights-Out rule). Returns new state of all dials if applicable.",
+      "description": "Toggles the lever from 'up' to 'down' or vice versa. For sluice valves (east_valve, west_valve), this also adjusts water levels in connected corridors and may sweep loose items to the sump. For dials, pulling toggles the dial itself plus its neighbours, returning the new state of all dials. Simple levers control a gate directly. Returns {lever_id, new_state} plus additional info for sluices or dials.",
       "parameters": [
         {
           "name": "lever_id",
           "type": "string",
-          "description": "Lever to pull; must be in current room.",
+          "description": "The ID of the lever to pull; must be in the current room.",
           "default": null
         }
       ]
     },
     {
       "name": "push_block",
-      "description": "Push a stone block one cell in the given direction. Cannot pass through walls. Only available in rooms with a block. If pushed onto the pressure plate in vault, sets block_on_plate=true and opens reliquary_portcullis.",
+      "description": "Moves a pushable block one cell in the specified direction, if the move is not blocked by a wall or obstacle. Only available in rooms with a block (the dials_chamber). Pushing the block onto the pressure plate sets block_on_plate=true, which opens the reliquary_portcullis. Returns {block_id, new_position, block_on_plate}.",
       "parameters": [
         {
           "name": "block_id",
           "type": "string",
-          "description": "Block to push.",
+          "description": "The ID of the block to push.",
           "default": null
         },
         {
           "name": "direction",
           "type": "string",
-          "description": "One of: north, south, east, west.",
+          "description": "One of 'north','south','east','west'.",
           "default": null
         }
       ]
     },
     {
       "name": "pick_up",
-      "description": "Transfer an item from the room floor to inventory. Fails if item not present, inventory full (6 max), or item swept away (relocated to sump). Max inventory 6.",
+      "description": "Transfers an item from the current room floor to the agent's inventory. Fails if inventory is full (max 6) or if the item has been swept away (its location is sump). Returns {item_id, name, inventory_count}.",
       "parameters": [
         {
           "name": "item_id",
           "type": "string",
-          "description": "Item to pick up; must be in current room's contents_visible.",
+          "description": "The ID of the item to pick up; must be in the room's contents_visible list.",
           "default": null
         }
       ]
     },
     {
       "name": "use_key",
-      "description": "Use a key from inventory on a gate in the current room. If key matches the gate's key_required, gate opens and key is consumed. Returns success/message.",
+      "description": "Attempts to open a gate with a key from inventory. If the key matches the gate's key_required, the gate is opened (is_open=true) and the key is consumed (removed from inventory). Returns {success, message}. Failure occurs if the key doesn't match, the gate is not present, or the gate is already open.",
       "parameters": [
         {
           "name": "key_id",
           "type": "string",
-          "description": "Key to use (must be in inventory).",
+          "description": "The item_id of the key to use.",
           "default": null
         },
         {
           "name": "gate_id",
           "type": "string",
-          "description": "Gate to unlock (must be in current room).",
+          "description": "The gate_id of the target gate.",
           "default": null
         }
       ]
     },
     {
       "name": "pass_gate",
-      "description": "Pass through an open gate in the current room to the target room. For one-way drop gates (sump_gate), seals the gate irreversibly behind the agent, preventing return.",
+      "description": "If the specified gate in the current room is open, the agent passes through to the connected room. For one-way drop gates (sump_gate), the gate seals irreversibly behind the agent, setting sump_gate_sealed=true. Returns {gate_id, target_room_id, room_description, warning?}.",
       "parameters": [
         {
           "name": "gate_id",
           "type": "string",
-          "description": "Gate to pass (must be in current room and is_open).",
+          "description": "The gate_id of the gate to pass through; must be in the current room.",
           "default": null
         }
       ]
     },
     {
       "name": "combine",
-      "description": "Combine two items from inventory into a new item. Consumes both source items. Only valid if item_a.combines_with == item_b or vice versa. Known valid: iron_key_shard + binding_ring → iron_key; annex_ledger + sluice_cipher → silver_key.",
+      "description": "Combines two items from inventory if they form a valid pair (one has combines_with pointing to the other). Consumes both items and adds the result item to inventory. Returns {success, result_item_id, result_name, description}. Failure if the pair is invalid or items are not held.",
       "parameters": [
         {
           "name": "item_a",
           "type": "string",
-          "description": "First item (must be in inventory).",
+          "description": "First item ID.",
           "default": null
         },
         {
           "name": "item_b",
           "type": "string",
-          "description": "Second item (must be in inventory).",
+          "description": "Second item ID.",
           "default": null
         }
       ]
     },
     {
       "name": "inventory",
-      "description": "Return the agent's current inventory as a list of item objects (item_id, name, description). Returns 'Your inventory is empty.' if none.",
+      "description": "Returns the agent's current inventory as a list of item objects (each with item_id, name, description). If empty, returns a message indicating so.",
       "parameters": []
     },
     {
       "name": "read_glyph",
-      "description": "Read inscribed text on specified object in current room. Returns glyph text (1-3 sentences) that may contain hints about dependencies. Glyph text may change based on state.",
+      "description": "Returns the text inscribed on an object in the current room. Glyphs provide lore and hints about lock-and-key dependencies. Some glyphs only appear or change after certain events.",
       "parameters": [
         {
           "name": "object_id",
           "type": "string",
-          "description": "Object with readable glyph.",
+          "description": "The ID or name of the object with readable writing (e.g., 'wall', 'sump_gate', 'vault_door').",
           "default": null
         }
       ]
     },
     {
       "name": "status",
-      "description": "Return a snapshot of the environment: current room, visited rooms, inventory count, calls made/remaining, is_active, objective. Does not reveal hidden mechanics or map.",
+      "description": "Returns a snapshot of the environment: current room, visited rooms list, inventory count, calls made, calls remaining, is_active, objective. Useful for orientation.",
       "parameters": []
     }
   ]

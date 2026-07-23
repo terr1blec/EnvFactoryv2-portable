@@ -1,6 +1,6 @@
 {
   "name": "DevPlatform",
-  "description": "A software development platform modeled on GitHub REST API v3. Users manage repositories, branches, issues, pull requests, workflows, releases, and branch protection with realistic state machines, dependencies, and constraints.",
+  "description": "A GitHub-like software development platform. Users manage repositories, issues, pull requests, branches, workflows, releases, and more with a rich set of interdependent resources and state machines.",
   "domain": "code",
   "entities": [
     {
@@ -9,122 +9,122 @@
         {
           "name": "id",
           "type": "string",
-          "description": "Auto-generated repository ID, prefix 'repo_'"
+          "description": "Auto-generated, prefix 'repo_'"
         },
         {
           "name": "name",
           "type": "string",
-          "description": "Repository name, 1-100 chars, alphanumeric/hyphen/underscore/period, unique per owner"
+          "description": "1-100 chars, alphanumeric/hyphen/underscore/period, unique per owner (case-insensitive)"
         },
         {
           "name": "owner",
           "type": "string",
-          "description": "User or organization login that owns the repository"
+          "description": "FK to User login"
         },
         {
           "name": "full_name",
           "type": "string",
-          "description": "Computed as '{owner}/{name}'"
+          "description": "Computed: '{owner}/{name}'"
         },
         {
           "name": "description",
           "type": "string",
-          "description": "Short description, max 500 characters"
+          "description": "Max 500 chars, default ''"
         },
         {
           "name": "private",
           "type": "boolean",
-          "description": "Whether the repository is private"
+          "description": "Default false"
         },
         {
           "name": "default_branch",
           "type": "string",
-          "description": "Default branch name, e.g., 'main'"
+          "description": "Default 'main'"
         },
         {
           "name": "visibility",
           "type": "string",
-          "description": "'public' or 'private'"
+          "description": "'public' or 'private' derived from private"
         },
         {
           "name": "fork",
           "type": "boolean",
-          "description": "Whether this repository is a fork"
+          "description": "Whether this is a fork"
         },
         {
           "name": "allow_merge_commit",
           "type": "boolean",
-          "description": "Allow merge commits"
+          "description": "Default true"
         },
         {
           "name": "allow_squash_merge",
           "type": "boolean",
-          "description": "Allow squash merges"
+          "description": "Default true"
         },
         {
           "name": "allow_rebase_merge",
           "type": "boolean",
-          "description": "Allow rebase merges"
+          "description": "Default true"
         },
         {
           "name": "delete_branch_on_merge",
           "type": "boolean",
-          "description": "Auto-delete head branch on merge"
+          "description": "Default false"
         },
         {
           "name": "archived",
           "type": "boolean",
-          "description": "Whether the repository is archived"
+          "description": "Default false"
         },
         {
           "name": "disabled",
           "type": "boolean",
-          "description": "Immutable system flag for disabled repos"
+          "description": "Immutable system flag"
         },
         {
           "name": "has_issues",
           "type": "boolean",
-          "description": "Whether issues are enabled"
+          "description": "Default true"
         },
         {
           "name": "has_wiki",
           "type": "boolean",
-          "description": "Whether wiki is enabled"
+          "description": "Default true"
         },
         {
           "name": "has_projects",
           "type": "boolean",
-          "description": "Whether projects are enabled"
+          "description": "Default true"
         },
         {
           "name": "open_issues_count",
           "type": "integer",
-          "description": "Number of open issues, computed"
+          "description": "Computed from issues in open state"
         },
         {
           "name": "forks_count",
           "type": "integer",
-          "description": "Number of forks, computed"
+          "description": "Computed count of forks"
+        },
+        {
+          "name": "topics",
+          "type": "list",
+          "description": "Max 20 strings"
         },
         {
           "name": "created_at",
           "type": "string",
-          "description": "ISO 8601 creation timestamp"
+          "description": "ISO 8601, set on creation"
         },
         {
           "name": "updated_at",
           "type": "string",
-          "description": "ISO 8601 last update timestamp"
+          "description": "ISO 8601, updated on any change"
         },
         {
           "name": "pushed_at",
           "type": "string",
-          "description": "ISO 8601 last push timestamp"
-        },
-        {
-          "name": "topics",
-          "type": "list[string]",
-          "description": "List of topics, max 20"
+          "description": "ISO 8601, updated on push/merge"
         }
       ]
     },
@@ -134,12 +134,12 @@
         {
           "name": "id",
           "type": "string",
-          "description": "Auto-generated user ID, prefix 'user_'"
+          "description": "Auto-generated, prefix 'user_'"
         },
         {
           "name": "login",
           "type": "string",
-          "description": "Username, 1-39 chars, unique, alphanumeric/hyphen"
+          "description": "1-39 chars, unique, alphanumeric/hyphen"
         },
         {
           "name": "type",
@@ -149,12 +149,12 @@
         {
           "name": "site_admin",
           "type": "boolean",
-          "description": "Whether user is a site admin"
+          "description": "Default false"
         },
         {
           "name": "created_at",
           "type": "string",
-          "description": "ISO 8601 creation timestamp"
+          "description": "ISO 8601, set on creation"
         }
       ]
     },
@@ -164,7 +164,7 @@
         {
           "name": "name",
           "type": "string",
-          "description": "Branch name, unique per repository"
+          "description": "Unique per repo, e.g. 'main', 'feature/foo'. Constraints: no spaces, no '.lock' suffix, no '..', no '@{', no backslash, max 255 bytes."
         },
         {
           "name": "repo_id",
@@ -174,17 +174,17 @@
         {
           "name": "commit_sha",
           "type": "string",
-          "description": "40-character SHA of the tip commit"
+          "description": "40-char hex SHA of tip commit"
         },
         {
           "name": "protected",
           "type": "boolean",
-          "description": "Computed from BranchProtection rules"
+          "description": "Computed from existence of BranchProtection rules"
         },
         {
           "name": "created_at",
           "type": "string",
-          "description": "ISO 8601 creation timestamp"
+          "description": "ISO 8601"
         }
       ]
     },
@@ -194,7 +194,7 @@
         {
           "name": "sha",
           "type": "string",
-          "description": "40-character hex SHA"
+          "description": "40-char hex SHA"
         },
         {
           "name": "repo_id",
@@ -209,27 +209,27 @@
         {
           "name": "author_name",
           "type": "string",
-          "description": "Author display name"
+          "description": ""
         },
         {
           "name": "author_email",
           "type": "string",
-          "description": "Author email"
+          "description": ""
         },
         {
           "name": "committer_name",
           "type": "string",
-          "description": "Committer display name"
+          "description": ""
         },
         {
           "name": "committer_email",
           "type": "string",
-          "description": "Committer email"
+          "description": ""
         },
         {
           "name": "created_at",
           "type": "string",
-          "description": "ISO 8601 commit timestamp"
+          "description": "ISO 8601"
         }
       ]
     },
@@ -239,7 +239,7 @@
         {
           "name": "id",
           "type": "string",
-          "description": "Auto-generated issue ID, prefix 'issue_'"
+          "description": "Auto-generated, prefix 'issue_'"
         },
         {
           "name": "repo_id",
@@ -249,27 +249,27 @@
         {
           "name": "number",
           "type": "integer",
-          "description": "Auto-increment per repository, starts at 1"
+          "description": "Auto-increment per repo, starts at 1"
         },
         {
           "name": "title",
           "type": "string",
-          "description": "Issue title, 1-4096 chars"
+          "description": "1-4096 chars"
         },
         {
           "name": "body",
           "type": "string",
-          "description": "Issue body, max 65536 chars"
+          "description": "Max 65536 chars, default ''"
         },
         {
           "name": "state",
           "type": "string",
-          "description": "'open' or 'closed'"
+          "description": "'open' or 'closed'. Transition rules with state_reason."
         },
         {
           "name": "state_reason",
           "type": "string",
-          "description": "Nullable: 'completed', 'not_planned', 'reopened', 'duplicate', or null"
+          "description": "Nullable: 'completed', 'not_planned', 'reopened', 'duplicate', null. Set on close; can be null on open."
         },
         {
           "name": "author_id",
@@ -278,13 +278,13 @@
         },
         {
           "name": "assignee_ids",
-          "type": "list[string]",
-          "description": "List of assigned user IDs, max 10"
+          "type": "list",
+          "description": "FK to User, max 10"
         },
         {
           "name": "label_ids",
-          "type": "list[string]",
-          "description": "List of label IDs"
+          "type": "list",
+          "description": "FK to Label"
         },
         {
           "name": "milestone_id",
@@ -294,27 +294,27 @@
         {
           "name": "locked",
           "type": "boolean",
-          "description": "Whether conversation is locked"
+          "description": "Default false"
         },
         {
           "name": "comments_count",
           "type": "integer",
-          "description": "Computed number of comments"
+          "description": "Computed from IssueComment count"
         },
         {
           "name": "created_at",
           "type": "string",
-          "description": "ISO 8601 creation timestamp"
+          "description": "ISO 8601"
         },
         {
           "name": "updated_at",
           "type": "string",
-          "description": "ISO 8601 last update timestamp"
+          "description": "ISO 8601"
         },
         {
           "name": "closed_at",
           "type": "string",
-          "description": "ISO 8601 close timestamp, nullable"
+          "description": "ISO 8601, nullable, set on close"
         }
       ]
     },
@@ -324,7 +324,7 @@
         {
           "name": "id",
           "type": "string",
-          "description": "Auto-generated comment ID"
+          "description": "Auto-generated"
         },
         {
           "name": "issue_id",
@@ -339,17 +339,17 @@
         {
           "name": "body",
           "type": "string",
-          "description": "Comment body, max 65536 chars"
+          "description": "Max 65536 chars"
         },
         {
           "name": "created_at",
           "type": "string",
-          "description": "ISO 8601 creation timestamp"
+          "description": "ISO 8601"
         },
         {
           "name": "updated_at",
           "type": "string",
-          "description": "ISO 8601 last update timestamp"
+          "description": "ISO 8601"
         }
       ]
     },
@@ -359,7 +359,7 @@
         {
           "name": "id",
           "type": "string",
-          "description": "Auto-generated label ID"
+          "description": "Auto-generated"
         },
         {
           "name": "repo_id",
@@ -369,22 +369,22 @@
         {
           "name": "name",
           "type": "string",
-          "description": "Label name, 1-100 chars, unique per repo"
+          "description": "1-100 chars, unique per repo"
         },
         {
           "name": "description",
           "type": "string",
-          "description": "Short description, max 100 chars"
+          "description": "Max 100 chars, default ''"
         },
         {
           "name": "color",
           "type": "string",
-          "description": "6-character hex color code, e.g., 'f29513'"
+          "description": "6-char hex code, e.g. 'f29513'"
         },
         {
           "name": "is_default",
           "type": "boolean",
-          "description": "Whether this is a default label"
+          "description": "Default false"
         }
       ]
     },
@@ -394,7 +394,7 @@
         {
           "name": "id",
           "type": "string",
-          "description": "Auto-generated milestone ID"
+          "description": "Auto-generated"
         },
         {
           "name": "repo_id",
@@ -404,17 +404,17 @@
         {
           "name": "number",
           "type": "integer",
-          "description": "Auto-increment per repository"
+          "description": "Auto-increment per repo"
         },
         {
           "name": "title",
           "type": "string",
-          "description": "Milestone title, 1-255 chars, unique per repo"
+          "description": "1-255 chars, unique per repo"
         },
         {
           "name": "description",
           "type": "string",
-          "description": "Description, max 500 chars"
+          "description": "Max 500 chars, default ''"
         },
         {
           "name": "state",
@@ -424,32 +424,32 @@
         {
           "name": "due_on",
           "type": "string",
-          "description": "ISO 8601 due date, nullable"
+          "description": "ISO 8601, nullable, must be future if set"
         },
         {
           "name": "open_issues",
           "type": "integer",
-          "description": "Computed count of open issues"
+          "description": "Computed count of open issues with this milestone"
         },
         {
           "name": "closed_issues",
           "type": "integer",
-          "description": "Computed count of closed issues"
+          "description": "Computed count of closed issues with this milestone"
         },
         {
           "name": "created_at",
           "type": "string",
-          "description": "ISO 8601 creation timestamp"
+          "description": "ISO 8601"
         },
         {
           "name": "updated_at",
           "type": "string",
-          "description": "ISO 8601 last update timestamp"
+          "description": "ISO 8601"
         },
         {
           "name": "closed_at",
           "type": "string",
-          "description": "ISO 8601 close timestamp, nullable"
+          "description": "ISO 8601, nullable"
         }
       ]
     },
@@ -459,7 +459,7 @@
         {
           "name": "id",
           "type": "string",
-          "description": "Auto-generated PR ID, prefix 'pr_'"
+          "description": "Auto-generated, prefix 'pr_'"
         },
         {
           "name": "repo_id",
@@ -469,57 +469,57 @@
         {
           "name": "number",
           "type": "integer",
-          "description": "Auto-increment per repo, shares sequence with issues"
+          "description": "Auto-increment per repo — same sequence as issues"
         },
         {
           "name": "title",
           "type": "string",
-          "description": "PR title, 1-4096 chars"
+          "description": "1-4096 chars"
         },
         {
           "name": "body",
           "type": "string",
-          "description": "PR body, max 65536 chars"
+          "description": "Max 65536 chars, default ''"
         },
         {
           "name": "state",
           "type": "string",
-          "description": "'open' or 'closed'"
+          "description": "'open' or 'closed'. Once closed (merged or not), cannot be reopened."
         },
         {
           "name": "merged",
           "type": "boolean",
-          "description": "Computed whether merged"
+          "description": "Computed: true if successfully merged"
         },
         {
           "name": "merge_commit_sha",
           "type": "string",
-          "description": "40-char SHA of merge commit, nullable"
+          "description": "Nullable, 40-char SHA from merge"
         },
         {
           "name": "draft",
           "type": "boolean",
-          "description": "Whether PR is a draft"
+          "description": "Default false. True prevents merging and approving reviews."
         },
         {
           "name": "head_branch",
           "type": "string",
-          "description": "Name of head branch"
+          "description": "Branch name"
         },
         {
           "name": "head_repo_id",
           "type": "string",
-          "description": "FK to Repository, may differ for cross-repo"
+          "description": "FK to Repository, may differ for cross-repo PRs"
         },
         {
           "name": "head_sha",
           "type": "string",
-          "description": "40-char SHA of head commit"
+          "description": "40-char SHA of latest commit on head"
         },
         {
           "name": "base_branch",
           "type": "string",
-          "description": "Name of base branch"
+          "description": "Branch name"
         },
         {
           "name": "base_repo_id",
@@ -533,13 +533,13 @@
         },
         {
           "name": "assignee_ids",
-          "type": "list[string]",
-          "description": "List of assigned user IDs, max 10"
+          "type": "list",
+          "description": "FK to User, max 10"
         },
         {
           "name": "label_ids",
-          "type": "list[string]",
-          "description": "List of label IDs"
+          "type": "list",
+          "description": "FK to Label"
         },
         {
           "name": "milestone_id",
@@ -548,13 +548,13 @@
         },
         {
           "name": "requested_reviewer_ids",
-          "type": "list[string]",
-          "description": "List of requested reviewer user IDs"
+          "type": "list",
+          "description": "FK to User, max 10"
         },
         {
           "name": "mergeable",
           "type": "boolean",
-          "description": "null if not yet computed, otherwise boolean"
+          "description": "null initially, computed later. false if conflicts or blocked."
         },
         {
           "name": "mergeable_state",
@@ -564,57 +564,57 @@
         {
           "name": "merged_by_id",
           "type": "string",
-          "description": "FK to User who merged, nullable"
+          "description": "FK to User, nullable, set on merge"
         },
         {
           "name": "merged_at",
           "type": "string",
-          "description": "ISO 8601 merge timestamp, nullable"
+          "description": "ISO 8601, nullable"
         },
         {
           "name": "closed_at",
           "type": "string",
-          "description": "ISO 8601 close timestamp, nullable"
+          "description": "ISO 8601, nullable"
         },
         {
           "name": "created_at",
           "type": "string",
-          "description": "ISO 8601 creation timestamp"
+          "description": "ISO 8601"
         },
         {
           "name": "updated_at",
           "type": "string",
-          "description": "ISO 8601 last update timestamp"
+          "description": "ISO 8601"
         },
         {
           "name": "comments_count",
           "type": "integer",
-          "description": "Computed total comments"
+          "description": "Computed"
         },
         {
           "name": "review_comments_count",
           "type": "integer",
-          "description": "Computed review comments"
+          "description": "Computed"
         },
         {
           "name": "commits_count",
           "type": "integer",
-          "description": "Computed number of commits"
+          "description": "Computed"
         },
         {
           "name": "additions",
           "type": "integer",
-          "description": "Computed lines added"
+          "description": "Computed"
         },
         {
           "name": "deletions",
           "type": "integer",
-          "description": "Computed lines deleted"
+          "description": "Computed"
         },
         {
           "name": "changed_files",
           "type": "integer",
-          "description": "Computed number of changed files"
+          "description": "Computed"
         }
       ]
     },
@@ -624,7 +624,7 @@
         {
           "name": "id",
           "type": "string",
-          "description": "Auto-generated review ID"
+          "description": "Auto-generated"
         },
         {
           "name": "pr_id",
@@ -639,22 +639,22 @@
         {
           "name": "state",
           "type": "string",
-          "description": "'APPROVED', 'CHANGES_REQUESTED', 'COMMENTED', 'DISMISSED', 'PENDING'"
+          "description": "'PENDING', 'APPROVED', 'CHANGES_REQUESTED', 'COMMENTED', 'DISMISSED'"
         },
         {
           "name": "body",
           "type": "string",
-          "description": "Review body, max 65536 chars"
+          "description": "Max 65536 chars, default ''"
         },
         {
           "name": "commit_sha",
           "type": "string",
-          "description": "SHA of commit reviewed"
+          "description": "40-char SHA reviewed"
         },
         {
           "name": "submitted_at",
           "type": "string",
-          "description": "ISO 8601 submission timestamp, nullable if PENDING"
+          "description": "ISO 8601, nullable if PENDING"
         }
       ]
     },
@@ -664,7 +664,7 @@
         {
           "name": "id",
           "type": "string",
-          "description": "Auto-generated workflow ID"
+          "description": "Auto-generated"
         },
         {
           "name": "repo_id",
@@ -674,12 +674,12 @@
         {
           "name": "name",
           "type": "string",
-          "description": "Workflow name, max 256 chars"
+          "description": "Max 256 chars"
         },
         {
           "name": "path",
           "type": "string",
-          "description": "File path, e.g., '.github/workflows/ci.yml'"
+          "description": "e.g. '.github/workflows/ci.yml'"
         },
         {
           "name": "state",
@@ -689,12 +689,12 @@
         {
           "name": "created_at",
           "type": "string",
-          "description": "ISO 8601 creation timestamp"
+          "description": "ISO 8601"
         },
         {
           "name": "updated_at",
           "type": "string",
-          "description": "ISO 8601 last update timestamp"
+          "description": "ISO 8601"
         }
       ]
     },
@@ -704,7 +704,7 @@
         {
           "name": "id",
           "type": "string",
-          "description": "Auto-generated run ID"
+          "description": "Auto-generated"
         },
         {
           "name": "repo_id",
@@ -724,27 +724,27 @@
         {
           "name": "event",
           "type": "string",
-          "description": "Trigger event: 'push', 'pull_request', 'workflow_dispatch', etc."
+          "description": "e.g. 'push', 'pull_request', 'workflow_dispatch'"
         },
         {
           "name": "head_branch",
           "type": "string",
-          "description": "Branch name for the run"
+          "description": ""
         },
         {
           "name": "head_sha",
           "type": "string",
-          "description": "SHA of the commit the run is for"
+          "description": ""
         },
         {
           "name": "status",
           "type": "string",
-          "description": "'queued', 'in_progress', 'completed', 'waiting', 'requested', 'pending'"
+          "description": "'queued', 'in_progress', 'completed', 'waiting', 'requested', 'pending'. Transitions: queued->in_progress->completed."
         },
         {
           "name": "conclusion",
           "type": "string",
-          "description": "Nullable: 'success', 'failure', 'cancelled', 'neutral', 'skipped', 'timed_out', 'action_required', 'stale'"
+          "description": "Nullable: 'success', 'failure', 'cancelled', 'neutral', 'skipped', 'timed_out', 'action_required', 'stale'. Set when status=completed."
         },
         {
           "name": "run_attempt",
@@ -754,27 +754,27 @@
         {
           "name": "actor_id",
           "type": "string",
-          "description": "FK to User who triggered the run"
+          "description": "FK to User"
         },
         {
           "name": "triggering_actor_id",
           "type": "string",
-          "description": "FK to User who triggered the initial run"
+          "description": "FK to User"
         },
         {
           "name": "created_at",
           "type": "string",
-          "description": "ISO 8601 creation timestamp"
+          "description": "ISO 8601"
         },
         {
           "name": "updated_at",
           "type": "string",
-          "description": "ISO 8601 last update timestamp"
+          "description": "ISO 8601"
         },
         {
           "name": "run_started_at",
           "type": "string",
-          "description": "ISO 8601 when run started, nullable"
+          "description": "ISO 8601, nullable"
         }
       ]
     },
@@ -784,7 +784,7 @@
         {
           "name": "id",
           "type": "string",
-          "description": "Auto-generated job ID"
+          "description": "Auto-generated"
         },
         {
           "name": "run_id",
@@ -794,7 +794,7 @@
         {
           "name": "name",
           "type": "string",
-          "description": "Job name"
+          "description": ""
         },
         {
           "name": "status",
@@ -809,22 +809,22 @@
         {
           "name": "started_at",
           "type": "string",
-          "description": "ISO 8601 start timestamp, nullable"
+          "description": "ISO 8601, nullable"
         },
         {
           "name": "completed_at",
           "type": "string",
-          "description": "ISO 8601 completion timestamp, nullable"
+          "description": "ISO 8601, nullable"
         },
         {
           "name": "step_count",
           "type": "integer",
-          "description": "Number of steps"
+          "description": ""
         },
         {
           "name": "needs",
-          "type": "list[string]",
-          "description": "List of job IDs this job depends on"
+          "type": "list",
+          "description": "List of job IDs that must complete before this job starts"
         }
       ]
     },
@@ -834,7 +834,7 @@
         {
           "name": "id",
           "type": "string",
-          "description": "Auto-generated status ID"
+          "description": "Auto-generated"
         },
         {
           "name": "repo_id",
@@ -844,7 +844,7 @@
         {
           "name": "sha",
           "type": "string",
-          "description": "40-char SHA of the commit"
+          "description": "40-char SHA"
         },
         {
           "name": "state",
@@ -854,17 +854,17 @@
         {
           "name": "description",
           "type": "string",
-          "description": "Short description, max 140 chars"
+          "description": "Max 140 chars, default ''"
         },
         {
           "name": "context",
           "type": "string",
-          "description": "Status context string, max 255 chars, e.g., 'ci/circleci:build'"
+          "description": "Max 255 chars, e.g. 'ci/circleci:build'. Unique per commit; second creation with same context updates existing."
         },
         {
           "name": "target_url",
           "type": "string",
-          "description": "URL for details, nullable"
+          "description": "Nullable"
         },
         {
           "name": "creator_id",
@@ -874,12 +874,12 @@
         {
           "name": "created_at",
           "type": "string",
-          "description": "ISO 8601 creation timestamp"
+          "description": "ISO 8601"
         },
         {
           "name": "updated_at",
           "type": "string",
-          "description": "ISO 8601 last update timestamp"
+          "description": "ISO 8601"
         }
       ]
     },
@@ -889,7 +889,7 @@
         {
           "name": "id",
           "type": "string",
-          "description": "Auto-generated check run ID"
+          "description": "Auto-generated"
         },
         {
           "name": "repo_id",
@@ -899,7 +899,7 @@
         {
           "name": "head_sha",
           "type": "string",
-          "description": "40-char SHA of the head commit"
+          "description": "40-char SHA"
         },
         {
           "name": "status",
@@ -914,27 +914,27 @@
         {
           "name": "name",
           "type": "string",
-          "description": "Check run name"
+          "description": ""
         },
         {
           "name": "output_title",
           "type": "string",
-          "description": "Output title"
+          "description": ""
         },
         {
           "name": "output_summary",
           "type": "string",
-          "description": "Output summary text"
+          "description": ""
         },
         {
           "name": "started_at",
           "type": "string",
-          "description": "ISO 8601 start timestamp, nullable"
+          "description": "ISO 8601, nullable"
         },
         {
           "name": "completed_at",
           "type": "string",
-          "description": "ISO 8601 completion timestamp, nullable"
+          "description": "ISO 8601, nullable"
         }
       ]
     },
@@ -949,52 +949,52 @@
         {
           "name": "branch",
           "type": "string",
-          "description": "Branch name"
+          "description": "Branch name this rule applies to"
         },
         {
           "name": "required_status_checks",
           "type": "dict",
-          "description": "Object with 'strict' (bool), 'contexts' (list[string]), 'checks' (list[dict])"
+          "description": "Key: strict (bool), contexts (list of strings), checks (list of dicts with context and app_id)"
         },
         {
           "name": "required_pull_request_reviews",
           "type": "dict",
-          "description": "Object with 'required_approving_review_count' (int 1-6), 'dismiss_stale_reviews' (bool), 'require_code_owner_reviews' (bool)"
+          "description": "Key: required_approving_review_count (1-6), dismiss_stale_reviews (bool), require_code_owner_reviews (bool)"
         },
         {
           "name": "enforce_admins",
           "type": "boolean",
-          "description": "Whether protections apply to admins"
+          "description": "Default false"
         },
         {
           "name": "required_conversation_resolution",
           "type": "boolean",
-          "description": "Require all conversations to be resolved"
+          "description": "Default false"
         },
         {
           "name": "required_linear_history",
           "type": "boolean",
-          "description": "Require linear commit history"
+          "description": "Default false"
         },
         {
           "name": "allow_force_pushes",
           "type": "boolean",
-          "description": "Allow force pushes"
+          "description": "Default false"
         },
         {
           "name": "allow_deletions",
           "type": "boolean",
-          "description": "Allow branch deletions"
+          "description": "Default false"
         },
         {
           "name": "lock_branch",
           "type": "boolean",
-          "description": "Lock the branch"
+          "description": "Default false"
         },
         {
           "name": "restrictions",
           "type": "dict",
-          "description": "Object with 'users' (list), 'teams' (list), 'apps' (list)"
+          "description": "Key: users (list of logins), teams (list), apps (list)"
         }
       ]
     },
@@ -1004,7 +1004,7 @@
         {
           "name": "id",
           "type": "string",
-          "description": "Auto-generated release ID"
+          "description": "Auto-generated"
         },
         {
           "name": "repo_id",
@@ -1014,42 +1014,42 @@
         {
           "name": "tag_name",
           "type": "string",
-          "description": "Git tag name, e.g., 'v1.0.0'"
+          "description": "e.g. 'v1.0.0', unique per repo"
         },
         {
           "name": "target_commitish",
           "type": "string",
-          "description": "Branch name or commit SHA"
+          "description": "Branch or SHA; defaults to default_branch if omitted"
         },
         {
           "name": "name",
           "type": "string",
-          "description": "Release name, max 100 chars"
+          "description": "Max 100 chars, default ''"
         },
         {
           "name": "body",
           "type": "string",
-          "description": "Release body markdown, max 50000 chars"
+          "description": "Max 50000 chars, markdown"
         },
         {
           "name": "draft",
           "type": "boolean",
-          "description": "Whether this is a draft release"
+          "description": "Default false"
         },
         {
           "name": "prerelease",
           "type": "boolean",
-          "description": "Whether this is a prerelease"
+          "description": "Default false"
         },
         {
           "name": "created_at",
           "type": "string",
-          "description": "ISO 8601 creation timestamp"
+          "description": "ISO 8601"
         },
         {
           "name": "published_at",
           "type": "string",
-          "description": "ISO 8601 publish timestamp, nullable if draft"
+          "description": "ISO 8601, nullable for drafts"
         }
       ]
     }
@@ -1057,36 +1057,36 @@
   "tools": [
     {
       "name": "create_repository",
-      "description": "Creates a new repository. Name must be unique per owner (case-insensitive). If auto_init is true, creates an initial commit on default_branch with a README. Returns the created Repository object.",
+      "description": "Creates a new repository. Precondition: owner must exist, name unique per owner (case-insensitive). Effect: creates Repository entity with default labels pre-seeded; if auto_init=True, creates initial commit on default_branch with README. Return: Repository object. Errors: RepositoryNameAlreadyExists (name taken), InvalidRepositoryName (name fails constraints), RepositoryCreationFailed (other).",
       "parameters": [
         {
           "name": "owner",
           "type": "string",
-          "description": "User or organization login",
+          "description": "User login who will own the repo",
           "default": null
         },
         {
           "name": "name",
           "type": "string",
-          "description": "Repository name, 1-100 chars, alphanumeric/hyphen/underscore/period",
+          "description": "Repository name, 1-100 chars",
           "default": null
         },
         {
           "name": "description",
           "type": "string",
-          "description": "Short description",
-          "default": ""
+          "description": "Optional description, max 500",
+          "default": null
         },
         {
           "name": "private",
           "type": "boolean",
-          "description": "Whether the repo is private",
+          "description": "Whether repo is private",
           "default": false
         },
         {
           "name": "auto_init",
           "type": "boolean",
-          "description": "Initialize with a README",
+          "description": "If true, create initial commit with README",
           "default": false
         },
         {
@@ -1111,12 +1111,12 @@
     },
     {
       "name": "get_repository",
-      "description": "Returns full Repository object for given owner and repo name.",
+      "description": "Returns the full Repository object for given owner and repo name. Precondition: none. Effect: none. Return: Repository object. Errors: RepositoryNotFound (if repo does not exist).",
       "parameters": [
         {
           "name": "owner",
           "type": "string",
-          "description": "User or organization login",
+          "description": "Owner login",
           "default": null
         },
         {
@@ -1129,12 +1129,12 @@
     },
     {
       "name": "update_repository",
-      "description": "Updates mutable fields of a repository. Renaming requires new name unique per owner.",
+      "description": "Updates mutable fields of a repository. Renaming checks uniqueness per owner. Precondition: repo must exist. Effect: updates specified fields, sets updated_at; if name changes, full_name recomputed. Return: updated Repository object. Errors: RepositoryNotFound, RepositoryNameAlreadyExists.",
       "parameters": [
         {
           "name": "owner",
           "type": "string",
-          "description": "User or organization login",
+          "description": "Owner login",
           "default": null
         },
         {
@@ -1146,7 +1146,7 @@
         {
           "name": "name",
           "type": "string",
-          "description": "New repository name",
+          "description": "New name (optional, must be unique)",
           "default": null
         },
         {
@@ -1168,45 +1168,63 @@
           "default": null
         },
         {
+          "name": "allow_merge_commit",
+          "type": "boolean",
+          "description": "",
+          "default": null
+        },
+        {
+          "name": "allow_squash_merge",
+          "type": "boolean",
+          "description": "",
+          "default": null
+        },
+        {
+          "name": "allow_rebase_merge",
+          "type": "boolean",
+          "description": "",
+          "default": null
+        },
+        {
           "name": "delete_branch_on_merge",
           "type": "boolean",
-          "description": "Auto-delete head branch on merge",
-          "default": null
-        },
-        {
-          "name": "has_issues",
-          "type": "boolean",
-          "description": "Enable/disable issues",
-          "default": null
-        },
-        {
-          "name": "has_wiki",
-          "type": "boolean",
-          "description": "Enable/disable wiki",
-          "default": null
-        },
-        {
-          "name": "has_projects",
-          "type": "boolean",
-          "description": "Enable/disable projects",
+          "description": "",
           "default": null
         },
         {
           "name": "archived",
           "type": "boolean",
-          "description": "Archive or unarchive",
+          "description": "",
+          "default": null
+        },
+        {
+          "name": "has_issues",
+          "type": "boolean",
+          "description": "",
+          "default": null
+        },
+        {
+          "name": "has_wiki",
+          "type": "boolean",
+          "description": "",
+          "default": null
+        },
+        {
+          "name": "has_projects",
+          "type": "boolean",
+          "description": "",
           "default": null
         }
       ]
     },
     {
       "name": "delete_repository",
-      "description": "Deletes a repository. Fails if archived is true.",
+      "description": "Deletes a repository and cascades all child resources. Precondition: repo must not be archived; all open issues and PRs must be closed/merged. Effect: removes the repo and all associated records. Return: success message. Errors: RepositoryNotFound, RepositoryArchivedCannotDelete, RepositoryHasOpenIssuesOrPRs.",
       "parameters": [
         {
           "name": "owner",
           "type": "string",
-          "description": "User or organization login",
+          "description": "Owner login",
           "default": null
         },
         {
@@ -1219,7 +1237,7 @@
     },
     {
       "name": "list_repositories",
-      "description": "Lists repositories for an owner. Supports filtering by type, sorting, and pagination.",
+      "description": "Lists repositories for an owner. Precondition: owner exists. Effect: none. Return: paginated list of Repository objects (default 30 per page, max 100). Errors: None.",
       "parameters": [
         {
           "name": "owner",
@@ -1230,20 +1248,20 @@
         {
           "name": "type",
           "type": "string",
-          "description": "'all', 'owner', 'public', 'private', 'member'",
+          "description": "Filter: 'all', 'owner', 'public', 'private', 'member'",
           "default": "all"
         },
         {
           "name": "sort",
           "type": "string",
-          "description": "'created', 'updated', 'pushed', 'full_name'",
+          "description": "Sort field: 'created', 'updated', 'pushed', 'full_name'",
           "default": "created"
         },
         {
           "name": "direction",
           "type": "string",
-          "description": "'asc' or 'desc'",
-          "default": "desc"
+          "description": "Sort direction: 'asc' or 'desc'",
+          "default": "asc"
         },
         {
           "name": "per_page",
@@ -1254,19 +1272,19 @@
         {
           "name": "page",
           "type": "integer",
-          "description": "Page number, 1-indexed",
+          "description": "Page number (1-indexed)",
           "default": 1
         }
       ]
     },
     {
       "name": "fork_repository",
-      "description": "Creates a fork of a repository under the authenticated user or specified organization.",
+      "description": "Creates a fork of a repository under the authenticated user or specified organization. Precondition: repo must exist, fork must be allowed (public or user has access). Effect: creates a new Repository with fork=true and parent reference. Return: Repository object of fork. Errors: ForkNotAllowed, RepositoryNotFound.",
       "parameters": [
         {
           "name": "owner",
           "type": "string",
-          "description": "Source repository owner",
+          "description": "Owner of source repo",
           "default": null
         },
         {
@@ -1278,19 +1296,19 @@
         {
           "name": "organization",
           "type": "string",
-          "description": "Optional organization login to fork into",
+          "description": "Optional organization to fork under",
           "default": null
         }
       ]
     },
     {
       "name": "list_branches",
-      "description": "Lists branches in a repository, optionally filtered by protected status.",
+      "description": "Lists branches in a repository, optionally filtered by protected status. Precondition: repo exists. Effect: none. Return: paginated list of Branch objects. Errors: RepositoryNotFound.",
       "parameters": [
         {
           "name": "owner",
           "type": "string",
-          "description": "User or organization login",
+          "description": "Owner login",
           "default": null
         },
         {
@@ -1302,7 +1320,7 @@
         {
           "name": "protected",
           "type": "boolean",
-          "description": "Filter by protected status",
+          "description": "Optional, filter by protection status",
           "default": null
         },
         {
@@ -1314,19 +1332,19 @@
         {
           "name": "page",
           "type": "integer",
-          "description": "Page number, 1-indexed",
+          "description": "Page number",
           "default": 1
         }
       ]
     },
     {
       "name": "get_branch",
-      "description": "Returns a branch with commit SHA and protection status.",
+      "description": "Returns a specific branch with commit SHA and protection status. Precondition: branch exists in repo. Effect: none. Return: Branch object. Errors: BranchNotFound.",
       "parameters": [
         {
           "name": "owner",
           "type": "string",
-          "description": "User or organization login",
+          "description": "Owner login",
           "default": null
         },
         {
@@ -1345,12 +1363,12 @@
     },
     {
       "name": "create_branch",
-      "description": "Creates a new branch at the given commit SHA.",
+      "description": "Creates a new branch at the given commit SHA. Precondition: repo exists, SHA points to an existing commit in repo, branch name is valid and not taken. Effect: creates Branch entity with that commit_sha. Return: Branch object. Errors: BranchAlreadyExists, InvalidBranchName, ShaNotFound.",
       "parameters": [
         {
           "name": "owner",
           "type": "string",
-          "description": "User or organization login",
+          "description": "Owner login",
           "default": null
         },
         {
@@ -1368,19 +1386,19 @@
         {
           "name": "sha",
           "type": "string",
-          "description": "40-char SHA of the commit to branch from",
+          "description": "40-char SHA of commit to point branch to",
           "default": null
         }
       ]
     },
     {
       "name": "delete_branch",
-      "description": "Deletes a branch. Fails if branch is protected.",
+      "description": "Deletes a branch. Precondition: branch exists, is not protected. Effect: removes Branch entity; if branch is head of any open PR, those PRs get mergeable_state='dirty'. Return: success. Errors: BranchNotFound, BranchProtected.",
       "parameters": [
         {
           "name": "owner",
           "type": "string",
-          "description": "User or organization login",
+          "description": "Owner login",
           "default": null
         },
         {
@@ -1399,12 +1417,12 @@
     },
     {
       "name": "list_issues",
-      "description": "Lists issues for a repository with filtering by state, labels, milestone, assignee, and pagination.",
+      "description": "Lists issues for a repository. Precondition: repo exists. Effect: none. Return: paginated list of Issue objects. Errors: RepositoryNotFound.",
       "parameters": [
         {
           "name": "owner",
           "type": "string",
-          "description": "User or organization login",
+          "description": "Owner login",
           "default": null
         },
         {
@@ -1416,7 +1434,7 @@
         {
           "name": "state",
           "type": "string",
-          "description": "'open', 'closed', or 'all'",
+          "description": "Filter: 'open', 'closed', 'all'",
           "default": "open"
         },
         {
@@ -1446,31 +1464,31 @@
         {
           "name": "assignee",
           "type": "string",
-          "description": "User login",
+          "description": "Assignee login",
           "default": null
         },
         {
           "name": "per_page",
           "type": "integer",
-          "description": "Items per page, max 100",
+          "description": "Items per page",
           "default": 30
         },
         {
           "name": "page",
           "type": "integer",
-          "description": "Page number, 1-indexed",
+          "description": "Page number",
           "default": 1
         }
       ]
     },
     {
       "name": "create_issue",
-      "description": "Creates a new issue with auto-incrementing number. Validates assignees, labels, and milestone belong to the same repo.",
+      "description": "Creates a new issue in a repository. Precondition: repo exists, labels/assignees/milestone exist if specified. Effect: creates Issue with auto-increment number, assigned labels/milestone/assignees, sets author. Return: Issue object. Errors: RepositoryNotFound, LabelNotFound, MilestoneNotFound, AssigneeNotFound, IssueCreationFailed.",
       "parameters": [
         {
           "name": "owner",
           "type": "string",
-          "description": "User or organization login",
+          "description": "Owner login",
           "default": null
         },
         {
@@ -1488,18 +1506,18 @@
         {
           "name": "body",
           "type": "string",
-          "description": "Issue body",
+          "description": "Issue body, max 65536",
           "default": ""
         },
         {
           "name": "assignees",
-          "type": "list[string]",
+          "type": "list",
           "description": "List of user logins to assign",
           "default": null
         },
         {
           "name": "labels",
-          "type": "list[string]",
+          "type": "list",
           "description": "List of label names",
           "default": null
         },
@@ -1508,23 +1526,17 @@
           "type": "integer",
           "description": "Milestone number",
           "default": null
-        },
-        {
-          "name": "node_id",
-          "type": "string",
-          "description": "Optional idempotency key",
-          "default": null
         }
       ]
     },
     {
       "name": "get_issue",
-      "description": "Returns an issue with all fields.",
+      "description": "Returns a specific issue by its number. Precondition: issue exists. Effect: none. Return: Issue object. Errors: IssueNotFound.",
       "parameters": [
         {
           "name": "owner",
           "type": "string",
-          "description": "User or organization login",
+          "description": "Owner login",
           "default": null
         },
         {
@@ -1543,12 +1555,12 @@
     },
     {
       "name": "update_issue",
-      "description": "Updates issue fields. Enforces state transition rules: closed issues with state_reason 'not_planned' or 'duplicate' cannot be reopened.",
+      "description": "Updates an issue's fields. Precondition: issue exists. Effect: updates specified fields, sets updated_at; if state changed to closed, sets closed_at and state_reason; if reopening, validates state_reason not 'not_planned' or 'duplicate'. Return: updated Issue object. Errors: IssueNotFound, InvalidStateTransition.",
       "parameters": [
         {
           "name": "owner",
           "type": "string",
-          "description": "User or organization login",
+          "description": "Owner login",
           "default": null
         },
         {
@@ -1584,37 +1596,37 @@
         {
           "name": "state_reason",
           "type": "string",
-          "description": "'completed', 'not_planned', 'reopened', 'duplicate', or null",
+          "description": "Reason for state change: 'completed', 'not_planned', 'reopened', 'duplicate', null",
           "default": null
         },
         {
           "name": "assignees",
-          "type": "list[string]",
-          "description": "New list of assignee logins",
+          "type": "list",
+          "description": "Replaces current assignees",
           "default": null
         },
         {
           "name": "labels",
-          "type": "list[string]",
-          "description": "New list of label names",
+          "type": "list",
+          "description": "Replaces current labels",
           "default": null
         },
         {
           "name": "milestone",
           "type": "integer",
-          "description": "New milestone number",
+          "description": "Milestone number or null to clear",
           "default": null
         }
       ]
     },
     {
       "name": "add_issue_assignees",
-      "description": "Adds assignees to an issue, up to max 10 total.",
+      "description": "Adds assignees to an issue. Precondition: issue exists, assignees are collaborators on repo. Effect: adds users to assignee_ids, max 10 total. Return: updated Issue object. Errors: IssueNotFound, AssigneeNotCollaborator.",
       "parameters": [
         {
           "name": "owner",
           "type": "string",
-          "description": "User or organization login",
+          "description": "Owner login",
           "default": null
         },
         {
@@ -1631,7 +1643,7 @@
         },
         {
           "name": "assignees",
-          "type": "list[string]",
+          "type": "list",
           "description": "List of user logins to add",
           "default": null
         }
@@ -1639,12 +1651,12 @@
     },
     {
       "name": "remove_issue_assignees",
-      "description": "Removes assignees from an issue.",
+      "description": "Removes assignees from an issue. Precondition: issue exists. Effect: removes users from assignee_ids. Return: updated Issue object. Errors: IssueNotFound.",
       "parameters": [
         {
           "name": "owner",
           "type": "string",
-          "description": "User or organization login",
+          "description": "Owner login",
           "default": null
         },
         {
@@ -1661,7 +1673,7 @@
         },
         {
           "name": "assignees",
-          "type": "list[string]",
+          "type": "list",
           "description": "List of user logins to remove",
           "default": null
         }
@@ -1669,12 +1681,12 @@
     },
     {
       "name": "lock_issue",
-      "description": "Locks the conversation on an issue.",
+      "description": "Locks an issue's conversation. Precondition: issue exists and not already locked. Effect: sets locked=true, stores lock_reason (optional: 'off-topic','too heated','resolved','spam'). Return: Issue object. Errors: IssueAlreadyLocked, IssueNotFound.",
       "parameters": [
         {
           "name": "owner",
           "type": "string",
-          "description": "User or organization login",
+          "description": "Owner login",
           "default": null
         },
         {
@@ -1692,19 +1704,19 @@
         {
           "name": "lock_reason",
           "type": "string",
-          "description": "'off-topic', 'too heated', 'resolved', or 'spam'",
+          "description": "Reason for locking",
           "default": null
         }
       ]
     },
     {
       "name": "unlock_issue",
-      "description": "Unlocks the conversation on an issue.",
+      "description": "Unlocks an issue's conversation. Precondition: issue exists and is locked. Effect: sets locked=false. Return: Issue object. Errors: IssueNotLocked, IssueNotFound.",
       "parameters": [
         {
           "name": "owner",
           "type": "string",
-          "description": "User or organization login",
+          "description": "Owner login",
           "default": null
         },
         {
@@ -1723,12 +1735,12 @@
     },
     {
       "name": "list_issue_comments",
-      "description": "Lists comments on an issue or pull request.",
+      "description": "Lists comments on an issue or pull request. Precondition: issue exists. Effect: none. Return: paginated list of IssueComment objects. Errors: IssueNotFound.",
       "parameters": [
         {
           "name": "owner",
           "type": "string",
-          "description": "User or organization login",
+          "description": "Owner login",
           "default": null
         },
         {
@@ -1740,31 +1752,31 @@
         {
           "name": "issue_number",
           "type": "integer",
-          "description": "Issue number",
+          "description": "Issue or PR number",
           "default": null
         },
         {
           "name": "per_page",
           "type": "integer",
-          "description": "Items per page, max 100",
+          "description": "",
           "default": 30
         },
         {
           "name": "page",
           "type": "integer",
-          "description": "Page number, 1-indexed",
+          "description": "",
           "default": 1
         }
       ]
     },
     {
       "name": "create_issue_comment",
-      "description": "Adds a comment to an issue. Fails if issue is locked.",
+      "description": "Adds a comment to an issue. Precondition: issue exists and is not locked. Effect: creates IssueComment, increments comments_count on issue. Return: IssueComment object. Errors: IssueNotFound, IssueLocked.",
       "parameters": [
         {
           "name": "owner",
           "type": "string",
-          "description": "User or organization login",
+          "description": "Owner login",
           "default": null
         },
         {
@@ -1782,19 +1794,19 @@
         {
           "name": "body",
           "type": "string",
-          "description": "Comment body, max 65536 chars",
+          "description": "Comment body, max 65536",
           "default": null
         }
       ]
     },
     {
       "name": "update_issue_comment",
-      "description": "Updates a comment body.",
+      "description": "Updates the body of an existing comment. Precondition: comment exists. Effect: updates body and updated_at. Return: IssueComment object. Errors: CommentNotFound.",
       "parameters": [
         {
           "name": "owner",
           "type": "string",
-          "description": "User or organization login",
+          "description": "Owner login",
           "default": null
         },
         {
@@ -1812,19 +1824,19 @@
         {
           "name": "body",
           "type": "string",
-          "description": "New comment body",
+          "description": "New body",
           "default": null
         }
       ]
     },
     {
       "name": "delete_issue_comment",
-      "description": "Deletes a comment.",
+      "description": "Deletes a comment. Precondition: comment exists. Effect: removes comment, decrements comments_count on issue. Return: success. Errors: CommentNotFound.",
       "parameters": [
         {
           "name": "owner",
           "type": "string",
-          "description": "User or organization login",
+          "description": "Owner login",
           "default": null
         },
         {
@@ -1843,12 +1855,12 @@
     },
     {
       "name": "list_labels",
-      "description": "Lists all labels in a repository.",
+      "description": "Lists all labels in a repository. Precondition: repo exists. Effect: none. Return: paginated list of Label objects. Errors: RepositoryNotFound.",
       "parameters": [
         {
           "name": "owner",
           "type": "string",
-          "description": "User or organization login",
+          "description": "Owner login",
           "default": null
         },
         {
@@ -1860,25 +1872,25 @@
         {
           "name": "per_page",
           "type": "integer",
-          "description": "Items per page, max 100",
+          "description": "",
           "default": 30
         },
         {
           "name": "page",
           "type": "integer",
-          "description": "Page number, 1-indexed",
+          "description": "",
           "default": 1
         }
       ]
     },
     {
       "name": "create_label",
-      "description": "Creates a label. Name must be unique per repo, color must be 6-char hex.",
+      "description": "Creates a new label in a repository. Precondition: repo exists, name unique per repo, color valid 6-char hex. Effect: creates Label. Return: Label object. Errors: LabelAlreadyExists, InvalidLabelColor, RepositoryNotFound.",
       "parameters": [
         {
           "name": "owner",
           "type": "string",
-          "description": "User or organization login",
+          "description": "Owner login",
           "default": null
         },
         {
@@ -1890,31 +1902,31 @@
         {
           "name": "name",
           "type": "string",
-          "description": "Label name, 1-100 chars",
+          "description": "Label name, max 100 chars",
           "default": null
         },
         {
           "name": "description",
           "type": "string",
-          "description": "Short description",
+          "description": "Label description, max 100",
           "default": ""
         },
         {
           "name": "color",
           "type": "string",
-          "description": "6-character hex color code",
+          "description": "6-char hex code, e.g. 'f29513'",
           "default": null
         }
       ]
     },
     {
       "name": "update_label",
-      "description": "Updates a label's fields.",
+      "description": "Updates a label's name, description, or color. Precondition: label exists. Effect: updates fields, checks uniqueness if renaming. Return: Label object. Errors: LabelNotFound, LabelAlreadyExists.",
       "parameters": [
         {
           "name": "owner",
           "type": "string",
-          "description": "User or organization login",
+          "description": "Owner login",
           "default": null
         },
         {
@@ -1932,7 +1944,7 @@
         {
           "name": "new_name",
           "type": "string",
-          "description": "New label name",
+          "description": "New name (optional)",
           "default": null
         },
         {
@@ -1951,12 +1963,12 @@
     },
     {
       "name": "delete_label",
-      "description": "Deletes a label.",
+      "description": "Deletes a label. Precondition: label exists. Effect: removes label, de-associates from all issues/PRs. Return: success. Errors: LabelNotFound.",
       "parameters": [
         {
           "name": "owner",
           "type": "string",
-          "description": "User or organization login",
+          "description": "Owner login",
           "default": null
         },
         {
@@ -1975,12 +1987,12 @@
     },
     {
       "name": "list_milestones",
-      "description": "Lists milestones in a repository, filtered by state.",
+      "description": "Lists milestones in a repository. Precondition: repo exists. Effect: none. Return: paginated list of Milestone objects. Errors: RepositoryNotFound.",
       "parameters": [
         {
           "name": "owner",
           "type": "string",
-          "description": "User or organization login",
+          "description": "Owner login",
           "default": null
         },
         {
@@ -1992,7 +2004,7 @@
         {
           "name": "state",
           "type": "string",
-          "description": "'open', 'closed', or 'all'",
+          "description": "'open', 'closed', 'all'",
           "default": "open"
         },
         {
@@ -2010,25 +2022,25 @@
         {
           "name": "per_page",
           "type": "integer",
-          "description": "Items per page, max 100",
+          "description": "",
           "default": 30
         },
         {
           "name": "page",
           "type": "integer",
-          "description": "Page number, 1-indexed",
+          "description": "",
           "default": 1
         }
       ]
     },
     {
       "name": "create_milestone",
-      "description": "Creates a milestone. Title must be unique per repo.",
+      "description": "Creates a new milestone. Precondition: repo exists, title unique per repo, due_on future if set. Effect: creates Milestone with open state. Return: Milestone object. Errors: MilestoneAlreadyExists, InvalidDueDate, RepositoryNotFound.",
       "parameters": [
         {
           "name": "owner",
           "type": "string",
-          "description": "User or organization login",
+          "description": "Owner login",
           "default": null
         },
         {
@@ -2040,31 +2052,31 @@
         {
           "name": "title",
           "type": "string",
-          "description": "Milestone title, 1-255 chars",
+          "description": "Title, max 255 chars",
           "default": null
         },
         {
           "name": "description",
           "type": "string",
-          "description": "Description",
+          "description": "Description, max 500",
           "default": ""
         },
         {
           "name": "due_on",
           "type": "string",
-          "description": "ISO 8601 due date, must be future if set",
+          "description": "ISO 8601 future date",
           "default": null
         }
       ]
     },
     {
       "name": "get_milestone",
-      "description": "Returns a milestone with computed open/closed issue counts.",
+      "description": "Returns a milestone by number with computed open_issues/closed_issues counts. Precondition: milestone exists. Effect: none. Return: Milestone object. Errors: MilestoneNotFound.",
       "parameters": [
         {
           "name": "owner",
           "type": "string",
-          "description": "User or organization login",
+          "description": "Owner login",
           "default": null
         },
         {
@@ -2083,12 +2095,12 @@
     },
     {
       "name": "update_milestone",
-      "description": "Updates a milestone's title, description, state, or due date.",
+      "description": "Updates a milestone's fields, including state. Precondition: milestone exists. Effect: updates specified fields; if state changed to closed, sets closed_at; does not auto-close issues. Return: Milestone object. Errors: MilestoneNotFound.",
       "parameters": [
         {
           "name": "owner",
           "type": "string",
-          "description": "User or organization login",
+          "description": "Owner login",
           "default": null
         },
         {
@@ -2106,13 +2118,13 @@
         {
           "name": "title",
           "type": "string",
-          "description": "New title",
+          "description": "",
           "default": null
         },
         {
           "name": "description",
           "type": "string",
-          "description": "New description",
+          "description": "",
           "default": null
         },
         {
@@ -2124,19 +2136,19 @@
         {
           "name": "due_on",
           "type": "string",
-          "description": "New due date",
+          "description": "",
           "default": null
         }
       ]
     },
     {
       "name": "delete_milestone",
-      "description": "Deletes a milestone. All issues/PRs referencing it lose the milestone association.",
+      "description": "Deletes a milestone. Precondition: milestone exists. Effect: removes milestone; all issues/PRs referencing it have milestone_id cleared. Return: success. Errors: MilestoneNotFound.",
       "parameters": [
         {
           "name": "owner",
           "type": "string",
-          "description": "User or organization login",
+          "description": "Owner login",
           "default": null
         },
         {
@@ -2155,12 +2167,12 @@
     },
     {
       "name": "list_pull_requests",
-      "description": "Lists pull requests for a repository with filtering by state, head, base, sort, and pagination.",
+      "description": "Lists pull requests in a repository. Precondition: repo exists. Effect: none. Return: paginated list of PullRequest objects. Errors: RepositoryNotFound.",
       "parameters": [
         {
           "name": "owner",
           "type": "string",
-          "description": "User or organization login",
+          "description": "Owner login",
           "default": null
         },
         {
@@ -2172,19 +2184,19 @@
         {
           "name": "state",
           "type": "string",
-          "description": "'open', 'closed', or 'all'",
+          "description": "'open', 'closed', 'all'",
           "default": "open"
         },
         {
           "name": "head",
           "type": "string",
-          "description": "Head branch name",
+          "description": "Filter by head branch",
           "default": null
         },
         {
           "name": "base",
           "type": "string",
-          "description": "Base branch name",
+          "description": "Filter by base branch",
           "default": null
         },
         {
@@ -2202,25 +2214,25 @@
         {
           "name": "per_page",
           "type": "integer",
-          "description": "Items per page, max 100",
+          "description": "",
           "default": 30
         },
         {
           "name": "page",
           "type": "integer",
-          "description": "Page number, 1-indexed",
+          "description": "",
           "default": 1
         }
       ]
     },
     {
       "name": "create_pull_request",
-      "description": "Creates a pull request from head branch to base branch. Validates branches exist, head has commits ahead, no duplicate open PR for same head->base.",
+      "description": "Creates a pull request from head branch to base branch. Precondition: both branches exist in repo (or allowed cross-repo), head has commits ahead of base, no existing open PR with same head->base, title valid. Effect: creates PullRequest with draft status, sets mergeable to null. Return: PullRequest object. Errors: BranchNotFound, PullRequestAlreadyExists, InvalidHeadBranch, NoCommitsBetweenBranches, RepositoryNotFound.",
       "parameters": [
         {
           "name": "owner",
           "type": "string",
-          "description": "User or organization login",
+          "description": "Owner login",
           "default": null
         },
         {
@@ -2232,7 +2244,7 @@
         {
           "name": "title",
           "type": "string",
-          "description": "PR title, 1-4096 chars",
+          "description": "PR title",
           "default": null
         },
         {
@@ -2263,24 +2275,18 @@
           "name": "maintainer_can_modify",
           "type": "boolean",
           "description": "Allow maintainer edits",
-          "default": null
-        },
-        {
-          "name": "node_id",
-          "type": "string",
-          "description": "Optional idempotency key",
-          "default": null
+          "default": false
         }
       ]
     },
     {
       "name": "get_pull_request",
-      "description": "Returns full pull request with mergeable and mergeable_state computed.",
+      "description": "Returns a specific pull request by number. Precondition: PR exists. Effect: computes and sets mergeable and mergeable_state before returning. Return: PullRequest object. Errors: PullRequestNotFound.",
       "parameters": [
         {
           "name": "owner",
           "type": "string",
-          "description": "User or organization login",
+          "description": "Owner login",
           "default": null
         },
         {
@@ -2292,19 +2298,19 @@
         {
           "name": "pull_number",
           "type": "integer",
-          "description": "Pull request number",
+          "description": "PR number",
           "default": null
         }
       ]
     },
     {
       "name": "update_pull_request",
-      "description": "Updates pull request fields. Setting state to 'closed' closes without merging. Closed PRs cannot be reopened.",
+      "description": "Updates a pull request's fields. Precondition: PR exists. Effect: updates specified fields; if state changed to 'closed', sets closed_at and merged=false (unless merging separately); if state changed to 'open' on closed PR, returns InvalidStateTransition (PRs cannot be reopened). Return: updated PullRequest object. Errors: PullRequestNotFound, InvalidStateTransition.",
       "parameters": [
         {
           "name": "owner",
           "type": "string",
-          "description": "User or organization login",
+          "description": "Owner login",
           "default": null
         },
         {
@@ -2316,25 +2322,25 @@
         {
           "name": "pull_number",
           "type": "integer",
-          "description": "Pull request number",
+          "description": "PR number",
           "default": null
         },
         {
           "name": "title",
           "type": "string",
-          "description": "New title",
+          "description": "",
           "default": null
         },
         {
           "name": "body",
           "type": "string",
-          "description": "New body",
+          "description": "",
           "default": null
         },
         {
           "name": "state",
           "type": "string",
-          "description": "Set to 'closed' to close",
+          "description": "'open' or 'closed' (cannot reopen)",
           "default": null
         },
         {
@@ -2351,32 +2357,26 @@
         },
         {
           "name": "labels",
-          "type": "list[string]",
-          "description": "New label names",
+          "type": "list",
+          "description": "Replace labels",
           "default": null
         },
         {
           "name": "assignees",
-          "type": "list[string]",
-          "description": "New assignee logins",
-          "default": null
-        },
-        {
-          "name": "draft",
-          "type": "boolean",
-          "description": "Set to false to mark ready for review",
+          "type": "list",
+          "description": "Replace assignees",
           "default": null
         }
       ]
     },
     {
       "name": "merge_pull_request",
-      "description": "Merges an open pull request. Validates branch protection rules, status checks, conversation resolution, and up-to-date condition. On success creates merge commit and closes PR.",
+      "description": "Merges an open pull request. Precondition: PR is open, not draft, mergeable=true, all branch protection conditions met if base is protected, head branch exists. Effect: creates merge commit, sets merged=true, merge_commit_sha, merged_by_id, merged_at, closes PR (state=closed); if repo delete_branch_on_merge=true, deletes head branch unless it's default or protected. Return: merge response (commit SHA, merged). Errors: PullRequestNotMergeable, MergeRequirementsNotMet, MergeConflict, PullRequestClosed, DraftPRCannotBeMerged.",
       "parameters": [
         {
           "name": "owner",
           "type": "string",
-          "description": "User or organization login",
+          "description": "Owner login",
           "default": null
         },
         {
@@ -2388,19 +2388,19 @@
         {
           "name": "pull_number",
           "type": "integer",
-          "description": "Pull request number",
+          "description": "PR number",
           "default": null
         },
         {
           "name": "commit_title",
           "type": "string",
-          "description": "Title for merge commit",
+          "description": "Custom title for merge commit",
           "default": null
         },
         {
           "name": "commit_message",
           "type": "string",
-          "description": "Message for merge commit",
+          "description": "Custom message for merge commit",
           "default": null
         },
         {
@@ -2413,12 +2413,12 @@
     },
     {
       "name": "update_pull_request_branch",
-      "description": "Updates the PR's head branch by merging base into head (rebase).",
+      "description": "Updates the PR's head branch by merging base into head (effectively rebasing). Precondition: PR is open, head branch exists, base branch exists. Effect: updates head_sha after merge. Return: updated PullRequest object. Errors: PullRequestNotMergeable, HeadBranchMismatch.",
       "parameters": [
         {
           "name": "owner",
           "type": "string",
-          "description": "User or organization login",
+          "description": "Owner login",
           "default": null
         },
         {
@@ -2430,7 +2430,7 @@
         {
           "name": "pull_number",
           "type": "integer",
-          "description": "Pull request number",
+          "description": "PR number",
           "default": null
         },
         {
@@ -2443,12 +2443,12 @@
     },
     {
       "name": "request_pull_request_reviewers",
-      "description": "Requests reviews from specific users. Max 10 reviewers.",
+      "description": "Requests reviews from specific users. Precondition: PR exists, users are collaborators. Effect: adds to requested_reviewer_ids (max 10 total). Return: PullRequest object. Errors: PullRequestNotFound, ReviewerNotCollaborator.",
       "parameters": [
         {
           "name": "owner",
           "type": "string",
-          "description": "User or organization login",
+          "description": "Owner login",
           "default": null
         },
         {
@@ -2460,31 +2460,31 @@
         {
           "name": "pull_number",
           "type": "integer",
-          "description": "Pull request number",
+          "description": "PR number",
           "default": null
         },
         {
           "name": "reviewers",
-          "type": "list[string]",
-          "description": "List of user logins to request",
+          "type": "list",
+          "description": "List of user logins",
           "default": null
         },
         {
           "name": "team_reviewers",
-          "type": "list[string]",
-          "description": "List of team slugs to request",
+          "type": "list",
+          "description": "List of team slugs",
           "default": null
         }
       ]
     },
     {
       "name": "remove_pull_request_requested_reviewers",
-      "description": "Removes requested reviewers from a PR.",
+      "description": "Removes requested reviewers from a PR. Precondition: PR exists. Effect: removes from requested_reviewer_ids. Return: PullRequest object. Errors: PullRequestNotFound.",
       "parameters": [
         {
           "name": "owner",
           "type": "string",
-          "description": "User or organization login",
+          "description": "Owner login",
           "default": null
         },
         {
@@ -2496,31 +2496,31 @@
         {
           "name": "pull_number",
           "type": "integer",
-          "description": "Pull request number",
+          "description": "PR number",
           "default": null
         },
         {
           "name": "reviewers",
-          "type": "list[string]",
-          "description": "List of user logins to remove",
+          "type": "list",
+          "description": "List of user logins",
           "default": null
         },
         {
           "name": "team_reviewers",
-          "type": "list[string]",
-          "description": "List of team slugs to remove",
+          "type": "list",
+          "description": "List of team slugs",
           "default": null
         }
       ]
     },
     {
       "name": "list_pull_request_reviews",
-      "description": "Lists all reviews on a pull request.",
+      "description": "Lists all reviews on a pull request. Precondition: PR exists. Effect: none. Return: paginated list of PullRequestReview objects. Errors: PullRequestNotFound.",
       "parameters": [
         {
           "name": "owner",
           "type": "string",
-          "description": "User or organization login",
+          "description": "Owner login",
           "default": null
         },
         {
@@ -2532,31 +2532,31 @@
         {
           "name": "pull_number",
           "type": "integer",
-          "description": "Pull request number",
+          "description": "PR number",
           "default": null
         },
         {
           "name": "per_page",
           "type": "integer",
-          "description": "Items per page, max 100",
+          "description": "",
           "default": 30
         },
         {
           "name": "page",
           "type": "integer",
-          "description": "Page number, 1-indexed",
+          "description": "",
           "default": 1
         }
       ]
     },
     {
       "name": "create_pull_request_review",
-      "description": "Submits a review on a pull request. Draft PRs cannot be approved or requested changes.",
+      "description": "Submits a review on a pull request. Precondition: PR exists, not draft (draft only allows COMMENT), reviewer cannot be the PR author if event=APPROVE. Effect: creates PullRequestReview with given event (APPROVE/REQUEST_CHANGES/COMMENT). If same reviewer already has non-dismissed review, it is replaced. Return: PullRequestReview object. Errors: PullRequestNotFound, DraftReviewNotAllowed, SelfReviewNotAllowed, ReviewSubmissionFailed.",
       "parameters": [
         {
           "name": "owner",
           "type": "string",
-          "description": "User or organization login",
+          "description": "Owner login",
           "default": null
         },
         {
@@ -2568,7 +2568,7 @@
         {
           "name": "pull_number",
           "type": "integer",
-          "description": "Pull request number",
+          "description": "PR number",
           "default": null
         },
         {
@@ -2586,19 +2586,19 @@
         {
           "name": "commit_sha",
           "type": "string",
-          "description": "SHA of commit to review",
+          "description": "SHA of commit being reviewed (default head_sha)",
           "default": null
         }
       ]
     },
     {
       "name": "dismiss_pull_request_review",
-      "description": "Dismisses a review. Only APPROVED or CHANGES_REQUESTED reviews can be dismissed.",
+      "description": "Dismisses a review (sets state to DISMISSED). Precondition: review exists and is not already DISMISSED or PENDING; only CHANGES_REQUESTED or APPROVED can be dismissed. Effect: updates review state to DISMISSED. Return: PullRequestReview object. Errors: ReviewNotFound, ReviewNotDismissible.",
       "parameters": [
         {
           "name": "owner",
           "type": "string",
-          "description": "User or organization login",
+          "description": "Owner login",
           "default": null
         },
         {
@@ -2610,7 +2610,7 @@
         {
           "name": "pull_number",
           "type": "integer",
-          "description": "Pull request number",
+          "description": "PR number",
           "default": null
         },
         {
@@ -2622,19 +2622,19 @@
         {
           "name": "message",
           "type": "string",
-          "description": "Dismissal message",
+          "description": "Dismissal reason",
           "default": null
         }
       ]
     },
     {
       "name": "list_pull_request_commits",
-      "description": "Lists commits on the PR's head branch compared to base.",
+      "description": "Lists commits on the PR's head branch that are not in base (i.e., the commits in the PR). Precondition: PR exists. Effect: none. Return: paginated list of Commit objects. Errors: PullRequestNotFound.",
       "parameters": [
         {
           "name": "owner",
           "type": "string",
-          "description": "User or organization login",
+          "description": "Owner login",
           "default": null
         },
         {
@@ -2646,31 +2646,31 @@
         {
           "name": "pull_number",
           "type": "integer",
-          "description": "Pull request number",
+          "description": "PR number",
           "default": null
         },
         {
           "name": "per_page",
           "type": "integer",
-          "description": "Items per page, max 100",
+          "description": "",
           "default": 30
         },
         {
           "name": "page",
           "type": "integer",
-          "description": "Page number, 1-indexed",
+          "description": "",
           "default": 1
         }
       ]
     },
     {
       "name": "list_pull_request_files",
-      "description": "Lists changed files in the pull request with add/delete/change stats.",
+      "description": "Lists changed files in the PR with stats. Precondition: PR exists. Effect: none. Return: paginated list of file objects with name, additions, deletions, changes. Errors: PullRequestNotFound.",
       "parameters": [
         {
           "name": "owner",
           "type": "string",
-          "description": "User or organization login",
+          "description": "Owner login",
           "default": null
         },
         {
@@ -2682,31 +2682,31 @@
         {
           "name": "pull_number",
           "type": "integer",
-          "description": "Pull request number",
+          "description": "PR number",
           "default": null
         },
         {
           "name": "per_page",
           "type": "integer",
-          "description": "Items per page, max 100",
+          "description": "",
           "default": 30
         },
         {
           "name": "page",
           "type": "integer",
-          "description": "Page number, 1-indexed",
+          "description": "",
           "default": 1
         }
       ]
     },
     {
       "name": "list_commit_statuses",
-      "description": "Lists statuses for a specific commit SHA.",
+      "description": "Lists commit statuses for a given commit SHA. Precondition: commit SHA exists in repo. Effect: none. Return: paginated list of CommitStatus objects. Errors: CommitNotFound.",
       "parameters": [
         {
           "name": "owner",
           "type": "string",
-          "description": "User or organization login",
+          "description": "Owner login",
           "default": null
         },
         {
@@ -2724,25 +2724,25 @@
         {
           "name": "per_page",
           "type": "integer",
-          "description": "Items per page, max 100",
+          "description": "",
           "default": 30
         },
         {
           "name": "page",
           "type": "integer",
-          "description": "Page number, 1-indexed",
+          "description": "",
           "default": 1
         }
       ]
     },
     {
       "name": "create_commit_status",
-      "description": "Creates or updates a commit status. The combined status is computed from all statuses.",
+      "description": "Creates or updates a commit status for a given SHA. Precondition: commit SHA exists in repo. Effect: creates or updates CommitStatus with same context (context is unique per commit). The combined status for the commit is recomputed: failure if any failure, pending if any pending, success if all success. Return: CommitStatus object. Errors: CommitNotFound.",
       "parameters": [
         {
           "name": "owner",
           "type": "string",
-          "description": "User or organization login",
+          "description": "Owner login",
           "default": null
         },
         {
@@ -2754,7 +2754,7 @@
         {
           "name": "sha",
           "type": "string",
-          "description": "40-char commit SHA",
+          "description": "Commit SHA",
           "default": null
         },
         {
@@ -2766,31 +2766,31 @@
         {
           "name": "target_url",
           "type": "string",
-          "description": "URL for more details",
+          "description": "Optional URL",
           "default": null
         },
         {
           "name": "description",
           "type": "string",
-          "description": "Short description, max 140 chars",
+          "description": "Max 140 chars",
           "default": ""
         },
         {
           "name": "context",
           "type": "string",
-          "description": "Context string, max 255 chars",
-          "default": "default"
+          "description": "Max 255 chars, unique per commit",
+          "default": null
         }
       ]
     },
     {
       "name": "get_combined_status",
-      "description": "Returns the combined status for a commit (computed from all statuses).",
+      "description": "Returns the combined commit status for a given SHA. Precondition: commit exists. Effect: none. Return: object with state and statuses list. Errors: CommitNotFound.",
       "parameters": [
         {
           "name": "owner",
           "type": "string",
-          "description": "User or organization login",
+          "description": "Owner login",
           "default": null
         },
         {
@@ -2802,19 +2802,19 @@
         {
           "name": "sha",
           "type": "string",
-          "description": "40-char commit SHA",
+          "description": "Commit SHA",
           "default": null
         }
       ]
     },
     {
       "name": "list_workflows",
-      "description": "Lists all workflows in a repository.",
+      "description": "Lists all workflows in a repository. Precondition: repo exists. Effect: none. Return: paginated list of Workflow objects. Errors: RepositoryNotFound.",
       "parameters": [
         {
           "name": "owner",
           "type": "string",
-          "description": "User or organization login",
+          "description": "Owner login",
           "default": null
         },
         {
@@ -2826,25 +2826,25 @@
         {
           "name": "per_page",
           "type": "integer",
-          "description": "Items per page, max 100",
+          "description": "",
           "default": 30
         },
         {
           "name": "page",
           "type": "integer",
-          "description": "Page number, 1-indexed",
+          "description": "",
           "default": 1
         }
       ]
     },
     {
       "name": "get_workflow",
-      "description": "Returns a specific workflow by ID.",
+      "description": "Returns a specific workflow by ID. Precondition: workflow exists. Effect: none. Return: Workflow object. Errors: WorkflowNotFound.",
       "parameters": [
         {
           "name": "owner",
           "type": "string",
-          "description": "User or organization login",
+          "description": "Owner login",
           "default": null
         },
         {
@@ -2863,12 +2863,12 @@
     },
     {
       "name": "list_workflow_runs",
-      "description": "Lists workflow runs, optionally filtered by actor, branch, event, status.",
+      "description": "Lists workflow runs for a given workflow. Precondition: workflow exists. Effect: none. Return: paginated list of WorkflowRun objects. Errors: WorkflowNotFound.",
       "parameters": [
         {
           "name": "owner",
           "type": "string",
-          "description": "User or organization login",
+          "description": "Owner login",
           "default": null
         },
         {
@@ -2880,55 +2880,55 @@
         {
           "name": "workflow_id",
           "type": "string",
-          "description": "Workflow ID (optional, all if omitted)",
+          "description": "Workflow ID (optional to filter)",
           "default": null
         },
         {
           "name": "actor",
           "type": "string",
-          "description": "User login who triggered",
+          "description": "Filter by actor login",
           "default": null
         },
         {
           "name": "branch",
           "type": "string",
-          "description": "Branch name",
+          "description": "Filter by branch",
           "default": null
         },
         {
           "name": "event",
           "type": "string",
-          "description": "Trigger event type",
+          "description": "Filter by trigger event",
           "default": null
         },
         {
           "name": "status",
           "type": "string",
-          "description": "Run status",
+          "description": "Filter by status (e.g., 'completed')",
           "default": null
         },
         {
           "name": "per_page",
           "type": "integer",
-          "description": "Items per page, max 100",
+          "description": "",
           "default": 30
         },
         {
           "name": "page",
           "type": "integer",
-          "description": "Page number, 1-indexed",
+          "description": "",
           "default": 1
         }
       ]
     },
     {
       "name": "get_workflow_run",
-      "description": "Returns a specific workflow run by ID.",
+      "description": "Returns a specific workflow run by its ID. Precondition: run exists. Effect: none. Return: WorkflowRun object. Errors: WorkflowRunNotFound.",
       "parameters": [
         {
           "name": "owner",
           "type": "string",
-          "description": "User or organization login",
+          "description": "Owner login",
           "default": null
         },
         {
@@ -2947,12 +2947,12 @@
     },
     {
       "name": "cancel_workflow_run",
-      "description": "Cancels an in-progress or queued workflow run.",
+      "description": "Cancels a queued or in_progress workflow run. Precondition: run exists and status is 'queued' or 'in_progress'. Effect: sets status='completed', conclusion='cancelled'. Return: WorkflowRun object. Errors: WorkflowRunNotCancellable.",
       "parameters": [
         {
           "name": "owner",
           "type": "string",
-          "description": "User or organization login",
+          "description": "Owner login",
           "default": null
         },
         {
@@ -2971,12 +2971,12 @@
     },
     {
       "name": "rerun_workflow",
-      "description": "Re-runs a completed workflow run. Creates a new run with incremented run_attempt.",
+      "description": "Re-runs a completed workflow run (creates a new run). Precondition: run exists and is completed. Effect: creates a new WorkflowRun with new ID, incremented run_attempt, status='queued'; original run remains unchanged. Return: new WorkflowRun object. Errors: WorkflowRunNotRerunnable.",
       "parameters": [
         {
           "name": "owner",
           "type": "string",
-          "description": "User or organization login",
+          "description": "Owner login",
           "default": null
         },
         {
@@ -2988,19 +2988,19 @@
         {
           "name": "run_id",
           "type": "string",
-          "description": "Workflow run ID to rerun",
+          "description": "Original workflow run ID",
           "default": null
         }
       ]
     },
     {
       "name": "list_workflow_jobs",
-      "description": "Lists jobs in a workflow run.",
+      "description": "Lists jobs in a workflow run. Precondition: run exists. Effect: none. Return: paginated list of WorkflowJob objects. Errors: WorkflowRunNotFound.",
       "parameters": [
         {
           "name": "owner",
           "type": "string",
-          "description": "User or organization login",
+          "description": "Owner login",
           "default": null
         },
         {
@@ -3018,25 +3018,25 @@
         {
           "name": "per_page",
           "type": "integer",
-          "description": "Items per page, max 100",
+          "description": "",
           "default": 30
         },
         {
           "name": "page",
           "type": "integer",
-          "description": "Page number, 1-indexed",
+          "description": "",
           "default": 1
         }
       ]
     },
     {
       "name": "get_workflow_job",
-      "description": "Returns a specific job with its steps.",
+      "description": "Returns a job with its steps. Precondition: job exists. Effect: none. Return: WorkflowJob object (including step details). Errors: JobNotFound.",
       "parameters": [
         {
           "name": "owner",
           "type": "string",
-          "description": "User or organization login",
+          "description": "Owner login",
           "default": null
         },
         {
@@ -3055,12 +3055,12 @@
     },
     {
       "name": "get_branch_protection",
-      "description": "Returns the branch protection configuration for the given branch.",
+      "description": "Returns branch protection rules for a branch. Precondition: repo exists and branch is protected. Effect: none. Return: BranchProtection object. Errors: BranchNotFound, BranchNotProtected.",
       "parameters": [
         {
           "name": "owner",
           "type": "string",
-          "description": "User or organization login",
+          "description": "Owner login",
           "default": null
         },
         {
@@ -3079,12 +3079,12 @@
     },
     {
       "name": "update_branch_protection",
-      "description": "Creates or replaces branch protection rules. Validates required status checks contexts exist, review count 1-6, and restrictions are valid collaborators.",
+      "description": "Creates or replaces branch protection rules for a branch. Precondition: branch exists. Effect: sets BranchProtection for the branch (overwrites previous rules). Validates: required_approving_review_count 1-6, status check contexts must correspond to existing commit status contexts or check run names, restrictions users must be collaborators. Return: BranchProtection object. Errors: BranchNotFound, InvalidProtectionRule, UserNotCollaborator, TeamNotCollaborator.",
       "parameters": [
         {
           "name": "owner",
           "type": "string",
-          "description": "User or organization login",
+          "description": "Owner login",
           "default": null
         },
         {
@@ -3102,67 +3102,67 @@
         {
           "name": "required_status_checks",
           "type": "dict",
-          "description": "Object with 'strict', 'contexts', 'checks'",
+          "description": "{strict: bool, contexts: [string], checks: [{context: string, app_id: string?}]}",
           "default": null
         },
         {
           "name": "required_pull_request_reviews",
           "type": "dict",
-          "description": "Object with 'required_approving_review_count', 'dismiss_stale_reviews', 'require_code_owner_reviews'",
+          "description": "{required_approving_review_count: int (1-6), dismiss_stale_reviews: bool, require_code_owner_reviews: bool}",
           "default": null
         },
         {
           "name": "enforce_admins",
           "type": "boolean",
-          "description": "Apply to admins",
+          "description": "Apply rules to admins",
           "default": null
         },
         {
           "name": "restrictions",
           "type": "dict",
-          "description": "Object with 'users', 'teams', 'apps' lists",
+          "description": "{users: [string], teams: [string], apps: [string]}",
           "default": null
         },
         {
           "name": "required_conversation_resolution",
           "type": "boolean",
-          "description": "Require all conversations resolved",
+          "description": "",
           "default": null
         },
         {
           "name": "required_linear_history",
           "type": "boolean",
-          "description": "Require linear history",
+          "description": "",
           "default": null
         },
         {
           "name": "allow_force_pushes",
           "type": "boolean",
-          "description": "Allow force pushes",
+          "description": "",
           "default": null
         },
         {
           "name": "allow_deletions",
           "type": "boolean",
-          "description": "Allow deletions",
+          "description": "",
           "default": null
         },
         {
           "name": "lock_branch",
           "type": "boolean",
-          "description": "Lock the branch",
+          "description": "",
           "default": null
         }
       ]
     },
     {
       "name": "remove_branch_protection",
-      "description": "Removes all protection rules from a branch.",
+      "description": "Removes branch protection from a branch. Precondition: branch exists and is protected. Effect: deletes BranchProtection, branch['protected'] becomes false. Return: success. Errors: BranchNotFound, BranchNotProtected.",
       "parameters": [
         {
           "name": "owner",
           "type": "string",
-          "description": "User or organization login",
+          "description": "Owner login",
           "default": null
         },
         {
@@ -3181,12 +3181,12 @@
     },
     {
       "name": "get_admin_branch_protection",
-      "description": "Returns whether admin enforcement is enabled for the branch.",
+      "description": "Returns whether admin enforcement is active. Precondition: branch is protected. Effect: none. Return: boolean. Errors: BranchNotFound, BranchNotProtected.",
       "parameters": [
         {
           "name": "owner",
           "type": "string",
-          "description": "User or organization login",
+          "description": "Owner login",
           "default": null
         },
         {
@@ -3205,12 +3205,12 @@
     },
     {
       "name": "list_releases",
-      "description": "Lists releases in a repository. Drafts are only visible to collaborators.",
+      "description": "Lists releases in a repository. Draft releases are only visible to collaborators. Precondition: repo exists. Effect: none. Return: paginated list of Release objects. Errors: RepositoryNotFound.",
       "parameters": [
         {
           "name": "owner",
           "type": "string",
-          "description": "User or organization login",
+          "description": "Owner login",
           "default": null
         },
         {
@@ -3222,25 +3222,25 @@
         {
           "name": "per_page",
           "type": "integer",
-          "description": "Items per page, max 100",
+          "description": "",
           "default": 30
         },
         {
           "name": "page",
           "type": "integer",
-          "description": "Page number, 1-indexed",
+          "description": "",
           "default": 1
         }
       ]
     },
     {
       "name": "get_release",
-      "description": "Returns a release by ID.",
+      "description": "Returns a specific release by its ID. Precondition: release exists. Effect: none. Return: Release object. Errors: ReleaseNotFound.",
       "parameters": [
         {
           "name": "owner",
           "type": "string",
-          "description": "User or organization login",
+          "description": "Owner login",
           "default": null
         },
         {
@@ -3259,12 +3259,12 @@
     },
     {
       "name": "create_release",
-      "description": "Creates a release for a tag. If tag doesn't exist, creates it.",
+      "description": "Creates a release for a given tag. Precondition: repo exists, tag_name not already used (if tag exists, must point to same target_commitish; if tag doesn't exist, a lightweight tag is created). Effect: creates Release. If target_commitish is omitted, defaults to repo default_branch. If target_commitish branch doesn't exist, release is created as draft (published_at=null). Return: Release object. Errors: TagAlreadyExistsWithDifferentTarget, ReleaseCreationFailed, RepositoryNotFound.",
       "parameters": [
         {
           "name": "owner",
           "type": "string",
-          "description": "User or organization login",
+          "description": "Owner login",
           "default": null
         },
         {
@@ -3276,49 +3276,49 @@
         {
           "name": "tag_name",
           "type": "string",
-          "description": "Git tag name",
+          "description": "e.g. 'v1.0.0'",
           "default": null
         },
         {
           "name": "target_commitish",
           "type": "string",
-          "description": "Branch name or commit SHA, defaults to default_branch",
+          "description": "Branch name or SHA (default: repo default_branch)",
           "default": null
         },
         {
           "name": "name",
           "type": "string",
-          "description": "Release name, max 100 chars",
+          "description": "Release name",
           "default": ""
         },
         {
           "name": "body",
           "type": "string",
-          "description": "Release body markdown, max 50000 chars",
+          "description": "Release body, max 50000",
           "default": ""
         },
         {
           "name": "draft",
           "type": "boolean",
-          "description": "Create as draft",
+          "description": "",
           "default": false
         },
         {
           "name": "prerelease",
           "type": "boolean",
-          "description": "Mark as prerelease",
+          "description": "",
           "default": false
         }
       ]
     },
     {
       "name": "update_release",
-      "description": "Updates a release's fields.",
+      "description": "Updates a release's fields. Precondition: release exists. Effect: updates fields as specified. Return: updated Release object. Errors: ReleaseNotFound.",
       "parameters": [
         {
           "name": "owner",
           "type": "string",
-          "description": "User or organization login",
+          "description": "Owner login",
           "default": null
         },
         {
@@ -3336,49 +3336,49 @@
         {
           "name": "tag_name",
           "type": "string",
-          "description": "New tag name",
+          "description": "",
           "default": null
         },
         {
           "name": "target_commitish",
           "type": "string",
-          "description": "New target",
+          "description": "",
           "default": null
         },
         {
           "name": "name",
           "type": "string",
-          "description": "New name",
+          "description": "",
           "default": null
         },
         {
           "name": "body",
           "type": "string",
-          "description": "New body",
+          "description": "",
           "default": null
         },
         {
           "name": "draft",
           "type": "boolean",
-          "description": "Change draft status",
+          "description": "",
           "default": null
         },
         {
           "name": "prerelease",
           "type": "boolean",
-          "description": "Change prerelease status",
+          "description": "",
           "default": null
         }
       ]
     },
     {
       "name": "delete_release",
-      "description": "Deletes a release. Does not delete the tag.",
+      "description": "Deletes a release (does not delete tag). Precondition: release exists. Effect: removes Release entity. Return: success. Errors: ReleaseNotFound.",
       "parameters": [
         {
           "name": "owner",
           "type": "string",
-          "description": "User or organization login",
+          "description": "Owner login",
           "default": null
         },
         {

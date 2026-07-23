@@ -1,1997 +1,2321 @@
-from typing import Dict, List, Optional, Any
-from uuid import uuid4
-from datetime import datetime, timedelta, timezone
-from pydantic import BaseModel, Field, field_validator, model_validator
-from enum import Enum
+"""
+TrainBooking — European rail ticket booking system.
+
+Domain: travel
+Modeled on Sabre Rail Web Services and All Aboard APIs.
+"""
+from __future__ import annotations
+
+import re
+from typing import Dict, List, Optional, Tuple
+
+from pydantic import BaseModel, Field
 
 from src.utils.decorator import tool
 
+# ---------------------------------------------------------------------------
+#  Helper: deterministic ID generation
+# ---------------------------------------------------------------------------
 
-# =============================================================================
-# Database Schema
-# =============================================================================
+def _next_id(prefix: str, counter: int) -> str:
+    """Return a deterministic ID based on an incrementing counter."""
+    return f"{prefix}-{counter:04d}"
+
+def _time_add_minutes(iso_str: str, minutes: int) -> str:
+    """Add minutes to an ISO 8601 datetime string (UTC, no timezone change)."""
+    # Simple parsing: YYYY-MM-DDTHH:MM:SSZ
+    import datetime
+    dt = datetime.datetime.strptime(iso_str, "%Y-%m-%dT%H:%M:%SZ")
+    dt += datetime.timedelta(minutes=minutes)
+    return dt.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+def _parse_date(iso_str: str) -> tuple:
+    """Parse YYYY-MM-DD from an ISO string."""
+    import datetime
+    return datetime.datetime.strptime(iso_str[:10], "%Y-%m-%d").date()
+
+def _is_expired(expires_at: str, current_time: str) -> bool:
+    """Check if expires_at is before current_time."""
+    return expires_at < current_time
+
+# ---------------------------------------------------------------------------
+#  Reference data constants
+# ---------------------------------------------------------------------------
+
+STATIONS_DATA = [
+    {"code": "8775100", "name": "Paris Gare du Nord", "city_name": "Paris", "country_code": "FR", "is_city": False, "timezone": "Europe/Paris", "latitude": 48.8809, "longitude": 2.3553, "address": None, "eva_number": None, "sncf_code": None},
+    {"code": "8778401", "name": "Paris Gare de Lyon", "city_name": "Paris", "country_code": "FR", "is_city": False, "timezone": "Europe/Paris", "latitude": 48.8448, "longitude": 2.3735, "address": None, "eva_number": None, "sncf_code": None},
+    {"code": "8739310", "name": "Paris Gare Montparnasse", "city_name": "Paris", "country_code": "FR", "is_city": False, "timezone": "Europe/Paris", "latitude": 48.8404, "longitude": 2.3193, "address": None, "eva_number": None, "sncf_code": None},
+    {"code": "8711300", "name": "Paris Gare de l'Est", "city_name": "Paris", "country_code": "FR", "is_city": False, "timezone": "Europe/Paris", "latitude": 48.8763, "longitude": 2.3592, "address": None, "eva_number": None, "sncf_code": None},
+    {"code": "8001071", "name": "Hamburg Hbf", "city_name": "Hamburg", "country_code": "DE", "is_city": False, "timezone": "Europe/Berlin", "latitude": 53.5527, "longitude": 10.0067, "address": None, "eva_number": "8001071", "sncf_code": None},
+    {"code": "8000105", "name": "Frankfurt(M)Hbf", "city_name": "Frankfurt", "country_code": "DE", "is_city": False, "timezone": "Europe/Berlin", "latitude": 50.1070, "longitude": 8.6627, "address": None, "eva_number": "8000105", "sncf_code": None},
+    {"code": "8000261", "name": "München Hbf", "city_name": "Munich", "country_code": "DE", "is_city": False, "timezone": "Europe/Berlin", "latitude": 48.1402, "longitude": 11.5607, "address": None, "eva_number": "8000261", "sncf_code": None},
+    {"code": "8011160", "name": "Berlin Hbf", "city_name": "Berlin", "country_code": "DE", "is_city": False, "timezone": "Europe/Berlin", "latitude": 52.5251, "longitude": 13.3694, "address": None, "eva_number": "8011160", "sncf_code": None},
+    {"code": "8303800", "name": "Amsterdam Centraal", "city_name": "Amsterdam", "country_code": "NL", "is_city": False, "timezone": "Europe/Amsterdam", "latitude": 52.3790, "longitude": 4.9006, "address": None, "eva_number": None, "sncf_code": None},
+    {"code": "8800004", "name": "London St Pancras", "city_name": "London", "country_code": "GB", "is_city": False, "timezone": "Europe/London", "latitude": 51.5300, "longitude": -0.1253, "address": None, "eva_number": None, "sncf_code": None},
+    {"code": "8300088", "name": "Brussel-Zuid/Midi", "city_name": "Brussels", "country_code": "BE", "is_city": False, "timezone": "Europe/Brussels", "latitude": 50.8357, "longitude": 4.3366, "address": None, "eva_number": None, "sncf_code": None},
+    {"code": "8302100", "name": "Rotterdam Centraal", "city_name": "Rotterdam", "country_code": "NL", "is_city": False, "timezone": "Europe/Amsterdam", "latitude": 51.9249, "longitude": 4.4687, "address": None, "eva_number": None, "sncf_code": None},
+    {"code": "8579127", "name": "Milano Centrale", "city_name": "Milan", "country_code": "IT", "is_city": False, "timezone": "Europe/Rome", "latitude": 45.4858, "longitude": 9.2043, "address": None, "eva_number": None, "sncf_code": None},
+    {"code": "8579372", "name": "Roma Termini", "city_name": "Rome", "country_code": "IT", "is_city": False, "timezone": "Europe/Rome", "latitude": 41.9005, "longitude": 12.5018, "address": None, "eva_number": None, "sncf_code": None},
+    {"code": "8300604", "name": "Wien Hbf", "city_name": "Vienna", "country_code": "AT", "is_city": False, "timezone": "Europe/Vienna", "latitude": 48.1867, "longitude": 16.3758, "address": None, "eva_number": None, "sncf_code": None},
+    {"code": "8503000", "name": "Zürich HB", "city_name": "Zurich", "country_code": "CH", "is_city": False, "timezone": "Europe/Zurich", "latitude": 47.3777, "longitude": 8.5403, "address": None, "eva_number": None, "sncf_code": None},
+    {"code": "7100000", "name": "Berlin Ostbahnhof", "city_name": "Berlin", "country_code": "DE", "is_city": False, "timezone": "Europe/Berlin", "latitude": 52.5106, "longitude": 13.4346, "address": None, "eva_number": None, "sncf_code": None},
+    {"code": "8775800", "name": "Lyon Part-Dieu", "city_name": "Lyon", "country_code": "FR", "is_city": False, "timezone": "Europe/Paris", "latitude": 45.7606, "longitude": 4.8595, "address": None, "eva_number": None, "sncf_code": None},
+    {"code": "7170000", "name": "Madrid Puerta de Atocha", "city_name": "Madrid", "country_code": "ES", "is_city": False, "timezone": "Europe/Madrid", "latitude": 40.4069, "longitude": -3.6897, "address": None, "eva_number": None, "sncf_code": None},
+    {"code": "7100130", "name": "Barcelona Sants", "city_name": "Barcelona", "country_code": "ES", "is_city": False, "timezone": "Europe/Madrid", "latitude": 41.3802, "longitude": 2.1407, "address": None, "eva_number": None, "sncf_code": None},
+]
+
+OPERATORS_DATA = [
+    {"code": "SNCF", "name": "SNCF Voyageurs", "country_code": "FR", "gds_code": "2C"},
+    {"code": "DB", "name": "Deutsche Bahn", "country_code": "DE", "gds_code": None},
+    {"code": "EUROSTAR", "name": "Eurostar International", "country_code": "GB", "gds_code": None},
+    {"code": "TRENITALIA", "name": "Trenitalia", "country_code": "IT", "gds_code": None},
+    {"code": "RENFE", "name": "Renfe Viajeros", "country_code": "ES", "gds_code": "8X"},
+    {"code": "OBB", "name": "ÖBB (Austrian Federal Railways)", "country_code": "AT", "gds_code": None},
+    {"code": "SBB", "name": "Swiss Federal Railways", "country_code": "CH", "gds_code": None},
+    {"code": "NS", "name": "Nederlandse Spoorwegen", "country_code": "NL", "gds_code": "6X"},
+]
+
+SERVICE_BRANDS_DATA = [
+    {"code": "TGV_INOUI", "name": "TGV INOUI", "operator_code": "SNCF"},
+    {"code": "OUIGO", "name": "OUIGO", "operator_code": "SNCF"},
+    {"code": "INTERCITES", "name": "Intercités", "operator_code": "SNCF"},
+    {"code": "ICE", "name": "InterCityExpress", "operator_code": "DB"},
+    {"code": "IC", "name": "InterCity", "operator_code": "DB"},
+    {"code": "EC", "name": "EuroCity", "operator_code": "DB"},
+    {"code": "EUROSTAR", "name": "Eurostar", "operator_code": "EUROSTAR"},
+    {"code": "FRECCIAROSSA", "name": "Frecciarossa", "operator_code": "TRENITALIA"},
+    {"code": "FRECCIARGENTO", "name": "Frecciargento", "operator_code": "TRENITALIA"},
+    {"code": "AVE", "name": "AVE", "operator_code": "RENFE"},
+    {"code": "NIGHTJET", "name": "Nightjet", "operator_code": "OBB"},
+    {"code": "IC_NOTTE", "name": "InterCity Notte", "operator_code": "TRENITALIA"},
+]
+
+FARE_TYPES_DATA = [
+    {"code": "PREMS", "name": "Prem's", "operator_code": "SNCF", "service_class": "SECOND", "comfort_class": None, "is_refundable": False, "is_exchangeable": False, "refund_penalty_percent": 100, "exchange_penalty_percent": 100, "max_exchanges": 0, "instant_cancel_minutes": 0},
+    {"code": "LOISIR", "name": "Loisir", "operator_code": "SNCF", "service_class": "SECOND", "comfort_class": None, "is_refundable": True, "is_exchangeable": True, "refund_penalty_percent": 19, "exchange_penalty_percent": 19, "max_exchanges": 1, "instant_cancel_minutes": 0},
+    {"code": "BUSINESS_PREMIERE", "name": "Business Première", "operator_code": "SNCF", "service_class": "FIRST", "comfort_class": None, "is_refundable": True, "is_exchangeable": True, "refund_penalty_percent": 0, "exchange_penalty_percent": 0, "max_exchanges": 999, "instant_cancel_minutes": 0},
+    {"code": "SUPER_SPAR", "name": "Super Sparpreis", "operator_code": "DB", "service_class": "SECOND", "comfort_class": None, "is_refundable": False, "is_exchangeable": False, "refund_penalty_percent": 100, "exchange_penalty_percent": 100, "max_exchanges": 0, "instant_cancel_minutes": 180},
+    {"code": "SPAR", "name": "Sparpreis", "operator_code": "DB", "service_class": "SECOND", "comfort_class": None, "is_refundable": True, "is_exchangeable": True, "refund_penalty_percent": 19, "exchange_penalty_percent": 19, "max_exchanges": 1, "instant_cancel_minutes": 0},
+    {"code": "FLEX", "name": "Flexpreis", "operator_code": "DB", "service_class": "SECOND", "comfort_class": None, "is_refundable": True, "is_exchangeable": True, "refund_penalty_percent": 0, "exchange_penalty_percent": 0, "max_exchanges": 999, "instant_cancel_minutes": 0},
+    {"code": "STD", "name": "Standard", "operator_code": "EUROSTAR", "service_class": "SECOND", "comfort_class": None, "is_refundable": True, "is_exchangeable": True, "refund_penalty_percent": 25, "exchange_penalty_percent": 25, "max_exchanges": 1, "instant_cancel_minutes": 0},
+    {"code": "STD_PREMIER", "name": "Standard Premier", "operator_code": "EUROSTAR", "service_class": "FIRST", "comfort_class": None, "is_refundable": True, "is_exchangeable": True, "refund_penalty_percent": 25, "exchange_penalty_percent": 25, "max_exchanges": 1, "instant_cancel_minutes": 0},
+    {"code": "BUSINESS", "name": "Business Premier", "operator_code": "EUROSTAR", "service_class": "FIRST", "comfort_class": None, "is_refundable": True, "is_exchangeable": True, "refund_penalty_percent": 0, "exchange_penalty_percent": 0, "max_exchanges": 999, "instant_cancel_minutes": 0},
+    {"code": "FLEXIBLE", "name": "Flexible", "operator_code": "FLEXIBLE", "service_class": "SECOND", "comfort_class": None, "is_refundable": True, "is_exchangeable": True, "refund_penalty_percent": 15, "exchange_penalty_percent": 15, "max_exchanges": 2, "instant_cancel_minutes": 0},
+]
+
+DISCOUNT_CARDS_DATA = [
+    {"code": "AVANTAGE_JEUNE", "name": "Carte Avantage Jeune", "operator_code": "SNCF", "discount_percent": 30, "min_age": 12, "max_age": 27, "country_code": "FR"},
+    {"code": "AVANTAGE_SENIOR", "name": "Carte Avantage Senior", "operator_code": "SNCF", "discount_percent": 30, "min_age": 60, "max_age": None, "country_code": "FR"},
+    {"code": "AVANTAGE_ADULTE", "name": "Carte Avantage Adulte", "operator_code": "SNCF", "discount_percent": 30, "min_age": 28, "max_age": 59, "country_code": "FR"},
+    {"code": "AVANTAGE_ENFANT", "name": "Carte Avantage Enfant", "operator_code": "SNCF", "discount_percent": 60, "min_age": 4, "max_age": 11, "country_code": "FR"},
+    {"code": "BAHNCARD_25", "name": "BahnCard 25", "operator_code": "DB", "discount_percent": 25, "min_age": None, "max_age": None, "country_code": "DE"},
+    {"code": "BAHNCARD_50", "name": "BahnCard 50", "operator_code": "DB", "discount_percent": 50, "min_age": None, "max_age": None, "country_code": "DE"},
+    {"code": "SENIOR_RAILCARD", "name": "Senior Railcard", "operator_code": "EUROSTAR", "discount_percent": 33, "min_age": 60, "max_age": None, "country_code": "GB"},
+    {"code": "YOUTH_RAILCARD", "name": "Youth Railcard", "operator_code": "EUROSTAR", "discount_percent": 33, "min_age": 12, "max_age": 27, "country_code": "GB"},
+]
+
+RAIL_PASS_PRODUCTS_DATA = [
+    {"id": "PASS_GLOBAL_4D", "type": "GLOBAL", "name": "Global Pass 4 days", "class": "SECOND", "country_code": None, "travel_day_count": 4, "validity_days": 30, "price_amount": 21200, "price_currency": "EUR", "is_refundable": True, "youth_discount_percent": 20, "senior_discount_percent": 10, "child_free": True},
+    {"id": "PASS_GLOBAL_5D", "type": "GLOBAL", "name": "Global Pass 5 days", "class": "SECOND", "country_code": None, "travel_day_count": 5, "validity_days": 30, "price_amount": 23900, "price_currency": "EUR", "is_refundable": True, "youth_discount_percent": 20, "senior_discount_percent": 10, "child_free": True},
+    {"id": "PASS_GLOBAL_7D", "type": "GLOBAL", "name": "Global Pass 7 days", "class": "SECOND", "country_code": None, "travel_day_count": 7, "validity_days": 30, "price_amount": 28600, "price_currency": "EUR", "is_refundable": True, "youth_discount_percent": 20, "senior_discount_percent": 10, "child_free": True},
+    {"id": "PASS_GLOBAL_10D", "type": "GLOBAL", "name": "Global Pass 10 days", "class": "SECOND", "country_code": None, "travel_day_count": 10, "validity_days": 60, "price_amount": 33500, "price_currency": "EUR", "is_refundable": True, "youth_discount_percent": 20, "senior_discount_percent": 10, "child_free": True},
+    {"id": "PASS_GLOBAL_15D", "type": "GLOBAL", "name": "Global Pass 15 days", "class": "SECOND", "country_code": None, "travel_day_count": 15, "validity_days": 60, "price_amount": 41500, "price_currency": "EUR", "is_refundable": True, "youth_discount_percent": 20, "senior_discount_percent": 10, "child_free": True},
+    {"id": "PASS_GLOBAL_CONT_15", "type": "GLOBAL", "name": "Continuous Pass 15 days", "class": "SECOND", "country_code": None, "travel_day_count": None, "validity_days": 15, "price_amount": 37000, "price_currency": "EUR", "is_refundable": True, "youth_discount_percent": 20, "senior_discount_percent": 10, "child_free": True},
+]
+
+ACCOMMODATIONS_DATA = [
+    {"type": "SEAT", "description": "Standard seat (2nd class)", "max_occupancy": 1, "has_washbasin": False, "has_shower": False, "bed_linen_included": False, "is_private": False},
+    {"type": "RECLINING", "description": "Reclining airline-style seat", "max_occupancy": 1, "has_washbasin": False, "has_shower": False, "bed_linen_included": False, "is_private": False},
+    {"type": "COUCHETTE_6", "description": "6-berth couchette compartment", "max_occupancy": 6, "has_washbasin": False, "has_shower": False, "bed_linen_included": True, "is_private": False},
+    {"type": "COUCHETTE_4", "description": "4-berth couchette compartment", "max_occupancy": 4, "has_washbasin": False, "has_shower": False, "bed_linen_included": True, "is_private": False},
+    {"type": "SLEEPER_3", "description": "3-berth sleeper compartment", "max_occupancy": 3, "has_washbasin": True, "has_shower": False, "bed_linen_included": True, "is_private": False},
+    {"type": "SLEEPER_2", "description": "2-berth sleeper compartment", "max_occupancy": 2, "has_washbasin": True, "has_shower": False, "bed_linen_included": True, "is_private": True},
+    {"type": "SLEEPER_1", "description": "Single sleeper compartment", "max_occupancy": 1, "has_washbasin": True, "has_shower": False, "bed_linen_included": True, "is_private": True},
+    {"type": "DELUXE_SLEEPER", "description": "Deluxe sleeper with private shower", "max_occupancy": 2, "has_washbasin": True, "has_shower": True, "bed_linen_included": True, "is_private": True},
+]
+
+ANCILLARIES_DATA = [
+    {"code": "BICYCLE", "name": "Bicycle transport", "type": "BIKE", "price_amount": 1200, "price_currency": "EUR", "description": "Transport a bicycle on the train", "max_quantity": 1},
+    {"code": "PET", "name": "Pet carriage", "type": "PET", "price_amount": 600, "price_currency": "EUR", "description": "Small pet in carrier (cat, small dog)", "max_quantity": 1},
+    {"code": "EXTRA_LUGGAGE", "name": "Extra checked luggage", "type": "LUGGAGE", "price_amount": 800, "price_currency": "EUR", "description": "Additional suitcase beyond standard allowance", "max_quantity": 2},
+    {"code": "BREAKFAST", "name": "Pre-ordered breakfast", "type": "MEAL", "price_amount": 950, "price_currency": "EUR", "description": "Continental breakfast served at seat (morning trains)", "max_quantity": 1},
+    {"code": "MEAL", "name": "Hot meal service", "type": "MEAL", "price_amount": 1950, "price_currency": "EUR", "description": "Hot meal with drink (lunch/dinner trains)", "max_quantity": 1},
+    {"code": "LOUNGE", "name": "Station lounge access", "type": "LOUNGE", "price_amount": 2900, "price_currency": "EUR", "description": "Access to DB/SNCF first-class lounges", "max_quantity": 1},
+    {"code": "WIFI_PREMIUM", "name": "Premium WiFi", "type": "ENTERTAINMENT", "price_amount": 450, "price_currency": "EUR", "description": "High-speed WiFi throughout journey", "max_quantity": 1},
+    {"code": "INSURANCE", "name": "Trip cancellation insurance", "type": "INSURANCE", "price_amount": 3500, "price_currency": "EUR", "description": "Covers cancellation for medical/emergency reasons", "max_quantity": 1},
+]
+
+# ---------------------------------------------------------------------------
+#  Route table (origin_code, destination_code) -> segment info
+# ---------------------------------------------------------------------------
+
+def _make_route_data(train_number, service_brand, operator, duration_min, amenities, bikes=False, dogs=False, co2=None):
+    return {
+        "train_number": train_number,
+        "service_brand_code": service_brand,
+        "operator_code": operator,
+        "duration_minutes": duration_min,
+        "amenities": amenities,
+        "bicycles_allowed": bikes,
+        "dogs_allowed": dogs,
+        "co2_emission_kg": co2,
+    }
+
+ROUTES = {
+    # Paris Gare du Nord (8775100) connections
+    ("8775100", "8800004"): _make_route_data("9015", "EUROSTAR", "EUROSTAR", 160, ["WIFI", "DINING", "POWER"], False, True, 2.0),
+    ("8775100", "8300088"): _make_route_data("9400", "EUROSTAR", "EUROSTAR", 90, ["WIFI", "POWER"], True, True, 1.2),
+    ("8775100", "8303800"): _make_route_data("9400", "EUROSTAR", "EUROSTAR", 200, ["WIFI", "DINING", "POWER"], True, True, 2.0),
+    
+    # Paris Gare de Lyon (8778401) connections
+    ("8778401", "8775800"): _make_route_data("6601", "TGV_INOUI", "SNCF", 120, ["WIFI", "DINING", "POWER"], True, True, 0.8),
+    ("8778401", "8579127"): _make_route_data("9200", "TGV_INOUI", "SNCF", 420, ["WIFI", "DINING", "POWER"], False, True, 3.5),
+    ("8778401", "7100130"): _make_route_data("9750", "TGV_INOUI", "SNCF", 390, ["WIFI", "DINING", "POWER"], False, True, 3.0),
+    ("8778401", "8579372"): _make_route_data("9200", "TGV_INOUI", "SNCF", 660, ["WIFI", "DINING", "POWER"], False, True, 5.0),
+    ("8778401", "8503000"): _make_route_data("9202", "TGV_INOUI", "SNCF", 240, ["WIFI", "DINING", "POWER"], True, True, 1.8),
+    
+    # Paris Gare de l'Est (8711300) connections
+    ("8711300", "8000105"): _make_route_data("9550", "ICE", "DB", 220, ["WIFI", "DINING", "POWER"], True, True, 2.5),
+    ("8711300", "8000261"): _make_route_data("9550", "ICE", "DB", 360, ["WIFI", "DINING", "POWER"], True, True, 4.0),
+    
+    # Paris Gare Montparnasse (8739310)
+    ("8739310", "7170000"): _make_route_data("9700", "TGV_INOUI", "SNCF", 780, ["WIFI", "DINING", "POWER"], False, True, 6.0),
+    ("8739310", "7100130"): _make_route_data("9750", "TGV_INOUI", "SNCF", 390, ["WIFI", "DINING", "POWER"], False, True, 3.0),
+    
+    # London St Pancras (8800004)
+    ("8800004", "8775100"): _make_route_data("9010", "EUROSTAR", "EUROSTAR", 160, ["WIFI", "DINING", "POWER"], False, True, 2.0),
+    ("8800004", "8300088"): _make_route_data("9010", "EUROSTAR", "EUROSTAR", 120, ["WIFI", "POWER"], False, True, 1.5),
+    ("8800004", "8303800"): None,  # via Brussels
+    ("8800004", "8778401"): None,  # via Paris Nord
+    
+    # Brussels (8300088)
+    ("8300088", "8775100"): _make_route_data("9401", "EUROSTAR", "EUROSTAR", 90, ["WIFI", "POWER"], True, True, 1.2),
+    ("8300088", "8800004"): _make_route_data("9011", "EUROSTAR", "EUROSTAR", 120, ["WIFI", "POWER"], False, True, 1.5),
+    ("8300088", "8303800"): _make_route_data("9200", "IC", "NS", 120, ["WIFI", "POWER"], True, True, 1.5),
+    ("8300088", "8000105"): _make_route_data("100", "ICE", "DB", 180, ["WIFI", "DINING", "POWER"], True, True, 2.0),
+    
+    # Amsterdam (8303800)
+    ("8303800", "8302100"): _make_route_data("500", "IC", "NS", 40, ["WIFI", "POWER"], True, True, 0.5),
+    ("8303800", "8011160"): _make_route_data("140", "ICE", "DB", 360, ["WIFI", "DINING", "POWER"], True, True, 4.0),
+    ("8303800", "8300088"): _make_route_data("9201", "IC", "NS", 120, ["WIFI", "POWER"], True, True, 1.5),
+    ("8303800", "8775100"): _make_route_data("9400", "EUROSTAR", "EUROSTAR", 200, ["WIFI", "DINING", "POWER"], True, True, 2.0),
+    
+    # Rotterdam (8302100)
+    ("8302100", "8303800"): _make_route_data("501", "IC", "NS", 40, ["WIFI", "POWER"], True, True, 0.5),
+    
+    # Berlin Hbf (8011160)
+    ("8011160", "8001071"): _make_route_data("ICE802", "ICE", "DB", 110, ["WIFI", "DINING", "POWER"], True, True, 1.5),
+    ("8011160", "8000105"): _make_route_data("ICE792", "ICE", "DB", 240, ["WIFI", "DINING", "POWER"], True, True, 3.0),
+    ("8011160", "8000261"): _make_route_data("ICE1005", "ICE", "DB", 280, ["WIFI", "DINING", "POWER"], True, True, 3.5),
+    ("8011160", "8303800"): _make_route_data("ICE140", "ICE", "DB", 360, ["WIFI", "DINING", "POWER"], True, True, 4.0),
+    ("8011160", "8300604"): _make_route_data("EC170", "EC", "DB", 300, ["WIFI", "DINING", "POWER"], True, True, 3.5),
+    ("8011160", "7100000"): _make_route_data("S7", "IC", "DB", 10, ["POWER"], True, True, 0.1),
+    
+    # Hamburg (8001071)
+    ("8001071", "8011160"): _make_route_data("ICE803", "ICE", "DB", 110, ["WIFI", "DINING", "POWER"], True, True, 1.5),
+    ("8001071", "8000105"): _make_route_data("ICE1525", "ICE", "DB", 200, ["WIFI", "DINING", "POWER"], True, True, 2.5),
+    ("8001071", "8000261"): _make_route_data("ICE908", "ICE", "DB", 360, ["WIFI", "DINING", "POWER"], True, True, 4.0),
+    ("8001071", "8300604"): _make_route_data("NJ490", "NIGHTJET", "OBB", 600, ["POWER", "DINING"], False, False, 5.0),
+    
+    # Frankfurt (8000105)
+    ("8000105", "8000261"): _make_route_data("ICE521", "ICE", "DB", 220, ["WIFI", "DINING", "POWER"], True, True, 2.5),
+    ("8000105", "8300604"): _make_route_data("ICE123", "ICE", "DB", 360, ["WIFI", "DINING", "POWER"], True, True, 4.0),
+    ("8000105", "8011160"): _make_route_data("ICE793", "ICE", "DB", 240, ["WIFI", "DINING", "POWER"], True, True, 3.0),
+    ("8000105", "8001071"): _make_route_data("ICE1520", "ICE", "DB", 200, ["WIFI", "DINING", "POWER"], True, True, 2.5),
+    ("8000105", "8711300"): _make_route_data("ICE9555", "ICE", "DB", 220, ["WIFI", "DINING", "POWER"], True, True, 2.5),
+    ("8000105", "8300088"): _make_route_data("ICE100", "ICE", "DB", 180, ["WIFI", "DINING", "POWER"], True, True, 2.0),
+    
+    # Munich (8000261)
+    ("8000261", "8300604"): _make_route_data("RJ62", "IC", "OBB", 240, ["WIFI", "DINING", "POWER"], True, True, 2.5),
+    ("8000261", "8503000"): _make_route_data("IC8", "IC", "SBB", 240, ["WIFI", "DINING", "POWER"], True, True, 2.0),
+    ("8000261", "8011160"): _make_route_data("ICE1006", "ICE", "DB", 280, ["WIFI", "DINING", "POWER"], True, True, 3.5),
+    ("8000261", "8001071"): _make_route_data("ICE908", "ICE", "DB", 360, ["WIFI", "DINING", "POWER"], True, True, 4.0),
+    ("8000261", "8000105"): _make_route_data("ICE520", "ICE", "DB", 220, ["WIFI", "DINING", "POWER"], True, True, 2.5),
+    
+    # Vienna (8300604)
+    ("8300604", "8503000"): _make_route_data("EC170", "EC", "OBB", 480, ["WIFI", "DINING", "POWER"], True, True, 4.5),
+    ("8300604", "8000261"): _make_route_data("RJ63", "IC", "OBB", 240, ["WIFI", "DINING", "POWER"], True, True, 2.5),
+    ("8300604", "8001071"): _make_route_data("NJ491", "NIGHTJET", "OBB", 600, ["POWER", "DINING"], False, False, 5.0),
+    ("8300604", "8011160"): _make_route_data("EC171", "EC", "DB", 300, ["WIFI", "DINING", "POWER"], True, True, 3.5),
+    
+    # Milan (8579127)
+    ("8579127", "8579372"): _make_route_data("FR9500", "FRECCIAROSSA", "TRENITALIA", 180, ["WIFI", "DINING", "POWER"], True, True, 2.0),
+    ("8579127", "8503000"): _make_route_data("EC150", "EC", "SBB", 200, ["WIFI", "DINING", "POWER"], True, True, 1.8),
+    ("8579127", "8778401"): _make_route_data("TGV9200", "TGV_INOUI", "SNCF", 420, ["WIFI", "DINING", "POWER"], False, True, 3.5),
+    ("8579127", "8300604"): _make_route_data("NJ40466", "NIGHTJET", "OBB", 480, ["POWER", "DINING"], False, False, 4.0),
+    
+    # Rome (8579372)
+    ("8579372", "8579127"): _make_route_data("FR9501", "FRECCIAROSSA", "TRENITALIA", 180, ["WIFI", "DINING", "POWER"], True, True, 2.0),
+    
+    # Madrid (7170000)
+    ("7170000", "7100130"): _make_route_data("AVE3125", "AVE", "RENFE", 150, ["WIFI", "DINING", "POWER"], False, True, 1.5),
+    ("7170000", "8739310"): _make_route_data("TGV9700", "TGV_INOUI", "SNCF", 780, ["WIFI", "DINING", "POWER"], False, True, 6.0),
+    
+    # Barcelona (7100130)
+    ("7100130", "7170000"): _make_route_data("AVE3120", "AVE", "RENFE", 150, ["WIFI", "DINING", "POWER"], False, True, 1.5),
+    ("7100130", "8778401"): _make_route_data("TGV9750", "TGV_INOUI", "SNCF", 390, ["WIFI", "DINING", "POWER"], False, True, 3.0),
+    
+    # Lyon (8775800)
+    ("8775800", "8778401"): _make_route_data("TGV6600", "TGV_INOUI", "SNCF", 120, ["WIFI", "DINING", "POWER"], True, True, 0.8),
+    
+    # Zurich (8503000)
+    ("8503000", "8579127"): _make_route_data("EC151", "EC", "SBB", 200, ["WIFI", "DINING", "POWER"], True, True, 1.8),
+    ("8503000", "8000261"): _make_route_data("IC9", "IC", "SBB", 240, ["WIFI", "DINING", "POWER"], True, True, 2.0),
+    ("8503000", "8300604"): _make_route_data("EC171", "EC", "OBB", 480, ["WIFI", "DINING", "POWER"], True, True, 4.5),
+    
+    # Berlin Ostbahnhof (7100000)
+    ("7100000", "8011160"): _make_route_data("S7", "IC", "DB", 10, ["POWER"], True, True, 0.1),
+}
+
+# ---------------------------------------------------------------------------
+#  Pydantic Models
+# ---------------------------------------------------------------------------
 
 class Station(BaseModel):
     """A railway station or city-level location."""
-    code: str = Field(..., pattern=r"^\d{7}$", description="7-digit UIC station code")
-    name: str = Field(..., description="Human-readable station name")
-    city_name: str = Field(..., description="City name")
+    code: str = Field(..., pattern=r"^\d{7}$", description="UIC station code (7-digit string, unique)")
+    name: str = Field(..., min_length=1, max_length=100, description="Human-readable station name")
+    city_name: str = Field(..., min_length=1, max_length=60, description="City name")
     country_code: str = Field(..., pattern=r"^[A-Z]{2}$", description="ISO 3166-1 alpha-2 country code")
     is_city: bool = Field(default=False, description="Whether this is a city-level location")
-    timezone: str = Field(default="Europe/Paris", description="IANA timezone ID")
-    latitude: float = Field(default=0.0, ge=-90.0, le=90.0, description="Geographic latitude")
-    longitude: float = Field(default=0.0, ge=-180.0, le=180.0, description="Geographic longitude")
-    address: str = Field(default="", description="Street address")
-    eva_number: str = Field(default="", description="DB EVA number")
-    sncf_code: str = Field(default="", description="SNCF code with checksum")
-
+    timezone: str = Field(..., description="IANA timezone ID")
+    latitude: float = Field(..., ge=-90, le=90, description="Geographic latitude")
+    longitude: float = Field(..., ge=-180, le=180, description="Geographic longitude")
+    address: Optional[str] = Field(default=None, max_length=200, description="Street address")
+    eva_number: Optional[str] = Field(default=None, pattern=r"^\d{7}$", description="DB EVA number")
+    sncf_code: Optional[str] = Field(default=None, pattern=r"^\d{8}$", description="SNCF code with checksum")
 
 class Operator(BaseModel):
-    """A rail operating company."""
-    code: str = Field(..., description="Operator identifier (e.g., SNCF, DB)")
-    name: str = Field(..., description="Full operating company name")
-    country_code: str = Field(..., pattern=r"^[A-Z]{2}$", description="Home country")
-    gds_code: str = Field(default="", description="Sabre IATA vendor code")
-
+    """A train operating company."""
+    code: str = Field(..., min_length=2, max_length=10, description="Operator identifier (unique)")
+    name: str = Field(..., min_length=1, max_length=100, description="Full operating company name")
+    country_code: str = Field(..., pattern=r"^[A-Z]{2}$", description="ISO 3166-1 alpha-2 home country code")
+    gds_code: Optional[str] = Field(default=None, min_length=2, max_length=2, description="Sabre IATA vendor code")
 
 class ServiceBrand(BaseModel):
-    """A branded train service (e.g., TGV INOUI, ICE, Eurostar)."""
-    code: str = Field(..., description="Service brand code")
-    name: str = Field(..., description="Brand name")
+    """Specific train service brand under an operator."""
+    code: str = Field(..., min_length=1, max_length=20, description="Service brand code")
+    name: str = Field(..., min_length=1, max_length=100, description="Brand name")
     operator_code: str = Field(..., description="References Operator.code")
-
 
 class RailSegment(BaseModel):
-    """A single train leg between two stations."""
-    id: str = Field(default_factory=lambda: str(uuid4()), description="Unique UUID")
-    train_number: str = Field(..., description="Train number")
+    """A single train between two stops — the atomic unit of travel."""
+    id: str = Field(..., description="UUID. Unique segment identifier.")
+    train_number: str = Field(..., min_length=1, max_length=10, description="Train number")
     service_brand_code: str = Field(..., description="References ServiceBrand.code")
     operator_code: str = Field(..., description="References Operator.code")
-    origin_station_code: str = Field(..., description="Departure station code")
-    destination_station_code: str = Field(..., description="Arrival station code")
-    departure_datetime: str = Field(..., description="ISO 8601 local departure time")
-    arrival_datetime: str = Field(..., description="ISO 8601 local arrival time")
-    duration_minutes: int = Field(..., ge=1, description="Journey duration in minutes")
-    co2_emission_kg: float = Field(default=0.0, ge=0.0, description="CO2 emission in kg")
-    amenities: List[str] = Field(default_factory=list, description="Onboard amenity codes")
-    bicycles_allowed: bool = Field(default=False, description="Whether bicycles are allowed")
-    dogs_allowed: bool = Field(default=False, description="Whether dogs are allowed")
-    used: bool = Field(default=False, description="Whether this segment has been used (travelled)")
-
+    origin_station_code: str = Field(..., pattern=r"^\d{7}$", description="References Station.code")
+    destination_station_code: str = Field(..., pattern=r"^\d{7}$", description="References Station.code")
+    departure_datetime: str = Field(..., description="ISO 8601 datetime in local time at origin station")
+    arrival_datetime: str = Field(..., description="ISO 8601 datetime in local time at destination station")
+    duration_minutes: int = Field(..., gt=0, description="Journey duration in minutes")
+    co2_emission_kg: Optional[float] = Field(default=None, gt=0, description="CO₂ emission in kg")
+    amenities: List[str] = Field(default=[], description="Onboard amenity codes")
+    bicycles_allowed: bool = Field(default=False, description="Whether bicycles can be carried")
+    dogs_allowed: bool = Field(default=False, description="Whether dogs/pets are allowed")
 
 class RailJourney(BaseModel):
-    """A complete journey from origin to destination, possibly with transfers."""
-    id: str = Field(default_factory=lambda: str(uuid4()), description="Unique UUID")
-    status: str = Field(default="LOADING", pattern=r"^(LOADING|SUCCESS|ERROR)$", description="LOADING, SUCCESS, ERROR")
-    origin_station_code: str = Field(..., description="Origin of first segment")
-    destination_station_code: str = Field(..., description="Final destination")
-    departure_datetime: str = Field(..., description="Departure time of first segment")
-    arrival_datetime: str = Field(..., description="Arrival time of last segment")
-    total_duration_minutes: int = Field(..., ge=1, description="Total journey time including transfers")
-    transfers_count: int = Field(..., ge=0, le=5, description="Number of train changes (0-5)")
-    segments: List[RailSegment] = Field(default_factory=list, description="Ordered list of RailSegments")
-    journey_type: str = Field(default="SMART", pattern=r"^(SMART|NON_STOP|BLUEPRINT)$", description="SMART, NON_STOP, BLUEPRINT")
-
+    """A complete trip from origin to destination, composed of one or more segments."""
+    id: str = Field(..., description="UUID. Unique journey identifier.")
+    status: str = Field(..., description="One of 'LOADING', 'SUCCESS', 'ERROR'")
+    origin_station_code: str = Field(..., pattern=r"^\d{7}$", description="Origin station code")
+    destination_station_code: str = Field(..., pattern=r"^\d{7}$", description="Destination station code")
+    departure_datetime: str = Field(..., description="ISO 8601 datetime of first segment's departure")
+    arrival_datetime: str = Field(..., description="ISO 8601 datetime of last segment's arrival")
+    total_duration_minutes: int = Field(..., gt=0, description="Total journey time including transfers")
+    transfers_count: int = Field(default=0, ge=0, le=5, description="Number of train changes")
+    segments: List[RailSegment] = Field(..., min_length=1, description="Ordered list of segments")
+    journey_type: str = Field(default="SMART", description="One of 'SMART', 'NON_STOP', 'BLUEPRINT'")
 
 class FareType(BaseModel):
-    """A fare class defining pricing, refund, and exchange rules."""
-    code: str = Field(..., description="Operator-specific fare code")
-    name: str = Field(..., description="Display name")
+    """A specific fare category offered by an operator."""
+    code: str = Field(..., min_length=1, max_length=30, description="Operator-specific fare code")
+    name: str = Field(..., min_length=1, max_length=100, description="Display name")
     operator_code: str = Field(..., description="References Operator.code")
-    service_class: str = Field(..., pattern=r"^(FIRST|SECOND|BUSINESS)$", description="FIRST, SECOND, BUSINESS")
-    is_refundable: bool = Field(default=False, description="Whether full refund is possible")
-    is_exchangeable: bool = Field(default=False, description="Whether exchange is possible")
-    refund_penalty_percent: float = Field(default=0.0, ge=0.0, le=100.0, description="Percentage penalty for refund")
-    exchange_penalty_percent: float = Field(default=0.0, ge=0.0, le=100.0, description="Percentage penalty for exchange")
-    max_exchanges: int = Field(default=0, ge=0, le=2, description="Number of exchanges allowed")
-    instant_cancel_minutes: int = Field(default=0, ge=0, description="Minutes for no-fee cancellation")
-
+    service_class: str = Field(..., description="Travel class: 'FIRST', 'SECOND', 'BUSINESS'")
+    comfort_class: Optional[str] = Field(default=None, description="Operator-specific comfort level")
+    is_refundable: bool = Field(..., description="Whether full refund is possible")
+    is_exchangeable: bool = Field(..., description="Whether exchange is possible")
+    refund_penalty_percent: float = Field(..., ge=0, le=100, description="Percentage penalty for refund")
+    exchange_penalty_percent: float = Field(..., ge=0, le=100, description="Percentage penalty for exchange")
+    max_exchanges: int = Field(..., ge=0, le=999, description="Number of exchanges allowed (0 = none, 999 = unlimited)")
+    instant_cancel_minutes: int = Field(default=0, ge=0, le=180, description="Minutes after purchase for no-fee cancellation (0 = none)")
 
 class DiscountCard(BaseModel):
-    """A discount card (e.g., BahnCard, Carte Avantage)."""
-    code: str = Field(..., description="Card code")
-    name: str = Field(..., description="Display name")
-    operator_code: Optional[str] = Field(default=None, description="Issuing operator (null = multi-operator)")
-    discount_percent: float = Field(..., ge=0.0, le=100.0, description="Typical discount percentage")
-    min_age: Optional[int] = Field(default=None, ge=0, description="Minimum age eligibility")
-    max_age: Optional[int] = Field(default=None, ge=0, description="Maximum age eligibility")
-    country_code: str = Field(default="", pattern=r"^[A-Z]{2}$", description="Country of issuance")
-
+    """A discount card that a passenger can apply to receive reduced fares."""
+    code: str = Field(..., min_length=1, max_length=20, description="Card code (unique)")
+    name: str = Field(..., min_length=1, max_length=100, description="Display name")
+    operator_code: Optional[str] = Field(default=None, description="References Operator.code. Null = multi-operator")
+    discount_percent: float = Field(..., ge=0, le=100, description="Typical discount percentage")
+    min_age: Optional[int] = Field(default=None, ge=0, le=120, description="Minimum age for eligibility")
+    max_age: Optional[int] = Field(default=None, ge=0, le=120, description="Maximum age for eligibility")
+    country_code: Optional[str] = Field(default=None, pattern=r"^[A-Z]{2}$", description="Country of issuance")
 
 class Accommodation(BaseModel):
-    """A night train accommodation type."""
-    type: str = Field(
-        ...,
-        pattern=r"^(SEAT|RECLINING|COUCHETTE_4|COUCHETTE_6|SLEEPER_1|SLEEPER_2|SLEEPER_3|DELUXE_SLEEPER)$",
-        description="Accommodation type"
-    )
-    description: str = Field(default="", description="Human-readable description")
+    """Describes the type of seating or sleeping accommodation available on a segment."""
+    type: str = Field(..., description="Accommodation category")
+    description: Optional[str] = Field(default=None, max_length=200, description="Human-readable description")
     max_occupancy: int = Field(..., ge=1, le=6, description="Maximum passengers per compartment")
-    has_washbasin: bool = Field(default=False, description="Private washbasin")
-    has_shower: bool = Field(default=False, description="Private shower")
-    bed_linen_included: bool = Field(default=False, description="Bed linen and towel provided")
-    is_private: bool = Field(default=False, description="Private (not shared) compartment")
-
+    has_washbasin: bool = Field(default=False, description="Whether compartment has a private washbasin")
+    has_shower: bool = Field(default=False, description="Whether compartment has a private shower")
+    bed_linen_included: bool = Field(default=True, description="Whether bed linen and towel are provided")
+    is_private: bool = Field(default=False, description="Whether this is a private (not shared) compartment")
 
 class Offer(BaseModel):
-    """A bookable fare offer for one or more segments."""
-    id: str = Field(default_factory=lambda: str(uuid4()), description="Unique UUID")
-    segment_ids: List[str] = Field(default_factory=list, description="References RailSegment.id")
+    """A priced, bookable fare for a specific segment or set of segments."""
+    id: str = Field(..., description="UUID. Unique offer identifier.")
+    segment_ids: List[str] = Field(..., description="References RailSegment.id")
     fare_type_code: str = Field(..., description="References FareType.code")
-    accommodation_type: Optional[str] = Field(default=None, description="Accommodation type (null = seat)")
-    price_amount: int = Field(..., ge=0, description="Price in cents")
-    price_currency: str = Field(default="EUR", pattern=r"^[A-Z]{3}$", description="ISO 4217 currency")
-    is_reservation_required: bool = Field(default=False, description="Seat/berth reservation mandatory")
+    accommodation_type: Optional[str] = Field(default=None, description="References Accommodation.type")
+    price_amount: int = Field(..., gt=0, description="Price in cents (e.g., 5000 = €50.00)")
+    price_currency: str = Field(default="EUR", description="ISO 4217 currency code")
+    is_reservation_required: bool = Field(default=False, description="Whether seat/berth reservation is mandatory")
     reservation_price: int = Field(default=0, ge=0, description="Reservation fee in cents")
-    flexibility_level: int = Field(default=1, ge=1, le=5, description="1=non-refundable, 5=fully flexible")
-    available_quantity: int = Field(default=1, ge=0, description="Number of bookable seats")
-    is_expired: bool = Field(default=False, description="Offer expired")
-    expires_at: str = Field(
-        default_factory=lambda: (datetime.now(timezone.utc) + timedelta(minutes=30)).isoformat(),
-        description="Expiration timestamp (defaults to 30 minutes after creation)"
-    )
-    created_at: str = Field(default_factory=lambda: datetime.now(timezone.utc).isoformat(), description="Creation timestamp")
-
+    refund_policy: str = Field(..., description="Human-readable refund/exchange conditions")
+    flexibility_level: int = Field(default=1, ge=1, le=5, description="Flexibility score (1-5)")
+    available_quantity: int = Field(..., ge=0, description="Number of bookable seats at this fare")
+    is_expired: bool = Field(default=False, description="Whether the offer has passed its validity window")
+    expires_at: str = Field(..., description="ISO 8601 datetime, expiration timestamp")
+    created_at: str = Field(..., description="ISO 8601 datetime, when the offer was generated")
 
 class Ancillary(BaseModel):
-    """An ancillary service that can be added to a booking."""
-    code: str = Field(..., description="Ancillary code")
-    name: str = Field(..., description="Display name")
-    type: str = Field(
-        ...,
-        pattern=r"^(LUGGAGE|MEAL|INSURANCE|BIKE|PET|ENTERTAINMENT|LOUNGE)$",
-        description="Ancillary type"
-    )
+    """An optional add-on service that can be purchased alongside a ticket."""
+    code: str = Field(..., min_length=1, max_length=20, description="Ancillary code")
+    name: str = Field(..., min_length=1, max_length=100, description="Display name")
+    type: str = Field(..., description="Category")
     price_amount: int = Field(..., ge=0, description="Price in cents")
-    price_currency: str = Field(default="EUR", pattern=r"^[A-Z]{3}$", description="ISO 4217 currency")
-    description: str = Field(default="", description="Description")
-    max_quantity: int = Field(default=1, ge=1, description="Max units per passenger")
-    segment_id: Optional[str] = Field(default=None, description="RailSegment.id if segment-specific")
-
+    price_currency: str = Field(default="EUR", description="ISO 4217 currency code")
+    description: Optional[str] = Field(default=None, max_length=300, description="Description of the service")
+    max_quantity: int = Field(default=1, ge=1, le=10, description="Max units purchasable per passenger")
 
 class Passenger(BaseModel):
-    """A passenger travelling on a booking or order."""
-    id: str = Field(default_factory=lambda: str(uuid4()), description="Unique UUID")
-    type: str = Field(..., pattern=r"^(ADULT|CHILD|INFANT|YOUTH|SENIOR)$", description="Passenger type")
-    title: Optional[str] = Field(default=None, pattern=r"^(MR|MS|MRS|MISS|DR)$", description="MR, MS, MRS, MISS, DR")
-    first_name: str = Field(..., min_length=1, description="Given name")
-    last_name: str = Field(..., min_length=1, description="Surname")
-    date_of_birth: Optional[str] = Field(default=None, description="ISO 8601 date")
-    nationality: Optional[str] = Field(default=None, pattern=r"^[A-Z]{2}$", description="ISO country code")
-    country_residence: Optional[str] = Field(default=None, pattern=r"^[A-Z]{2}$", description="Country of residence")
-    email: Optional[str] = Field(default=None, description="Contact email")
-    phone: Optional[str] = Field(default=None, description="Contact phone")
-    passport_number: Optional[str] = Field(default=None, description="Passport/ID number")
-    discount_card_code: Optional[str] = Field(default=None, description="Applied discount card")
-    discount_card_number: Optional[str] = Field(default=None, description="Card number")
-    is_contact_person: bool = Field(default=False, description="Is the booking contact")
-    has_rail_pass: bool = Field(default=False, description="Whether the passenger holds a Eurail/Interrail pass")
-
-    @field_validator('type')
-    @classmethod
-    def validate_passenger_type(cls, v):
-        """Basic validation; age-based validation done at booking time."""
-        return v
-
-    @field_validator('discount_card_number')
-    @classmethod
-    def validate_discount_card_number(cls, v):
-        """Validate discount card number format: 6-20 alphanumeric characters."""
-        if v is not None:
-            import re
-            if not re.match(r'^[A-Za-z0-9]{6,20}$', v):
-                raise ValueError('discount_card_number must be 6-20 alphanumeric characters')
-        return v
-
+    """A traveler on a booking, with personal details required for ticketing."""
+    id: str = Field(..., description="UUID. Unique passenger identifier.")
+    type: str = Field(..., description="Passenger category: 'ADULT', 'CHILD', 'INFANT', 'YOUTH', 'SENIOR'")
+    title: Optional[str] = Field(default=None, pattern=r"^(MR|MS|MRS|MISS|DR)$", description="Honorific title")
+    first_name: str = Field(..., min_length=1, max_length=50, description="Given name (uppercase)")
+    last_name: str = Field(..., min_length=1, max_length=50, description="Surname (uppercase)")
+    date_of_birth: Optional[str] = Field(default=None, description="ISO 8601 date of birth")
+    nationality: Optional[str] = Field(default=None, pattern=r"^[A-Z]{2}$", description="ISO 3166-1 alpha-2 nationality code")
+    country_residence: Optional[str] = Field(default=None, pattern=r"^[A-Z]{2}$", description="ISO 3166-1 alpha-2 country of residence")
+    email: Optional[str] = Field(default=None, max_length=100, description="Contact email")
+    phone: Optional[str] = Field(default=None, max_length=30, description="Contact phone")
+    passport_number: Optional[str] = Field(default=None, max_length=20, description="Passport/ID number")
+    discount_card_code: Optional[str] = Field(default=None, description="References DiscountCard.code")
+    discount_card_number: Optional[str] = Field(default=None, max_length=30, description="Card/membership number")
+    is_contact_person: bool = Field(default=False, description="Whether this passenger is the booking contact")
 
 class Booking(BaseModel):
-    """A temporary booking holding offers and passenger info."""
-    id: str = Field(default_factory=lambda: str(uuid4()), description="Unique UUID")
-    status: str = Field(default="PENDING", pattern=r"^(PENDING|CONFIRMED|EXPIRED|CANCELLED)$", description="Booking status")
-    offer_ids: List[str] = Field(default_factory=list, description="References Offer.id")
-    passengers: List[Passenger] = Field(default_factory=list, description="List of Passenger objects")
-    total_price_amount: int = Field(default=0, ge=0, description="Total price in cents")
-    total_price_currency: str = Field(default="EUR", pattern=r"^[A-Z]{3}$", description="Currency")
-    ticketing_fee_amount: int = Field(default=0, ge=0, description="Service fee in cents")
-    terms_and_conditions: List[str] = Field(default_factory=list, description="T&C lines")
-    created_at: str = Field(default_factory=lambda: datetime.now(timezone.utc).isoformat(), description="Creation timestamp")
-    expires_at: str = Field(..., description="Expiration timestamp")
-    required_fields: List[str] = Field(default_factory=list, description="Required passenger fields for ticketing")
-    seat_preferences: List[dict] = Field(default_factory=list, description="Selected seat preferences")
-    ancillaries: List[Ancillary] = Field(default_factory=list, description="Added ancillaries")
-    gift_card_code: Optional[str] = Field(default=None, description="Applied gift card")
-    gift_card_discount: int = Field(default=0, ge=0, description="Gift card discount in cents")
-    exchange_count_map: Dict[str, int] = Field(default_factory=dict, description="Offer ID -> exchange count")
-
+    """A temporary hold on selected offers before payment and confirmation."""
+    id: str = Field(..., description="UUID. Unique booking identifier.")
+    status: str = Field(default="PENDING", description="One of 'PENDING', 'CONFIRMED', 'EXPIRED', 'CANCELLED'")
+    offer_ids: List[str] = Field(..., min_length=1, max_length=9, description="References Offer.id (1-9)")
+    passengers: List[Passenger] = Field(..., min_length=1, max_length=9, description="Travelers on this booking")
+    total_price_amount: int = Field(..., ge=0, description="Total price in cents")
+    total_price_currency: str = Field(default="EUR", description="ISO 4217 currency")
+    ticketing_fee_amount: int = Field(default=0, ge=0, description="Service/ticketing fee in cents")
+    terms_and_conditions: List[str] = Field(default=[], description="T&C lines from operator(s)")
+    created_at: str = Field(..., description="ISO 8601 datetime")
+    expires_at: str = Field(..., description="ISO 8601 datetime, expiration timestamp")
 
 class Ticket(BaseModel):
-    """An issued ticket for a passenger on one or more segments."""
-    id: str = Field(default_factory=lambda: str(uuid4()), description="Unique UUID")
+    """A digital travel document issued for a passenger on a segment."""
+    id: str = Field(..., description="UUID. Unique ticket identifier.")
     order_id: str = Field(..., description="References Order.id")
     passenger_id: str = Field(..., description="References Passenger.id")
-    segment_ids: List[str] = Field(default_factory=list, description="References RailSegment.id")
-    type: str = Field(..., pattern=r"^(PDF_TICKET|QR_CODE|COLLECTION_CODE|MOBILE_PASS)$", description="Ticket type")
-    download_url: Optional[str] = Field(default=None, description="URL to download PDF")
-    qr_data: Optional[str] = Field(default=None, description="QR code payload")
-    collection_code: Optional[str] = Field(default=None, description="Code to collect at kiosk")
-    issued_at: str = Field(default_factory=lambda: datetime.now(timezone.utc).isoformat(), description="Issuance timestamp")
-    seat_assignments: List[dict] = Field(default_factory=list, description="Seat/berth assignments")
-
+    segment_ids: List[str] = Field(..., description="References RailSegment.id")
+    type: str = Field(..., description="Ticket format")
+    download_url: Optional[str] = Field(default=None, description="URL to download PDF ticket")
+    qr_data: Optional[str] = Field(default=None, description="QR code payload for conductor scanning")
+    collection_code: Optional[str] = Field(default=None, min_length=6, max_length=20, description="Code to collect ticket at station kiosk")
+    issued_at: str = Field(..., description="ISO 8601 datetime")
 
 class Order(BaseModel):
-    """A confirmed order with issued or pre-booked tickets."""
-    id: str = Field(default_factory=lambda: str(uuid4()), description="Unique UUID")
+    """A confirmed purchase with issued tickets."""
+    id: str = Field(..., description="UUID. Unique order identifier.")
     booking_id: str = Field(..., description="References Booking.id")
-    status: str = Field(
-        default="PREBOOKED",
-        pattern=r"^(PREBOOKED|TICKETED|PARTIALLY_REFUNDED|REFUNDED|CANCELLED)$",
-        description="Order status"
-    )
-    reference: str = Field(default="", description="Customer-facing booking reference")
-    total_price_amount: int = Field(default=0, ge=0, description="Final charged amount in cents")
-    total_price_currency: str = Field(default="EUR", pattern=r"^[A-Z]{3}$", description="Currency")
-    tickets: List[Ticket] = Field(default_factory=list, description="Issued Ticket objects")
-    passengers: List[Passenger] = Field(default_factory=list, description="Final passenger details")
-    created_at: str = Field(default_factory=lambda: datetime.now(timezone.utc).isoformat(), description="Creation timestamp")
-    finalized_at: Optional[str] = Field(default=None, description="Ticket issuance timestamp")
-    refund_amount: int = Field(default=0, ge=0, description="Refunded amount in cents")
-    refunded_offer_ids: List[str] = Field(default_factory=list, description="Offer IDs that were refunded")
-    exchange_count_map: Dict[str, int] = Field(default_factory=dict, description="Offer ID -> exchange count")
-
+    status: str = Field(default="PREBOOKED", description="One of 'PREBOOKED', 'TICKETED', 'PARTIALLY_REFUNDED', 'REFUNDED', 'CANCELLED'")
+    reference: str = Field(..., min_length=6, max_length=20, description="Customer-facing booking reference")
+    total_price_amount: int = Field(..., ge=0, description="Final charged amount in cents")
+    total_price_currency: str = Field(default="EUR", description="ISO 4217 currency")
+    tickets: List[Ticket] = Field(default=[], description="Issued ticket documents")
+    passengers: List[Passenger] = Field(..., description="Final passenger details")
+    created_at: str = Field(..., description="ISO 8601 datetime")
+    finalized_at: Optional[str] = Field(default=None, description="ISO 8601 datetime when tickets were issued")
 
 class RailPassProduct(BaseModel):
-    """A Eurail/Interrail pass product."""
-    id: str = Field(default_factory=lambda: str(uuid4()), description="Unique UUID")
-    type: str = Field(..., pattern=r"^(GLOBAL|ONE_COUNTRY)$", description="GLOBAL, ONE_COUNTRY")
-    name: str = Field(..., description="Product name")
-    service_class: str = Field(default="SECOND", pattern=r"^(FIRST|SECOND)$", description="FIRST, SECOND")
-    country_code: Optional[str] = Field(default=None, pattern=r"^[A-Z]{2}$", description="For ONE_COUNTRY passes")
-    travel_day_count: int = Field(..., ge=1, le=15, description="Number of travel days")
-    validity_days: int = Field(..., ge=1, le=120, description="Days from activation")
-    price_amount: int = Field(..., ge=0, description="Price in cents")
-    price_currency: str = Field(default="EUR", pattern=r"^[A-Z]{3}$", description="Currency")
-    is_refundable: bool = Field(default=True, description="Refundable if unused")
-    youth_discount_percent: float = Field(default=0.0, ge=0.0, le=100.0, description="Youth discount percentage")
-    senior_discount_percent: float = Field(default=0.0, ge=0.0, le=100.0, description="Senior discount percentage")
-    child_free: bool = Field(default=True, description="Children 4-11 travel free")
+    """A Eurail/Interrail-style rail pass product."""
+    model_config = {"populate_by_name": True}
 
+    id: str = Field(..., description="UUID. Unique pass product identifier.")
+    type: str = Field(..., description="Pass scope: 'GLOBAL' or 'ONE_COUNTRY'")
+    name: str = Field(..., min_length=1, max_length=100, description="Product name")
+    class_: str = Field(alias="class", min_length=1, description="Travel class: 'FIRST' or 'SECOND'")
+    country_code: Optional[str] = Field(default=None, pattern=r"^[A-Z]{2}$", description="ISO 3166-1 alpha-2")
+    travel_day_count: Optional[int] = Field(default=None, ge=1, le=15, description="Number of travel days")
+    validity_days: int = Field(..., ge=15, le=92, description="Days the pass is valid from activation")
+    price_amount: int = Field(..., gt=0, description="Price in cents")
+    price_currency: str = Field(default="EUR", description="ISO 4217 currency")
+    is_refundable: bool = Field(default=True, description="Whether pass can be refunded if unused")
+    youth_discount_percent: float = Field(default=0, ge=0, le=30, description="Discount for youth passengers")
+    senior_discount_percent: float = Field(default=0, ge=0, le=30, description="Discount for senior passengers")
+    child_free: bool = Field(default=True, description="Whether children under 12 travel free")
 
-class TrainScenario(BaseModel):
-    """Top-level scenario model holding the complete train booking state."""
-    current_time: str = Field(
-        default_factory=lambda: datetime.now(timezone.utc).isoformat(),
-        description="Current time as ISO-8601 string"
-    )
-    stations: Dict[str, Station] = Field(default_factory=dict, description="Stations by UIC code")
-    operators: Dict[str, Operator] = Field(default_factory=dict, description="Operators by code")
-    service_brands: Dict[str, ServiceBrand] = Field(default_factory=dict, description="Service brands by code")
-    rail_segments: Dict[str, RailSegment] = Field(default_factory=dict, description="Rail segments by ID")
-    rail_journeys: Dict[str, RailJourney] = Field(default_factory=dict, description="Rail journeys by ID")
-    fare_types: Dict[str, FareType] = Field(default_factory=dict, description="Fare types by code")
-    discount_cards: Dict[str, DiscountCard] = Field(default_factory=dict, description="Discount cards by code")
-    accommodations: Dict[str, Accommodation] = Field(default_factory=dict, description="Accommodations by type")
-    offers: Dict[str, Offer] = Field(default_factory=dict, description="Offers by ID")
-    ancillaries: Dict[str, Ancillary] = Field(default_factory=dict, description="Ancillaries by code")
-    passengers: Dict[str, Passenger] = Field(default_factory=dict, description="Passengers by ID")
-    bookings: Dict[str, Booking] = Field(default_factory=dict, description="Bookings by ID")
-    orders: Dict[str, Order] = Field(default_factory=dict, description="Orders by ID")
-    tickets: Dict[str, Ticket] = Field(default_factory=dict, description="Tickets by ID")
-    rail_pass_products: Dict[str, RailPassProduct] = Field(default_factory=dict, description="Rail pass products by ID")
-    seat_maps: Dict[str, dict] = Field(default_factory=dict, description="Seat maps keyed by offer_id+segment_id")
+# ---------------------------------------------------------------------------
+#  Main Model
+# ---------------------------------------------------------------------------
+
+class TrainBookingScenario(BaseModel):
+    """Top-level scenario model holding the complete train booking system state."""
+    current_time: str = Field(default="2024-01-01T00:00:00Z", description="Current time as ISO-8601 string")
+    id_counter: int = Field(default=0, ge=0, description="Counter for deterministic ID generation")
+
+    # Reference data
+    stations: Dict[str, Station] = Field(default={}, description="Stations keyed by UIC code")
+    operators: Dict[str, Operator] = Field(default={}, description="Operators keyed by code")
+    service_brands: Dict[str, ServiceBrand] = Field(default={}, description="Service brands keyed by code")
+    fare_types: Dict[str, FareType] = Field(default={}, description="Fare types keyed by code")
+    discount_cards: Dict[str, DiscountCard] = Field(default={}, description="Discount cards keyed by code")
+    accommodations: Dict[str, Accommodation] = Field(default={}, description="Accommodations keyed by type")
+    ancillaries: Dict[str, Ancillary] = Field(default={}, description="Ancillaries keyed by code")
+    rail_pass_products: Dict[str, RailPassProduct] = Field(default={}, description="Rail pass products keyed by id")
+
+    # Runtime data
+    journeys: Dict[str, RailJourney] = Field(default={}, description="Journeys keyed by id")
+    offers: Dict[str, Offer] = Field(default={}, description="Offers keyed by id")
+    bookings: Dict[str, Booking] = Field(default={}, description="Bookings keyed by id")
+    orders: Dict[str, Order] = Field(default={}, description="Orders keyed by id")
+    tickets: Dict[str, Ticket] = Field(default={}, description="Tickets keyed by id")
+
+    # Exchange tracking
+    exchange_counts: Dict[str, int] = Field(default={}, description="Order ID -> exchange count")
+
+    # Seat maps: "{offer_id}:{segment_id}" -> dict with coaches, compartments, seats
+    seat_maps: Dict[str, dict] = Field(default={}, description="Seat maps keyed by 'offer_id:segment_id'")
+
+    # Seat assignments: "{booking_id}:{segment_id}:{passenger_id}" -> seat info
+    seat_assignments: Dict[str, dict] = Field(default={}, description="Seat assignments keyed by 'booking_id:segment_id:passenger_id'")
+
+    # Ancillary assignments: "{booking_id}:{passenger_id}:{ancillary_code}" -> quantity
+    ancillary_assignments: Dict[str, int] = Field(default={}, description="Ancillary assignments keyed by 'booking_id:passenger_id:code'")
+
+    # Order offer consumption: order_id -> list of offer_ids consumed
+    order_offers: Dict[str, List[str]] = Field(default={}, description="Offers consumed per order")
+
+    class Config:
+        populate_by_name = True
+
+    def model_post_init(self, __context):
+        """Populate reference data if not already set."""
+        if not self.stations:
+            for s in STATIONS_DATA:
+                self.stations[s["code"]] = Station(**s)
+        if not self.operators:
+            for o in OPERATORS_DATA:
+                self.operators[o["code"]] = Operator(**o)
+        if not self.service_brands:
+            for sb in SERVICE_BRANDS_DATA:
+                self.service_brands[sb["code"]] = ServiceBrand(**sb)
+        if not self.fare_types:
+            for ft in FARE_TYPES_DATA:
+                self.fare_types[ft["code"]] = FareType(**ft)
+        if not self.discount_cards:
+            for dc in DISCOUNT_CARDS_DATA:
+                self.discount_cards[dc["code"]] = DiscountCard(**dc)
+        if not self.accommodations:
+            for a in ACCOMMODATIONS_DATA:
+                self.accommodations[a["type"]] = Accommodation(**a)
+        if not self.ancillaries:
+            for a in ANCILLARIES_DATA:
+                self.ancillaries[a["code"]] = Ancillary(**a)
+        if not self.rail_pass_products:
+            for rp in RAIL_PASS_PRODUCTS_DATA:
+                self.rail_pass_products[rp["id"]] = RailPassProduct(**rp)
 
 
 DATABASE_SCHEMA = [
     Station, Operator, ServiceBrand, RailSegment, RailJourney,
     FareType, DiscountCard, Accommodation, Offer, Ancillary,
-    Passenger, Booking, Order, Ticket, RailPassProduct, TrainScenario
+    Passenger, Booking, Ticket, Order, RailPassProduct,
+    TrainBookingScenario,
 ]
 
 
-# =============================================================================
-# Environment Class
-# =============================================================================
+# ---------------------------------------------------------------------------
+#  Environment Class
+# ---------------------------------------------------------------------------
 
 class TrainBooking:
-    """European rail ticket booking system supporting multi-operator journeys,
-    fare types, discount cards, seat/berth reservations, rail passes, and
-    after-sales management."""
+    """European rail ticket booking system."""
 
     def __init__(self, config: dict):
-        """Initialize the environment; ALL state lives in self.config."""
-        self.config = TrainScenario(**config)
+        self.config = TrainBookingScenario(**config)
+        # Pre-populate reference data if config was empty
+        # model_post_init handles default populations
 
-    # -------------------------------------------------------------------------
-    # Helpers
-    # -------------------------------------------------------------------------
+    # ------------------------------------------------------------------ #
+    #  Helpers
+    # ------------------------------------------------------------------ #
+
+    def _next_id(self, prefix: str) -> str:
+        self.config.id_counter += 1
+        return _next_id(prefix, self.config.id_counter)
 
     def _now(self) -> str:
         return self.config.current_time
 
-    def _parse_time(self, ts: str) -> datetime:
-        return datetime.fromisoformat(ts)
+    def _increment_time(self, minutes: int = 1):
+        self.config.current_time = _time_add_minutes(self.config.current_time, minutes)
 
-    def _is_expired(self, offer: Offer) -> bool:
-        return self._parse_time(self._now()) >= self._parse_time(offer.expires_at)
-
-    def _get_operator_for_brand(self, brand_code: str) -> Optional[str]:
-        brand = self.config.service_brands.get(brand_code)
-        return brand.operator_code if brand else None
-
-    def _get_segment_operator(self, segment_id: str) -> Optional[str]:
-        seg = self.config.rail_segments.get(segment_id)
-        return seg.operator_code if seg else None
-
-    def _age_from_dob(self, dob: Optional[str]) -> Optional[int]:
-        """Calculate approximate age from date of birth."""
-        if not dob:
-            return None
-        try:
-            born = datetime.fromisoformat(dob).date()
-            now = self._parse_time(self._now()).date()
-            return now.year - born.year - ((now.month, now.day) < (born.month, born.day))
-        except (ValueError, TypeError):
-            return None
-
-    def _get_passenger_age(self, passenger: Passenger) -> Optional[int]:
-        if passenger.date_of_birth:
-            return self._age_from_dob(passenger.date_of_birth)
-        # Fall back to type-based age
-        age_map = {"INFANT": 2, "CHILD": 7, "YOUTH": 20, "ADULT": 30, "SENIOR": 65}
-        return age_map.get(passenger.type, 30)
-
-    def _validate_passenger_type_age(self, ptype: str, age: Optional[int]) -> bool:
-        """Validate passenger type is consistent with age."""
-        if age is None:
-            return True
-        ranges = {
-            "INFANT": (0, 3),
-            "CHILD": (4, 11),
-            "YOUTH": (12, 27),
-            "ADULT": (12, 150),
-            "SENIOR": (60, 150),
+    def _get_offer_base_price(self, segment: RailSegment, fare_type: FareType, passengers_count: int = 1) -> int:
+        """Calculate a deterministic base price for a segment with a given fare type."""
+        # Per-minute rates by operator (cents/min)
+        rates = {
+            "SNCF": 25,
+            "DB": 20,
+            "EUROSTAR": 40,
+            "TRENITALIA": 22,
+            "RENFE": 18,
+            "OBB": 20,
+            "SBB": 30,
+            "NS": 15,
         }
-        lo, hi = ranges.get(ptype, (0, 150))
-        return lo <= age <= hi
+        rate = rates.get(segment.operator_code, 20)
+        duration = segment.duration_minutes
+        base = duration * rate
 
-    def _station_distance(self, lat1: float, lon1: float, lat2: float, lon2: float) -> float:
-        """Approximate distance in km using the equirectangular approximation."""
-        from math import radians, cos, sqrt
-        lat1, lon1, lat2, lon2 = map(radians, [lat1, lon1, lat2, lon2])
-        dlat = lat2 - lat1
-        dlon = lon2 - lon1
-        x = dlon * cos((lat1 + lat2) / 2)
-        return sqrt(x * x + dlat * dlat) * 6371.0
+        # First class multiplier
+        if fare_type.service_class in ("FIRST", "BUSINESS"):
+            base = int(base * 1.5)
 
-    def _get_offer_fare_type(self, offer: Offer) -> Optional[FareType]:
-        return self.config.fare_types.get(offer.fare_type_code)
+        # Apply discount for non-flexible fares (simplified)
+        if not fare_type.is_refundable and not fare_type.is_exchangeable:
+            base = int(base * 0.7)
 
-    def _check_discount_card_valid(self, card: DiscountCard, passenger: Passenger, segment_operator: str) -> bool:
-        """Check if a discount card is valid for the given passenger and operator."""
-        age = self._get_passenger_age(passenger)
-        if card.min_age is not None and (age is None or age < card.min_age):
-            return False
-        if card.max_age is not None and (age is None or age > card.max_age):
-            return False
-        # If the card has an operator, it only applies to that operator's segments
-        if card.operator_code is not None and card.operator_code != segment_operator:
-            return False
-        return True
+        return max(base, 500)  # minimum €5
 
-    def _calculate_offer_price_with_discounts(self, offer: Offer, passengers: List[Passenger]) -> int:
-        """Calculate the total price for an offer across all passengers, applying discount cards per segment."""
-        total = 0
-        fare = self._get_offer_fare_type(offer)
-        for p in passengers:
-            if p.type == "INFANT":
-                continue
-            # Split price across segments so discount applies only to matching operator segments
-            num_segments = len(offer.segment_ids) if offer.segment_ids else 1
-            per_segment_price = offer.price_amount // num_segments
-            remainder = offer.price_amount % num_segments
+    def _get_fare_types_for_operator(self, operator_code: str) -> List[FareType]:
+        """Get available fare types for an operator."""
+        result = []
+        for ft in self.config.fare_types.values():
+            if ft.operator_code == operator_code or ft.operator_code == "FLEXIBLE":
+                result.append(ft)
+        # Also include FLEXIBLE fare for any operator
+        return sorted(result, key=lambda x: (x.service_class, x.is_refundable))
 
-            total_price_for_passenger = 0
-            for i, sid in enumerate(offer.segment_ids or [None]):
-                seg_price = per_segment_price + (1 if i < remainder else 0)
-                if p.discount_card_code and sid:
-                    card = self.config.discount_cards.get(p.discount_card_code)
-                    if card:
-                        seg_operator = self._get_segment_operator(sid)
-                        if self._check_discount_card_valid(card, p, seg_operator):
-                            seg_price = int(seg_price * (100 - card.discount_percent) / 100)
-                total_price_for_passenger += seg_price
-            total += total_price_for_passenger
-        return total
-
-    def _generate_reference(self) -> str:
-        import random
-        import string
-        return ''.join(random.choices(string.ascii_uppercase + string.digits, k=8))
-
-    def _ensure_passenger_required_fields(self, passenger: Passenger, booking: Booking) -> List[str]:
-        """Check which required fields are missing for a passenger."""
-        missing = []
-        for req in booking.required_fields:
-            if req == "passport_number" and not passenger.passport_number:
-                missing.append(req)
-            elif req == "email" and not passenger.email:
-                missing.append(req)
-            elif req == "phone" and not passenger.phone:
-                missing.append(req)
-            elif req == "date_of_birth" and not passenger.date_of_birth:
-                missing.append(req)
-        return missing
-
-    # -------------------------------------------------------------------------
-    # Tools
-    # -------------------------------------------------------------------------
-
-    @tool
-    def search_stations(
-        self,
-        query: Optional[str] = None,
-        country_code: Optional[str] = None,
-        latitude: Optional[float] = None,
-        longitude: Optional[float] = None,
-        max_results: int = 20
-    ) -> List[dict]:
-        """Search available stations by name, city, country, or coordinates.
-
-        Args:
-            query: Search by name/address.
-            country_code: Filter by ISO country code.
-            latitude: Search near this latitude (requires longitude).
-            longitude: Search near this longitude (requires latitude).
-            max_results: Max results (1-100).
-
-        Returns:
-            List of matching Station objects sorted by relevance.
+    def _get_discount_for_passenger(self, passenger_info: dict, operator_code: str) -> Tuple[Optional[DiscountCard], float]:
+        """Get applicable discount for a passenger on an operator's segment.
+        Returns (card, discount_percent) or (None, 0.0).
         """
-        max_results = max(1, min(100, max_results))
-        results = list(self.config.stations.values())
+        card_code = passenger_info.get("discount_card_code")
+        if not card_code:
+            return None, 0.0
 
-        if country_code:
-            results = [s for s in results if s.country_code == country_code]
+        card = self.config.discount_cards.get(card_code)
+        if not card:
+            return None, 0.0
 
-        if query:
-            q = query.lower()
-            results = [
-                s for s in results
-                if q in s.name.lower() or q in s.city_name.lower() or q in s.address.lower()
-            ]
+        # Check age eligibility
+        age = passenger_info.get("age")
+        if age is not None:
+            if card.min_age is not None and age < card.min_age:
+                return None, 0.0
+            if card.max_age is not None and age > card.max_age:
+                return None, 0.0
 
-        # If coordinates given, sort by distance
-        if latitude is not None and longitude is not None:
-            results.sort(key=lambda s: self._station_distance(latitude, longitude, s.latitude, s.longitude))
+        # Check operator applicability
+        if card.operator_code is not None and card.operator_code != operator_code:
+            return None, 0.0
+
+        return card, card.discount_percent
+
+    def _apply_discount_to_price(self, base_price: int, discount_percent: float) -> int:
+        """Apply a percentage discount to a price in cents."""
+        if discount_percent <= 0:
+            return base_price
+        discount = int(base_price * discount_percent / 100.0)
+        return base_price - discount
+
+    def _compute_route(self, origin: str, destination: str, via_stations: List[str] = None,
+                       max_transfers: int = 3, bicycles: bool = False, dogs: bool = False,
+                       departure_dt: str = None) -> List[RailSegment]:
+        """Find a route from origin to destination.
+        Returns a list of RailSegments (empty if no route found).
+        """
+        if via_stations:
+            stations_chain = [origin] + via_stations + [destination]
         else:
-            # Sort by name relevance (exact matches first)
-            if query:
-                q = query.lower()
-                results.sort(key=lambda s: (
-                    0 if s.name.lower() == q else (1 if s.name.lower().startswith(q) else 2),
-                    s.name
-                ))
+            stations_chain = [origin, destination]
 
-        return [s.model_dump() for s in results[:max_results]]
+        if departure_dt is None:
+            departure_dt = self._now()
 
-    @tool
-    def search_journeys(
-        self,
-        origin_station_code: Optional[str] = None,
-        destination_station_code: Optional[str] = None,
-        departure_date: Optional[str] = None,
-        departure_time: Optional[str] = None,
-        passengers: List[dict] = None,
-        journey_type: str = "SMART",
-        via_station_codes: List[str] = None,
-        max_transfers: int = 3,
-        bicycles: bool = False,
-        dogs: bool = False,
-        currency: str = "EUR",
-        max_results: int = 10
-    ) -> List[dict]:
-        """Search available train journeys between two locations on a given date.
+        segments = []
+        current_dep = departure_dt
 
-        Args:
-            origin_station_code: Departure station code.
-            destination_station_code: Arrival station code.
-            departure_date: ISO 8601 date (YYYY-MM-DD).
-            departure_time: Preferred departure time (HH:MM).
-            passengers: Passenger types: each dict with type.
-            journey_type: SMART, NON_STOP, BLUEPRINT.
-            via_station_codes: Stopover station codes.
-            max_transfers: Maximum train changes (0-5).
-            bicycles: Filter to journeys allowing bicycles.
-            dogs: Filter to journeys allowing dogs.
-            currency: ISO 4217 currency for prices.
-            max_results: Max journeys returned (1-50).
+        for i in range(len(stations_chain) - 1):
+            o = stations_chain[i]
+            d = stations_chain[i + 1]
+            route = ROUTES.get((o, d))
+            if route is None:
+                # Try reverse
+                route = ROUTES.get((d, o))
+                if route is None:
+                    return []  # no route for this segment
 
-        Returns:
-            List of RailJourney objects with segments, availability, and (if bicycles=True) bicycle ancillaries per segment.
-        """
-        max_results = max(1, min(50, max_results))
-        max_transfers = max(0, min(5, max_transfers))
+            segment = self._make_segment(o, d, route, departure_dt=current_dep)
 
-        # Rubric 27: Reject dates more than 12 months ahead
-        if departure_date:
-            try:
-                dep_dt = datetime.fromisoformat(departure_date)
-                now = self._parse_time(self._now())
-                # Make departure date timezone-aware if now is timezone-aware
-                if now.tzinfo is not None and dep_dt.tzinfo is None:
-                    dep_dt = dep_dt.replace(tzinfo=timezone.utc)
-                max_future = now.replace(year=now.year + 1)
-                if dep_dt > max_future:
-                    return [{"error": f"Departure date {departure_date} is more than 12 months ahead"}]
-            except (ValueError, TypeError):
-                return [{"error": f"Invalid departure date: {departure_date}"}]
+            # For the next segment, departure is this segment's arrival + min connection time
+            if i < len(stations_chain) - 2:
+                arr_dt = segment.arrival_datetime
+                # Determine minimum connection time
+                next_o = stations_chain[i + 1]
+                if segments and segments[-1].destination_station_code == next_o:
+                    min_connect = 10  # same station
+                else:
+                    # Check if same city
+                    origin_station = self.config.stations.get(next_o)
+                    dest_station = self.config.stations.get(d)
+                    min_connect = 30  # different station or same city
+                    # Same station check
+                    if d == next_o:
+                        min_connect = 10
+                    elif (origin_station and dest_station and
+                          origin_station.city_name == dest_station.city_name):
+                        min_connect = 30  # cross-station same city
 
-        if passengers is None:
-            passengers = [{"type": "ADULT"}]
+                current_dep = _time_add_minutes(arr_dt, min_connect)
 
-        results = list(self.config.rail_journeys.values())
+            segments.append(segment)
 
-        if origin_station_code:
-            results = [j for j in results if j.origin_station_code == origin_station_code]
-        if destination_station_code:
-            results = [j for j in results if j.destination_station_code == destination_station_code]
+        # Check max transfers
+        if len(segments) - 1 > max_transfers:
+            return []
 
-        if departure_date:
-            results = [j for j in results if j.departure_datetime.startswith(departure_date)]
-
-        if departure_time and departure_date:
-            pref_dt = departure_date + "T" + departure_time
-            results = [j for j in results if j.departure_datetime >= pref_dt]
-
-        if journey_type:
-            results = [j for j in results if j.journey_type == journey_type]
-
-        if via_station_codes:
-            via_set = set(via_station_codes)
-            results = [
-                j for j in results
-                if via_set.issubset(set(s.origin_station_code for s in j.segments) | {j.destination_station_code})
-            ]
-
-        results = [j for j in results if j.transfers_count <= max_transfers]
-
+        # Filter by bicycles and dogs
         if bicycles:
-            results = [j for j in results if all(s.bicycles_allowed for s in j.segments)]
-
+            for seg in segments:
+                if not seg.bicycles_allowed:
+                    return []
         if dogs:
-            results = [j for j in results if all(s.dogs_allowed for s in j.segments)]
+            for seg in segments:
+                if not seg.dogs_allowed:
+                    return []
 
-        results = [j for j in results if j.status == "SUCCESS"]
+        return segments
 
-        # Rubric 29: Enforce minimum connection times
-        def _connection_ok(journey):
-            segments = journey.segments
-            for i in range(len(segments) - 1):
-                seg_i = segments[i]
-                seg_j = segments[i + 1]
-                try:
-                    arr_i = datetime.fromisoformat(seg_i.arrival_datetime)
-                    dep_j = datetime.fromisoformat(seg_j.departure_datetime)
-                    gap = (dep_j - arr_i).total_seconds() / 60.0
-                    if gap < 0:
-                        return False
-                    # Same station
-                    if seg_i.destination_station_code == seg_j.origin_station_code:
-                        if gap < 10:
-                            return False
-                    else:
-                        # Different stations: check if same city
-                        stn_i = self.config.stations.get(seg_i.destination_station_code)
-                        stn_j = self.config.stations.get(seg_j.origin_station_code)
-                        if stn_i and stn_j and stn_i.city_name == stn_j.city_name:
-                            if gap < 30:
-                                return False
-                        # If not in same city, gap is acceptable (different cities)
-                except (ValueError, TypeError):
-                    return False
-            return True
+    def _make_segment(self, origin: str, destination: str, route_data: dict,
+                       departure_dt: str = None) -> RailSegment:
+        """Create a RailSegment from route data with a given departure datetime."""
+        seg_id = self._next_id("SEG")
+        if departure_dt is None:
+            departure_dt = self._now()
+        arr_dt = _time_add_minutes(departure_dt, route_data["duration_minutes"])
 
-        results = [j for j in results if _connection_ok(j)]
+        return RailSegment(
+            id=seg_id,
+            train_number=route_data["train_number"],
+            service_brand_code=route_data["service_brand_code"],
+            operator_code=route_data["operator_code"],
+            origin_station_code=origin,
+            destination_station_code=destination,
+            departure_datetime=departure_dt,
+            arrival_datetime=arr_dt,
+            duration_minutes=route_data["duration_minutes"],
+            co2_emission_kg=route_data.get("co2_emission_kg"),
+            amenities=list(route_data.get("amenities", [])),
+            bicycles_allowed=route_data.get("bicycles_allowed", False),
+            dogs_allowed=route_data.get("dogs_allowed", False),
+        )
 
-        # Sort by departure time
-        results.sort(key=lambda j: j.departure_datetime)
+    def _minutes_between(self, t1: str, t2: str) -> int:
+        """Get minutes between two ISO datetime strings."""
+        import datetime
+        dt1 = datetime.datetime.strptime(t1, "%Y-%m-%dT%H:%M:%SZ")
+        dt2 = datetime.datetime.strptime(t2, "%Y-%m-%dT%H:%M:%SZ")
+        diff = (dt2 - dt1).total_seconds() / 60.0
+        return max(0, int(diff))
 
-        result_dicts = []
-        for j in results[:max_results]:
-            jdict = j.model_dump()
-            # Rubric 13: Include bicycle ancillary info per segment
-            if bicycles:
-                bike_by_segment = {}
-                bike_global = []
-                for a in self.config.ancillaries.values():
-                    if a.type == "BIKE":
-                        if a.segment_id:
-                            bike_by_segment[a.segment_id] = a.model_dump()
-                        else:
-                            bike_global.append(a.model_dump())
-                # Attach bicycle ancillary price to each segment
-                for seg in jdict.get("segments", []):
-                    seg_id = seg.get("id")
-                    if seg_id and seg_id in bike_by_segment:
-                        seg["bicycle_ancillary"] = bike_by_segment[seg_id]
-                    elif bike_global:
-                        seg["bicycle_ancillary"] = bike_global[0]
-                    else:
-                        seg["bicycle_ancillary"] = None
-                jdict["bicycle_ancillaries"] = list(bike_by_segment.values()) + bike_global
-            result_dicts.append(jdict)
+    def _get_booking_seat_assignments(self, booking_id: str) -> Dict[str, dict]:
+        """Get all seat assignments for a booking."""
+        result = {}
+        prefix = f"{booking_id}:"
+        for key, value in self.config.seat_assignments.items():
+            if key.startswith(prefix):
+                result[key] = value
+        return result
 
-        return result_dicts
-
-    @tool
-    def get_journey_offers(
-        self,
-        journey_id: str,
-        passengers: Optional[List[dict]] = None,
-        currency: str = "EUR"
-    ) -> dict:
-        """Retrieve live pricing and fare options for a specific journey.
-
-        Args:
-            journey_id: RailJourney.id to price.
-            passengers: Passenger types and optional discount cards.
-            currency: ISO 4217 currency.
-
-        Returns:
-            Dictionary with journey details and available offers.
-        """
-        journey = self.config.rail_journeys.get(journey_id)
-        if not journey:
-            return {"error": f"Journey {journey_id} not found"}
-
-        if passengers is None:
-            passengers = [{"type": "ADULT"}]
-
-        # Find offers associated with segments of this journey
-        segment_ids = {s.id for s in journey.segments}
-        journey_offers = [
-            o for o in self.config.offers.values()
-            if any(sid in segment_ids for sid in o.segment_ids) and not o.is_expired
-        ]
-
-        # Check for expiration
-        now = self._parse_time(self._now())
-        for offer in journey_offers:
-            if now >= self._parse_time(offer.expires_at):
-                offer.is_expired = True
-
-        # Filter to non-expired
-        active_offers = [o for o in journey_offers if not o.is_expired]
-
-        # Build passenger info for pricing
-        passenger_models = []
-        for p in passengers:
-            ptype = p.get("type", "ADULT")
-            passenger_models.append(
-                Passenger(
-                    type=ptype,
-                    first_name=p.get("first_name") or "Guest",
-                    last_name=p.get("last_name") or "Passenger",
-                    discount_card_code=p.get("discount_card_code"),
-                )
-            )
-
-        # Calculate prices per offer with discounts
-        offer_data = []
-        for offer in active_offers:
-            total_price = self._calculate_offer_price_with_discounts(offer, passenger_models)
-            fare = self._get_offer_fare_type(offer)
-            offer_entry = {
-                "id": offer.id,
-                "segment_ids": offer.segment_ids,
-                "fare_type_code": offer.fare_type_code,
-                "fare_name": fare.name if fare else "",
-                "accommodation_type": offer.accommodation_type,
-                "price_amount": total_price,
-                "price_currency": offer.price_currency,
-                "is_reservation_required": offer.is_reservation_required,
-                "reservation_price": offer.reservation_price,
-                "flexibility_level": offer.flexibility_level,
-                "available_quantity": offer.available_quantity,
-                "is_expired": offer.is_expired,
-                "expires_at": offer.expires_at,
-                "created_at": offer.created_at,
-                "is_refundable": fare.is_refundable if fare else False,
-                "is_exchangeable": fare.is_exchangeable if fare else False,
-                "refund_penalty_percent": fare.refund_penalty_percent if fare else 0,
-                "exchange_penalty_percent": fare.exchange_penalty_percent if fare else 0,
-                "max_exchanges": fare.max_exchanges if fare else 0,
-                "instant_cancel_minutes": fare.instant_cancel_minutes if fare else 0,
-                "service_class": fare.service_class if fare else "SECOND",
-            }
-            # Rubric 10: Mark high-speed segments as requiring reservation for rail pass holders
-            high_speed_brands = {"TGV", "ICE", "Eurostar", "Thalys", "AVE", "Frecciarossa"}
-            high_speed_segments = []
-            for sid in offer.segment_ids:
-                seg = self.config.rail_segments.get(sid)
-                if seg:
-                    brand = self.config.service_brands.get(seg.service_brand_code)
-                    if brand and brand.name in high_speed_brands:
-                        high_speed_segments.append({
-                            "segment_id": sid,
-                            "train_number": seg.train_number,
-                            "brand": brand.name,
-                            "requires_reservation": True,
-                        })
-            if high_speed_segments:
-                offer_entry["rail_pass_reservation_required"] = high_speed_segments
-            offer_data.append(offer_entry)
-
-        return {
-            "journey": journey.model_dump(),
-            "offers": offer_data,
-            "passengers": passengers,
-            "currency": currency,
-        }
-
-    @tool
-    def get_seatmap(
-        self,
-        offer_id: str,
-        segment_id: str
-    ) -> dict:
-        """Retrieve the seat/berth map for a specific offer and segment.
-
-        Args:
-            offer_id: Offer.id to retrieve seat map for.
-            segment_id: RailSegment.id within the offer.
-
-        Returns:
-            Seat map data with available seats/berths.
-        """
-        key = f"{offer_id}+{segment_id}"
-        if key in self.config.seat_maps:
-            return self.config.seat_maps[key]
-
-        offer = self.config.offers.get(offer_id)
-        segment = self.config.rail_segments.get(segment_id)
-
-        if not offer or not segment:
-            return {"error": "Offer or segment not found"}
-
-        # Determine accommodation type
+    def _generate_seat_map(self, offer: Offer, segment: RailSegment) -> dict:
+        """Generate a deterministic seat map for an offer/segment."""
+        # Determine coach layout based on accommodation type
         acc_type = offer.accommodation_type or "SEAT"
-
-        # Generate a seat map based on accommodation type
-        if acc_type == "SEAT":
-            # Day train: coach layout
-            coaches = ["A", "B", "C"]
-            seat_map = {
-                "type": "seat",
-                "segment_id": segment_id,
-                "offer_id": offer_id,
-                "coaches": []
-            }
-            for coach in coaches:
-                rows = []
-                for row_num in range(1, 21):
-                    seats = []
-                    for pos, label in [("W", "Window"), ("A", "Aisle")]:
-                        seat_id = f"{coach}{row_num:02d}{pos}"
+        # Create a seat map
+        coaches = []
+        if acc_type in ("SEAT", "RECLINING"):
+            num_coaches = 4
+            for c in range(num_coaches):
+                coach_letter = chr(65 + c)  # A, B, C, D
+                seats = []
+                for row in range(1, 21):  # 20 rows
+                    for pos in ["W", "A"]:  # Window, Aisle
+                        seat_num = f"{row}{pos}"
                         seats.append({
-                            "id": seat_id,
-                            "coach": coach,
-                            "row": row_num,
-                            "position": pos,
-                            "label": label,
-                            "available": True
+                            "seat_number": seat_num,
+                            "coach": coach_letter,
+                            "position": "window" if pos == "W" else "aisle",
+                            "status": "available",
+                            "passenger_id": None,
                         })
-                    rows.append({"row": row_num, "seats": seats})
-                seat_map["coaches"].append({"coach": coach, "rows": rows})
-            return seat_map
-
-        # Night train accommodation
-        if acc_type.startswith("COUCHETTE") or acc_type.startswith("SLEEPER") or acc_type == "DELUXE_SLEEPER":
-            occupancy_map = {
-                "COUCHETTE_4": 4, "COUCHETTE_6": 6,
-                "SLEEPER_1": 1, "SLEEPER_2": 2, "SLEEPER_3": 3,
-                "DELUXE_SLEEPER": 2
-            }
-            max_occ = occupancy_map.get(acc_type, 4)
-
-            compartments = []
-            for comp_num in range(1, 5):
+                coaches.append({
+                    "coach": coach_letter,
+                    "type": "seat",
+                    "seats": seats,
+                    "quiet_zone": c == 0,
+                    "family_zone": c == 3,
+                })
+        elif acc_type in ("COUCHETTE_6", "COUCHETTE_4"):
+            # Night train couchette
+            num_compartments = 4
+            max_occ = 6 if acc_type == "COUCHETTE_6" else 4
+            for c in range(num_compartments):
+                coach_letter = chr(65 + c)
                 berths = []
-                for b in range(1, max_occ + 1):
-                    berth_num = comp_num * 10 + b + (10 if acc_type in ["SLEEPER_1", "SLEEPER_2", "SLEEPER_3", "DELUXE_SLEEPER"] else 0)
+                # Non-consecutive numbering: compartment 1 -> berths 11-16
+                base = (c + 1) * 10 + 1
+                for b in range(max_occ):
+                    berth_num = base + b
+                    acc_type_str = "couchette"
                     berths.append({
                         "berth_number": berth_num,
-                        "compartment": comp_num,
-                        "available": True,
-                        "gender": None  # Can be "F" for women-only compartments
+                        "coach": coach_letter,
+                        "type": acc_type_str,
+                        "status": "available",
+                        "passenger_id": None,
                     })
-                compartments.append({
-                    "compartment_number": comp_num,
-                    "type": acc_type,
+                coaches.append({
+                    "coach": coach_letter,
+                    "type": "couchette",
                     "max_occupancy": max_occ,
                     "berths": berths,
-                    "women_only": False
+                    "gender": "mixed",
+                })
+        elif acc_type in ("SLEEPER_3", "SLEEPER_2", "SLEEPER_1", "DELUXE_SLEEPER"):
+            # Sleeper
+            max_occ = {"SLEEPER_3": 3, "SLEEPER_2": 2, "SLEEPER_1": 1, "DELUXE_SLEEPER": 2}[acc_type]
+            num_coaches = 2
+            for c in range(num_coaches):
+                coach_letter = chr(65 + c)
+                compartments = []
+                for comp in range(1, 5):  # 4 compartments per coach
+                    berths = []
+                    base = comp * 10 + 1
+                    for b in range(max_occ):
+                        berth_num = base + b * 4  # Non-consecutive: 11, 15 for 2-berth
+                        berths.append({
+                            "berth_number": berth_num,
+                            "coach": coach_letter,
+                            "compartment": comp,
+                            "type": "sleeper",
+                            "status": "available",
+                            "passenger_id": None,
+                        })
+                    compartments.append({
+                        "compartment": comp,
+                        "type": "sleeper",
+                        "max_occupancy": max_occ,
+                        "has_washbasin": True,
+                        "has_shower": acc_type == "DELUXE_SLEEPER",
+                        "is_private": max_occ <= 2,
+                        "berths": berths,
+                        "gender": "mixed",
+                    })
+                coaches.append({
+                    "coach": coach_letter,
+                    "type": "sleeper",
+                    "compartments": compartments,
                 })
 
-            return {
-                "type": "night_train",
-                "segment_id": segment_id,
-                "offer_id": offer_id,
-                "accommodation_type": acc_type,
-                "compartments": compartments
-            }
+        return {"coaches": coaches, "accommodation_type": acc_type}
 
-        return {"error": f"Unknown accommodation type: {acc_type}"}
+    def _get_required_passenger_fields(self, operator_codes: List[str]) -> List[str]:
+        """Get required passenger fields based on operators involved."""
+        required = ["first_name", "last_name", "type"]
+        if "EUROSTAR" in operator_codes:
+            required.append("passport_number")
+        return sorted(set(required))
+
+    def _get_passenger_age(self, p: Passenger) -> Optional[int]:
+        """Get passenger age from birth date."""
+        if p.date_of_birth:
+            import datetime
+            dob = datetime.datetime.strptime(p.date_of_birth, "%Y-%m-%d").date()
+            now = datetime.datetime.strptime(self._now()[:10], "%Y-%m-%d").date()
+            age = now.year - dob.year - ((now.month, now.day) < (dob.month, dob.day))
+            return age
+        # Infer from type
+        type_ages = {"INFANT": 2, "CHILD": 7, "YOUTH": 20, "ADULT": 35, "SENIOR": 65}
+        return type_ages.get(p.type, 30)
+
+    # ------------------------------------------------------------------ #
+    #  Tools
+    # ------------------------------------------------------------------ #
 
     @tool
-    def create_booking(
-        self,
-        offer_ids: List[str],
-        passengers: List[dict],
-        currency: str = "EUR",
-        women_only: bool = False
-    ) -> dict:
-        """Create a temporary booking holding selected offers and passenger information.
+    def search_stations(self, query: str = None, country_code: str = None,
+                        latitude: float = None, longitude: float = None,
+                        max_results: int = 20) -> dict:
+        """Search for stations by name, city, country, or coordinates.
 
         Args:
-            offer_ids: List of Offer.id to book (1-9, same journey).
-            passengers: Passenger details: each must have type, first_name, last_name; optional other fields.
-            currency: ISO 4217 for display.
-            women_only: Request women-only compartment on night trains.
+            query: Search by name or address (e.g., 'Paris', 'Berlin Hbf')
+            country_code: Filter by ISO country code (e.g., 'FR', 'DE')
+            latitude: Search near this latitude (requires longitude)
+            longitude: Search near this longitude (requires latitude)
+            max_results: Max results (1-100)
 
         Returns:
-            Booking object with status PENDING, total price, and expiration.
+            Dictionary with a 'stations' key containing a list of station dicts.
         """
-        if not offer_ids or len(offer_ids) > 9:
-            return {"error": "Must provide between 1 and 9 offer IDs"}
-        if not passengers or len(passengers) > 9:
-            return {"error": "Must provide between 1 and 9 passengers"}
+        if max_results < 1:
+            max_results = 1
+        if max_results > 100:
+            max_results = 100
 
-        # Validate all offers exist and are not expired
-        now = self._parse_time(self._now())
+        # Validate coordinate pair
+        if (latitude is not None and longitude is None) or (longitude is not None and latitude is None):
+            return {"error": "INVALID_PARAMETER", "message": "Both latitude and longitude must be provided together"}
+
+        stations = list(self.config.stations.values())
+
+        # Filter by country
+        if country_code:
+            stations = [s for s in stations if s.country_code.upper() == country_code.upper()]
+
+        # Filter by query
+        if query:
+            q = query.lower()
+            stations = [s for s in stations if q in s.name.lower() or q in s.city_name.lower() or q in s.code]
+
+        # Sort by relevance
+        if latitude is not None and longitude is not None:
+            # Sort by proximity
+            def _distance(s):
+                import math
+                lat_diff = s.latitude - latitude
+                lng_diff = s.longitude - longitude
+                return math.sqrt(lat_diff ** 2 + lng_diff ** 2)
+            stations.sort(key=_distance)
+        elif query:
+            # Sort by exact match first, then name match
+            def _relevance(s):
+                q = query.lower()
+                score = 0
+                if s.name.lower() == q:
+                    score -= 10
+                elif s.name.lower().startswith(q):
+                    score -= 5
+                if s.city_name.lower() == q:
+                    score -= 3
+                return score
+            stations.sort(key=_relevance)
+        else:
+            # Default sort by name
+            stations.sort(key=lambda s: s.name)
+
+        stations = stations[:max_results]
+
+        return {"stations": [s.model_dump() for s in stations]}
+
+    @tool
+    def search_journeys(self, origin_station_code: str, destination_station_code: str,
+                        departure_date: str, departure_time: str = None,
+                        passengers: list = None, journey_type: str = "SMART",
+                        via_station_codes: list = None, max_transfers: int = 3,
+                        bicycles: bool = False, dogs: bool = False,
+                        currency: str = "EUR", max_results: int = 10) -> dict:
+        """Search for train journeys between two locations.
+
+        Args:
+            origin_station_code: Departure station code (7-digit UIC)
+            destination_station_code: Arrival station code
+            departure_date: ISO 8601 date (YYYY-MM-DD)
+            departure_time: Preferred departure time (HH:MM); null = anytime
+            passengers: List of passenger dicts with 'type' field
+            journey_type: SMART, NON_STOP, or BLUEPRINT
+            via_station_codes: Stopover station codes
+            max_transfers: Maximum train changes (0-5)
+            bicycles: Filter to journeys allowing bicycles
+            dogs: Filter to journeys allowing dogs
+            currency: ISO 4217 currency
+            max_results: Max journeys returned (1-50)
+
+        Returns:
+            Dictionary with 'journeys' key containing list of journey dicts, or 'error' key.
+        """
+        # Validate max_results
+        if max_results < 1:
+            max_results = 1
+        if max_results > 50:
+            max_results = 50
+
+        # Cap max_transfers at 5
+        max_transfers = min(max_transfers, 5)
+
+        # Validate stations
+        origin = self.config.stations.get(origin_station_code)
+        dest = self.config.stations.get(destination_station_code)
+        if origin is None or dest is None:
+            return {"error": "UNKNOWN_STATION", "message": f"Station not found: {origin_station_code if origin is None else destination_station_code}"}
+
+        # Validate passengers
+        if passengers is None:
+            passengers = [{"type": "ADULT"}]
+        if len(passengers) < 1 or len(passengers) > 9:
+            return {"error": "INVALID_PASSENGER_COUNT", "message": "Passenger count must be between 1 and 9"}
+
+        # Validate date (not beyond 12 months)
+        import datetime
+        try:
+            dep_date = datetime.datetime.strptime(departure_date, "%Y-%m-%d").date()
+        except ValueError:
+            return {"error": "INVALID_PARAMETER", "message": "Invalid date format"}
+        now_date = datetime.datetime.strptime(self._now()[:10], "%Y-%m-%d").date()
+        if (dep_date - now_date).days > 365:
+            return {"error": "DATES_TOO_FAR", "message": "Date is beyond the booking horizon (max 12 months)"}
+        if dep_date < now_date:
+            return {"error": "INVALID_PARAMETER", "message": "Date cannot be in the past"}
+
+        # Compute departure datetime
+        dep_time = departure_time or "08:00"
+        dep_dt_str = f"{departure_date}T{dep_time}:00Z"
+
+        # Find routes
+        via = via_station_codes or []
+        segments = self._compute_route(origin_station_code, destination_station_code, via,
+                                       max_transfers, bicycles, dogs, departure_dt=dep_dt_str)
+
+        if not segments:
+            return {"error": "NO_ROUTE", "message": "No routes exist between these stations"}
+
+        # Build journey
+        journey_id = self._next_id("JRN")
+        journey = RailJourney(
+            id=journey_id,
+            status="SUCCESS",
+            origin_station_code=origin_station_code,
+            destination_station_code=destination_station_code,
+            departure_datetime=segments[0].departure_datetime,
+            arrival_datetime=segments[-1].arrival_datetime,
+            total_duration_minutes=self._minutes_between(segments[0].departure_datetime, segments[-1].arrival_datetime),
+            transfers_count=len(segments) - 1,
+            segments=segments,
+            journey_type=journey_type,
+        )
+
+        self.config.journeys[journey_id] = journey
+
+        return {"journeys": [journey.model_dump()]}
+
+    @tool
+    def get_journey_offers(self, journey_id: str, passengers: list = None,
+                           currency: str = "EUR") -> dict:
+        """Get live pricing and fare options for a journey.
+
+        Args:
+            journey_id: RailJourney.id to price
+            passengers: List of passenger dicts with type, optional age,
+                       discount_card_code, discount_card_number
+            currency: ISO 4217 currency
+
+        Returns:
+            Dictionary with the updated journey including offers, or error.
+        """
+        journey = self.config.journeys.get(journey_id)
+        if journey is None:
+            return {"error": "JOURNEY_NOT_FOUND", "message": f"Journey {journey_id} not found"}
+
+        if passengers is None:
+            passengers = [{"type": "ADULT"}]
+
+        # Validate discount cards
+        for p in passengers:
+            card_code = p.get("discount_card_code")
+            if card_code:
+                card = self.config.discount_cards.get(card_code)
+                if card:
+                    age = p.get("age")
+                    if age is not None:
+                        if card.min_age is not None and age < card.min_age:
+                            return {"error": "INVALID_DISCOUNT_CARD",
+                                    "message": f"Age {age} below minimum {card.min_age} for card {card_code}"}
+                        if card.max_age is not None and age > card.max_age:
+                            return {"error": "INVALID_DISCOUNT_CARD",
+                                    "message": f"Age {age} above maximum {card.max_age} for card {card_code}"}
+
+        now = self._now()
+
+        # Generate offers for each segment
+        offers = []
+        for segment in journey.segments:
+            fare_types = self._get_fare_types_for_operator(segment.operator_code)
+            for ft in fare_types[:3]:  # Limit to 3 fare types per segment
+                base_price = self._get_offer_base_price(segment, ft, len(passengers))
+
+                # Apply discount cards
+                total_discount = 0.0
+                total_base = 0
+                for p in passengers:
+                    card, disc = self._get_discount_for_passenger(p, segment.operator_code)
+                    total_discount += disc
+                    total_base += base_price
+
+                # Average discount
+                if total_base > 0 and len(passengers) > 0:
+                    avg_discount = total_discount / len(passengers)
+                    price = self._apply_discount_to_price(base_price, avg_discount)
+                else:
+                    price = base_price
+
+                # Per passenger: multiply by passenger count
+                price = price * len(passengers)
+
+                # Add reservation fee for high-speed/trains with reservation required
+                is_reservation_required = segment.service_brand_code in ("TGV_INOUI", "EUROSTAR", "ICE", "FRECCIAROSSA", "AVE", "NIGHTJET")
+                reservation_price = 0
+                if is_reservation_required:
+                    reservation_price = 500  # €5 reservation fee
+
+                # Determine accommodation type for night trains
+                accommodation_type = None
+                if segment.service_brand_code == "NIGHTJET" or segment.service_brand_code == "IC_NOTTE":
+                    if ft.service_class == "FIRST":
+                        accommodation_type = "SLEEPER_2"
+                    else:
+                        accommodation_type = "COUCHETTE_6"
+                elif ft.service_class == "FIRST":
+                    accommodation_type = "SEAT"
+
+                offer_id = self._next_id("OFF")
+                expires_at = _time_add_minutes(now, 30)
+
+                # Determine flexibility and refund policy
+                if ft.is_refundable and ft.is_exchangeable:
+                    flex_level = 5
+                    refund_policy = f"Refundable with {ft.refund_penalty_percent}% penalty/exchange fee. Max {ft.max_exchanges} exchanges."
+                elif ft.is_exchangeable:
+                    flex_level = 3
+                    refund_policy = f"Exchangeable with {ft.exchange_penalty_percent}% fee. Not refundable."
+                else:
+                    flex_level = 1
+                    refund_policy = f"Non-refundable, non-exchangeable"
+                    if ft.instant_cancel_minutes > 0:
+                        refund_policy = f"Non-refundable after {ft.instant_cancel_minutes} min. Full refund within {ft.instant_cancel_minutes} min."
+
+                offer = Offer(
+                    id=offer_id,
+                    segment_ids=[segment.id],
+                    fare_type_code=ft.code,
+                    accommodation_type=accommodation_type,
+                    price_amount=price + (reservation_price * len(passengers)),
+                    price_currency=currency if currency in ("EUR", "GBP", "CHF", "SEK", "NOK") else "EUR",
+                    is_reservation_required=is_reservation_required,
+                    reservation_price=reservation_price * len(passengers),
+                    refund_policy=refund_policy,
+                    flexibility_level=flex_level,
+                    available_quantity=10,  # Default availability
+                    is_expired=False,
+                    expires_at=expires_at,
+                    created_at=now,
+                )
+                self.config.offers[offer_id] = offer
+                offers.append(offer)
+
+        # Generate seat maps for offers that require reservation
+        for offer in offers:
+            if offer.is_reservation_required or offer.accommodation_type is not None:
+                for seg_id in offer.segment_ids:
+                    segment = next((s for s in journey.segments if s.id == seg_id), None)
+                    if segment:
+                        key = f"{offer.id}:{seg_id}"
+                        self.config.seat_maps[key] = self._generate_seat_map(offer, segment)
+
+        # Return the journey with offers
+        result_journey = journey.model_dump()
+        result_journey["offers"] = [o.model_dump() for o in offers]
+
+        return {"journey": result_journey}
+
+    @tool
+    def get_seatmap(self, offer_id: str, segment_id: str) -> dict:
+        """Get the seat/berth map for a specific offer and segment.
+
+        Args:
+            offer_id: Offer.id to retrieve the seat map for
+            segment_id: RailSegment.id within the offer
+
+        Returns:
+            Dictionary with seat map structure, or error.
+        """
+        offer = self.config.offers.get(offer_id)
+        if offer is None:
+            return {"error": "OFFER_NOT_FOUND", "message": f"Offer {offer_id} not found"}
+
+        if not offer.is_reservation_required and offer.accommodation_type is None:
+            return {"error": "RESERVATION_NOT_MANDATORY",
+                    "message": "Seat selection is not applicable for this train (reservation not required)"}
+
+        key = f"{offer_id}:{segment_id}"
+        seat_map = self.config.seat_maps.get(key)
+        if seat_map is None:
+            return {"error": "SEATMAP_NOT_AVAILABLE",
+                    "message": "Seat map is not available for this offer/segment"}
+
+        return {"seatmap": seat_map}
+
+    @tool
+    def create_booking(self, offer_ids: list, passengers: list, currency: str = "EUR") -> dict:
+        """Create a temporary booking holding selected offers.
+
+        Args:
+            offer_ids: List of Offer.id to book (1-9 offers)
+            passengers: List of passenger detail dicts
+            currency: ISO 4217 for display
+
+        Returns:
+            Dictionary with Booking object or error.
+        """
+        now = self._now()
+
+        # Validate offer count
+        if not offer_ids or len(offer_ids) < 1:
+            return {"error": "INVALID_PARAMETER", "message": "At least one offer is required"}
+        if len(offer_ids) > 9:
+            return {"error": "INVALID_PARAMETER", "message": "Maximum 9 offers per booking"}
+
+        # Validate passenger count
+        if not passengers or len(passengers) < 1:
+            return {"error": "INVALID_PARAMETER", "message": "At least one passenger is required"}
+        if len(passengers) > 9:
+            return {"error": "INVALID_PASSENGER_COUNT", "message": "Maximum 9 passengers per booking"}
+
+        # Validate and load offers
         offers = []
         for oid in offer_ids:
             offer = self.config.offers.get(oid)
-            if not offer:
-                return {"error": f"Offer {oid} not found"}
-            if offer.is_expired or now >= self._parse_time(offer.expires_at):
-                return {"error": f"Offer {oid} has expired"}
-            if offer.available_quantity < 1:
-                return {"error": f"Offer {oid} is sold out"}
+            if offer is None:
+                return {"error": "OFFER_NOT_FOUND", "message": f"Offer {oid} not found"}
+            # Check expiration
+            if _is_expired(offer.expires_at, now):
+                return {"error": "OFFER_EXPIRED", "message": f"Offer {oid} has expired"}
+            # Check availability
+            if offer.available_quantity <= 0:
+                return {"error": "OFFER_SOLD_OUT", "message": f"Offer {oid} is sold out"}
             offers.append(offer)
 
-        # Validate passenger counts and types
-        passenger_models = []
-        infants_count = 0
-        adults_count = 0
+        # Check accommodation capacity for night trains
+        for offer in offers:
+            if offer.accommodation_type is not None:
+                acc = self.config.accommodations.get(offer.accommodation_type)
+                if acc and acc.max_occupancy < len(passengers):
+                    return {"error": "MAX_OCCUPANCY_EXCEEDED",
+                            "message": f"Accommodation {offer.accommodation_type} allows max {acc.max_occupancy} passengers, but {len(passengers)} provided"}
 
+        # Create Passenger objects
+        booking_passengers = []
         for p_data in passengers:
-            ptype = p_data.get("type", "ADULT")
-            first_name = p_data.get("first_name", "")
-            last_name = p_data.get("last_name", "")
-
-            if not first_name or not last_name:
-                return {"error": "Each passenger must have first_name and last_name"}
-
-            if ptype == "INFANT":
-                infants_count += 1
-            elif ptype in ("ADULT", "YOUTH", "SENIOR"):
-                adults_count += 1
-            elif ptype == "CHILD":
-                pass
-
-            # Rubric 20: Validate discount_card_number format early
-            discount_card_number = p_data.get("discount_card_number")
-            if discount_card_number is not None:
-                import re
-                if not re.match(r'^[A-Za-z0-9]{6,20}$', discount_card_number):
-                    return {"error": f"discount_card_number '{discount_card_number}' is invalid; must be 6-20 alphanumeric characters"}
-
-            passenger = Passenger(
-                type=ptype,
-                first_name=first_name,
-                last_name=last_name,
-                date_of_birth=p_data.get("date_of_birth"),
+            p_id = self._next_id("PAX")
+            p = Passenger(
+                id=p_id,
+                type=p_data.get("type", "ADULT"),
                 title=p_data.get("title"),
+                first_name=p_data.get("first_name", ""),
+                last_name=p_data.get("last_name", ""),
+                date_of_birth=p_data.get("date_of_birth"),
                 nationality=p_data.get("nationality"),
                 country_residence=p_data.get("country_residence"),
                 email=p_data.get("email"),
                 phone=p_data.get("phone"),
                 passport_number=p_data.get("passport_number"),
                 discount_card_code=p_data.get("discount_card_code"),
-                discount_card_number=discount_card_number,
+                discount_card_number=p_data.get("discount_card_number"),
                 is_contact_person=p_data.get("is_contact_person", False),
-                has_rail_pass=p_data.get("has_rail_pass", False),
             )
-            passenger_models.append(passenger)
+            booking_passengers.append(p)
 
-        # Rubric 31: Enforce passenger type age ranges
-        for passenger in passenger_models:
-            age = self._get_passenger_age(passenger)
-            if not self._validate_passenger_type_age(passenger.type, age):
-                return {"error": f"Passenger {passenger.first_name} {passenger.last_name} of type {passenger.type} has an inconsistent age (age: {age})"}
-
-        # Rubric 31: ADULT passengers under 18 must be traveling alone (no adult companion aged 18+)
-        for passenger in passenger_models:
-            if passenger.type == "ADULT":
-                age = self._get_passenger_age(passenger)
-                if age is not None and age < 18:
-                    has_adult_companion = any(
-                        self._get_passenger_age(p) is not None and self._get_passenger_age(p) >= 18
-                        for p in passenger_models
-                        if p.id != passenger.id
-                    )
-                    if has_adult_companion:
-                        return {"error": f"Passenger {passenger.first_name} {passenger.last_name} is {age} years old and booked as ADULT but is not traveling alone. Minors under 18 may only use ADULT type when traveling without an adult companion."}
-
-        # Ensure at least one contact person
-        if not any(p.is_contact_person for p in passenger_models):
-            passenger_models[0].is_contact_person = True
-
-        warnings = []
-        # Validate night train accommodation occupancy
-        for offer in offers:
-            if offer.accommodation_type and offer.accommodation_type != "SEAT":
-                acc = self.config.accommodations.get(offer.accommodation_type)
-                if acc:
-                    non_infant = len([p for p in passenger_models if p.type != "INFANT"])
-                    if non_infant > acc.max_occupancy:
-                        return {
-                            "error": f"Accommodation {offer.accommodation_type} has max occupancy "
-                                     f"{acc.max_occupancy}, but there are {non_infant} non-infant passengers"
-                        }
-                    # Rubric 8: Validate women-only compartment availability
-                    if women_only:
-                        seatmap = self.get_seatmap(offer.id, offer.segment_ids[0]) if offer.segment_ids else {}
-                        women_found = False
-                        available_types = set()
-                        if "compartments" in seatmap:
-                            for comp in seatmap["compartments"]:
-                                if comp.get("women_only"):
-                                    women_found = True
-                                available_types.add(comp.get("type", ""))
-                        if not women_found:
-                            alt_types = [t for t in available_types if t]
-                            msg = f"Women-only compartment not available for offer {offer.id}."
-                            if alt_types:
-                                msg += f" Available accommodation types: {', '.join(alt_types)}."
-                            msg += " Set women_only=False to proceed without women-only compartment, or choose a different accommodation type."
-                            return {"error": msg}
-
-        # Rubric 10: Enforce seat reservation for rail pass holders on high-speed trains
-        high_speed_brands = {"TGV INOUI", "ICE", "Eurostar", "Thalys", "AVE", "Frecciarossa"}
-        has_rail_pass = any(p.has_rail_pass for p in passenger_models)
-        if has_rail_pass:
-            high_speed_segments = set()
-            for oid in offer_ids:
-                offer = self.config.offers.get(oid)
-                if offer:
-                    for sid in offer.segment_ids:
-                        seg = self.config.rail_segments.get(sid)
-                        if seg:
-                            brand = self.config.service_brands.get(seg.service_brand_code)
-                            if brand and brand.name in high_speed_brands:
-                                high_speed_segments.add(sid)
-            if high_speed_segments:
-                covered = set()
-                for oid in offer_ids:
-                    offer = self.config.offers.get(oid)
-                    if offer and (offer.accommodation_type is not None or offer.is_reservation_required):
-                        for sid in offer.segment_ids:
-                            if sid in high_speed_segments:
-                                covered.add(sid)
-                missing = high_speed_segments - covered
-                if missing:
-                    return {"error": f"Rail pass holders must purchase a mandatory seat reservation for high-speed train segments. Missing reservation for segment(s): {', '.join(missing)}. Please include a reservation offer."}
+        # Validate required fields
+        required_fields = ["first_name", "last_name", "type"]
+        for p in booking_passengers:
+            for field in required_fields:
+                if not getattr(p, field):
+                    return {"error": "MISSING_REQUIRED_FIELD",
+                            "message": f"Missing required field '{field}' for passenger"}
 
         # Calculate total price
-        total_price = 0
-        for offer in offers:
-            total_price += self._calculate_offer_price_with_discounts(offer, passenger_models)
+        total_price = sum(o.price_amount for o in offers)
 
-        ticketing_fee = 0
-        # Determine required fields based on operators/brands
-        required_fields = []
-        for offer in offers:
-            for sid in offer.segment_ids:
-                seg = self.config.rail_segments.get(sid)
-                if seg:
-                    brand = self.config.service_brands.get(seg.service_brand_code)
-                    if brand and brand.name == "Eurostar":
-                        if "passport_number" not in required_fields:
-                            required_fields.append("passport_number")
-
-        # Set expiration (30 minutes from now)
-        expires_at = (self._parse_time(self._now()) + timedelta(minutes=30)).isoformat()
+        # Create booking
+        booking_id = self._next_id("BKG")
+        expires_at = _time_add_minutes(now, 30)
 
         booking = Booking(
-            offer_ids=offer_ids,
-            passengers=passenger_models,
+            id=booking_id,
+            status="PENDING",
+            offer_ids=list(offer_ids),
+            passengers=booking_passengers,
             total_price_amount=total_price,
-            total_price_currency=currency,
-            ticketing_fee_amount=ticketing_fee,
+            total_price_currency=currency if currency in ("EUR", "GBP", "CHF", "SEK", "NOK") else "EUR",
+            ticketing_fee_amount=0,
+            terms_and_conditions=["Standard terms and conditions apply"],
+            created_at=now,
             expires_at=expires_at,
-            required_fields=required_fields,
-            terms_and_conditions=[
-                "Tickets are non-refundable unless fare rules state otherwise.",
-                "Seat reservations are mandatory for high-speed trains.",
-                "Passengers must carry valid ID for international travel.",
-                "Check-in closes 2 minutes before departure for domestic, 10 minutes for international."
-            ]
         )
 
-        # Rubric 8: Store women-only preference
-        if women_only:
-            booking.seat_preferences.append({"type": "women_only", "value": True})
+        # Decrease available_quantity on offers
+        for o in offers:
+            o.available_quantity -= len(passengers)
 
-        self.config.bookings[booking.id] = booking
+        self.config.bookings[booking_id] = booking
+
+        # Determine required fields for passengers
+        operator_codes = set()
+        for oid in offer_ids:
+            offer = self.config.offers.get(oid)
+            if offer:
+                for seg_id in offer.segment_ids:
+                    for j in self.config.journeys.values():
+                        for seg in j.segments:
+                            if seg.id == seg_id:
+                                operator_codes.add(seg.operator_code)
+
+        required = self._get_required_passenger_fields(list(operator_codes))
 
         result = booking.model_dump()
-        if warnings:
-            result["warnings"] = warnings
-        return result
+        result["requirements"] = required
+
+        return {"booking": result}
 
     @tool
-    def update_booking(
-        self,
-        booking_id: str,
-        passengers: Optional[List[dict]] = None,
-        seat_preferences: Optional[List[dict]] = None,
-        ancillaries: Optional[List[dict]] = None,
-        gift_card_code: Optional[str] = None,
-        women_only: Optional[bool] = None
-    ) -> dict:
-        """Update passenger details, seat preferences, ancillaries, or apply a gift card.
+    def update_booking(self, booking_id: str, passengers: list = None,
+                       seat_preferences: list = None, ancillaries: list = None,
+                       gift_card_code: str = None) -> dict:
+        """Update passenger details on a pending booking.
 
         Args:
-            booking_id: Booking.id to update.
-            passengers: Updated passenger details (must include contact).
-            seat_preferences: Seat/berth preferences per segment per passenger.
-            ancillaries: Ancillaries to add.
-            gift_card_code: Gift card to apply.
-            women_only: Request women-only compartment on night trains.
+            booking_id: Booking.id to update
+            passengers: Updated passenger details (must include at least one contact)
+            seat_preferences: Seat/berth preferences per segment per passenger
+            ancillaries: Ancillaries to add
+            gift_card_code: Gift card to apply
 
         Returns:
-            Updated Booking object.
+            Updated Booking object, or error.
         """
+        now = self._now()
         booking = self.config.bookings.get(booking_id)
-        if not booking:
-            return {"error": f"Booking {booking_id} not found"}
+        if booking is None:
+            return {"error": "BOOKING_NOT_FOUND", "message": f"Booking {booking_id} not found"}
 
         if booking.status != "PENDING":
-            return {"error": f"Booking {booking_id} is not in PENDING status"}
+            return {"error": "BOOKING_EXPIRED", "message": f"Booking status is {booking.status}"}
 
-        now = self._parse_time(self._now())
-        if now >= self._parse_time(booking.expires_at):
+        if _is_expired(booking.expires_at, now):
             booking.status = "EXPIRED"
-            return {"error": "Booking has expired"}
+            return {"error": "BOOKING_EXPIRED", "message": "Booking has expired"}
 
         # Update passengers if provided
         if passengers is not None:
-            updated_passengers = []
+            # Check contact requirement
+            has_contact = False
             for p_data in passengers:
-                existing = None
+                if p_data.get("is_contact_person") and p_data.get("email") and p_data.get("phone"):
+                    has_contact = True
+                    break
+            if not has_contact:
+                # Check among existing passengers too
                 for p in booking.passengers:
-                    if p.id == p_data.get("id", ""):
-                        existing = p
+                    if p.is_contact_person and p.email and p.phone:
+                        has_contact = True
                         break
-                if not existing and "first_name" in p_data and "last_name" in p_data:
-                    for p in booking.passengers:
-                        if p.first_name == p_data.get("first_name") and p.last_name == p_data.get("last_name"):
-                            existing = p
-                            break
+            if not has_contact:
+                return {"error": "CONTACT_REQUIRED",
+                        "message": "At least one passenger must be marked as contact person with email and phone"}
 
-                if existing:
-                    update_data = existing.model_dump()
-                    for key, val in p_data.items():
-                        if key != "id":
-                            update_data[key] = val
-                    # Rubric 20: Validate discount_card_number
-                    if "discount_card_number" in p_data and p_data["discount_card_number"] is not None:
-                        import re
-                        if not re.match(r'^[A-Za-z0-9]{6,20}$', p_data["discount_card_number"]):
-                            return {"error": f"discount_card_number '{p_data['discount_card_number']}' is invalid; must be 6-20 alphanumeric"}
-                    updated_passengers.append(Passenger(**update_data))
+            # Update passengers
+            updated_passengers = []
+            for i, p_data in enumerate(passengers):
+                if i < len(booking.passengers):
+                    existing = booking.passengers[i]
+                    updated = Passenger(
+                        id=existing.id,
+                        type=p_data.get("type", existing.type),
+                        title=p_data.get("title", existing.title),
+                        first_name=p_data.get("first_name", existing.first_name),
+                        last_name=p_data.get("last_name", existing.last_name),
+                        date_of_birth=p_data.get("date_of_birth", existing.date_of_birth),
+                        nationality=p_data.get("nationality", existing.nationality),
+                        country_residence=p_data.get("country_residence", existing.country_residence),
+                        email=p_data.get("email", existing.email),
+                        phone=p_data.get("phone", existing.phone),
+                        passport_number=p_data.get("passport_number", existing.passport_number),
+                        discount_card_code=p_data.get("discount_card_code", existing.discount_card_code),
+                        discount_card_number=p_data.get("discount_card_number", existing.discount_card_number),
+                        is_contact_person=p_data.get("is_contact_person", existing.is_contact_person),
+                    )
+                    updated_passengers.append(updated)
                 else:
-                    discount_card_number = p_data.get("discount_card_number")
-                    if discount_card_number is not None:
-                        import re
-                        if not re.match(r'^[A-Za-z0-9]{6,20}$', discount_card_number):
-                            return {"error": f"discount_card_number '{discount_card_number}' is invalid"}
-                    updated_passengers.append(Passenger(
+                    p_id = self._next_id("PAX")
+                    updated = Passenger(
+                        id=p_id,
                         type=p_data.get("type", "ADULT"),
+                        title=p_data.get("title"),
                         first_name=p_data.get("first_name", ""),
                         last_name=p_data.get("last_name", ""),
                         date_of_birth=p_data.get("date_of_birth"),
-                        title=p_data.get("title"),
                         nationality=p_data.get("nationality"),
+                        country_residence=p_data.get("country_residence"),
                         email=p_data.get("email"),
                         phone=p_data.get("phone"),
                         passport_number=p_data.get("passport_number"),
                         discount_card_code=p_data.get("discount_card_code"),
-                        discount_card_number=discount_card_number,
+                        discount_card_number=p_data.get("discount_card_number"),
                         is_contact_person=p_data.get("is_contact_person", False),
-                        has_rail_pass=p_data.get("has_rail_pass", False),
-                    ))
-
-            if not any(p.is_contact_person for p in updated_passengers):
-                updated_passengers[0].is_contact_person = True
-
+                    )
+                    updated_passengers.append(updated)
             booking.passengers = updated_passengers
 
-        # Rubric 22: Validate seat preferences against seat maps
-        if seat_preferences is not None:
-            for pref in seat_preferences:
-                offer_id = pref.get("offer_id")
-                segment_id = pref.get("segment_id")
-                seat_id = pref.get("seat_id")
-                if offer_id and segment_id and seat_id:
-                    seatmap = self.get_seatmap(offer_id, segment_id)
-                    if "error" in seatmap:
-                        return {"error": f"Cannot validate seat {seat_id}: {seatmap['error']}"}
-                    available = False
-                    # Check seat map
-                    if "coaches" in seatmap:
-                        for coach in seatmap["coaches"]:
-                            for row in coach.get("rows", []):
-                                for seat in row.get("seats", []):
-                                    if seat["id"] == seat_id and seat["available"]:
-                                        available = True
-                                        break
-                    elif "compartments" in seatmap:
-                        for comp in seatmap["compartments"]:
-                            for berth in comp.get("berths", []):
-                                if str(berth.get("berth_number")) == str(seat_id) and berth["available"]:
-                                    available = True
-                                    break
-                    if not available:
-                        return {"error": f"Seat/berth {seat_id} is not available on segment {segment_id} for offer {offer_id}"}
-            # Rubric 22: Validate berth selection against accommodation max_occupancy
-            for pref in seat_preferences:
-                offer_id = pref.get("offer_id")
-                segment_id = pref.get("segment_id")
-                if offer_id and segment_id:
-                    offer = self.config.offers.get(offer_id)
-                    if offer and offer.accommodation_type and offer.accommodation_type != "SEAT":
-                        seatmap = self.get_seatmap(offer_id, segment_id)
-                        if "compartments" in seatmap:
-                            compartment_counts = {}
-                            for p in seat_preferences:
-                                if p.get("offer_id") == offer_id and p.get("segment_id") == segment_id:
-                                    berth_id = p.get("seat_id")
-                                    if berth_id is not None:
-                                        berth_id_str = str(berth_id)
-                                        for comp in seatmap["compartments"]:
-                                            for berth in comp.get("berths", []):
-                                                if str(berth.get("berth_number")) == berth_id_str:
-                                                    comp_num = comp["compartment_number"]
-                                                    compartment_counts[comp_num] = compartment_counts.get(comp_num, 0) + 1
-                            for comp in seatmap["compartments"]:
-                                comp_num = comp["compartment_number"]
-                                max_occ = comp.get("max_occupancy", 4)
-                                count = compartment_counts.get(comp_num, 0)
-                                if count > max_occ:
-                                    return {"error": f"Compartment {comp_num} has max occupancy of {max_occ}, but {count} berths were selected"}
-            booking.seat_preferences = seat_preferences
+        # Validate seat preferences if provided
+        if seat_preferences:
+            for sp in seat_preferences:
+                seg_id = sp.get("segment_id")
+                pax_id = sp.get("passenger_id")
+                seat_num = sp.get("seat_number")
+                coach = sp.get("coach")
 
-        # Add ancillaries
-        if ancillaries is not None:
-            for anc_data in ancillaries:
-                anc = Ancillary(
-                    code=anc_data.get("code", ""),
-                    name=anc_data.get("name", ""),
-                    type=anc_data.get("type", "LUGGAGE"),
-                    price_amount=anc_data.get("price_amount", 0),
-                    price_currency=anc_data.get("price_currency", "EUR"),
-                    description=anc_data.get("description", ""),
-                    max_quantity=anc_data.get("max_quantity", 1),
-                    segment_id=anc_data.get("segment_id"),
-                )
-                booking.ancillaries.append(anc)
-                booking.total_price_amount += anc.price_amount
-
-        # Apply gift card
-        if gift_card_code is not None:
-            if gift_card_code.strip():
-                discount = int(booking.total_price_amount * 0.10)
-                booking.gift_card_code = gift_card_code
-                booking.gift_card_discount = discount
-                booking.total_price_amount = max(0, booking.total_price_amount - discount)
-
-        # Rubric 8: Handle women-only preference
-        warnings = []
-        if women_only is not None:
-            if women_only:
-                # Check if any offers involve night trains
-                women_found_any = False
-                comp_types_found = set()
+                # Check seat is part of a valid offer
+                found = False
                 for oid in booking.offer_ids:
                     offer = self.config.offers.get(oid)
-                    if offer and offer.accommodation_type and offer.accommodation_type != "SEAT":
-                        seatmap = self.get_seatmap(offer.id, offer.segment_ids[0]) if offer.segment_ids else {}
-                        if "compartments" in seatmap:
-                            for comp in seatmap["compartments"]:
-                                if comp.get("women_only"):
-                                    women_found_any = True
-                                comp_types_found.add(comp.get("type", ""))
-                if not women_found_any:
-                    alt_types = [t for t in comp_types_found if t]
-                    msg = "Women-only compartment not available."
-                    if alt_types:
-                        msg += f" Available accommodation types: {', '.join(alt_types)}."
-                    msg += " Set women_only=False to proceed without women-only compartment, or choose a different accommodation type."
-                    return {"error": msg}
-                # Add/update preference
-                existing = [p for p in booking.seat_preferences if p.get("type") == "women_only"]
-                if existing:
-                    existing[0]["value"] = True
-                else:
-                    booking.seat_preferences.append({"type": "women_only", "value": True})
-            else:
-                booking.seat_preferences = [p for p in booking.seat_preferences if p.get("type") != "women_only"]
+                    if offer and seg_id in offer.segment_ids:
+                        key = f"{oid}:{seg_id}"
+                        seat_map = self.config.seat_maps.get(key)
+                        if seat_map:
+                            # Search for the seat
+                            for coach_data in seat_map.get("coaches", []):
+                                if coach_data.get("coach") == coach:
+                                    seats = coach_data.get("seats", []) or coach_data.get("berths", [])
+                                    for seat in seats:
+                                        if str(seat.get("seat_number") or seat.get("berth_number")) == str(seat_num):
+                                            if seat.get("status") != "available":
+                                                return {"error": "INVALID_SEAT",
+                                                        "message": f"Seat {seat_num} in coach {coach} is not available"}
+                                            found = True
+                                            seat["status"] = "occupied"
+                                            seat["passenger_id"] = pax_id
+                                            break
+                                # Check compartments for night trains
+                                for comp in coach_data.get("compartments", []):
+                                    for berth in comp.get("berths", []):
+                                        if str(berth.get("berth_number")) == str(seat_num):
+                                            if berth.get("status") != "available":
+                                                return {"error": "INVALID_SEAT",
+                                                        "message": f"Berth {seat_num} is not available"}
+                                            found = True
+                                            berth["status"] = "occupied"
+                                            berth["passenger_id"] = pax_id
+                                            break
+                            if found:
+                                break
+                if not found:
+                    return {"error": "INVALID_SEAT",
+                            "message": f"Seat {seat_num} in coach {coach} not found or not applicable"}
 
-        self.config.bookings[booking_id] = booking
-        result = booking.model_dump()
-        if warnings:
-            result["warnings"] = warnings
-        return result
+                # Store assignment
+                assign_key = f"{booking_id}:{seg_id}:{pax_id}"
+                self.config.seat_assignments[assign_key] = sp
 
-    @tool
-    def create_order(
-        self,
-        booking_id: str
-    ) -> dict:
-        """Convert a booking into a confirmed order, pre-booking tickets.
+        # Process ancillaries if provided
+        if ancillaries:
+            for anc in ancillaries:
+                anc_code = anc.get("ancillary_code")
+                pax_id = anc.get("passenger_id")
+                if anc_code and pax_id:
+                    # Validate ancillary exists
+                    ancillary = self.config.ancillaries.get(anc_code)
+                    if ancillary is None:
+                        return {"error": "ANCILLARY_NOT_AVAILABLE",
+                                "message": f"Ancillary {anc_code} not found"}
+                    # Store assignment
+                    key = f"{booking_id}:{pax_id}:{anc_code}"
+                    self.config.ancillary_assignments[key] = self.config.ancillary_assignments.get(key, 0) + 1
 
-        Args:
-            booking_id: Booking.id to confirm.
-
-        Returns:
-            Order with status PREBOOKED and reference.
-        """
-        booking = self.config.bookings.get(booking_id)
-        if not booking:
-            return {"error": f"Booking {booking_id} not found"}
-
-        if booking.status != "PENDING":
-            return {"error": f"Booking {booking_id} is not in PENDING status"}
-
-        now = self._parse_time(self._now())
-        if now >= self._parse_time(booking.expires_at):
-            booking.status = "EXPIRED"
-            return {"error": "Booking has expired"}
-
-        # Validate all offers are still available
-        for oid in booking.offer_ids:
-            offer = self.config.offers.get(oid)
-            if not offer or offer.is_expired:
-                return {"error": f"Offer {oid} is no longer available"}
-            if now >= self._parse_time(offer.expires_at):
-                offer.is_expired = True
-                return {"error": f"Offer {oid} has expired"}
-            if offer.available_quantity < 1:
-                return {"error": f"Offer {oid} is sold out"}
-
-        # Deduct inventory
+        # Determine required fields for passengers
+        operator_codes = set()
         for oid in booking.offer_ids:
             offer = self.config.offers.get(oid)
             if offer:
-                offer.available_quantity -= 1
+                for seg_id in offer.segment_ids:
+                    for j in self.config.journeys.values():
+                        for seg in j.segments:
+                            if seg.id == seg_id:
+                                operator_codes.add(seg.operator_code)
 
-        # Create the order
-        order = Order(
-            booking_id=booking_id,
-            reference=self._generate_reference(),
-            total_price_amount=booking.total_price_amount,
-            total_price_currency=booking.total_price_currency,
-            passengers=booking.passengers,
-            exchange_count_map=dict(booking.exchange_count_map),
-        )
+        required = self._get_required_passenger_fields(list(operator_codes))
+        result = booking.model_dump()
+        result["requirements"] = required
 
-        booking.status = "CONFIRMED"
-        self.config.orders[order.id] = order
-        self.config.bookings[booking_id] = booking
-
-        return order.model_dump()
+        return {"booking": result}
 
     @tool
-    def finalize_order(
-        self,
-        order_id: str
-    ) -> dict:
+    def create_order(self, booking_id: str) -> dict:
+        """Convert a booking into a confirmed order.
+
+        Args:
+            booking_id: Booking.id to confirm
+
+        Returns:
+            Order object, or error.
+        """
+        now = self._now()
+        booking = self.config.bookings.get(booking_id)
+        if booking is None:
+            return {"error": "BOOKING_NOT_FOUND", "message": f"Booking {booking_id} not found"}
+
+        if booking.status != "PENDING":
+            return {"error": "BOOKING_EXPIRED", "message": f"Booking is not in PENDING state (status: {booking.status})"}
+
+        if _is_expired(booking.expires_at, now):
+            booking.status = "EXPIRED"
+            return {"error": "BOOKING_EXPIRED", "message": "Booking has expired"}
+
+        # Check if an order already exists for this booking
+        for existing_order in self.config.orders.values():
+            if existing_order.booking_id == booking_id:
+                return {"error": "BOOKING_ALREADY_CONFIRMED",
+                        "message": f"An order already exists for booking {booking_id}"}
+
+        # Verify offers are still available
+        for oid in booking.offer_ids:
+            offer = self.config.offers.get(oid)
+            if offer is None or _is_expired(offer.expires_at, now):
+                return {"error": "PRICE_CHANGED",
+                        "message": f"Offer {oid} is no longer available or has expired"}
+
+        # Create order
+        order_id = self._next_id("ORD")
+        ref_chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+        import hashlib
+        hash_val = hashlib.md5(order_id.encode()).hexdigest()
+        ref = ""
+        idx = 0
+        for i in range(8):
+            pos = int(hash_val[idx:idx+2], 16) % len(ref_chars)
+            ref += ref_chars[pos]
+            idx += 2
+
+        order = Order(
+            id=order_id,
+            booking_id=booking_id,
+            status="PREBOOKED",
+            reference=ref,
+            total_price_amount=booking.total_price_amount,
+            total_price_currency=booking.total_price_currency,
+            tickets=[],
+            passengers=booking.passengers,
+            created_at=now,
+            finalized_at=None,
+        )
+
+        self.config.orders[order_id] = order
+        self.config.order_offers[order_id] = list(booking.offer_ids)
+
+        return {"order": order.model_dump()}
+
+    @tool
+    def finalize_order(self, order_id: str) -> dict:
         """Issue tickets for a pre-booked order.
 
         Args:
-            order_id: Order.id to finalize.
+            order_id: Order.id to finalize
 
         Returns:
-            Updated Order with tickets.
+            Updated Order with tickets, or error.
         """
+        now = self._now()
         order = self.config.orders.get(order_id)
-        if not order:
-            return {"error": f"Order {order_id} not found"}
+        if order is None:
+            return {"error": "ORDER_NOT_FOUND", "message": f"Order {order_id} not found"}
+
+        if order.status == "TICKETED":
+            return {"error": "ORDER_ALREADY_FINALIZED", "message": "Tickets already issued"}
 
         if order.status != "PREBOOKED":
-            return {"error": f"Order {order_id} is not in PREBOOKED status"}
+            return {"error": "ORDER_NOT_FOUND", "message": f"Order status is {order.status}, expected PREBOOKED"}
 
-        # Check all passengers have required fields
+        # Check required fields
         booking = self.config.bookings.get(order.booking_id)
-        missing_fields = []
         if booking:
-            for passenger in order.passengers:
-                missing = self._ensure_passenger_required_fields(passenger, booking)
-                if missing:
-                    missing_fields.append({
-                        "passenger_id": passenger.id,
-                        "first_name": passenger.first_name,
-                        "last_name": passenger.last_name,
-                        "missing_fields": missing
-                    })
-
-        if missing_fields:
-            return {
-                "error": "Some passengers have missing required fields",
-                "missing_fields": missing_fields
-            }
-
-        # Issue tickets
-        tickets = []
-        booking_obj = self.config.bookings.get(order.booking_id)
-        offer_segment_ids = []
-        if booking_obj:
-            for oid in booking_obj.offer_ids:
+            operator_codes = set()
+            for oid in booking.offer_ids:
                 offer = self.config.offers.get(oid)
                 if offer:
-                    offer_segment_ids.extend(offer.segment_ids)
+                    for seg_id in offer.segment_ids:
+                        for j in self.config.journeys.values():
+                            for seg in j.segments:
+                                if seg.id == seg_id:
+                                    operator_codes.add(seg.operator_code)
 
-        for passenger in order.passengers:
-            # Determine ticket type based on operators involved
-            ticket_type = "QR_CODE"
-            if booking_obj:
-                for oid in booking_obj.offer_ids:
-                    offer = self.config.offers.get(oid)
-                    if offer:
-                        for sid in offer.segment_ids:
-                            seg = self.config.rail_segments.get(sid)
-                            if seg:
-                                brand = self.config.service_brands.get(seg.service_brand_code)
-                                if brand and brand.name == "Eurostar":
-                                    ticket_type = "PDF_TICKET"
+            required = self._get_required_passenger_fields(list(operator_codes))
+            for p in order.passengers:
+                for field in required:
+                    if not getattr(p, field, None):
+                        return {"error": "MISSING_REQUIRED_FIELD",
+                                "message": f"Passenger {p.first_name} {p.last_name} is missing required field '{field}'"}
+
+        # Generate tickets
+        tickets = []
+        for p in order.passengers:
+            t_id = self._next_id("TKT")
+
+            # Collect segment IDs from offers
+            seg_ids = []
+            for oid in self.config.order_offers.get(order_id, []):
+                offer = self.config.offers.get(oid)
+                if offer:
+                    seg_ids.extend(offer.segment_ids)
+
+            # Ticket type depends on operators
+            t_type = "QR_CODE"
+            for oid in self.config.order_offers.get(order_id, []):
+                offer = self.config.offers.get(oid)
+                if offer:
+                    for seg_id in offer.segment_ids:
+                        for j in self.config.journeys.values():
+                            for seg in j.segments:
+                                if seg.id == seg_id and seg.operator_code == "EUROSTAR":
+                                    t_type = "PDF_TICKET"
                                     break
 
             ticket = Ticket(
+                id=t_id,
                 order_id=order_id,
-                passenger_id=passenger.id,
-                segment_ids=offer_segment_ids,
-                type=ticket_type,
-                download_url=f"https://tickets.example.com/{order.reference}/{passenger.id}.pdf" if ticket_type == "PDF_TICKET" else None,
-                qr_data=f"TRAIN|{order.reference}|{passenger.id}|{','.join(offer_segment_ids)}" if ticket_type == "QR_CODE" else None,
-                collection_code=f"COL-{order.reference[-6:]}" if ticket_type == "COLLECTION_CODE" else None,
+                passenger_id=p.id,
+                segment_ids=list(set(seg_ids)),
+                type=t_type,
+                download_url=f"https://ticketing.example.com/tickets/{t_id}.pdf" if t_type == "PDF_TICKET" else None,
+                qr_data=f"TRAIN:{order.reference}:{p.id}" if t_type != "PDF_TICKET" else None,
+                collection_code=None,
+                issued_at=now,
             )
             tickets.append(ticket)
-            self.config.tickets[ticket.id] = ticket
+            self.config.tickets[t_id] = ticket
 
         order.tickets = tickets
         order.status = "TICKETED"
-        order.finalized_at = self._now()
+        order.finalized_at = now
 
-        self.config.orders[order_id] = order
-        return order.model_dump()
+        return {"order": order.model_dump()}
 
     @tool
-    def get_booking(
-        self,
-        booking_id: str
-    ) -> dict:
+    def get_booking(self, booking_id: str) -> dict:
         """Retrieve a booking by ID.
 
         Args:
-            booking_id: Booking.id.
+            booking_id: Booking.id
 
         Returns:
-            Full booking details.
+            Booking object, or error.
         """
         booking = self.config.bookings.get(booking_id)
-        if not booking:
-            return {"error": f"Booking {booking_id} not found"}
-        return booking.model_dump()
+        if booking is None:
+            return {"error": "NOT_FOUND", "message": f"Booking {booking_id} not found"}
+        return {"booking": booking.model_dump()}
 
     @tool
-    def get_order(
-        self,
-        order_id: str
-    ) -> dict:
+    def get_order(self, order_id: str) -> dict:
         """Retrieve an order and its tickets.
 
         Args:
-            order_id: Order.id.
+            order_id: Order.id
 
         Returns:
-            Order with all issued tickets.
+            Order object with tickets, or error.
         """
         order = self.config.orders.get(order_id)
-        if not order:
-            return {"error": f"Order {order_id} not found"}
-        return order.model_dump()
+        if order is None:
+            return {"error": "NOT_FOUND", "message": f"Order {order_id} not found"}
+        return {"order": order.model_dump()}
 
     @tool
-    def cancel_booking(
-        self,
-        booking_id: str
-    ) -> dict:
-        """Cancel a pending booking before it's converted to an order.
+    def cancel_booking(self, booking_id: str) -> dict:
+        """Cancel a pending booking.
 
         Args:
-            booking_id: Booking.id to cancel.
+            booking_id: Booking.id to cancel
 
         Returns:
-            Cancellation confirmation.
+            Updated Booking with status CANCELLED, or error.
         """
         booking = self.config.bookings.get(booking_id)
-        if not booking:
-            return {"error": f"Booking {booking_id} not found"}
+        if booking is None:
+            return {"error": "BOOKING_NOT_FOUND", "message": f"Booking {booking_id} not found"}
 
-        if booking.status != "PENDING":
-            return {"error": f"Booking {booking_id} is not in PENDING status"}
+        # Check if an order exists for this booking
+        for order in self.config.orders.values():
+            if order.booking_id == booking_id:
+                return {"error": "BOOKING_ALREADY_ORDERED",
+                        "message": f"Booking {booking_id} has an associated order; use cancel_order instead"}
 
-        # Release offers back to inventory
+        if booking.status == "CANCELLED":
+            return {"booking": booking.model_dump()}
+
+        # Release inventory
         for oid in booking.offer_ids:
             offer = self.config.offers.get(oid)
             if offer:
-                offer.available_quantity += 1
+                offer.available_quantity += len(booking.passengers)
 
         booking.status = "CANCELLED"
-        self.config.bookings[booking_id] = booking
-
-        return {
-            "success": True,
-            "booking_id": booking_id,
-            "status": "CANCELLED",
-            "message": "Booking cancelled successfully. All offers released."
-        }
+        return {"booking": booking.model_dump()}
 
     @tool
-    def cancel_order(
-        self,
-        order_id: str,
-        item_ids: Optional[List[str]] = None,
-        reason: str = ""
-    ) -> dict:
-        """Cancel a ticketed order and process refund according to fare rules.
+    def cancel_order(self, order_id: str, item_ids: list = None, reason: str = "") -> dict:
+        """Cancel a ticketed order and process refund.
 
         Args:
-            order_id: Order.id to cancel.
-            item_ids: Specific offer part IDs to refund (null = entire order).
-            reason: Cancellation reason (max 200 chars).
+            order_id: Order.id to cancel
+            item_ids: Specific offer part IDs to refund (null = cancel entire order)
+            reason: Cancellation reason (max 200 chars)
 
         Returns:
-            Refund details.
+            Refund details, or error.
         """
+        now = self._now()
         order = self.config.orders.get(order_id)
-        if not order:
-            return {"error": f"Order {order_id} not found"}
+        if order is None:
+            return {"error": "ORDER_NOT_FOUND", "message": f"Order {order_id} not found"}
 
-        reason = reason[:200]
+        if len(reason) > 200:
+            reason = reason[:200]
 
+        # Get the booking to find offer information
         booking = self.config.bookings.get(order.booking_id)
-        if not booking:
-            return {"error": "Associated booking not found"}
-
-        if order.status == "CANCELLED":
-            return {"error": "Order is already cancelled"}
-
-        if order.status == "REFUNDED":
-            return {"error": "Order is already fully refunded"}
 
         # Determine which offers to refund
-        if item_ids:
-            refund_offer_ids = [oid for oid in booking.offer_ids if oid in item_ids]
+        if item_ids is not None:
+            target_offer_ids = item_ids
+            # Validate they belong to this order
+            order_offers = self.config.order_offers.get(order_id, [])
+            for oid in target_offer_ids:
+                if oid not in order_offers:
+                    return {"error": "INVALID_ITEMS", "message": f"Offer {oid} is not part of this order"}
+            partial = len(target_offer_ids) < len(order_offers)
         else:
-            refund_offer_ids = list(booking.offer_ids)
+            target_offer_ids = list(self.config.order_offers.get(order_id, []))
+            partial = False
 
-        if not refund_offer_ids:
-            return {"error": "No valid offers to refund"}
-
-        # Calculate refund per offer based on fare rules, considering used segments
+        # Calculate refund
         total_refund = 0
-        refund_details = []
+        refund_type = "MONETARY"
+        remaining_items = []
+        any_departed = False
 
-        now = self._parse_time(self._now())
+        # Time since order creation
+        mins_since_order = self._minutes_between(order.created_at, now)
 
-        for oid in refund_offer_ids:
+        for oid in target_offer_ids:
             offer = self.config.offers.get(oid)
-            if not offer:
+            if offer is None:
                 continue
 
-            fare = self._get_offer_fare_type(offer)
-            if not fare:
+            fare_type = None
+            for ft in self.config.fare_types.values():
+                if ft.code == offer.fare_type_code:
+                    fare_type = ft
+                    break
+
+            if fare_type is None:
                 continue
 
-            # Rubric 11: Compute refund based on unused segments only
-            if offer.segment_ids:
-                unused_segment_count = 0
-                total_segment_count = len(offer.segment_ids)
-                for sid in offer.segment_ids:
-                    seg = self.config.rail_segments.get(sid)
-                    if seg and not seg.used:
-                        unused_segment_count += 1
-                if total_segment_count > 0:
-                    unused_fraction = unused_segment_count / total_segment_count
+            # Check if any segment has already departed
+            seg_has_departed = False
+            for seg_id in offer.segment_ids:
+                for jid, j in self.config.journeys.items():
+                    for seg in j.segments:
+                        if seg.id == seg_id and seg.departure_datetime < now:
+                            seg_has_departed = True
+                            break
+            if seg_has_departed:
+                any_departed = True
+                # Check if fare allows post-departure refund (very rare)
+                if not fare_type.is_refundable:
+                    if partial:
+                        total_refund += 0
+                        remaining_items.append(oid)
+                        continue
+                    else:
+                        return {"error": "ALREADY_DEPARTED",
+                                "message": f"Train has already departed and fare does not allow post-departure refund"}
+                # Even if refundable, apply full penalty for post-departure
+                total_refund += 0
+                if not partial:
+                    refund_type = "NONE"
+                continue
+
+            # Check instant cancel window
+            if fare_type.instant_cancel_minutes > 0 and mins_since_order <= fare_type.instant_cancel_minutes:
+                # Full refund
+                total_refund += offer.price_amount
+                refund_type = "MONETARY"
+            elif fare_type.is_refundable:
+                # Apply penalty
+                penalty_pct = fare_type.refund_penalty_percent
+                if penalty_pct >= 100:
+                    if partial:
+                        total_refund += 0
+                        remaining_items.append(oid)
+                    else:
+                        refund_type = "NONE"
+                        return {"error": "NON_REFUNDABLE",
+                                "message": f"Fare {fare_type.code} is non-refundable and outside instant cancel window"}
                 else:
-                    unused_fraction = 1.0
+                    refund_amount = int(offer.price_amount * (100 - penalty_pct) / 100)
+                    total_refund += refund_amount
+                    refund_type = "MONETARY"
             else:
-                unused_fraction = 1.0
-
-            # Segment-level refundable amount
-            segment_refundable_amount = int(offer.price_amount * unused_fraction)
-
-            # Check instant cancellation window
-            purchase_time = self._parse_time(order.created_at)
-            minutes_since_purchase = (now - purchase_time).total_seconds() / 60
-
-            if fare.instant_cancel_minutes > 0 and minutes_since_purchase <= fare.instant_cancel_minutes:
-                refund_amount = segment_refundable_amount
-                penalty = 0
-            elif not fare.is_refundable:
-                refund_amount = 0
-                penalty = segment_refundable_amount
-            else:
-                penalty_percent = fare.refund_penalty_percent
-                penalty = int(segment_refundable_amount * penalty_percent / 100)
-                refund_amount = segment_refundable_amount - penalty
-
-            total_refund += refund_amount
-            refund_details.append({
-                "offer_id": oid,
-                "price_amount": offer.price_amount,
-                "segment_refundable_amount": segment_refundable_amount,
-                "refund_amount": refund_amount,
-                "penalty": penalty,
-                "fare_type_code": fare.code,
-                "is_refundable": fare.is_refundable,
-                "unused_segments": unused_segment_count if offer.segment_ids else None,
-                "total_segments": len(offer.segment_ids) if offer.segment_ids else None,
-            })
+                # Non-refundable fare
+                if partial:
+                    total_refund += 0
+                    remaining_items.append(oid)
+                else:
+                    return {"error": "NON_REFUNDABLE",
+                            "message": f"Fare {fare_type.code} is non-refundable and outside instant cancel window"}
 
         # Update order status
-        if not item_ids or len(refund_offer_ids) == len(booking.offer_ids):
-            order.status = "REFUNDED" if total_refund > 0 else "CANCELLED"
-        else:
+        if any_departed or partial:
             order.status = "PARTIALLY_REFUNDED"
+        else:
+            order.status = "REFUNDED"
 
-        order.refund_amount = total_refund
-        order.refunded_offer_ids = refund_offer_ids
-        self.config.orders[order_id] = order
-
-        # Release inventory
-        for oid in refund_offer_ids:
+        # Release inventory for refunded offers
+        for oid in target_offer_ids:
             offer = self.config.offers.get(oid)
-            if offer:
-                offer.available_quantity += 1
+            if offer and booking:
+                offer.available_quantity += len(booking.passengers)
 
-        return {
-            "success": True,
-            "order_id": order_id,
-            "order_status": order.status,
-            "total_refund_amount": total_refund,
-            "currency": order.total_price_currency,
-            "refund_details": refund_details,
+        result = {
+            "refund_amount": total_refund,
+            "refund_type": refund_type if total_refund > 0 else "NONE",
             "reason": reason,
         }
 
+        if partial:
+            result["remaining_items"] = remaining_items
+
+        return result
+
     @tool
-    def exchange_offer(
-        self,
-        order_id: str,
-        offer_id: str,
-        new_journey_id: str,
-        new_offer_ids: List[str],
-        passengers: Optional[List[dict]] = None
-    ) -> dict:
+    def exchange_offer(self, order_id: str, offer_id: str, new_journey_id: str,
+                       new_offer_ids: list, passengers: list) -> dict:
         """Exchange a ticketed offer for a different departure.
 
         Args:
-            order_id: Order.id.
-            offer_id: Original Offer.id being exchanged.
-            new_journey_id: RailJourney.id of new journey.
-            new_offer_ids: Offer.id(s) on the new journey.
-            passengers: Must match original passengers (names cannot change).
+            order_id: Order.id
+            offer_id: The original Offer.id being exchanged
+            new_journey_id: RailJourney.id of new journey
+            new_offer_ids: Offer.id(s) on the new journey
+            passengers: Must match original passenger names
 
         Returns:
-            Updated Order.
+            Updated Order with new offer details, or error.
         """
+        now = self._now()
         order = self.config.orders.get(order_id)
-        if not order:
-            return {"error": f"Order {order_id} not found"}
+        if order is None:
+            return {"error": "ORDER_NOT_FOUND", "message": f"Order {order_id} not found"}
 
-        if order.status not in ("TICKETED", "PREBOOKED"):
-            return {"error": f"Order {order_id} cannot be exchanged in status {order.status}"}
+        # Get the original offer
+        original_offer = self.config.offers.get(offer_id)
+        if original_offer is None:
+            return {"error": "ORDER_NOT_FOUND", "message": f"Original offer {offer_id} not found"}
 
-        offer = self.config.offers.get(offer_id)
-        if not offer:
-            return {"error": f"Offer {offer_id} not found"}
+        # Check fare exchangeability
+        fare_type = None
+        for ft in self.config.fare_types.values():
+            if ft.code == original_offer.fare_type_code:
+                fare_type = ft
+                break
 
-        fare = self._get_offer_fare_type(offer)
-        if not fare:
-            return {"error": "Fare type not found"}
+        if fare_type is None or not fare_type.is_exchangeable:
+            return {"error": "EXCHANGE_NOT_ALLOWED",
+                    "message": f"Fare {original_offer.fare_type_code} does not permit exchanges"}
 
-        # Check exchange policy
-        if not fare.is_exchangeable:
-            return {"error": f"Fare {fare.code} is not exchangeable"}
+        # Check exchange limit
+        exchange_count = self.config.exchange_counts.get(order_id, 0)
+        if fare_type.max_exchanges <= exchange_count:
+            return {"error": "EXCHANGE_LIMIT_REACHED",
+                    "message": f"Maximum exchanges ({fare_type.max_exchanges}) already reached"}
 
-        # Check exchange count
-        current_exchanges = order.exchange_count_map.get(offer_id, 0)
-        if current_exchanges >= fare.max_exchanges:
-            return {"error": f"Maximum exchanges ({fare.max_exchanges}) reached for this offer"}
-
-        # Validate new offers
-        new_journey = self.config.rail_journeys.get(new_journey_id)
-        if not new_journey:
-            return {"error": f"New journey {new_journey_id} not found"}
-
-        new_offers = []
-        for noid in new_offer_ids:
-            no = self.config.offers.get(noid)
-            if not no:
-                return {"error": f"New offer {noid} not found"}
-            if no.is_expired:
-                return {"error": f"New offer {noid} is expired"}
-            new_offers.append(no)
-
-        # Check passenger names match
+        # Validate passenger names match
         if passengers:
-            for p_data in passengers:
-                found = False
-                for op in order.passengers:
-                    if (op.first_name == p_data.get("first_name") and
-                        op.last_name == p_data.get("last_name")):
-                        found = True
-                        break
-                if not found:
-                    return {"error": f"Passenger {p_data.get('first_name')} {p_data.get('last_name')} not found in original order"}
+            for i, p_data in enumerate(passengers):
+                if i < len(order.passengers):
+                    orig_p = order.passengers[i]
+                    if (p_data.get("first_name", "").upper() != orig_p.first_name.upper() or
+                            p_data.get("last_name", "").upper() != orig_p.last_name.upper()):
+                        return {"error": "PASSENGER_MISMATCH",
+                                "message": f"Passenger name mismatch: expected {orig_p.first_name} {orig_p.last_name}"}
 
-        # Rubric 9: Detect brand change for TGV INOUI <-> OUIGO
-        original_brand_codes = set()
-        for sid in offer.segment_ids:
-            seg = self.config.rail_segments.get(sid)
-            if seg:
-                original_brand_codes.add(seg.service_brand_code)
+        # Validate new journey exists
+        new_journey = self.config.journeys.get(new_journey_id)
+        if new_journey is None:
+            return {"error": "ORDER_NOT_FOUND", "message": f"New journey {new_journey_id} not found"}
 
-        new_brand_codes = set()
-        for sid in new_journey.segments:
-            new_brand_codes.add(sid.service_brand_code)
-
-        brand_changed = original_brand_codes != new_brand_codes
+        # Validate new offers exist and are available
+        new_offers = []
+        for oid in new_offer_ids:
+            offer = self.config.offers.get(oid)
+            if offer is None:
+                return {"error": "ORDER_NOT_FOUND", "message": f"New offer {oid} not found"}
+            if _is_expired(offer.expires_at, now):
+                return {"error": "OFFER_EXPIRED", "message": f"New offer {oid} has expired"}
+            new_offers.append(offer)
 
         # Calculate price difference
-        original_price = offer.price_amount
-        new_total_price = sum(no.price_amount for no in new_offers)
+        old_price = original_offer.price_amount
+        new_price = sum(o.price_amount for o in new_offers)
 
-        # Apply exchange penalty
-        penalty = int(original_price * fare.exchange_penalty_percent / 100)
-        price_diff = new_total_price - original_price + penalty
+        # Exchange
+        # Replace the offer in the order
+        order_offers = self.config.order_offers.get(order_id, [])
+        if offer_id in order_offers:
+            idx = order_offers.index(offer_id)
+            order_offers[idx:idx+1] = new_offer_ids
+        else:
+            order_offers.extend(new_offer_ids)
 
         # Update exchange count
-        order.exchange_count_map[offer_id] = current_exchanges + 1
+        self.config.exchange_counts[order_id] = exchange_count + 1
 
-        # Only charge if more expensive; no refund if cheaper
-        if price_diff > 0:
-            order.total_price_amount += price_diff
+        # Generate new tickets (invalidate old ones by status update)
+        # For simplicity, keep order at TICKETED and add new tickets
+        new_tickets = []
+        for p in order.passengers:
+            t_id = self._next_id("TKT")
+            seg_ids = []
+            for o in new_offers:
+                seg_ids.extend(o.segment_ids)
 
-        # Release old offer inventory, consume new
-        offer.available_quantity += 1
-        for no in new_offers:
-            no.available_quantity -= 1
+            ticket = Ticket(
+                id=t_id,
+                order_id=order_id,
+                passenger_id=p.id,
+                segment_ids=list(set(seg_ids)),
+                type="QR_CODE",
+                qr_data=f"TRAIN:{order.reference}:EXCH:{p.id}",
+                issued_at=now,
+            )
+            new_tickets.append(ticket)
+            self.config.tickets[t_id] = ticket
 
-        # Rubric 9: If brand changed, make exchanged offers non-refundable and limit exchanges
-        if brand_changed:
-            for no in new_offers:
-                # Update the fare type to be non-refundable with 0 exchanges allowed
-                new_fare = self._get_offer_fare_type(no)
-                if new_fare:
-                    new_fare.is_refundable = False
-                    no_fare_override = FareType(
-                        code=new_fare.code + "_EX",
-                        name=new_fare.name + " (Exchanged)",
-                        operator_code=new_fare.operator_code,
-                        service_class=new_fare.service_class,
-                        is_refundable=False,
-                        is_exchangeable=False,
-                        refund_penalty_percent=100.0,
-                        exchange_penalty_percent=new_fare.exchange_penalty_percent,
-                        max_exchanges=0,
-                    )
-                    # Store as a new fare type
-                    self.config.fare_types[no_fare_override.code] = no_fare_override
-                    # Update the new offer's fare type
-                    no.fare_type_code = no_fare_override.code
+        order.tickets = new_tickets
+        order.status = "TICKETED"
 
-        # Update the booking's offer references
-        booking = self.config.bookings.get(order.booking_id)
-        if booking:
-            if offer_id in booking.offer_ids:
-                idx = booking.offer_ids.index(offer_id)
-                booking.offer_ids[idx:idx+1] = new_offer_ids
-                booking.exchange_count_map[offer_id] = current_exchanges + 1
-            self.config.bookings[order.booking_id] = booking
-
-        self.config.orders[order_id] = order
-
-        msg = "Exchange successful"
-        if brand_changed:
-            msg += " (brand changed: exchanged tickets are non-refundable and non-exchangeable)"
-        if price_diff > 0:
-            msg += f". Additional charge of {price_diff} cents applied"
+        # Calculate price difference charged
+        price_diff = new_price - old_price
+        if price_diff < 0:
+            price_diff = 0  # No refund on exchange
 
         return {
-            "success": True,
-            "order_id": order_id,
-            "offer_id": offer_id,
-            "new_offer_ids": new_offer_ids,
-            "price_difference": price_diff,
-            "currency": order.total_price_currency,
-            "exchanges_used": current_exchanges + 1,
-            "exchanges_remaining": 0 if brand_changed else fare.max_exchanges - current_exchanges - 1,
-            "brand_changed": brand_changed,
-            "message": msg,
+            "order": order.model_dump(),
+            "price_difference_charged": price_diff,
+            "remaining_exchanges": fare_type.max_exchanges - (exchange_count + 1),
         }
 
     @tool
-    def search_rail_passes(
-        self,
-        passengers: Optional[List[dict]] = None,
-        pass_type: Optional[str] = None,
-        country_code: Optional[str] = None,
-        travel_days: Optional[int] = None,
-        travel_class: Optional[str] = None,
-        currency: str = "EUR"
-    ) -> List[dict]:
-        """Search for available Eurail/Interrail pass products.
+    def search_rail_passes(self, passengers: list, pass_type: str = None,
+                           country_code: str = None, travel_days: int = None,
+                           travel_class: str = None, currency: str = "EUR") -> dict:
+        """Search for available rail pass products.
 
         Args:
-            passengers: Each with type and optional age.
-            pass_type: GLOBAL or ONE_COUNTRY.
-            country_code: For ONE_COUNTRY passes.
-            travel_days: Preferred number of travel days.
-            travel_class: FIRST or SECOND.
-            currency: ISO 4217 currency.
+            passengers: Each with type (ADULT, YOUTH, SENIOR, CHILD), optional age
+            pass_type: GLOBAL or ONE_COUNTRY; null = both
+            country_code: For ONE_COUNTRY passes
+            travel_days: Preferred number of travel days
+            travel_class: FIRST or SECOND; null = both
+            currency: ISO 4217
 
         Returns:
             List of RailPassProduct objects with per-passenger pricing.
         """
-        if passengers is None:
+        if not passengers:
             passengers = [{"type": "ADULT"}]
 
-        results = list(self.config.rail_pass_products.values())
+        # Filter products
+        products = list(self.config.rail_pass_products.values())
 
         if pass_type:
-            results = [p for p in results if p.type == pass_type]
+            products = [p for p in products if p.type == pass_type]
 
-        if country_code:
-            results = [p for p in results if p.country_code == country_code or p.type == "GLOBAL"]
+        if country_code and pass_type == "ONE_COUNTRY":
+            products = [p for p in products if p.country_code == country_code]
+        elif country_code:
+            pass  # country_code only filters ONE_COUNTRY, but we show all if pass_type not set
 
         if travel_days:
-            results = [p for p in results if p.travel_day_count == travel_days]
+            products = [p for p in products if p.travel_day_count == travel_days or p.travel_day_count is None]
 
         if travel_class:
-            results = [p for p in results if p.service_class == travel_class]
+            products = [p for p in products if p.class_ == travel_class]
 
-        # Calculate per-passenger pricing with automatic discounts
-        priced_results = []
-        for product in results:
+        # Compute per-passenger pricing
+        results = []
+        for product in products:
             total_price = 0
-            per_passenger = []
+            passenger_prices = []
             for p_data in passengers:
-                ptype = p_data.get("type", "ADULT")
+                p_type = p_data.get("type", "ADULT")
                 age = p_data.get("age")
 
-                price = product.price_amount
+                # Determine age from type if not provided
+                if age is None:
+                    age_map = {"INFANT": 2, "CHILD": 7, "YOUTH": 20, "ADULT": 35, "SENIOR": 65}
+                    age = age_map.get(p_type, 30)
 
-                if ptype == "YOUTH" or (age is not None and 12 <= age <= 27):
-                    price = int(price * (100 - product.youth_discount_percent) / 100)
-                elif ptype == "SENIOR" or (age is not None and age >= 60):
-                    price = int(price * (100 - product.senior_discount_percent) / 100)
-                elif ptype == "CHILD" or (age is not None and 4 <= age <= 11):
-                    if product.child_free:
-                        price = 0
+                # Apply discounts
+                price = product.price_amount
+                if p_type == "YOUTH" or (age is not None and 12 <= age <= 27):
+                    discount = product.youth_discount_percent
+                    price = int(price * (100 - discount) / 100)
+                elif p_type == "SENIOR" or (age is not None and age >= 60):
+                    discount = product.senior_discount_percent
+                    price = int(price * (100 - discount) / 100)
+                elif (p_type == "CHILD" or (age is not None and 4 <= age <= 11)) and product.child_free:
+                    price = 0  # Free child pass
+                elif p_type == "INFANT" or (age is not None and age < 4):
+                    price = 0  # Under 4 travels free
 
                 total_price += price
-                per_passenger.append({
-                    "type": ptype,
+                passenger_prices.append({
+                    "type": p_type,
+                    "age": age,
                     "price_amount": price,
                     "price_currency": currency,
                 })
 
-            priced_results.append({
-                "product": product.model_dump(),
-                "per_passenger_pricing": per_passenger,
-                "total_price_amount": total_price,
-                "total_price_currency": currency,
-            })
+            result = product.model_dump()
+            result["total_price_amount"] = total_price
+            result["passenger_prices"] = passenger_prices
+            results.append(result)
 
-        return priced_results
+        return {"rail_passes": results}
 
     @tool
-    def create_pass_order(
-        self,
-        pass_product_id: str,
-        passengers: List[dict],
-        start_date: str,
-        currency: str = "EUR"
-    ) -> dict:
+    def create_pass_order(self, pass_product_id: str, passengers: list,
+                          start_date: str, currency: str = "EUR") -> dict:
         """Purchase a rail pass for one or more passengers.
 
         Args:
-            pass_product_id: RailPassProduct.id.
-            passengers: Full passenger details.
-            start_date: Activation date (ISO 8601).
-            currency: ISO 4217 currency.
+            pass_product_id: RailPassProduct.id
+            passengers: Full passenger details (same as create_booking)
+            start_date: Activation date (ISO 8601)
+            currency: ISO 4217
 
         Returns:
-            Order with issued mobile pass.
+            Order object with pass tickets, or error.
         """
+        now = self._now()
         product = self.config.rail_pass_products.get(pass_product_id)
-        if not product:
-            return {"error": f"Rail pass product {pass_product_id} not found"}
+        if product is None:
+            return {"error": "PASS_NOT_FOUND", "message": f"Pass product {pass_product_id} not found"}
 
-        if not passengers:
-            return {"error": "At least one passenger is required"}
+        # Validate start date
+        import datetime
+        try:
+            act_date = datetime.datetime.strptime(start_date[:10], "%Y-%m-%d").date()
+        except ValueError:
+            return {"error": "INVALID_START_DATE", "message": "Invalid date format"}
 
-        # Validate passenger types and ratios
-        adult_count = 0
-        child_count = 0
-        passenger_models = []
+        now_date = datetime.datetime.strptime(now[:10], "%Y-%m-%d").date()
+        if act_date < now_date:
+            return {"error": "INVALID_START_DATE", "message": "Start date cannot be in the past"}
+        if (act_date - now_date).days > 335:  # ~11 months
+            return {"error": "INVALID_START_DATE", "message": "Start date must be within 11 months"}
 
+        # Validate passenger ages and create passengers
+        order_passengers = []
+        total_price = 0
         for p_data in passengers:
-            ptype = p_data.get("type", "ADULT")
+            p_type = p_data.get("type", "ADULT")
+            age = p_data.get("age")
 
-            if ptype in ("ADULT", "YOUTH", "SENIOR"):
-                adult_count += 1
-            elif ptype == "CHILD":
-                child_count += 1
+            age_map = {"INFANT": 2, "CHILD": 7, "YOUTH": 20, "ADULT": 35, "SENIOR": 65}
+            if age is None:
+                age = age_map.get(p_type, 30)
 
-            passenger = Passenger(
-                type=ptype,
+            # Check age eligibility for pass
+            if product.type == "GLOBAL":
+                if p_type == "YOUTH" and age is not None and (age < 12 or age > 27):
+                    return {"error": "AGE_INELIGIBLE",
+                            "message": f"Youth passenger age {age} is outside the 12-27 range"}
+                if p_type == "SENIOR" and age is not None and age < 60:
+                    return {"error": "AGE_INELIGIBLE",
+                            "message": f"Senior passenger age {age} is below 60"}
+
+            # Calculate price
+            price = product.price_amount
+            if p_type == "YOUTH" or (age is not None and 12 <= age <= 27):
+                discount = product.youth_discount_percent
+                price = int(price * (100 - discount) / 100)
+            elif p_type == "SENIOR" or (age is not None and age >= 60):
+                discount = product.senior_discount_percent
+                price = int(price * (100 - discount) / 100)
+            elif (p_type == "CHILD" or (age is not None and 4 <= age <= 11)) and product.child_free:
+                price = 0
+            elif p_type == "INFANT" or (age is not None and age < 4):
+                price = 0
+
+            total_price += price
+
+            p_id = self._next_id("PAX")
+            p = Passenger(
+                id=p_id,
+                type=p_type,
                 first_name=p_data.get("first_name", ""),
                 last_name=p_data.get("last_name", ""),
                 date_of_birth=p_data.get("date_of_birth"),
+                email=p_data.get("email"),
+                phone=p_data.get("phone"),
+                nationality=p_data.get("nationality"),
+                passport_number=p_data.get("passport_number"),
+            )
+            order_passengers.append(p)
+
+        # Create order
+        order_id = self._next_id("ORD")
+        import hashlib
+        hash_val = hashlib.md5(order_id.encode()).hexdigest()
+        ref_chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+        ref = ""
+        idx = 0
+        for i in range(8):
+            pos = int(hash_val[idx:idx+2], 16) % len(ref_chars)
+            ref += ref_chars[pos]
+            idx += 2
+
+        # Generate pass tickets
+        tickets = []
+        for p in order_passengers:
+            t_id = self._next_id("TKT")
+            ticket = Ticket(
+                id=t_id,
+                order_id=order_id,
+                passenger_id=p.id,
+                segment_ids=[],
+                type="MOBILE_PASS",
+                qr_data=f"RAILPASS:{product.id}:{p.id}:{start_date}",
+                issued_at=now,
+            )
+            tickets.append(ticket)
+            self.config.tickets[t_id] = ticket
+
+        order = Order(
+            id=order_id,
+            booking_id="PASS_" + order_id,
+            status="TICKETED",
+            reference=ref,
+            total_price_amount=total_price,
+            total_price_currency=currency if currency in ("EUR", "GBP", "CHF", "SEK", "NOK") else "EUR",
+            tickets=tickets,
+            passengers=order_passengers,
+            created_at=now,
+            finalized_at=now,
+        )
+        self.config.orders[order_id] = order
+
+        return {"order": order.model_dump()}
+
+    @tool
+    def create_pass_reservation(self, pass_order_id: str, journey_id: str,
+                                passengers: list, currency: str = "EUR") -> dict:
+        """Create a reservation-only booking for rail pass holders on mandatory-reservation trains.
+
+        Rail pass holders only need to pay the reservation fee (not the ticket price)
+        for high-speed trains like TGV INOUI, ICE, EUROSTAR, etc.
+
+        Args:
+            pass_order_id: Order.id of the purchased rail pass
+            journey_id: RailJourney.id to reserve seats on
+            passengers: List of passenger detail dicts (must match pass order passengers)
+            currency: ISO 4217
+
+        Returns:
+            Booking object with only reservation fees charged, or error.
+        """
+        now = self._now()
+
+        # Validate pass order exists
+        pass_order = self.config.orders.get(pass_order_id)
+        if pass_order is None:
+            return {"error": "PASS_NOT_FOUND", "message": f"Pass order {pass_order_id} not found"}
+
+        # Validate journey exists
+        journey = self.config.journeys.get(journey_id)
+        if journey is None:
+            return {"error": "JOURNEY_NOT_FOUND", "message": f"Journey {journey_id} not found"}
+
+        # Validate passengers
+        if not passengers or len(passengers) < 1:
+            return {"error": "INVALID_PARAMETER", "message": "At least one passenger is required"}
+        if len(passengers) > 9:
+            return {"error": "INVALID_PASSENGER_COUNT", "message": "Maximum 9 passengers per booking"}
+
+        # Validate passenger names match pass order
+        for i, p_data in enumerate(passengers):
+            if i < len(pass_order.passengers):
+                pass_p = pass_order.passengers[i]
+                fn_match = p_data.get("first_name", "").upper() == pass_p.first_name.upper()
+                ln_match = p_data.get("last_name", "").upper() == pass_p.last_name.upper()
+                if not fn_match or not ln_match:
+                    return {"error": "PASSENGER_MISMATCH",
+                            "message": f"Passenger {p_data.get('first_name')} {p_data.get('last_name')} does not match pass order passenger {pass_p.first_name} {pass_p.last_name}"}
+
+        # Check all segments require reservation
+        for seg in journey.segments:
+            is_reservation_required = seg.service_brand_code in ("TGV_INOUI", "EUROSTAR", "ICE", "FRECCIAROSSA", "AVE", "NIGHTJET")
+            if not is_reservation_required:
+                return {"error": "RESERVATION_NOT_MANDATORY",
+                        "message": f"Segment {seg.id} ({seg.service_brand_code}) does not require mandatory reservation"}
+
+        # Generate reservation-only offers (just the reservation fee, no ticket price)
+        offers = []
+        for segment in journey.segments:
+            offer_id = self._next_id("OFF")
+            expires_at = _time_add_minutes(now, 30)
+
+            # Reservation fee: €5 per passenger per segment for mandatory-reservation trains
+            reservation_fee = 500 * len(passengers)
+
+            # Determine accommodation type
+            accommodation_type = None
+            if segment.service_brand_code == "NIGHTJET" or segment.service_brand_code == "IC_NOTTE":
+                accommodation_type = "COUCHETTE_6"
+            elif segment.service_brand_code in ("TGV_INOUI", "ICE", "EUROSTAR", "FRECCIAROSSA", "AVE"):
+                accommodation_type = "SEAT"
+
+            offer = Offer(
+                id=offer_id,
+                segment_ids=[segment.id],
+                fare_type_code="PASS_RESERVATION",
+                accommodation_type=accommodation_type,
+                price_amount=reservation_fee,
+                price_currency=currency if currency in ("EUR", "GBP", "CHF", "SEK", "NOK") else "EUR",
+                is_reservation_required=True,
+                reservation_price=reservation_fee,
+                refund_policy="Reservation fees are non-refundable",
+                flexibility_level=1,
+                available_quantity=10,
+                is_expired=False,
+                expires_at=expires_at,
+                created_at=now,
+            )
+            self.config.offers[offer_id] = offer
+            offers.append(offer)
+
+        # Create booking passengers (with details from pass order)
+        booking_passengers = []
+        for i, p_data in enumerate(passengers):
+            p_id = self._next_id("PAX")
+            p = Passenger(
+                id=p_id,
+                type=p_data.get("type", "ADULT"),
                 title=p_data.get("title"),
+                first_name=p_data.get("first_name", ""),
+                last_name=p_data.get("last_name", ""),
+                date_of_birth=p_data.get("date_of_birth"),
                 nationality=p_data.get("nationality"),
                 country_residence=p_data.get("country_residence"),
                 email=p_data.get("email"),
                 phone=p_data.get("phone"),
                 passport_number=p_data.get("passport_number"),
                 is_contact_person=p_data.get("is_contact_person", False),
-                has_rail_pass=True,
             )
-            passenger_models.append(passenger)
+            booking_passengers.append(p)
 
-        # Rubric 31: Validate passenger type age ranges
-        for passenger in passenger_models:
-            age = self._get_passenger_age(passenger)
-            if not self._validate_passenger_type_age(passenger.type, age):
-                return {"error": f"Passenger {passenger.first_name} {passenger.last_name} of type {passenger.type} has an inconsistent age (age: {age})"}
+        # Calculate total price (just reservation fees)
+        total_price = sum(o.price_amount for o in offers)
 
-        # Rubric 31: ADULT passengers under 18 must be traveling alone (no adult companion aged 18+)
-        for passenger in passenger_models:
-            if passenger.type == "ADULT":
-                age = self._get_passenger_age(passenger)
-                if age is not None and age < 18:
-                    has_adult_companion = any(
-                        self._get_passenger_age(p) is not None and self._get_passenger_age(p) >= 18
-                        for p in passenger_models
-                        if p.id != passenger.id
-                    )
-                    if has_adult_companion:
-                        return {"error": f"Passenger {passenger.first_name} {passenger.last_name} is {age} years old and booked as ADULT but is not traveling alone. Minors under 18 may only use ADULT type when traveling without an adult companion."}
+        # Create booking
+        booking_id = self._next_id("BKG")
+        expires_at = _time_add_minutes(now, 30)
+        offer_ids = [o.id for o in offers]
 
-        # Rubric 12: Validate adult-to-child ratio
-        if product.child_free and child_count > 0:
-            if adult_count == 0:
-                return {"error": "Children must be accompanied by at least one adult with a valid pass"}
-            if adult_count < child_count:
-                return {"error": f"Adult-to-child ratio insufficient: {adult_count} adult(s) for {child_count} child(ren). At least one adult per child is required."}
-
-        # Ensure at least one contact
-        if not any(p.is_contact_person for p in passenger_models):
-            passenger_models[0].is_contact_person = True
-
-        # Calculate total price
-        total_price = 0
-        for p_data in passengers:
-            ptype = p_data.get("type", "ADULT")
-            age = p_data.get("age")
-            price = product.price_amount
-
-            if ptype == "YOUTH" or (age is not None and 12 <= age <= 27):
-                price = int(price * (100 - product.youth_discount_percent) / 100)
-            elif ptype == "SENIOR" or (age is not None and age >= 60):
-                price = int(price * (100 - product.senior_discount_percent) / 100)
-            elif ptype == "CHILD" or (age is not None and 4 <= age <= 11):
-                if product.child_free:
-                    price = 0
-            elif ptype == "INFANT":
-                price = 0
-
-            total_price += price
-
-        # Create order
         booking = Booking(
-            offer_ids=[],
-            passengers=passenger_models,
+            id=booking_id,
+            status="PENDING",
+            offer_ids=offer_ids,
+            passengers=booking_passengers,
             total_price_amount=total_price,
-            total_price_currency=currency,
-            expires_at=(self._parse_time(self._now()) + timedelta(minutes=60)).isoformat(),
-        )
-        self.config.bookings[booking.id] = booking
-
-        order = Order(
-            booking_id=booking.id,
-            status="TICKETED",  # Pass orders skip PREBOOKED
-            reference=self._generate_reference(),
-            total_price_amount=total_price,
-            total_price_currency=currency,
-            passengers=passenger_models,
-            finalized_at=self._now(),
+            total_price_currency=currency if currency in ("EUR", "GBP", "CHF", "SEK", "NOK") else "EUR",
+            ticketing_fee_amount=0,
+            terms_and_conditions=["Rail pass reservation - ticket price covered by pass. Reservation fee charged separately."],
+            created_at=now,
+            expires_at=expires_at,
         )
 
-        # Issue mobile pass tickets
-        for passenger in passenger_models:
-            ticket = Ticket(
-                order_id=order.id,
-                passenger_id=passenger.id,
-                segment_ids=[],
-                type="MOBILE_PASS",
-                qr_data=f"RAILPASS|{order.reference}|{passenger.id}|{product.id}|{start_date}",
-            )
-            self.config.tickets[ticket.id] = ticket
-            order.tickets.append(ticket)
+        # Decrease available_quantity on offers
+        for o in offers:
+            o.available_quantity -= len(passengers)
 
-        self.config.orders[order.id] = order
+        self.config.bookings[booking_id] = booking
 
-        return {
-            "order": order.model_dump(),
-            "message": f"Rail pass order created successfully. Mobile pass for {start_date}. Reference: {order.reference}"
-        }
+        # Generate seat maps
+        for offer in offers:
+            for seg_id in offer.segment_ids:
+                segment = next((s for s in journey.segments if s.id == seg_id), None)
+                if segment:
+                    key = f"{offer.id}:{seg_id}"
+                    self.config.seat_maps[key] = self._generate_seat_map(offer, segment)
+
+        result = booking.model_dump()
+        result["requirements"] = ["first_name", "last_name", "type"]
+
+        return {"booking": result}
 
     @tool
-    def list_operators(self) -> List[dict]:
-        """List all available rail operators in the system.
-
-        Args: None
+    def list_operators(self) -> dict:
+        """List all available rail operators.
 
         Returns:
             List of Operator objects.
         """
-        return [op.model_dump() for op in self.config.operators.values()]
+        operators = sorted(self.config.operators.values(), key=lambda o: o.code)
+        return {"operators": [o.model_dump() for o in operators]}
 
     @tool
-    def list_discount_cards(
-        self,
-        passenger_age: Optional[int] = None,
-        country_code: Optional[str] = None
-    ) -> List[dict]:
-        """List all available discount cards with eligibility rules.
+    def list_discount_cards(self, passenger_age: int = None, country_code: str = None) -> dict:
+        """List available discount cards with eligibility rules.
 
         Args:
-            passenger_age: Filter cards available for this age.
-            country_code: Filter cards from this country.
+            passenger_age: Filter cards available for this age
+            country_code: Filter cards from this country
 
         Returns:
             List of DiscountCard objects.
         """
-        results = list(self.config.discount_cards.values())
-
-        if country_code:
-            results = [c for c in results if c.country_code == country_code]
+        cards = list(self.config.discount_cards.values())
 
         if passenger_age is not None:
-            results = [
-                c for c in results
-                if (c.min_age is None or passenger_age >= c.min_age) and
-                   (c.max_age is None or passenger_age <= c.max_age)
-            ]
+            cards = [c for c in cards if
+                     (c.min_age is None or passenger_age >= c.min_age) and
+                     (c.max_age is None or passenger_age <= c.max_age)]
 
-        return [c.model_dump() for c in results]
+        if country_code:
+            cards = [c for c in cards if c.country_code == country_code or c.country_code is None]
+
+        cards.sort(key=lambda c: c.code)
+        return {"discount_cards": [c.model_dump() for c in cards]}
 
 
 TOOL_CLASS = TrainBooking

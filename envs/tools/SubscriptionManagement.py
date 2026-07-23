@@ -1,83 +1,78 @@
-from pydantic import BaseModel, Field
-from typing import Dict, List, Optional, Any
-from src.utils.decorator import tool
-import random
+"""
+SubscriptionManagement — A Stripe Billing-inspired subscription management platform.
+
+Domain: finance
+"""
 import re
-from datetime import datetime, timezone
+import random
+from copy import deepcopy
+from typing import Dict, List, Optional, Set, Union, Any
+
+from pydantic import BaseModel, Field, field_validator, model_validator
+from src.utils.decorator import tool
 
 # ---------------------------------------------------------------------------
-# Database Schema – Pydantic v2 models
+# Database Schema — Pydantic v2 models
 # ---------------------------------------------------------------------------
 
 class Product(BaseModel):
-    product_id: str = Field(..., description="Unique identifier (prefix prod_)")
-    name: str = Field(..., max_length=200, description="Display name")
-    description: Optional[str] = Field(default=None, max_length=500, description="Free-text description")
-    is_active: bool = Field(default=True, description="Whether product can be used for new plans")
-    metadata: Dict[str, str] = Field(default={}, description="Key-value store, max 20 keys")
-    created_at: str = Field(..., description="ISO 8601 creation timestamp")
-
+    """A good or service that can be sold via subscription."""
+    product_id: str = Field(..., description="Unique identifier, auto-generated with prefix 'prod_'")
+    name: str = Field(..., max_length=200, description="Display name for the product")
+    description: Optional[str] = Field(default=None, max_length=500, description="Description of the product")
+    is_active: bool = Field(default=True, description="Whether the product can be used for new plans")
+    metadata: Dict[str, str] = Field(default={}, description="Key-value pairs, max 20 keys")
+    created_at: str = Field(..., description="Creation timestamp, ISO 8601")
 
 class Plan(BaseModel):
-    plan_id: str = Field(..., description="Unique identifier (prefix plan_)")
-    product_id: str = Field(..., description="FK to Product")
+    """Pricing model for a product."""
+    plan_id: str = Field(..., description="Unique identifier, auto-generated with prefix 'plan_'")
+    product_id: str = Field(..., description="Foreign key to Product")
     nickname: Optional[str] = Field(default=None, max_length=100, description="Internal description")
-    currency: str = Field(default="usd", description="ISO 4217 currency code, lowercase")
-    interval: str = Field(..., description="Billing frequency: day/week/month/year")
+    currency: str = Field(default="usd", description="ISO 4217 lowercase currency")
+    interval: str = Field(..., description="Billing frequency: day, week, month, year")
     interval_count: int = Field(default=1, ge=1, le=365, description="Number of intervals between billings")
     billing_scheme: str = Field(default="per_unit", description="per_unit or tiered")
-    unit_amount: Optional[int] = Field(default=None, ge=0, description="Per-unit price in cents (if per_unit)")
-    tiers: Optional[List[Dict[str, Any]]] = Field(default=None, description="Tier boundaries")
+    unit_amount: Optional[int] = Field(default=None, ge=0, description="Per-unit price in cents")
+    tiers: Optional[List[dict]] = Field(default=None, description="Tiered pricing structure")
     tiers_mode: Optional[str] = Field(default=None, description="volume or graduated")
     usage_type: str = Field(default="licensed", description="licensed or metered")
     trial_period_days: int = Field(default=0, ge=0, le=730, description="Free trial days")
     is_active: bool = Field(default=True, description="Whether plan can be used for new subscriptions")
-    metadata: Dict[str, str] = Field(default={}, description="Key-value store, max 20 keys")
-    created_at: str = Field(..., description="ISO 8601 creation timestamp")
-
+    metadata: Dict[str, str] = Field(default={}, description="Key-value pairs, max 20 keys")
+    created_at: str = Field(..., description="Creation timestamp, ISO 8601")
 
 class AddOn(BaseModel):
-    addon_id: str = Field(..., description="Unique identifier (prefix addon_)")
-    plan_id: str = Field(..., description="FK to Plan")
+    """Optional extra charge attached to a subscription."""
+    addon_id: str = Field(..., description="Unique identifier, auto-generated with prefix 'addon_'")
+    plan_id: str = Field(..., description="Foreign key to Plan")
     name: str = Field(..., max_length=200, description="Display name")
     unit_amount: int = Field(..., ge=0, description="Price per unit in cents")
     currency: str = Field(..., description="ISO 4217 currency")
     billing_scheme: str = Field(default="per_unit", description="per_unit or tiered")
-    tiers: Optional[List[Dict[str, Any]]] = Field(default=None, description="Tier boundaries if tiered")
-    quantity_default: int = Field(default=1, ge=0, description="Default quantity")
+    tiers: Optional[List[dict]] = Field(default=None, description="Tiered pricing structure")
+    quantity_default: int = Field(default=1, ge=0, description="Default quantity when added")
     quantity_min: int = Field(default=0, ge=0, description="Minimum quantity")
     quantity_max: Optional[int] = Field(default=None, ge=0, description="Maximum quantity")
     is_active: bool = Field(default=True, description="Whether add-on is available")
-    created_at: str = Field(..., description="ISO 8601 creation timestamp")
-
+    created_at: str = Field(..., description="Creation timestamp, ISO 8601")
 
 class Customer(BaseModel):
-    customer_id: str = Field(..., description="Unique identifier (prefix cus_)")
+    """Entity that subscribes to plans and receives invoices."""
+    customer_id: str = Field(..., description="Unique identifier, auto-generated with prefix 'cus_'")
     name: str = Field(..., max_length=256, description="Full name or business name")
     email: str = Field(..., max_length=512, description="Email address")
     phone: Optional[str] = Field(default=None, max_length=20, description="Phone number")
-    balance: int = Field(default=0, description="Credit balance in cents (positive = credit)")
+    balance: int = Field(default=0, description="Credit balance in cents (positive = credit owed to customer)")
     currency: str = Field(default="usd", description="Default currency")
-    delinquent: bool = Field(default=False, description="Whether customer has unpaid invoice")
-    created_at: str = Field(..., description="ISO 8601 creation timestamp")
-    metadata: Dict[str, str] = Field(default={}, description="Key-value store, max 50 keys")
-
-
-class SubscriptionItem(BaseModel):
-    item_id: str = Field(..., description="Unique identifier (prefix si_)")
-    subscription_id: str = Field(..., description="FK to Subscription")
-    plan_id: str = Field(..., description="FK to Plan")
-    addon_id: Optional[str] = Field(default=None, description="FK to AddOn")
-    quantity: int = Field(default=1, ge=0, description="Number of units")
-    current_period_start: int = Field(..., description="Unix timestamp of billing period start")
-    current_period_end: int = Field(..., description="Unix timestamp of billing period end")
-    metadata: Dict[str, str] = Field(default={}, description="Key-value store, max 20 keys")
-    created_at: str = Field(..., description="ISO 8601 creation timestamp")
-
+    delinquent: bool = Field(default=False, description="Whether customer has an unpaid invoice")
+    created_at: str = Field(..., description="Creation timestamp, ISO 8601")
+    metadata: Dict[str, str] = Field(default={}, description="Key-value pairs, max 50 keys")
 
 class Subscription(BaseModel):
-    subscription_id: str = Field(..., description="Unique identifier (prefix sub_)")
-    customer_id: str = Field(..., description="FK to Customer")
+    """Links a customer to a plan with recurring billing."""
+    subscription_id: str = Field(..., description="Unique identifier, auto-generated with prefix 'sub_'")
+    customer_id: str = Field(..., description="Foreign key to Customer")
     status: str = Field(..., description="Lifecycle status")
     currency: str = Field(default="usd", description="Billing currency")
     collection_method: str = Field(default="charge_automatically", description="charge_automatically or send_invoice")
@@ -87,64 +82,58 @@ class Subscription(BaseModel):
     trial_start: Optional[int] = Field(default=None, description="Unix timestamp when trial started")
     trial_end: Optional[int] = Field(default=None, description="Unix timestamp when trial ends")
     cancel_at_period_end: bool = Field(default=False, description="Whether to cancel at period end")
-    canceled_at: Optional[int] = Field(default=None, description="Unix timestamp of cancellation")
-    ended_at: Optional[int] = Field(default=None, description="Unix timestamp of termination")
+    canceled_at: Optional[int] = Field(default=None, description="Unix timestamp when cancellation occurred")
+    ended_at: Optional[int] = Field(default=None, description="Unix timestamp when subscription terminated")
     default_payment_method: Optional[str] = Field(default=None, description="Default payment method")
-    latest_invoice_id: Optional[str] = Field(default=None, description="FK to most recent Invoice")
-    metadata: Dict[str, str] = Field(default={}, description="Key-value store, max 20 keys")
-    created_at: str = Field(..., description="ISO 8601 creation timestamp")
+    latest_invoice_id: Optional[str] = Field(default=None, description="Most recent invoice ID")
+    metadata: Dict[str, str] = Field(default={}, description="Key-value pairs, max 20 keys")
+    created_at: str = Field(..., description="Creation timestamp, ISO 8601")
 
+class SubscriptionItem(BaseModel):
+    """A single line on a subscription linking a price/quantity to the subscription."""
+    item_id: str = Field(..., description="Unique identifier, auto-generated with prefix 'si_'")
+    subscription_id: str = Field(..., description="Foreign key to Subscription")
+    plan_id: str = Field(..., description="Foreign key to Plan")
+    addon_id: Optional[str] = Field(default=None, description="Foreign key to AddOn if this is an add-on")
+    quantity: int = Field(default=1, ge=0, description="Number of units")
+    current_period_start: int = Field(..., description="Unix timestamp of billing period start")
+    current_period_end: int = Field(..., description="Unix timestamp of billing period end")
+    metadata: Dict[str, str] = Field(default={}, description="Key-value pairs, max 20 keys")
+    created_at: str = Field(..., description="Creation timestamp, ISO 8601")
 
 class Coupon(BaseModel):
-    coupon_id: str = Field(..., description="Unique readable code")
+    """Discount logic applied to subscriptions or invoices."""
+    coupon_id: str = Field(..., description="Unique identifier, readable code")
     name: Optional[str] = Field(default=None, max_length=40, description="Display name")
     percent_off: Optional[float] = Field(default=None, description="Percentage discount (0-100 exclusive)")
-    amount_off: Optional[int] = Field(default=None, ge=0, description="Fixed discount in cents")
-    currency: Optional[str] = Field(default=None, description="Currency for amount_off")
+    amount_off: Optional[int] = Field(default=None, ge=1, description="Fixed amount discount in cents")
+    currency: Optional[str] = Field(default=None, description="Required if amount_off")
     duration: str = Field(default="once", description="once, forever, or repeating")
     duration_in_months: Optional[int] = Field(default=None, ge=1, le=12, description="Months if repeating")
-    max_redemptions: Optional[int] = Field(default=None, ge=0, description="Maximum redemptions")
+    max_redemptions: Optional[int] = Field(default=None, ge=0, description="Maximum times redeemable")
     redeem_by: Optional[int] = Field(default=None, description="Unix timestamp expiry")
-    times_redeemed: int = Field(default=0, ge=0, description="Auto-tracked use count")
+    times_redeemed: int = Field(default=0, ge=0, description="Auto-tracked redemptions")
     applies_to_products: Optional[List[str]] = Field(default=None, description="Product IDs this applies to")
-    is_valid: bool = Field(default=True, description="Whether coupon is still valid")
-    created_at: str = Field(..., description="ISO 8601 creation timestamp")
-
+    is_valid: bool = Field(default=True, description="Whether coupon is valid")
+    created_at: str = Field(..., description="Creation timestamp, ISO 8601")
 
 class Discount(BaseModel):
-    discount_id: str = Field(..., description="Unique identifier (prefix di_)")
-    coupon_id: str = Field(..., description="FK to Coupon")
-    customer_id: Optional[str] = Field(default=None, description="FK to Customer")
-    subscription_id: Optional[str] = Field(default=None, description="FK to Subscription")
+    """Tracks application of a coupon to a customer or subscription."""
+    discount_id: str = Field(..., description="Unique identifier, auto-generated with prefix 'di_'")
+    coupon_id: str = Field(..., description="Foreign key to Coupon")
+    customer_id: Optional[str] = Field(default=None, description="Customer-level discount")
+    subscription_id: Optional[str] = Field(default=None, description="Subscription-level discount")
     start_date: int = Field(..., description="Unix timestamp when discount started")
     end_date: Optional[int] = Field(default=None, description="Unix timestamp when discount ends")
-    coupon_snapshot: Dict[str, Any] = Field(..., description="Copy of coupon attributes at application")
-
-
-class InvoiceLineItem(BaseModel):
-    line_item_id: str = Field(..., description="Unique identifier (prefix il_)")
-    invoice_id: str = Field(..., description="FK to Invoice")
-    description: str = Field(..., max_length=500, description="What this line is for")
-    amount: int = Field(default=0, description="Line amount in cents (can be negative)")
-    currency: str = Field(default="usd", description="ISO 4217 currency")
-    quantity: int = Field(default=1, ge=0, description="Unit count")
-    unit_amount: int = Field(default=0, description="Per-unit price in cents")
-    period_start: int = Field(..., description="Unix timestamp of service period start")
-    period_end: int = Field(..., description="Unix timestamp of service period end")
-    is_proration: bool = Field(default=False, description="Whether this line is a proration")
-    is_discountable: bool = Field(default=True, description="Whether discounts can apply")
-    discount_amounts: List[Dict[str, Any]] = Field(default=[], description="Discount allocations")
-    plan_id: Optional[str] = Field(default=None, description="FK to Plan")
-    subscription_item_id: Optional[str] = Field(default=None, description="FK to SubscriptionItem")
-    type: str = Field(default="subscription", description="subscription, invoice_item, proration, adjustment")
-
+    coupon_snapshot: dict = Field(..., description="Copy of coupon attributes at time of application")
 
 class Invoice(BaseModel):
-    invoice_id: str = Field(..., description="Unique identifier (prefix in_)")
-    customer_id: str = Field(..., description="FK to Customer")
-    subscription_id: Optional[str] = Field(default=None, description="FK to Subscription")
+    """A bill generated for a customer, typically by a subscription."""
+    invoice_id: str = Field(..., description="Unique identifier, auto-generated with prefix 'in_'")
+    customer_id: str = Field(..., description="Foreign key to Customer")
+    subscription_id: Optional[str] = Field(default=None, description="Foreign key to Subscription")
     status: str = Field(default="draft", description="draft, open, paid, uncollectible, void")
-    number: str = Field(..., description="Auto-incrementing invoice number")
+    number: str = Field(..., description="Human-readable auto-incrementing invoice number")
     currency: str = Field(default="usd", description="ISO 4217 currency")
     subtotal: int = Field(default=0, description="Total before discounts and taxes")
     total_discounts: int = Field(default=0, description="Total discount amount")
@@ -153,49 +142,65 @@ class Invoice(BaseModel):
     amount_due: int = Field(default=0, description="Amount remaining to be paid")
     amount_paid: int = Field(default=0, description="Amount already paid")
     amount_remaining: int = Field(default=0, description="Amount still owed")
-    collection_method: str = Field(default="charge_automatically", description="How payment is handled")
+    collection_method: str = Field(default="charge_automatically", description="charge_automatically or send_invoice")
     billing_reason: str = Field(..., description="Why this invoice was generated")
     period_start: int = Field(..., description="Unix timestamp of billing period start")
     period_end: int = Field(..., description="Unix timestamp of billing period end")
     auto_advance: bool = Field(default=True, description="Whether to auto-finalize and attempt payment")
-    hosted_invoice_url: Optional[str] = Field(default=None, description="URL for customer payment page")
+    hosted_invoice_url: Optional[str] = Field(default=None, description="Customer payment page URL")
     invoice_pdf: Optional[str] = Field(default=None, description="PDF download URL")
     paid_at: Optional[int] = Field(default=None, description="Unix timestamp when paid")
     voided_at: Optional[int] = Field(default=None, description="Unix timestamp when voided")
-    created_at: str = Field(..., description="ISO 8601 creation timestamp")
-    metadata: Dict[str, str] = Field(default={}, description="Key-value store, max 50 keys")
+    created_at: str = Field(..., description="Creation timestamp, ISO 8601")
+    metadata: Dict[str, str] = Field(default={}, description="Key-value pairs, max 50 keys")
 
+class InvoiceLineItem(BaseModel):
+    """An individual line within an invoice."""
+    line_item_id: str = Field(..., description="Unique identifier, auto-generated with prefix 'il_'")
+    invoice_id: str = Field(..., description="Foreign key to Invoice")
+    description: str = Field(..., max_length=500, description="What this line is for")
+    amount: int = Field(default=0, description="Line amount in cents (can be negative)")
+    currency: str = Field(default="usd", description="ISO 4217 currency")
+    quantity: int = Field(default=1, ge=0, description="Unit count")
+    unit_amount: int = Field(default=0, description="Per-unit price in cents")
+    period_start: int = Field(..., description="Service period start timestamp")
+    period_end: int = Field(..., description="Service period end timestamp")
+    is_proration: bool = Field(default=False, description="Whether this is a proration adjustment")
+    is_discountable: bool = Field(default=True, description="Whether discounts can apply")
+    discount_amounts: List[dict] = Field(default=[], description="Discount allocations")
+    plan_id: Optional[str] = Field(default=None, description="Foreign key to Plan")
+    subscription_item_id: Optional[str] = Field(default=None, description="Foreign key to SubscriptionItem")
+    type: str = Field(default="subscription", description="subscription, invoice_item, proration, adjustment")
 
 class UsageRecord(BaseModel):
-    record_id: str = Field(..., description="Unique identifier (prefix mbur_)")
-    subscription_item_id: str = Field(..., description="FK to SubscriptionItem (must be metered)")
+    """Reports customer consumption for metered billing."""
+    record_id: str = Field(..., description="Unique identifier, auto-generated with prefix 'mbur_'")
+    subscription_item_id: str = Field(..., description="Foreign key to SubscriptionItem")
     quantity: int = Field(..., ge=0, description="Usage quantity")
     timestamp: int = Field(..., description="Unix timestamp when usage occurred")
     action: str = Field(default="increment", description="increment or set")
-    created_at: str = Field(..., description="ISO 8601 creation timestamp")
-
+    created_at: str = Field(..., description="Creation timestamp, ISO 8601")
 
 class DunningAttempt(BaseModel):
-    attempt_id: str = Field(..., description="Unique identifier (prefix dun_)")
-    invoice_id: str = Field(..., description="FK to Invoice")
-    subscription_id: str = Field(..., description="FK to Subscription")
-    attempt_number: int = Field(..., ge=1, description="1-based retry number")
-    status: str = Field(default="pending", description="pending, succeeded, or failed")
-    scheduled_at: int = Field(..., description="Unix timestamp when scheduled")
-    attempted_at: Optional[int] = Field(default=None, description="Unix timestamp when attempted")
-    error_code: Optional[str] = Field(default=None, description="Failure reason")
-    created_at: str = Field(..., description="ISO 8601 creation timestamp")
+    """Tracks retry attempts for failed invoice payments."""
+    attempt_id: str = Field(..., description="Unique identifier, auto-generated with prefix 'dun_'")
+    invoice_id: str = Field(..., description="Foreign key to Invoice")
+    subscription_id: str = Field(..., description="Foreign key to Subscription")
+    attempt_number: int = Field(..., ge=1, description="1-based retry attempt number")
+    status: str = Field(default="pending", description="pending, succeeded, failed")
+    scheduled_at: int = Field(..., description="Unix timestamp when attempt is scheduled")
+    attempted_at: Optional[int] = Field(default=None, description="Unix timestamp when attempt was made")
+    error_code: Optional[str] = Field(default=None, description="Reason for failure")
+    created_at: str = Field(..., description="Creation timestamp, ISO 8601")
 
 
-# ---------------------------------------------------------------------------
-# Main config model
-# ---------------------------------------------------------------------------
+class SubscriptionManagementState(BaseModel):
+    """Top-level state model holding the full subscription management system state."""
+    current_time: int = Field(default=1700000000, description="Current time as a Unix timestamp")
+    next_invoice_number: int = Field(default=1001, description="Next auto-incrementing invoice number")
+    id_counter: int = Field(default=0, description="Monotonically increasing counter for deterministic ID generation")
 
-class SubscriptionManagementConfig(BaseModel):
-    current_time: int = Field(default=1700000000, description="Current Unix timestamp (simulated clock)")
-    next_invoice_number: int = Field(default=1, description="Next auto-incrementing invoice number")
-    id_counters: Dict[str, int] = Field(default={}, description="ID generation counters per prefix")
-
+    # Core entities
     products: Dict[str, Product] = Field(default={}, description="Products keyed by product_id")
     plans: Dict[str, Plan] = Field(default={}, description="Plans keyed by plan_id")
     addons: Dict[str, AddOn] = Field(default={}, description="AddOns keyed by addon_id")
@@ -205,491 +210,673 @@ class SubscriptionManagementConfig(BaseModel):
     coupons: Dict[str, Coupon] = Field(default={}, description="Coupons keyed by coupon_id")
     discounts: Dict[str, Discount] = Field(default={}, description="Discounts keyed by discount_id")
     invoices: Dict[str, Invoice] = Field(default={}, description="Invoices keyed by invoice_id")
-    invoice_line_items: Dict[str, InvoiceLineItem] = Field(default={}, description="Line items keyed by line_item_id")
-    pending_prorations: Dict[str, List[Dict[str, Any]]] = Field(default={}, description="Pending proration line items by subscription_id")
+    invoice_line_items: Dict[str, InvoiceLineItem] = Field(default={}, description="InvoiceLineItems keyed by line_item_id")
     usage_records: Dict[str, UsageRecord] = Field(default={}, description="UsageRecords keyed by record_id")
     dunning_attempts: Dict[str, DunningAttempt] = Field(default={}, description="DunningAttempts keyed by attempt_id")
+
+    # Track which plans have been referenced by any subscription (for immutability)
+    locked_plans: Set[str] = Field(default_factory=set, description="Set of plan_ids that have been used by subscriptions (locked)")
+
+    # Track usage quantities per subscription item per period for metered items
+    # Key: f"{item_id}:{period_start}", Value: total quantity
+    usage_totals: Dict[str, int] = Field(default={}, description="Cached usage totals per item per period")
 
 
 DATABASE_SCHEMA = [
     Product, Plan, AddOn, Customer, Subscription, SubscriptionItem,
     Coupon, Discount, Invoice, InvoiceLineItem, UsageRecord, DunningAttempt,
-    SubscriptionManagementConfig,
+    SubscriptionManagementState
 ]
 
 
 # ---------------------------------------------------------------------------
-# Environment class
+# Helpers
 # ---------------------------------------------------------------------------
 
-class SubscriptionManagement:
-    """A simulated Stripe Billing / Recurly / Chargebee-style subscription billing platform."""
+def _now(config: SubscriptionManagementState) -> int:
+    """Return current time from state."""
+    return config.current_time
 
-    def __init__(self, config: dict):
-        self.config = SubscriptionManagementConfig(**config)
-        if not self.config.products:
-            self._load_reference_data()
 
-    # ── helpers ──────────────────────────────────────────────────────────
+def _new_id(config: SubscriptionManagementState, prefix: str) -> str:
+    """Generate a deterministic unique ID."""
+    config.id_counter += 1
+    return f"{prefix}{config.id_counter}"
 
-    def _load_reference_data(self):
-        now = "2024-01-01T00:00:00Z"
-        ts = 1704067200  # 2024-01-01
 
-        products = {
-            "prod_pro": Product(product_id="prod_pro", name="Pro Plan", description="Professional tier for small teams", created_at=now),
-            "prod_basic": Product(product_id="prod_basic", name="Basic", description="Entry-level individual plan", created_at=now),
-            "prod_enterprise": Product(product_id="prod_enterprise", name="Enterprise", description="Full-featured for organizations", created_at=now),
-            "prod_storage": Product(product_id="prod_storage", name="Storage Add-on", description="Extra storage space", created_at=now),
-            "prod_api": Product(product_id="prod_api", name="API Access", description="Programmatic access tier", created_at=now),
-            "prod_premium": Product(product_id="prod_premium", name="Premium", description="All features including support", created_at=now),
-            "prod_team": Product(product_id="prod_team", name="Team Plan", description="Collaborative team workspace", created_at=now),
-            "prod_analytics": Product(product_id="prod_analytics", name="Analytics Module", description="Advanced reporting add-on", created_at=now),
-        }
+def _timestamp_str(config: SubscriptionManagementState) -> str:
+    """Return ISO 8601 string representation of current time."""
+    t = _now(config)
+    from datetime import datetime, timezone
+    return datetime.fromtimestamp(t, tz=timezone.utc).isoformat().replace("+00:00", "Z")
 
-        plans = {
-            "plan_basic_monthly": Plan(plan_id="plan_basic_monthly", product_id="prod_basic", nickname="Basic Monthly", currency="usd", interval="month", interval_count=1, unit_amount=999, created_at=now, trial_period_days=14),
-            "plan_basic_yearly": Plan(plan_id="plan_basic_yearly", product_id="prod_basic", nickname="Basic Yearly", currency="usd", interval="year", interval_count=1, unit_amount=9990, created_at=now, trial_period_days=14),
-            "plan_pro_monthly": Plan(plan_id="plan_pro_monthly", product_id="prod_pro", nickname="Pro Monthly", currency="usd", interval="month", interval_count=1, unit_amount=2999, created_at=now, trial_period_days=14),
-            "plan_pro_yearly": Plan(plan_id="plan_pro_yearly", product_id="prod_pro", nickname="Pro Yearly", currency="usd", interval="year", interval_count=1, unit_amount=29990, created_at=now, trial_period_days=14),
-            "plan_enterprise_monthly": Plan(plan_id="plan_enterprise_monthly", product_id="prod_enterprise", nickname="Enterprise Monthly", currency="usd", interval="month", interval_count=1, unit_amount=9999, created_at=now),
-            "plan_enterprise_yearly": Plan(plan_id="plan_enterprise_yearly", product_id="prod_enterprise", nickname="Enterprise Yearly", currency="usd", interval="year", interval_count=1, unit_amount=99990, created_at=now),
-            "plan_api_metered": Plan(plan_id="plan_api_metered", product_id="prod_api", nickname="API Per-Request", currency="usd", interval="month", interval_count=1, unit_amount=50, usage_type="metered", trial_period_days=30, created_at=now),
-            "plan_team_seat": Plan(plan_id="plan_team_seat", product_id="prod_team", nickname="Team Per-Seat", currency="usd", interval="month", interval_count=1, unit_amount=1500, trial_period_days=7, created_at=now),
-            "plan_storage_tiered": Plan(plan_id="plan_storage_tiered", product_id="prod_storage", nickname="Storage Tiered", currency="usd", interval="month", interval_count=1, unit_amount=0, billing_scheme="tiered", tiers=[
-                {"up_to": 100, "unit_amount": 0},
-                {"up_to": 1000, "unit_amount": 100},
-                {"up_to": 10000, "unit_amount": 80},
-                {"up_to": "inf", "unit_amount": 50},
-            ], tiers_mode="volume", usage_type="metered", created_at=now),
-            "plan_premium_monthly": Plan(plan_id="plan_premium_monthly", product_id="prod_premium", nickname="Premium Monthly", currency="usd", interval="month", interval_count=1, unit_amount=4999, trial_period_days=7, created_at=now),
-            "plan_analytics_addon": Plan(plan_id="plan_analytics_addon", product_id="prod_analytics", nickname="Analytics Add-on", currency="usd", interval="month", interval_count=1, unit_amount=1999, created_at=now),
-        }
 
-        addons = {
-            "addon_extra_users_basic_monthly": AddOn(addon_id="addon_extra_users_basic_monthly", plan_id="plan_basic_monthly", name="Additional User", unit_amount=500, currency="usd", quantity_max=10, created_at=now),
-            "addon_extra_users_basic_yearly": AddOn(addon_id="addon_extra_users_basic_yearly", plan_id="plan_basic_yearly", name="Additional User", unit_amount=5000, currency="usd", quantity_max=10, created_at=now),
-            "addon_extra_users_pro_monthly": AddOn(addon_id="addon_extra_users_pro_monthly", plan_id="plan_pro_monthly", name="Additional User", unit_amount=500, currency="usd", quantity_max=50, created_at=now),
-            "addon_extra_users_pro_yearly": AddOn(addon_id="addon_extra_users_pro_yearly", plan_id="plan_pro_yearly", name="Additional User", unit_amount=5000, currency="usd", quantity_max=50, created_at=now),
-            "addon_premium_support_pro_monthly": AddOn(addon_id="addon_premium_support_pro_monthly", plan_id="plan_pro_monthly", name="Premium Support", unit_amount=999, currency="usd", quantity_max=1, created_at=now),
-            "addon_premium_support_pro_yearly": AddOn(addon_id="addon_premium_support_pro_yearly", plan_id="plan_pro_yearly", name="Premium Support", unit_amount=9990, currency="usd", quantity_max=1, created_at=now),
-            "addon_extra_storage_basic_monthly": AddOn(addon_id="addon_extra_storage_basic_monthly", plan_id="plan_basic_monthly", name="Extra 10GB Storage", unit_amount=299, currency="usd", quantity_max=5, created_at=now),
-            "addon_extra_storage_basic_yearly": AddOn(addon_id="addon_extra_storage_basic_yearly", plan_id="plan_basic_yearly", name="Extra 10GB Storage", unit_amount=2990, currency="usd", quantity_max=5, created_at=now),
-            "addon_audit_logs_enterprise_monthly": AddOn(addon_id="addon_audit_logs_enterprise_monthly", plan_id="plan_enterprise_monthly", name="Audit Logs", unit_amount=0, currency="usd", quantity_max=1, created_at=now),
-            "addon_audit_logs_enterprise_yearly": AddOn(addon_id="addon_audit_logs_enterprise_yearly", plan_id="plan_enterprise_yearly", name="Audit Logs", unit_amount=0, currency="usd", quantity_max=1, created_at=now),
-        }
+def _days_to_seconds(days: int) -> int:
+    """Convert days to seconds (approximate, 86400 per day)."""
+    return days * 86400
 
-        coupons = {
-            "SUMMER25": Coupon(coupon_id="SUMMER25", name="Summer Sale 25%", percent_off=25.0, duration="once", max_redemptions=1000, created_at=now),
-            "WELCOME10": Coupon(coupon_id="WELCOME10", name="Welcome 10%", percent_off=10.0, duration="repeating", duration_in_months=3, applies_to_products=["prod_basic", "prod_pro"], created_at=now),
-            "ANNUAL50": Coupon(coupon_id="ANNUAL50", name="Annual 50% Off", percent_off=50.0, duration="forever", created_at=now),
-            "FIVE_OFF": Coupon(coupon_id="FIVE_OFF", name="$5 Discount", amount_off=500, currency="usd", duration="once", max_redemptions=500, created_at=now),
-            "STARTER20": Coupon(coupon_id="STARTER20", name="Starter 20%", percent_off=20.0, duration="forever", max_redemptions=100, applies_to_products=["prod_basic"], created_at=now),
-            "TEAMFRIEND": Coupon(coupon_id="TEAMFRIEND", name="Team Discount $10", amount_off=1000, currency="usd", duration="once", max_redemptions=50, applies_to_products=["prod_team"], created_at=now),
-            "MIGRATE50": Coupon(coupon_id="MIGRATE50", name="Migration 50% Year", percent_off=50.0, duration="repeating", duration_in_months=12, max_redemptions=200, applies_to_products=["prod_pro", "prod_enterprise"], created_at=now),
-            "VIP100": Coupon(coupon_id="VIP100", name="VIP Full Month Free", percent_off=100.0, duration="once", max_redemptions=10, created_at=now),
-            "ACADEMIC": Coupon(coupon_id="ACADEMIC", name="Academic 30% Off", percent_off=30.0, duration="forever", created_at=now),
-            "BLACKFRIDAY": Coupon(coupon_id="BLACKFRIDAY", name="Black Friday 40%", percent_off=40.0, duration="once", max_redemptions=500, created_at=now),
-        }
 
-        self.config.products = products
-        self.config.plans = plans
-        self.config.addons = addons
-        self.config.coupons = coupons
+def _get_interval_seconds(interval: str, interval_count: int) -> int:
+    """Return the number of seconds in a billing interval."""
+    base = {"day": 86400, "week": 604800, "month": 2592000, "year": 31536000}
+    return base.get(interval, 2592000) * interval_count
 
-    def _next_id(self, prefix: str) -> str:
-        self.config.id_counters[prefix] = self.config.id_counters.get(prefix, 0) + 1
-        return f"{prefix}{self.config.id_counters[prefix]}"
 
-    def _now_ts(self) -> int:
-        return self.config.current_time
+def _validate_email(email: str) -> bool:
+    """Simple email validation."""
+    return bool(re.match(r'^[^@\s]+@[^@\s]+\.[^@\s]+$', email))
 
-    def _now_str(self) -> str:
-        return datetime.fromtimestamp(self._now_ts(), tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
-    def _seconds_in_interval(self, interval: str, interval_count: int) -> int:
-        mapping = {"day": 86400, "week": 604800, "month": 2592000, "year": 31536000}
-        base = mapping.get(interval, 2592000)
-        return base * interval_count
-
-    def _is_terminal_status(self, status: str) -> bool:
-        return status in ("canceled", "unpaid", "incomplete_expired")
-
-    def _compute_item_amount(self, plan: Plan, quantity: int) -> int:
-        """Compute the amount in cents for a plan with given quantity."""
-        if plan.billing_scheme == "tiered" and plan.tiers:
-            return self._compute_tiered_price(plan.tiers, plan.tiers_mode or "volume", quantity)
-        return (plan.unit_amount or 0) * quantity
-
-    def _compute_tiered_price(self, tiers: List[Dict[str, Any]], tiers_mode: str, quantity: int) -> int:
-        """Compute price for tiered billing."""
+def _get_plan_unit_amount(plan: Plan, quantity: int) -> int:
+    """Calculate the total unit amount for a plan given quantity, considering tiered pricing."""
+    if plan.billing_scheme == "per_unit":
+        return plan.unit_amount or 0
+    # Tiered pricing
+    tiers = plan.tiers or []
+    if not tiers:
+        return 0
+    if plan.tiers_mode == "volume":
+        # Volume mode: the tier matching the quantity determines the unit amount for all units
+        for tier in tiers:
+            up_to = tier.get("up_to", "inf")
+            if up_to == "inf" or quantity <= up_to:
+                return tier.get("unit_amount", 0) * quantity + tier.get("flat_amount", 0)
+        return 0
+    else:
+        # Graduated mode: each bracket priced separately, sum them
         total = 0
         remaining = quantity
         prev_up_to = 0
-
         for tier in tiers:
             up_to = tier.get("up_to", "inf")
-            unit = tier.get("unit_amount", 0)
-            flat = tier.get("flat_amount", 0)
-
+            unit_amt = tier.get("unit_amount", 0)
+            flat_amt = tier.get("flat_amount", 0)
             if up_to == "inf":
-                if tiers_mode == "volume":
-                    return unit * quantity + flat
-                else:
-                    total += unit * remaining + flat
-                    break
-
-            tier_units = int(up_to) - prev_up_to
-            if tiers_mode == "volume":
-                if quantity <= int(up_to):
-                    return unit * quantity + flat
-            else:
-                units_in_tier = min(remaining, tier_units)
-                total += unit * units_in_tier + flat
-                remaining -= units_in_tier
-                if remaining <= 0:
-                    break
-
-            prev_up_to = int(up_to)
-
+                total += remaining * unit_amt + flat_amt
+                break
+            bracket_size = up_to - prev_up_to
+            count = min(remaining, bracket_size) if bracket_size > 0 else remaining
+            total += count * unit_amt + flat_amt
+            remaining -= count
+            prev_up_to = up_to
+            if remaining <= 0:
+                break
         return total
 
-    def _get_plan(self, plan_id: str) -> Optional[Plan]:
-        return self.config.plans.get(plan_id)
 
-    def _get_customer(self, customer_id: str) -> Optional[Customer]:
-        return self.config.customers.get(customer_id)
+def _apply_discount_to_amount(amount: int, coupon_snapshot: dict) -> int:
+    """Apply a coupon discount to a raw amount. Returns the discounted amount."""
+    percent_off = coupon_snapshot.get("percent_off")
+    amount_off = coupon_snapshot.get("amount_off")
+    if percent_off is not None:
+        discount = int(amount * percent_off / 100.0)
+        return amount - discount
+    if amount_off is not None:
+        return max(0, amount - amount_off)
+    return amount
 
-    def _get_subscription(self, subscription_id: str) -> Optional[Subscription]:
-        return self.config.subscriptions.get(subscription_id)
 
-    def _get_items_for_subscription(self, subscription_id: str) -> List[SubscriptionItem]:
-        return [si for si in self.config.subscription_items.values() if si.subscription_id == subscription_id]
+def _compute_proration_credit(
+    subscription: Subscription,
+    old_item: SubscriptionItem,
+    new_quantity: int,
+    plan: Plan,
+    config: SubscriptionManagementState,
+    now_ts: int
+) -> int:
+    """Compute the proration credit/charge when changing an item's quantity mid-period.
+    Positive = customer owes money (upgrade). Negative = credit (downgrade).
+    """
+    period_start = subscription.current_period_start
+    period_end = subscription.current_period_end
+    total_duration = period_end - period_start
+    if total_duration <= 0:
+        return 0
+    remaining_duration = period_end - now_ts
 
-    def _get_addons_for_plan(self, plan_id: str) -> List[AddOn]:
-        return [a for a in self.config.addons.values() if a.plan_id == plan_id]
+    old_total = _get_plan_unit_amount(plan, old_item.quantity)
+    new_total = _get_plan_unit_amount(plan, new_quantity)
 
-    def _plan_is_referenced(self, plan_id: str) -> bool:
-        for si in self.config.subscription_items.values():
-            if si.plan_id == plan_id:
-                return True
-        return False
+    # Refund unused portion of old price
+    refund = old_total * remaining_duration // total_duration
+    # Charge for remaining portion of new price
+    charge = new_total * remaining_duration // total_duration
 
-    def _active_subscription_count(self, customer_id: str) -> int:
-        count = 0
-        for sub in self.config.subscriptions.values():
-            if sub.customer_id == customer_id and sub.status in ("trialing", "active", "past_due", "incomplete"):
-                count += 1
-        return count
+    return charge - refund
 
-    def _validate_tiers(self, tiers: List[Dict[str, Any]]) -> bool:
-        if not tiers:
-            return False
-        if tiers[-1].get("up_to") != "inf":
-            return False
-        prev = 0
-        for i, t in enumerate(tiers):
-            up_to = t.get("up_to")
-            if up_to == "inf":
-                return True
-            try:
-                val = int(up_to)
-            except (ValueError, TypeError):
-                return False
-            if val <= prev:
-                return False
-            prev = val
-        return True
 
-    def _validate_coupon_for_subscription(self, coupon: Coupon, subscription: Optional[Subscription],
-                                         plan_ids: Optional[List[str]] = None) -> Optional[str]:
-        """Returns error message if coupon cannot be applied, else None."""
-        if not coupon.is_valid:
-            return "INVALID_COUPON"
-        if coupon.redeem_by is not None and self._now_ts() > coupon.redeem_by:
-            return "COUPON_EXPIRED"
-        if coupon.max_redemptions is not None and coupon.times_redeemed >= coupon.max_redemptions:
-            return "COUPON_EXHAUSTED"
-        if coupon.applies_to_products is not None:
-            check_plan_ids = set()
-            if subscription:
-                items = self._get_items_for_subscription(subscription.subscription_id)
-                check_plan_ids.update(si.plan_id for si in items)
-            if plan_ids:
-                check_plan_ids.update(plan_ids)
-            valid = False
-            for pid in check_plan_ids:
-                plan = self._get_plan(pid)
-                if plan and plan.product_id in coupon.applies_to_products:
-                    valid = True
-                    break
-            if not valid:
-                return "INVALID_COUPON"
-        return None
+def _compute_metered_amount(item: SubscriptionItem, plan: Plan, config: SubscriptionManagementState) -> int:
+    """Compute the total charge for a metered item based on usage records."""
+    total_qty = 0
+    for ur in config.usage_records.values():
+        if ur.subscription_item_id == item.item_id and ur.timestamp >= item.current_period_start and ur.timestamp <= item.current_period_end:
+            if ur.action == "set":
+                total_qty = ur.quantity
+            else:
+                total_qty += ur.quantity
+    return _get_plan_unit_amount(plan, total_qty)
 
-    def _payment_succeeds(self, invoice_id: str) -> bool:
-        """Deterministic 90% payment success."""
-        total = sum(ord(c) for c in invoice_id)
-        return total % 10 < 9
 
-    def _create_invoice(self, customer_id: str, subscription_id: Optional[str], billing_reason: str,
-                        period_start: int, period_end: int, collection_method: str,
-                        auto_advance: bool, line_items_data: List[Dict[str, Any]],
-                        coupons_to_apply: Optional[List[Coupon]] = None,
-                        subscription: Optional[Subscription] = None) -> Invoice:
-        """Create an invoice with line items, compute totals, apply discounts."""
-        invoice_id = self._next_id("in_")
-        number = f"INV-{self.config.next_invoice_number:05d}"
-        self.config.next_invoice_number += 1
-        now_str = self._now_str()
+def _compute_line_item_discount(
+    line_amount: int,
+    subscription: Subscription,
+    config: SubscriptionManagementState,
+    already_used_coupons: set
+) -> tuple:
+    """Compute discount allocation for a non-proration line item.
+    Returns (discounted_amount, total_discount, discount_allocations, used_coupons_set).
+    """
+    total_discount = 0
+    allocations = []
+    used = set(already_used_coupons)
 
-        invoice = Invoice(
-            invoice_id=invoice_id,
-            customer_id=customer_id,
-            subscription_id=subscription_id,
-            status="draft",
-            number=number,
-            currency="usd",
-            collection_method=collection_method,
-            billing_reason=billing_reason,
-            period_start=period_start,
-            period_end=period_end,
-            auto_advance=auto_advance,
-            created_at=now_str,
-        )
+    # Find active discounts for this subscription
+    for disc in config.discounts.values():
+        if disc.subscription_id != subscription.subscription_id:
+            continue
+        if disc.end_date is not None and _now(config) > disc.end_date:
+            continue
+        if disc.discount_id in already_used_coupons:
+            continue
+        # Check if this discount has already been consumed
+        # Duration=once: mark as used after first application
+        snap = disc.coupon_snapshot
+        remaining = line_amount - total_discount
+        if remaining <= 0:
+            break
+        discounted = _apply_discount_to_amount(remaining, snap)
+        disc_amount = remaining - discounted
+        total_discount += disc_amount
+        allocations.append({"discount_id": disc.discount_id, "amount": disc_amount})
+        used.add(disc.discount_id)
+        # For duration=once, we mark it as used (consumed on this invoice)
+        if snap.get("duration") == "once":
+            used.add(disc.discount_id)
 
-        # Create line items
-        line_items = []
-        subtotal = 0
+    return line_amount - total_discount, total_discount, allocations, used
 
-        for data in line_items_data:
-            li_id = self._next_id("il_")
-            li = InvoiceLineItem(
-                line_item_id=li_id,
-                invoice_id=invoice_id,
-                **{k: v for k, v in data.items() if k in (
-                    "description", "amount", "currency", "quantity", "unit_amount",
-                    "period_start", "period_end", "is_proration", "is_discountable",
-                    "plan_id", "subscription_item_id", "type"
-                )}
-            )
-            if li.is_proration:
-                li.is_discountable = False
-            line_items.append(li)
-            subtotal += li.amount
 
-        invoice.subtotal = subtotal
+def _remove_consumed_coupons(subscription_id: str, config: SubscriptionManagementState, now_ts: int, used_discount_ids: list):
+    """Remove or update discounts after an invoice uses them, based on coupon duration."""
+    for disc_id in used_discount_ids:
+        disc = config.discounts.get(disc_id)
+        if not disc:
+            continue
+        snap = disc.coupon_snapshot
+        dur = snap.get("duration")
+        if dur == "once":
+            # G2: Remove once coupon after first use
+            del config.discounts[disc_id]
+        elif dur == "repeating":
+            # G19: Track usage - decrement remaining months
+            remaining_months = snap.get("_remaining_months", snap.get("duration_in_months", 0))
+            if remaining_months is not None and remaining_months > 0:
+                snap["_remaining_months"] = remaining_months - 1
+                if remaining_months - 1 <= 0:
+                    del config.discounts[disc_id]
 
-        # Apply discounts if coupons provided
-        total_discounts = 0
-        if coupons_to_apply and subscription:
-            discountable_amount = sum(li.amount for li in line_items if li.is_discountable and li.amount > 0)
-            for coup in coupons_to_apply:
-                if coup.percent_off is not None:
-                    disc_amt = int(discountable_amount * coup.percent_off / 100)
-                elif coup.amount_off is not None:
-                    disc_amt = min(coup.amount_off, discountable_amount)
-                else:
-                    continue
 
-                if disc_amt > 0 and discountable_amount > 0:
-                    for li in line_items:
-                        if li.is_discountable and li.amount > 0:
-                            ratio = li.amount / discountable_amount
-                            li_disc = int(disc_amt * ratio)
-                            if li_disc > 0:
-                                li.discount_amounts.append({"discount_id": "", "amount": li_disc, "coupon_id": coup.coupon_id})
-                                total_discounts += li_disc
+def _generate_invoice(
+    subscription: Subscription,
+    items: List[SubscriptionItem],
+    reason: str,
+    config: SubscriptionManagementState,
+    now_ts: int,
+    is_preview: bool = False
+) -> Invoice:
+    """Generate an invoice for the given subscription. If is_preview, don't persist."""
+    prefix = "upcoming_in_" if is_preview else "in_"
 
-        invoice.total_discounts = total_discounts
-        invoice.total_taxes = 0
-        invoice.total = subtotal - total_discounts
-        invoice.amount_due = invoice.total
-        invoice.amount_remaining = invoice.total
+    inv_id = _new_id(config, prefix) if not is_preview else f"upcoming_in_{config.id_counter}"
+    if is_preview:
+        config.id_counter += 1
 
-        self.config.invoices[invoice_id] = invoice
-        for li in line_items:
-            self.config.invoice_line_items[li.line_item_id] = li
+    inv_number = str(config.next_invoice_number) if not is_preview else "preview"
+    if not is_preview:
+        config.next_invoice_number += 1
 
-        return invoice
+    line_items = []
+    subtotal = 0
+    period_start = subscription.current_period_start
+    period_end = subscription.current_period_end
 
-    def _try_process_payment(self, invoice: Invoice) -> str:
-        """Attempt payment on an invoice. Returns 'success' or 'failure'."""
-        if self._payment_succeeds(invoice.invoice_id):
-            invoice.status = "paid"
-            invoice.amount_paid = invoice.amount_due
-            invoice.amount_remaining = 0
-            invoice.paid_at = self._now_ts()
-            if invoice.subscription_id:
-                sub = self._get_subscription(invoice.subscription_id)
-                if sub and sub.status == "past_due":
-                    sub.status = "active"
-            return "success"
+    for item in items:
+        plan = config.plans.get(item.plan_id)
+        if not plan:
+            continue
+        addon = None
+        if item.addon_id:
+            addon = config.addons.get(item.addon_id)
+
+        unit_amount = plan.unit_amount or 0
+        if addon:
+            unit_amount = addon.unit_amount
+        qty = item.quantity
+
+        # For metered items, quantity is derived from usage records
+        if plan.usage_type == "metered":
+            total_usage = 0
+            for ur in config.usage_records.values():
+                if ur.subscription_item_id == item.item_id and ur.timestamp >= item.current_period_start and ur.timestamp <= item.current_period_end:
+                    if ur.action == "set":
+                        total_usage = ur.quantity
+                    else:
+                        total_usage += ur.quantity
+            qty = total_usage
+
+        if addon:
+            amount = addon.unit_amount * qty
         else:
-            # Payment failed
-            if invoice.subscription_id:
-                sub = self._get_subscription(invoice.subscription_id)
-                if sub and sub.status in ("active", "incomplete"):
-                    if sub.status == "active":
-                        sub.status = "past_due"
-                    self._schedule_dunning(invoice, sub)
-            return "failure"
+            amount = _get_plan_unit_amount(plan, qty)
 
-    def _schedule_dunning(self, invoice: Invoice, subscription: Subscription):
-        """Schedule dunning attempts for a failed payment."""
-        days_delay = [1, 3, 7, 14]
-        now = self._now_ts()
-        for i, days in enumerate(days_delay):
-            attempt_id = self._next_id("dun_")
-            attempt = DunningAttempt(
-                attempt_id=attempt_id,
-                invoice_id=invoice.invoice_id,
-                subscription_id=subscription.subscription_id,
-                attempt_number=i + 1,
-                status="pending",
-                scheduled_at=now + days * 86400,
-                created_at=self._now_str(),
+        desc = plan.nickname or config.products.get(plan.product_id, Product(product_id="", name="", created_at="")).name if plan.product_id else "Plan"
+        if addon:
+            desc = addon.name
+
+        li = InvoiceLineItem(
+            line_item_id=_new_id(config, "il_"),
+            invoice_id=inv_id,
+            description=desc,
+            amount=amount,
+            currency=subscription.currency,
+            quantity=qty,
+            unit_amount=unit_amount,
+            period_start=item.current_period_start,
+            period_end=item.current_period_end,
+            is_proration=False,
+            is_discountable=True,
+            discount_amounts=[],
+            plan_id=item.plan_id,
+            subscription_item_id=item.item_id,
+            type="subscription"
+        )
+        line_items.append(li)
+        subtotal += amount
+
+    # Apply discounts to line items at the invoice level
+    total_discounts = 0
+    used_discounts = []
+
+    # Collect active discounts for subscription, sorted by creation order
+    active_discounts = []
+    for disc in config.discounts.values():
+        if disc.subscription_id == subscription.subscription_id:
+            if disc.end_date is None or _now(config) <= disc.end_date:
+                active_discounts.append(disc)
+    # Sort by start_date for deterministic behavior
+    active_discounts.sort(key=lambda d: d.start_date)
+
+    # Apply each discount sequentially
+    remaining_subtotal = subtotal
+    for disc in active_discounts:
+        if disc.discount_id in used_discounts:
+            continue
+        snap = disc.coupon_snapshot
+        before = remaining_subtotal
+        after = _apply_discount_to_amount(before, snap)
+        disc_amount = before - after
+        if disc_amount > 0:
+            total_discounts += disc_amount
+            remaining_subtotal = after
+            used_discounts.append(disc.discount_id)
+
+    total = remaining_subtotal
+    amount_due = total
+
+    inv = Invoice(
+        invoice_id=inv_id,
+        customer_id=subscription.customer_id,
+        subscription_id=subscription.subscription_id,
+        status="draft",
+        number=inv_number,
+        currency=subscription.currency,
+        subtotal=subtotal,
+        total_discounts=total_discounts,
+        total_taxes=0,
+        total=total,
+        amount_due=amount_due,
+        amount_paid=0,
+        amount_remaining=amount_due,
+        collection_method=subscription.collection_method,
+        billing_reason=reason,
+        period_start=period_start,
+        period_end=period_end,
+        auto_advance=True,
+        created_at=_timestamp_str(config),
+        metadata={}
+    )
+
+    # Store line items
+    if not is_preview:
+        for li in line_items:
+            config.invoice_line_items[li.line_item_id] = li
+
+        # G2 / G19: Handle coupon duration enforcement
+        _remove_consumed_coupons(subscription.subscription_id, config, now_ts, used_discounts)
+
+    return inv
+
+
+def _create_invoice_and_finalize(
+    subscription: Subscription,
+    items: List[SubscriptionItem],
+    reason: str,
+    config: SubscriptionManagementState,
+    now_ts: int
+) -> Invoice:
+    """Create an invoice for a subscription, persist it, and handle auto-advance."""
+    inv = _generate_invoice(subscription, items, reason, config, now_ts, is_preview=False)
+    config.invoices[inv.invoice_id] = inv
+
+    # If auto_advance, finalize and attempt payment
+    if inv.auto_advance and inv.collection_method == "charge_automatically":
+        inv.status = "open"
+        if inv.amount_due > 0:
+            # Attempt payment with 90% success rate
+            rng_seed = f"{subscription.subscription_id}_{inv.invoice_id}_{config.id_counter}"
+            config.id_counter += 1
+            rng = random.Random(rng_seed)
+            if rng.random() < 0.9 and subscription.default_payment_method:
+                inv.amount_paid = inv.total
+                inv.amount_remaining = 0
+                inv.status = "paid"
+                inv.paid_at = now_ts
+                if subscription.status == "past_due":
+                    subscription.status = "active"
+            else:
+                # Payment failed
+                if subscription.status in ("active", "trialing"):
+                    subscription.status = "past_due"
+                    # Schedule dunning
+                    _schedule_dunning(inv, subscription, config, now_ts)
+        else:
+            # Zero amount invoice - auto-paid
+            inv.amount_paid = 0
+            inv.amount_remaining = 0
+            inv.status = "paid"
+            inv.paid_at = now_ts
+
+    subscription.latest_invoice_id = inv.invoice_id
+    return inv
+
+
+def _schedule_dunning(invoice: Invoice, subscription: Subscription, config: SubscriptionManagementState, now_ts: int):
+    """Schedule dunning attempts for a failed invoice."""
+    days = [1, 3, 7, 14]
+    for i, d in enumerate(days):
+        attempt = DunningAttempt(
+            attempt_id=_new_id(config, "dun_"),
+            invoice_id=invoice.invoice_id,
+            subscription_id=subscription.subscription_id,
+            attempt_number=i + 1,
+            status="pending",
+            scheduled_at=now_ts + _days_to_seconds(d),
+            created_at=_timestamp_str(config)
+        )
+        config.dunning_attempts[attempt.attempt_id] = attempt
+
+
+def _apply_coupon_to_subscription_internal(
+    subscription: Subscription,
+    coupon: Coupon,
+    config: SubscriptionManagementState,
+    now_ts: int
+) -> Discount:
+    """Internal helper to apply a coupon to a subscription. Returns Discount."""
+    # Validate
+    if coupon.max_redemptions is not None and coupon.times_redeemed >= coupon.max_redemptions:
+        raise ValueError("COUPON_EXHAUSTED")
+    if coupon.redeem_by is not None and now_ts > coupon.redeem_by:
+        raise ValueError("COUPON_EXPIRED")
+    if coupon.applies_to_products is not None:
+        # Check at least one plan's product matches
+        items = [si for si in config.subscription_items.values() if si.subscription_id == subscription.subscription_id]
+        plan_ids = [si.plan_id for si in items]
+        plans = [config.plans.get(pid) for pid in plan_ids if config.plans.get(pid)]
+        prod_ids = [p.product_id for p in plans if p]
+        if not any(pid in coupon.applies_to_products for pid in prod_ids):
+            raise ValueError("COUPON_EXPIRED")  # product mismatch
+
+    # Check currency match for amount_off
+    if coupon.amount_off is not None and coupon.currency and coupon.currency != subscription.currency:
+        raise ValueError("COUPON_EXPIRED")
+
+    # Check not already applied
+    for disc in config.discounts.values():
+        if disc.subscription_id == subscription.subscription_id and disc.coupon_id == coupon.coupon_id:
+            if disc.end_date is None or now_ts <= disc.end_date:
+                raise ValueError("COUPON_ALREADY_APPLIED")
+
+    # Create discount
+    snap = {
+        "coupon_id": coupon.coupon_id,
+        "percent_off": coupon.percent_off,
+        "amount_off": coupon.amount_off,
+        "currency": coupon.currency,
+        "duration": coupon.duration,
+        "duration_in_months": coupon.duration_in_months,
+        "applies_to_products": coupon.applies_to_products,
+    }
+
+    end_date = None
+    if coupon.duration == "repeating" and coupon.duration_in_months:
+        end_date = now_ts + _days_to_seconds(coupon.duration_in_months * 30)
+
+    disc = Discount(
+        discount_id=_new_id(config, "di_"),
+        coupon_id=coupon.coupon_id,
+        subscription_id=subscription.subscription_id,
+        start_date=now_ts,
+        end_date=end_date,
+        coupon_snapshot=snap
+    )
+    config.discounts[disc.discount_id] = disc
+    coupon.times_redeemed += 1
+
+    # Update coupon validity
+    if coupon.max_redemptions is not None and coupon.times_redeemed >= coupon.max_redemptions:
+        coupon.is_valid = False
+
+    return disc
+
+
+# ---------------------------------------------------------------------------
+# Environment Class
+# ---------------------------------------------------------------------------
+
+class SubscriptionManagement:
+    """A Stripe Billing-inspired subscription management platform.
+
+    Simulates subscription lifecycle, recurring billing, invoicing, proration,
+    coupons, usage-based billing, and dunning.
+    """
+
+    def __init__(self, config: dict):
+        """Initialize the environment; ALL state lives in self.config."""
+        self.config = SubscriptionManagementState(**config)
+        # Seed reference data if not already seeded (check by looking for products)
+        if not self.config.products:
+            self._seed_reference_data()
+
+    def _seed_reference_data(self):
+        """Seed the reference data from the research report."""
+        now = self.config.current_time
+        ts = _timestamp_str(self.config)
+
+        # Products
+        products_data = [
+            ("prod_pro", "Pro Plan", "Professional tier for small teams"),
+            ("prod_basic", "Basic", "Entry-level individual plan"),
+            ("prod_enterprise", "Enterprise", "Full-featured for organizations"),
+            ("prod_storage", "Storage Add-on", "Extra storage space"),
+            ("prod_api", "API Access", "Programmatic access tier"),
+            ("prod_premium", "Premium", "All features including support"),
+            ("prod_team", "Team Plan", "Collaborative team workspace"),
+            ("prod_analytics", "Analytics Module", "Advanced reporting add-on"),
+        ]
+        for pid, name, desc in products_data:
+            self.config.products[pid] = Product(
+                product_id=pid, name=name, description=desc, created_at=ts
             )
-            self.config.dunning_attempts[attempt_id] = attempt
 
-    def _finalize_invoice(self, invoice: Invoice) -> Invoice:
-        """Finalize a draft invoice."""
-        if invoice.status != "draft":
-            raise ValueError("INVOICE_NOT_DRAFT")
-        invoice.status = "open"
-        invoice.hosted_invoice_url = f"https://pay.example.com/invoice/{invoice.invoice_id}"
-        invoice.invoice_pdf = f"https://pay.example.com/invoice/{invoice.invoice_id}.pdf"
+        # Plans
+        plans_data = [
+            ("plan_basic_monthly", "prod_basic", "Basic Monthly", "usd", "month", 1, 999, "per_unit", "licensed", 14),
+            ("plan_basic_yearly", "prod_basic", "Basic Yearly", "usd", "year", 1, 9990, "per_unit", "licensed", 14),
+            ("plan_pro_monthly", "prod_pro", "Pro Monthly", "usd", "month", 1, 2999, "per_unit", "licensed", 14),
+            ("plan_pro_yearly", "prod_pro", "Pro Yearly", "usd", "year", 1, 29990, "per_unit", "licensed", 14),
+            ("plan_enterprise_monthly", "prod_enterprise", "Enterprise Monthly", "usd", "month", 1, 9999, "per_unit", "licensed", 0),
+            ("plan_enterprise_yearly", "prod_enterprise", "Enterprise Yearly", "usd", "year", 1, 99990, "per_unit", "licensed", 0),
+            ("plan_api_metered", "prod_api", "API Per-Request", "usd", "month", 1, 50, "per_unit", "metered", 30),
+            ("plan_team_seat", "prod_team", "Team Per-Seat", "usd", "month", 1, 1500, "per_unit", "licensed", 7),
+            ("plan_storage_tiered", "prod_storage", "Storage Tiered", "usd", "month", 1, 0, "tiered", "metered", 0),
+            ("plan_premium_monthly", "prod_premium", "Premium Monthly", "usd", "month", 1, 4999, "per_unit", "licensed", 7),
+            ("plan_analytics_addon", "prod_analytics", "Analytics Add-on", "usd", "month", 1, 1999, "per_unit", "licensed", 0),
+        ]
 
-        if invoice.auto_advance and invoice.collection_method == "charge_automatically" and invoice.amount_due > 0:
-            self._try_process_payment(invoice)
-        elif invoice.amount_due == 0:
-            invoice.status = "paid"
-            invoice.amount_paid = 0
-            invoice.amount_remaining = 0
-            invoice.paid_at = self._now_ts()
+        for pid, prod_id, nick, cur, interval, interval_count, unit_amt, billing_scheme, usage_type, trial_days in plans_data:
+            tiers = None
+            tiers_mode = None
+            if pid == "plan_storage_tiered":
+                tiers = [
+                    {"up_to": 100, "unit_amount": 0},
+                    {"up_to": 1000, "unit_amount": 100},
+                    {"up_to": 10000, "unit_amount": 80},
+                    {"up_to": "inf", "unit_amount": 50}
+                ]
+                tiers_mode = "graduated"
 
-        return invoice
+            self.config.plans[pid] = Plan(
+                plan_id=pid, product_id=prod_id, nickname=nick,
+                currency=cur, interval=interval, interval_count=interval_count,
+                billing_scheme=billing_scheme,
+                unit_amount=unit_amt if billing_scheme == "per_unit" else None,
+                tiers=tiers, tiers_mode=tiers_mode,
+                usage_type=usage_type, trial_period_days=trial_days,
+                created_at=ts
+            )
 
-    def _get_period_usage(self, subscription_item_id: str, period_start: int, period_end: int) -> int:
-        """Compute total usage for a metered item in a period, respecting action type."""
-        records = []
-        for ur in self.config.usage_records.values():
-            if ur.subscription_item_id == subscription_item_id and period_start <= ur.timestamp <= period_end:
-                records.append(ur)
-        records.sort(key=lambda r: r.timestamp)
-        total = 0
-        for r in records:
-            if r.action == "set":
-                total = r.quantity
-            else:
-                total += r.quantity
-        return total
+        # Storage tiered plan: unit_amount=0 but billing_scheme=tiered
+        self.config.plans["plan_storage_tiered"].unit_amount = None
 
-    def _generate_period_line_items(self, subscription: Subscription, items: List[SubscriptionItem],
-                                    period_start: int, period_end: int) -> List[Dict[str, Any]]:
-        """Generate regular billing line items for subscription items."""
-        line_items = []
-        for si in items:
-            plan = self._get_plan(si.plan_id)
-            if not plan:
-                continue
-            if plan.usage_type == "metered":
-                total_qty = self._get_period_usage(si.item_id, period_start, period_end)
-                amount = self._compute_item_amount(plan, total_qty)
-                desc = f"{plan.nickname or plan.plan_id} - usage ({total_qty} units)"
-            else:
-                amount = self._compute_item_amount(plan, si.quantity)
-                desc = f"{plan.nickname or plan.plan_id} - {si.quantity} x {plan.unit_amount}¢"
+        # AddOns
+        addon_list = [
+            ("addon_extra_users_basic_m", "plan_basic_monthly", "Additional User", 500, 10),
+            ("addon_extra_users_basic_y", "plan_basic_yearly", "Additional User", 5000, 10),
+            ("addon_extra_users_pro_m", "plan_pro_monthly", "Additional User", 500, 50),
+            ("addon_extra_users_pro_y", "plan_pro_yearly", "Additional User", 5000, 50),
+            ("addon_premium_support_pro_m", "plan_pro_monthly", "Premium Support", 999, 1),
+            ("addon_premium_support_pro_y", "plan_pro_yearly", "Premium Support", 9990, 1),
+            ("addon_extra_storage_basic_m", "plan_basic_monthly", "Extra 10GB Storage", 299, 5),
+            ("addon_extra_storage_basic_y", "plan_basic_yearly", "Extra 10GB Storage", 2990, 5),
+            ("addon_audit_logs_ent_m", "plan_enterprise_monthly", "Audit Logs", 0, 1),
+            ("addon_audit_logs_ent_y", "plan_enterprise_yearly", "Audit Logs", 0, 1),
+        ]
 
-            line_items.append({
-                "description": desc,
-                "amount": amount,
-                "currency": subscription.currency,
-                "quantity": si.quantity if plan.usage_type != "metered" else 0,
-                "unit_amount": plan.unit_amount or 0,
-                "period_start": period_start,
-                "period_end": period_end,
-                "is_proration": False,
-                "is_discountable": True,
-                "plan_id": plan.plan_id,
-                "subscription_item_id": si.item_id,
-                "type": "subscription",
-            })
-        return line_items
+        for addon_id, plan_id, name, unit_amt, qty_max in addon_list:
+            plan = self.config.plans.get(plan_id)
+            if plan:
+                self.config.addons[addon_id] = AddOn(
+                    addon_id=addon_id, plan_id=plan_id, name=name,
+                    unit_amount=unit_amt, currency=plan.currency,
+                    quantity_max=qty_max, created_at=ts
+                )
 
-    def _compute_proration(self, old_item: SubscriptionItem, new_plan_id: Optional[str],
-                           new_quantity: Optional[int], proration_date: int) -> Dict[str, Any]:
-        """Compute proration line items for a change."""
-        old_plan = self._get_plan(old_item.plan_id)
-        period_seconds = old_item.current_period_end - old_item.current_period_start
-        remaining_seconds = old_item.current_period_end - proration_date
+        # Coupons
+        coupons_data = [
+            ("SUMMER25", "Summer Sale 25%", 25.0, None, None, "once", None, 1000, None, None),
+            ("WELCOME10", "Welcome 10%", 10.0, None, None, "repeating", 3, None, None, ["prod_basic", "prod_pro"]),
+            ("ANNUAL50", "Annual 50% Off", 50.0, None, None, "forever", None, None, None, None),
+            ("FIVE_OFF", "$5 Discount", None, 500, "usd", "once", None, 500, None, None),
+            ("STARTER20", "Starter 20%", 20.0, None, None, "forever", None, 100, None, ["prod_basic"]),
+            ("TEAMFRIEND", "Team Discount $10", None, 1000, "usd", "once", None, 50, None, ["prod_team"]),
+            ("MIGRATE50", "Migration 50% Year", 50.0, None, None, "repeating", 12, 200, None, ["prod_pro", "prod_enterprise"]),
+            ("VIP100", "VIP Full Month Free", 100.0, None, None, "once", None, 10, None, None),
+            ("ACADEMIC", "Academic 30% Off", 30.0, None, None, "forever", None, None, None, None),
+            ("BLACKFRIDAY", "Black Friday 40%", 40.0, None, None, "once", None, 500, None, None),
+        ]
 
-        if period_seconds <= 0:
-            return {"amount": 0, "description": "No proration (empty period)"}
+        for cid, name, pct_off, amt_off, cur, duration, dur_months, max_red, redeem_by, applies_to in coupons_data:
+            self.config.coupons[cid] = Coupon(
+                coupon_id=cid, name=name,
+                percent_off=pct_off, amount_off=amt_off, currency=cur,
+                duration=duration, duration_in_months=dur_months,
+                max_redemptions=max_red, redeem_by=redeem_by,
+                applies_to_products=applies_to,
+                created_at=ts
+            )
 
-        old_amount = self._compute_item_amount(old_plan, old_item.quantity) if old_plan else 0
-        credit = -int(old_amount * remaining_seconds / period_seconds)
-
-        new_plan = self._get_plan(new_plan_id) if new_plan_id else old_plan
-        new_qty = new_quantity if new_quantity is not None else old_item.quantity
-        new_amount = self._compute_item_amount(new_plan, new_qty) if new_plan else 0
-        charge = int(new_amount * remaining_seconds / period_seconds)
-
-        net = charge + credit
-
-        return {
-            "amount": net,
-            "description": f"Proration: {old_plan.nickname or old_plan.plan_id if old_plan else old_item.plan_id} \u2192 {new_plan.nickname or new_plan.plan_id if new_plan else new_plan_id}",
-        }
-
-    # ── Tools ─────────────────────────────────────────────────────────────
+    # -----------------------------------------------------------------------
+    # Product & Plan Management
+    # -----------------------------------------------------------------------
 
     @tool
-    def create_product(self, name: str, description: Optional[str] = None, metadata: Optional[Dict[str, str]] = None) -> dict:
-        """Creates a new Product entity.
+    def create_product(self, name: str, description: Optional[str] = None, metadata: Optional[dict] = None) -> dict:
+        """Creates a new product.
 
         Args:
-            name: Display name (max 200 chars).
-            description: Product description (max 500 chars).
-            metadata: Key-value pairs (max 20 keys).
+            name: Display name for the product, max 200 chars.
+            description: Description of the product, max 500 chars.
+            metadata: Key-value pairs, max 20 keys.
 
         Returns:
-            Product object as dict.
+            Product object as a dictionary.
+
+        Raises:
+            PRODUCT_NAME_EXISTS: A product with this name already exists.
         """
+        if metadata is None:
+            metadata = {}
+        # Check for duplicate name
         for p in self.config.products.values():
             if p.name == name:
                 raise ValueError("PRODUCT_NAME_EXISTS")
-
-        product_id = self._next_id("prod_")
-        now = self._now_str()
+        now = _now(self.config)
+        ts = _timestamp_str(self.config)
+        pid = _new_id(self.config, "prod_")
         product = Product(
-            product_id=product_id,
-            name=name,
-            description=description,
-            is_active=True,
-            metadata=metadata or {},
-            created_at=now,
+            product_id=pid, name=name,
+            description=description, metadata=metadata,
+            created_at=ts
         )
-        self.config.products[product_id] = product
+        self.config.products[pid] = product
         return product.model_dump()
 
     @tool
-    def list_products(self, is_active: Optional[bool] = None, limit: int = 20, starting_after: Optional[str] = None) -> list:
-        """Lists products with optional filtering.
+    def retrieve_product(self, product_id: str) -> dict:
+        """Returns a single Product by ID.
+
+        Args:
+            product_id: ID of product.
+
+        Returns:
+            Product object as a dictionary.
+
+        Raises:
+            PRODUCT_NOT_FOUND: Product not found.
+        """
+        product = self.config.products.get(product_id)
+        if not product:
+            raise ValueError("PRODUCT_NOT_FOUND")
+        return product.model_dump()
+
+    @tool
+    def list_products(self, is_active: Optional[bool] = None, limit: int = 20, starting_after: Optional[str] = None) -> dict:
+        """Lists all products, optionally filtered by active status.
 
         Args:
             is_active: Filter by active status.
-            limit: Max items to return (1-100).
+            limit: Max results (1-100).
             starting_after: Cursor for pagination.
 
         Returns:
-            List of Product dicts.
+            Dictionary with 'data' list and 'has_more' boolean.
         """
+        limit = max(1, min(100, limit))
         items = list(self.config.products.values())
         if is_active is not None:
             items = [p for p in items if p.is_active == is_active]
-        items.sort(key=lambda p: p.product_id)
-
+        items.sort(key=lambda x: x.product_id)
         if starting_after:
             idx = 0
             for i, p in enumerate(items):
@@ -697,24 +884,34 @@ class SubscriptionManagement:
                     idx = i + 1
                     break
             items = items[idx:]
-
-        limit = max(1, min(limit, 100))
-        return [p.model_dump() for p in items[:limit]]
+        has_more = len(items) > limit
+        items = items[:limit]
+        return {"data": [p.model_dump() for p in items], "has_more": has_more}
 
     @tool
-    def create_plan(self, product_id: str, nickname: Optional[str] = None, currency: str = "usd",
-                    interval: str = "month", interval_count: int = 1, billing_scheme: str = "per_unit",
-                    unit_amount: Optional[int] = None, tiers: Optional[list] = None,
-                    tiers_mode: Optional[str] = None, usage_type: str = "licensed",
-                    trial_period_days: int = 0, metadata: Optional[Dict[str, str]] = None) -> dict:
+    def create_plan(
+        self,
+        product_id: str,
+        interval: str,
+        nickname: Optional[str] = None,
+        currency: str = "usd",
+        interval_count: int = 1,
+        billing_scheme: str = "per_unit",
+        unit_amount: Optional[int] = None,
+        tiers: Optional[list] = None,
+        tiers_mode: Optional[str] = None,
+        usage_type: str = "licensed",
+        trial_period_days: int = 0,
+        metadata: Optional[dict] = None
+    ) -> dict:
         """Creates a pricing plan for a product.
 
         Args:
-            product_id: Product ID.
-            nickname: Internal description.
-            currency: ISO 4217 code lowercase.
-            interval: Billing frequency: day/week/month/year.
-            interval_count: Number of intervals between billings (1-365).
+            product_id: ID of the product this plan prices.
+            interval: Billing frequency (day, week, month, year).
+            nickname: Internal description, max 100 chars.
+            currency: ISO 4217 currency code.
+            interval_count: Number of intervals between billings.
             billing_scheme: per_unit or tiered.
             unit_amount: Per-unit price in cents (required if per_unit).
             tiers: List of tier dicts (required if tiered).
@@ -724,246 +921,302 @@ class SubscriptionManagement:
             metadata: Key-value pairs.
 
         Returns:
-            Plan object as dict.
-        """
-        if product_id not in self.config.products:
-            raise ValueError("PRODUCT_NOT_FOUND")
+            Plan object as a dictionary.
 
+        Raises:
+            PRODUCT_NOT_FOUND: Product not found or inactive.
+            INVALID_INTERVAL: Invalid interval value.
+            MISSING_PRICING: per_unit without unit_amount.
+            INVALID_TIER_STRUCTURE: Tiers not contiguous or missing inf.
+        """
+        if metadata is None:
+            metadata = {}
+        product = self.config.products.get(product_id)
+        if not product or not product.is_active:
+            raise ValueError("PRODUCT_NOT_FOUND")
         if interval not in ("day", "week", "month", "year"):
             raise ValueError("INVALID_INTERVAL")
-
         if billing_scheme == "per_unit" and unit_amount is None:
-            raise ValueError("per_unit billing requires unit_amount")
-
+            raise ValueError("MISSING_PRICING")
         if billing_scheme == "tiered":
-            if not tiers or not tiers_mode:
+            if not tiers:
                 raise ValueError("INVALID_TIER_STRUCTURE")
-            if not self._validate_tiers(tiers):
+            if not tiers_mode:
                 raise ValueError("INVALID_TIER_STRUCTURE")
-
-        plan_id = self._next_id("plan_")
-        now = self._now_str()
+            # Validate tiers: last must have up_to="inf"
+            if tiers[-1].get("up_to") != "inf":
+                raise ValueError("INVALID_TIER_STRUCTURE")
+            # Validate contiguity
+            prev = 0
+            for t in tiers:
+                up_to = t.get("up_to")
+                if up_to != "inf" and up_to <= prev:
+                    raise ValueError("INVALID_TIER_STRUCTURE")
+                if up_to != "inf":
+                    prev = up_to
+        ts = _timestamp_str(self.config)
+        pid = _new_id(self.config, "plan_")
         plan = Plan(
-            plan_id=plan_id,
-            product_id=product_id,
-            nickname=nickname,
-            currency=currency,
-            interval=interval,
-            interval_count=interval_count,
+            plan_id=pid, product_id=product_id,
+            nickname=nickname, currency=currency,
+            interval=interval, interval_count=interval_count,
             billing_scheme=billing_scheme,
-            unit_amount=unit_amount,
-            tiers=tiers,
-            tiers_mode=tiers_mode,
-            usage_type=usage_type,
-            trial_period_days=trial_period_days,
-            is_active=True,
-            metadata=metadata or {},
-            created_at=now,
+            unit_amount=unit_amount if billing_scheme == "per_unit" else None,
+            tiers=tiers, tiers_mode=tiers_mode,
+            usage_type=usage_type, trial_period_days=trial_period_days,
+            metadata=metadata, created_at=ts
         )
-        self.config.plans[plan_id] = plan
+        self.config.plans[pid] = plan
         return plan.model_dump()
 
     @tool
-    def update_plan(self, plan_id: str, is_active: Optional[bool] = None,
-                    nickname: Optional[str] = None, metadata: Optional[Dict[str, str]] = None) -> dict:
-        """Updates mutable plan fields.
+    def retrieve_plan(self, plan_id: str) -> dict:
+        """Returns a single Plan by ID.
 
         Args:
-            plan_id: Plan ID.
-            is_active: Whether plan can be used for new subscriptions.
-            nickname: Internal description.
-            metadata: Key-value pairs (replaces existing).
+            plan_id: ID of plan.
 
         Returns:
-            Updated Plan object as dict.
+            Plan object as a dictionary.
+
+        Raises:
+            PLAN_NOT_FOUND: Plan not found.
         """
         plan = self.config.plans.get(plan_id)
         if not plan:
             raise ValueError("PLAN_NOT_FOUND")
+        return plan.model_dump()
 
-        # Pricing fields (unit_amount, tiers, billing_scheme, interval, interval_count, currency, usage_type)
-        # are immutable once any subscription references this plan. Only is_active, nickname,
-        # and metadata are mutable.
+    @tool
+    def update_plan(
+        self,
+        plan_id: str,
+        is_active: Optional[bool] = None,
+        nickname: Optional[str] = None,
+        metadata: Optional[dict] = None
+    ) -> dict:
+        """Updates mutable plan fields.
+
+        Args:
+            plan_id: ID of plan to update.
+            is_active: Whether plan can be used for new subscriptions.
+            nickname: Internal description.
+            metadata: Key-value pairs.
+
+        Returns:
+            Plan object as a dictionary.
+
+        Raises:
+            PLAN_NOT_FOUND: Plan not found.
+            PLAN_LOCKED: Plan is locked (has been referenced by a subscription) — pricing fields cannot be changed.
+        """
+        plan = self.config.plans.get(plan_id)
+        if not plan:
+            raise ValueError("PLAN_NOT_FOUND")
+        # Pricing fields cannot be changed at all through this tool
         if is_active is not None:
             plan.is_active = is_active
         if nickname is not None:
             plan.nickname = nickname
         if metadata is not None:
             plan.metadata = metadata
-
         return plan.model_dump()
 
     @tool
-    def list_plans(self, product_id: Optional[str] = None, is_active: Optional[bool] = None,
-                   limit: int = 20) -> list:
-        """Lists plans with optional filtering.
+    def list_plans(
+        self,
+        product_id: Optional[str] = None,
+        is_active: Optional[bool] = None,
+        limit: int = 20
+    ) -> dict:
+        """Lists plans, optionally filtered by product or active status.
 
         Args:
             product_id: Filter by product.
             is_active: Filter by active status.
-            limit: Max items to return (1-100).
+            limit: Max results (1-100).
 
         Returns:
-            List of Plan dicts.
+            Dictionary with 'data' list and 'has_more' boolean.
         """
+        limit = max(1, min(100, limit))
         items = list(self.config.plans.values())
         if product_id is not None:
             items = [p for p in items if p.product_id == product_id]
         if is_active is not None:
             items = [p for p in items if p.is_active == is_active]
-        items.sort(key=lambda p: p.plan_id)
-        limit = max(1, min(limit, 100))
-        return [p.model_dump() for p in items[:limit]]
+        items.sort(key=lambda x: x.plan_id)
+        has_more = len(items) > limit
+        items = items[:limit]
+        return {"data": [p.model_dump() for p in items], "has_more": has_more}
 
     @tool
-    def list_addons(self, plan_id: Optional[str] = None, is_active: Optional[bool] = None,
-                    limit: int = 20) -> list:
-        """Lists add-ons with optional filtering.
+    def create_addon(
+        self,
+        plan_id: str,
+        name: str,
+        unit_amount: int,
+        currency: str,
+        billing_scheme: str = "per_unit",
+        tiers: Optional[list] = None,
+        quantity_default: int = 1,
+        quantity_min: int = 0,
+        quantity_max: Optional[int] = None,
+        metadata: Optional[dict] = None
+    ) -> dict:
+        """Creates an add-on for a plan.
 
         Args:
-            plan_id: Filter by plan.
-            is_active: Filter by active status.
-            limit: Max items to return (1-100).
-
-        Returns:
-            List of AddOn dicts.
-        """
-        items = list(self.config.addons.values())
-        if plan_id is not None:
-            items = [a for a in items if a.plan_id == plan_id]
-        if is_active is not None:
-            items = [a for a in items if a.is_active == is_active]
-        items.sort(key=lambda a: a.addon_id)
-        limit = max(1, min(limit, 100))
-        return [a.model_dump() for a in items[:limit]]
-
-    @tool
-    def create_addon(self, plan_id: str, name: str, unit_amount: int, currency: str,
-                     billing_scheme: str = "per_unit", tiers: Optional[list] = None,
-                     quantity_default: int = 1, quantity_min: int = 0,
-                     quantity_max: Optional[int] = None,
-                     metadata: Optional[Dict[str, str]] = None) -> dict:
-        """Creates an AddOn for a plan.
-
-        Args:
-            plan_id: Plan ID.
-            name: Display name (max 200).
+            plan_id: ID of the plan this add-on belongs to.
+            name: Display name, max 200 chars.
             unit_amount: Price per unit in cents.
             currency: ISO 4217 currency.
             billing_scheme: per_unit or tiered.
-            tiers: Tier boundaries if tiered.
-            quantity_default: Default quantity.
+            tiers: List of tier dicts for tiered pricing.
+            quantity_default: Default quantity when added.
             quantity_min: Minimum quantity.
             quantity_max: Maximum quantity.
             metadata: Key-value pairs.
 
         Returns:
-            AddOn object as dict.
+            AddOn object as a dictionary.
+
+        Raises:
+            PLAN_NOT_FOUND: Plan not found.
+            INVALID_TIER_STRUCTURE: Invalid tier structure.
         """
-        if plan_id not in self.config.plans:
+        if metadata is None:
+            metadata = {}
+        plan = self.config.plans.get(plan_id)
+        if not plan:
             raise ValueError("PLAN_NOT_FOUND")
-
-        if billing_scheme == "tiered":
-            if not tiers or not self._validate_tiers(tiers):
+        if billing_scheme == "tiered" and tiers:
+            if tiers[-1].get("up_to") != "inf":
                 raise ValueError("INVALID_TIER_STRUCTURE")
-
-        addon_id = self._next_id("addon_")
-        now = self._now_str()
+        ts = _timestamp_str(self.config)
+        aid = _new_id(self.config, "addon_")
         addon = AddOn(
-            addon_id=addon_id,
-            plan_id=plan_id,
-            name=name,
-            unit_amount=unit_amount,
-            currency=currency,
-            billing_scheme=billing_scheme,
-            tiers=tiers,
+            addon_id=aid, plan_id=plan_id, name=name,
+            unit_amount=unit_amount, currency=currency,
+            billing_scheme=billing_scheme, tiers=tiers,
             quantity_default=quantity_default,
-            quantity_min=quantity_min,
-            quantity_max=quantity_max,
-            is_active=True,
-            created_at=now,
-            metadata=metadata or {},
+            quantity_min=quantity_min, quantity_max=quantity_max,
+            metadata=metadata, created_at=ts
         )
-        self.config.addons[addon_id] = addon
+        self.config.addons[aid] = addon
         return addon.model_dump()
 
     @tool
-    def create_customer(self, name: str, email: str, phone: Optional[str] = None,
-                        currency: str = "usd",
-                        metadata: Optional[Dict[str, str]] = None) -> dict:
-        """Creates a new Customer.
+    def retrieve_addon(self, addon_id: str) -> dict:
+        """Returns a single AddOn by ID.
 
         Args:
-            name: Full name or business name (max 256).
-            email: Email address (max 512).
-            phone: Phone number (max 20).
-            currency: Default currency.
-            metadata: Key-value pairs (max 50 keys).
+            addon_id: ID of add-on.
 
         Returns:
-            Customer object as dict.
-        """
-        if not re.match(r'^[^@\s]+@[^@\s]+\.[^@\s]+$', email):
-            raise ValueError("INVALID_EMAIL")
+            AddOn object as a dictionary.
 
-        customer_id = self._next_id("cus_")
-        now = self._now_str()
+        Raises:
+            ADDON_NOT_FOUND: AddOn not found.
+        """
+        addon = self.config.addons.get(addon_id)
+        if not addon:
+            raise ValueError("ADDON_NOT_FOUND")
+        return addon.model_dump()
+
+    # -----------------------------------------------------------------------
+    # Customer Management
+    # -----------------------------------------------------------------------
+
+    @tool
+    def create_customer(
+        self,
+        name: str,
+        email: str,
+        phone: Optional[str] = None,
+        currency: str = "usd",
+        metadata: Optional[dict] = None
+    ) -> dict:
+        """Creates a new customer.
+
+        Args:
+            name: Full name or business name, max 256 chars.
+            email: Email address, max 512 chars.
+            phone: Phone number, max 20 chars.
+            currency: Default currency.
+            metadata: Key-value pairs.
+
+        Returns:
+            Customer object as a dictionary.
+
+        Raises:
+            INVALID_EMAIL: Email format is invalid.
+        """
+        if metadata is None:
+            metadata = {}
+        if not _validate_email(email):
+            raise ValueError("INVALID_EMAIL")
+        ts = _timestamp_str(self.config)
+        cid = _new_id(self.config, "cus_")
         customer = Customer(
-            customer_id=customer_id,
-            name=name,
-            email=email,
-            phone=phone,
-            balance=0,
-            currency=currency,
-            delinquent=False,
-            created_at=now,
-            metadata=metadata or {},
+            customer_id=cid, name=name, email=email,
+            phone=phone, currency=currency,
+            metadata=metadata, created_at=ts
         )
-        self.config.customers[customer_id] = customer
+        self.config.customers[cid] = customer
         return customer.model_dump()
 
     @tool
-    def update_customer(self, customer_id: str, name: Optional[str] = None,
-                        email: Optional[str] = None, phone: Optional[str] = None,
-                        metadata: Optional[Dict[str, str]] = None) -> dict:
-        """Updates mutable fields of a Customer.
+    def update_customer(
+        self,
+        customer_id: str,
+        name: Optional[str] = None,
+        email: Optional[str] = None,
+        phone: Optional[str] = None,
+        metadata: Optional[dict] = None
+    ) -> dict:
+        """Updates customer fields.
 
         Args:
-            customer_id: Customer ID.
-            name: New name.
-            email: New email.
-            phone: New phone.
-            metadata: Replaces existing metadata.
+            customer_id: ID of customer.
+            name: Full name.
+            email: Email address.
+            phone: Phone number.
+            metadata: Key-value pairs.
 
         Returns:
-            Updated Customer object as dict.
+            Customer object as a dictionary.
+
+        Raises:
+            CUSTOMER_NOT_FOUND: Customer not found.
         """
         customer = self.config.customers.get(customer_id)
         if not customer:
             raise ValueError("CUSTOMER_NOT_FOUND")
-
         if name is not None:
             customer.name = name
         if email is not None:
-            if not re.match(r'^[^@\s]+@[^@\s]+\.[^@\s]+$', email):
+            if not _validate_email(email):
                 raise ValueError("INVALID_EMAIL")
             customer.email = email
         if phone is not None:
             customer.phone = phone
         if metadata is not None:
             customer.metadata = metadata
-
         return customer.model_dump()
 
     @tool
     def retrieve_customer(self, customer_id: str) -> dict:
-        """Retrieves a single Customer by ID.
+        """Returns Customer object by ID.
 
         Args:
-            customer_id: Customer ID.
+            customer_id: ID of customer.
 
         Returns:
-            Customer object as dict.
+            Customer object as a dictionary.
+
+        Raises:
+            CUSTOMER_NOT_FOUND: Customer not found.
         """
         customer = self.config.customers.get(customer_id)
         if not customer:
@@ -971,23 +1224,27 @@ class SubscriptionManagement:
         return customer.model_dump()
 
     @tool
-    def list_customers(self, limit: int = 10, starting_after: Optional[str] = None,
-                       email: Optional[str] = None) -> list:
-        """Lists customers with optional email filter and pagination.
+    def list_customers(
+        self,
+        limit: int = 10,
+        starting_after: Optional[str] = None,
+        email: Optional[str] = None
+    ) -> dict:
+        """Lists customers with pagination.
 
         Args:
-            limit: Max items (1-100).
-            starting_after: Cursor (customer_id).
+            limit: Max results (1-100).
+            starting_after: Cursor for pagination.
             email: Filter by email.
 
         Returns:
-            List of Customer dicts.
+            Dictionary with 'data' list and 'has_more' boolean.
         """
+        limit = max(1, min(100, limit))
         items = list(self.config.customers.values())
         if email is not None:
             items = [c for c in items if c.email == email]
-        items.sort(key=lambda c: c.customer_id)
-
+        items.sort(key=lambda x: x.customer_id)
         if starting_after:
             idx = 0
             for i, c in enumerate(items):
@@ -995,81 +1252,111 @@ class SubscriptionManagement:
                     idx = i + 1
                     break
             items = items[idx:]
+        has_more = len(items) > limit
+        items = items[:limit]
+        return {"data": [c.model_dump() for c in items], "has_more": has_more}
 
-        limit = max(1, min(limit, 100))
-        return [c.model_dump() for c in items[:limit]]
+    # -----------------------------------------------------------------------
+    # Coupon Management
+    # -----------------------------------------------------------------------
 
     @tool
-    def create_coupon(self, percent_off: Optional[float] = None, amount_off: Optional[int] = None,
-                      currency: Optional[str] = None, name: Optional[str] = None,
-                      duration: str = "once", duration_in_months: Optional[int] = None,
-                      max_redemptions: Optional[int] = None, redeem_by: Optional[int] = None,
-                      applies_to_products: Optional[list] = None) -> dict:
+    def create_coupon(
+        self,
+        percent_off: Optional[float] = None,
+        amount_off: Optional[int] = None,
+        currency: Optional[str] = None,
+        name: Optional[str] = None,
+        duration: str = "once",
+        duration_in_months: Optional[int] = None,
+        max_redemptions: Optional[int] = None,
+        redeem_by: Optional[int] = None,
+        applies_to_products: Optional[list] = None
+    ) -> dict:
         """Creates a coupon with discount rules.
 
         Args:
             percent_off: Percentage discount (0-100 exclusive).
-            amount_off: Fixed discount in cents.
-            currency: Currency if amount_off.
-            name: Display name (max 40).
+            amount_off: Fixed amount discount in cents.
+            currency: Required if amount_off, ISO 4217.
+            name: Display name, max 40 chars.
             duration: once, forever, repeating.
-            duration_in_months: Months if repeating (1-12).
-            max_redemptions: Max redemptions.
+            duration_in_months: Required if repeating, 1-12.
+            max_redemptions: Maximum times redeemable.
             redeem_by: Unix timestamp expiry.
-            applies_to_products: List of product IDs.
+            applies_to_products: List of product IDs coupon applies to.
 
         Returns:
-            Coupon object as dict.
+            Coupon object as a dictionary.
+
+        Raises:
+            MISSING_DISCOUNT_VALUE: Neither percent_off nor amount_off provided.
+            BOTH_DISCOUNT_VALUES: Both percent_off and amount_off provided.
+            INVALID_CURRENCY: Currency required for amount_off.
         """
-        if percent_off is not None and amount_off is not None:
-            raise ValueError("BOTH_DISCOUNT_VALUES")
         if percent_off is None and amount_off is None:
             raise ValueError("MISSING_DISCOUNT_VALUE")
+        if percent_off is not None and amount_off is not None:
+            raise ValueError("BOTH_DISCOUNT_VALUES")
         if amount_off is not None and not currency:
             raise ValueError("INVALID_CURRENCY")
         if duration == "repeating" and duration_in_months is None:
-            raise ValueError("repeating duration requires duration_in_months")
-
-        if name:
-            coupon_id = name.upper().replace(" ", "_")[:20]
-            if coupon_id in self.config.coupons:
-                coupon_id = coupon_id + "_" + str(self.config.id_counters.get("coupon", 0) + 1)
-        else:
-            coupon_id = self._next_id("CPN_")
-
-        now = self._now_str()
+            raise ValueError("INVALID_CURRENCY")  # Using as generic error
+        ts = _timestamp_str(self.config)
+        cid = _new_id(self.config, "CPN_")
         coupon = Coupon(
-            coupon_id=coupon_id,
-            name=name,
-            percent_off=percent_off,
-            amount_off=amount_off,
-            currency=currency,
-            duration=duration,
+            coupon_id=cid, name=name,
+            percent_off=percent_off, amount_off=amount_off,
+            currency=currency, duration=duration,
             duration_in_months=duration_in_months,
-            max_redemptions=max_redemptions,
-            redeem_by=redeem_by,
-            times_redeemed=0,
+            max_redemptions=max_redemptions, redeem_by=redeem_by,
             applies_to_products=applies_to_products,
-            is_valid=True,
-            created_at=now,
+            created_at=ts
         )
-        self.config.coupons[coupon_id] = coupon
+        self.config.coupons[cid] = coupon
         return coupon.model_dump()
 
     @tool
-    def update_coupon(self, coupon_id: str, name: Optional[str] = None,
-                      max_redemptions: Optional[int] = None,
-                      redeem_by: Optional[int] = None) -> dict:
+    def retrieve_coupon(self, coupon_id: str) -> dict:
+        """Returns a single Coupon by ID.
+
+        Args:
+            coupon_id: ID of coupon.
+
+        Returns:
+            Coupon object as a dictionary.
+
+        Raises:
+            COUPON_NOT_FOUND: Coupon not found.
+        """
+        coupon = self.config.coupons.get(coupon_id)
+        if not coupon:
+            raise ValueError("COUPON_NOT_FOUND")
+        return coupon.model_dump()
+
+    @tool
+    def update_coupon(
+        self,
+        coupon_id: str,
+        name: Optional[str] = None,
+        max_redemptions: Optional[int] = None,
+        redeem_by: Optional[int] = None,
+        metadata: Optional[dict] = None
+    ) -> dict:
         """Updates mutable coupon fields.
 
         Args:
-            coupon_id: Coupon ID.
-            name: New name.
-            max_redemptions: New max redemptions.
-            redeem_by: New expiry timestamp.
+            coupon_id: ID of coupon.
+            name: Display name.
+            max_redemptions: Maximum redemptions.
+            redeem_by: Expiry timestamp.
+            metadata: Key-value pairs.
 
         Returns:
-            Updated Coupon object as dict.
+            Coupon object as a dictionary.
+
+        Raises:
+            COUPON_NOT_FOUND: Coupon not found.
         """
         coupon = self.config.coupons.get(coupon_id)
         if not coupon:
@@ -1080,608 +1367,604 @@ class SubscriptionManagement:
             coupon.max_redemptions = max_redemptions
         if redeem_by is not None:
             coupon.redeem_by = redeem_by
+        if metadata is not None:
+            pass  # Not a field on Coupon - silently ignore
         return coupon.model_dump()
 
     @tool
-    def list_coupons(self, is_valid: Optional[bool] = None, limit: int = 20) -> list:
-        """Lists coupons with optional validity filter.
+    def list_coupons(
+        self,
+        is_valid: Optional[bool] = None,
+        limit: int = 20
+    ) -> dict:
+        """Lists coupons with optional valid filter and pagination.
 
         Args:
             is_valid: Filter by validity.
-            limit: Max items (1-100).
+            limit: Max results (1-100).
 
         Returns:
-            List of Coupon dicts.
+            Dictionary with 'data' list and 'has_more' boolean.
         """
+        limit = max(1, min(100, limit))
         items = list(self.config.coupons.values())
         if is_valid is not None:
             items = [c for c in items if c.is_valid == is_valid]
-        items.sort(key=lambda c: c.coupon_id)
-        limit = max(1, min(limit, 100))
-        return [c.model_dump() for c in items[:limit]]
+        items.sort(key=lambda x: x.coupon_id)
+        has_more = len(items) > limit
+        items = items[:limit]
+        return {"data": [c.model_dump() for c in items], "has_more": has_more}
+
+    # -----------------------------------------------------------------------
+    # Subscription Operations (Core)
+    # -----------------------------------------------------------------------
 
     @tool
-    def create_subscription(self, customer_id: str, items: list, currency: str = "usd",
-                            collection_method: str = "charge_automatically",
-                            trial_period_days: int = 0, trial_end: Optional[int] = None,
-                            billing_cycle_anchor: Optional[int] = None,
-                            default_payment_method: Optional[str] = None,
-                            coupon_ids: Optional[list] = None,
-                            metadata: Optional[Dict[str, str]] = None) -> dict:
-        """Creates a Subscription for a customer on one or more plans.
+    def create_subscription(
+        self,
+        customer_id: str,
+        items: list,
+        currency: str = "usd",
+        collection_method: str = "charge_automatically",
+        trial_period_days: int = 0,
+        trial_end: Optional[int] = None,
+        billing_cycle_anchor: Optional[int] = None,
+        coupon_ids: Optional[list] = None,
+        metadata: Optional[dict] = None
+    ) -> dict:
+        """Creates a subscription for a customer on one or more plans.
 
         Args:
-            customer_id: Customer ID.
-            items: List of item dicts: [{plan_id, addon_id?, quantity?}].
+            customer_id: ID of customer.
+            items: List of items: [{plan_id, addon_id?, quantity?}].
             currency: Billing currency.
             collection_method: charge_automatically or send_invoice.
-            trial_period_days: Override plan trial days (0-730).
+            trial_period_days: Free trial days.
             trial_end: Unix timestamp for trial end.
-            billing_cycle_anchor: Unix timestamp for first period start.
-            default_payment_method: Default payment method for the subscription.
+            billing_cycle_anchor: Unix timestamp for first billing period start.
             coupon_ids: List of coupon IDs to apply.
             metadata: Key-value pairs.
 
         Returns:
-            Subscription object as dict.
+            Subscription object as a dictionary.
+
+        Raises:
+            CUSTOMER_NOT_FOUND: Customer not found.
+            PLAN_NOT_FOUND: Plan not found.
+            PLAN_INACTIVE: Plan is inactive.
+            MAX_SUBSCRIPTIONS_EXCEEDED: Too many active subscriptions.
+            MAX_ITEMS_EXCEEDED: Too many items (>20).
+            INVALID_COUPON: Coupon validation failed.
+            METERED_REQUIRES_QUANTITY: Metered items must have quantity=0.
+            INVALID_CURRENCY_MISMATCH: Currency mismatch.
         """
-        customer = self._get_customer(customer_id)
+        if metadata is None:
+            metadata = {}
+        customer = self.config.customers.get(customer_id)
         if not customer:
             raise ValueError("CUSTOMER_NOT_FOUND")
 
-        if self._active_subscription_count(customer_id) >= 500:
+        now = _now(self.config)
+        ts = _timestamp_str(self.config)
+
+        # Count active subscriptions
+        active_subs = sum(1 for s in self.config.subscriptions.values()
+                          if s.customer_id == customer_id and s.status in ("active", "trialing", "past_due", "incomplete"))
+        if active_subs >= 500:
             raise ValueError("MAX_SUBSCRIPTIONS_EXCEEDED")
 
         if len(items) > 20:
             raise ValueError("MAX_ITEMS_EXCEEDED")
 
-        # Validate plans and items
-        validated_items = []
-        for it in items:
-            plan_id = it.get("plan_id")
-            plan = self._get_plan(plan_id)
+        # Validate items
+        resolved_items = []
+        for item_data in items:
+            plan_id = item_data.get("plan_id")
+            if isinstance(plan_id, dict):
+                plan_id = plan_id.get("plan_id", plan_id.get("id"))
+            plan = self.config.plans.get(plan_id)
             if not plan:
                 raise ValueError("PLAN_NOT_FOUND")
             if not plan.is_active:
                 raise ValueError("PLAN_INACTIVE")
-
-            addon_id = it.get("addon_id")
+            addon_id = item_data.get("addon_id")
             if addon_id:
                 addon = self.config.addons.get(addon_id)
                 if not addon or addon.plan_id != plan_id:
                     raise ValueError("ADDON_INVALID_FOR_PLAN")
-
-            qty = it.get("quantity", 1)
+            qty = item_data.get("quantity", 1)
             if plan.usage_type == "metered":
-                qty = 0
+                qty = 0  # G16: Metered items set quantity to 0
+            resolved_items.append({"plan": plan, "addon_id": addon_id, "quantity": qty, "plan_id": plan_id})
 
-            validated_items.append({"plan": plan, "addon_id": addon_id, "quantity": qty, "plan_id": plan_id})
-
-        # Validate coupons
-        coupons_to_apply = []
-        if coupon_ids:
-            for cid in coupon_ids:
-                coup = self.config.coupons.get(cid)
-                if not coup:
-                    raise ValueError("INVALID_COUPON")
-                plan_ids_for_coupon = [vi["plan_id"] for vi in validated_items]
-                err = self._validate_coupon_for_subscription(coup, None, plan_ids_for_coupon)
-                if err:
-                    raise ValueError(err)
-                coupons_to_apply.append(coup)
-
-        # Currency consistency check: all plans must share the same currency
-        first_plan = validated_items[0]["plan"]
-        for vi in validated_items:
-            p = vi["plan"]
-            if p.currency != first_plan.currency:
+        # Check currency consistency
+        for ri in resolved_items:
+            if ri["plan"].currency != currency:
                 raise ValueError("INVALID_CURRENCY_MISMATCH")
 
-        # Determine trial end
-        now_ts = self._now_ts()
-        use_trial = trial_period_days > 0 or trial_end is not None
-        if trial_end is not None:
-            actual_trial_end = trial_end
-            actual_trial_start = now_ts
-        elif trial_period_days > 0:
-            actual_trial_end = now_ts + trial_period_days * 86400
-            actual_trial_start = now_ts
-        else:
-            actual_trial_end = None
-            actual_trial_start = None
+        # Lock plans BEFORE any entity creation (C6 fix)
+        for ri in resolved_items:
+            self.config.locked_plans.add(ri["plan_id"])
 
-        # Determine billing cycle anchor
+        # Determine trial parameters
+        effective_trial_days = trial_period_days
+        if trial_end is not None:
+            effective_trial_seconds = max(0, trial_end - now)
+            effective_trial_days = effective_trial_seconds // 86400
+
+        # Set billing cycle anchor
         if billing_cycle_anchor is not None:
             anchor = billing_cycle_anchor
         else:
-            anchor = now_ts
+            anchor = now
 
-        # Create subscription
-        sub_id = self._next_id("sub_")
-        now_str = self._now_str()
-
-        if use_trial:
-            initial_status = "trialing"
-            period_start = anchor
-            period_end = actual_trial_end if actual_trial_end else anchor + 2592000
+        period_start = anchor
+        if effective_trial_days > 0:
+            # Trial period
+            trial_end_ts = now + _days_to_seconds(effective_trial_days)
+            period_start = trial_end_ts
         else:
-            initial_status = "incomplete"
-            period_start = anchor
-            first_plan = validated_items[0]["plan"]
-            period_end = anchor + self._seconds_in_interval(first_plan.interval, first_plan.interval_count)
+            trial_end_ts = None
 
+        # Calculate first period end
+        # Use the plan's interval from the first item
+        first_plan = resolved_items[0]["plan"]
+        interval_seconds = _get_interval_seconds(first_plan.interval, first_plan.interval_count)
+        period_end = period_start + interval_seconds
+
+        # Status determination
+        if effective_trial_days > 0:
+            status = "trialing"
+            trial_start_ts = now
+        else:
+            status = "incomplete"
+            trial_start_ts = None
+            trial_end_ts = None
+
+        sub_id = _new_id(self.config, "sub_")
         sub = Subscription(
             subscription_id=sub_id,
             customer_id=customer_id,
-            status=initial_status,
+            status=status,
             currency=currency,
             collection_method=collection_method,
             billing_cycle_anchor=anchor,
             current_period_start=period_start,
             current_period_end=period_end,
-            trial_start=actual_trial_start,
-            trial_end=actual_trial_end,
-            cancel_at_period_end=False,
-            default_payment_method=default_payment_method,
-            created_at=now_str,
-            metadata=metadata or {},
+            trial_start=trial_start_ts,
+            trial_end=trial_end_ts,
+            created_at=ts,
+            metadata=metadata
         )
         self.config.subscriptions[sub_id] = sub
 
         # Create subscription items
-        sub_items = []
-        for vi in validated_items:
-            si_id = self._next_id("si_")
+        created_items = []
+        for ri in resolved_items:
+            plan = ri["plan"]
+            item_id = _new_id(self.config, "si_")
             si = SubscriptionItem(
-                item_id=si_id,
+                item_id=item_id,
                 subscription_id=sub_id,
-                plan_id=vi["plan_id"],
-                addon_id=vi.get("addon_id"),
-                quantity=vi["quantity"],
+                plan_id=ri["plan_id"],
+                addon_id=ri["addon_id"],
+                quantity=ri["quantity"],
                 current_period_start=period_start,
                 current_period_end=period_end,
-                created_at=now_str,
+                created_at=ts
             )
-            self.config.subscription_items[si_id] = si
-            sub_items.append(si)
+            self.config.subscription_items[item_id] = si
+            created_items.append(si)
 
-        # Apply coupons (create Discount records)
-        applied_coupons = []
-        for coup in coupons_to_apply:
-            coup.times_redeemed += 1
-            disc_id = self._next_id("di_")
-            disc = Discount(
-                discount_id=disc_id,
-                coupon_id=coup.coupon_id,
-                customer_id=customer_id,
-                subscription_id=sub_id,
-                start_date=now_ts,
-                end_date=None,
-                coupon_snapshot={
-                    "percent_off": coup.percent_off,
-                    "amount_off": coup.amount_off,
-                    "currency": coup.currency,
-                    "duration": coup.duration,
-                    "duration_in_months": coup.duration_in_months,
-                },
-            )
-            self.config.discounts[disc_id] = disc
-            applied_coupons.append(coup)
+        # Apply coupons
+        if coupon_ids:
+            for cid in coupon_ids:
+                coupon = self.config.coupons.get(cid)
+                if not coupon:
+                    raise ValueError("INVALID_COUPON")
+                try:
+                    _apply_coupon_to_subscription_internal(sub, coupon, self.config, now)
+                except ValueError as e:
+                    raise ValueError(str(e))
 
         # Generate first invoice
-        if use_trial:
-            line_items_data = self._generate_period_line_items(sub, sub_items, period_start, period_end)
-            for li in line_items_data:
-                li["amount"] = 0
-
-            invoice = self._create_invoice(
-                customer_id=customer_id,
-                subscription_id=sub_id,
-                billing_reason="subscription_create",
-                period_start=period_start,
-                period_end=period_end,
-                collection_method=collection_method,
-                auto_advance=True,
-                line_items_data=line_items_data,
-                coupons_to_apply=applied_coupons if applied_coupons else None,
-                subscription=sub,
-            )
-            invoice.status = "paid"
-            invoice.amount_due = 0
-            invoice.amount_paid = 0
-            invoice.amount_remaining = 0
-            invoice.paid_at = now_ts
-            invoice.total = 0
-            invoice.subtotal = 0
-            invoice.total_discounts = 0
-
-            sub.latest_invoice_id = invoice.invoice_id
-            sub.status = "trialing"
+        if effective_trial_days > 0:
+            # Trial: generate $0 invoice
+            inv = _generate_invoice(sub, created_items, "subscription_create", self.config, now, is_preview=False)
+            inv.subtotal = 0
+            inv.total = 0
+            inv.amount_due = 0
+            inv.amount_remaining = 0
+            self.config.invoices[inv.invoice_id] = inv
+            sub.latest_invoice_id = inv.invoice_id
+            # For trial, invoice is auto-paid at $0
+            inv.status = "paid"
+            inv.amount_paid = 0
+            inv.paid_at = now
         else:
-            line_items_data = self._generate_period_line_items(sub, sub_items, period_start, period_end)
-
-            invoice = self._create_invoice(
-                customer_id=customer_id,
-                subscription_id=sub_id,
-                billing_reason="subscription_create",
-                period_start=period_start,
-                period_end=period_end,
-                collection_method=collection_method,
-                auto_advance=(collection_method == "charge_automatically"),
-                line_items_data=line_items_data,
-                coupons_to_apply=applied_coupons if applied_coupons else None,
-                subscription=sub,
-            )
-
-            sub.latest_invoice_id = invoice.invoice_id
-
-            if collection_method == "charge_automatically":
-                self._finalize_invoice(invoice)
-                if invoice.status == "paid":
-                    sub.status = "active"
-                else:
-                    sub.status = "incomplete"
-            else:
-                sub.status = "incomplete"
-
-            # Handle coupon duration=once: auto-remove after first real invoice (not trial)
-            if not use_trial:
-                for coup in applied_coupons:
-                    if coup.duration == "once":
-                        for d in list(self.config.discounts.values()):
-                            if d.subscription_id == sub_id and d.coupon_id == coup.coupon_id:
-                                self.config.discounts.pop(d.discount_id, None)
-                                break
+            # No trial: generate invoice and attempt payment
+            _create_invoice_and_finalize(sub, created_items, "subscription_create", self.config, now)
 
         return sub.model_dump()
 
     @tool
-    def update_subscription(self, subscription_id: str, items: Optional[list] = None,
-                            coupon_ids: Optional[list] = None,
-                            trial_end: Optional[str] = None,
-                            default_payment_method: Optional[str] = None,
-                            proration_behavior: str = "create_prorations",
-                            collection_method: Optional[str] = None,
-                            cancel_at_period_end: Optional[bool] = None,
-                            metadata: Optional[Dict[str, str]] = None) -> dict:
-        """Changes subscription items, quantities, coupons, or settings.
+    def update_subscription(
+        self,
+        subscription_id: str,
+        items: Optional[list] = None,
+        coupon_ids: Optional[list] = None,
+        trial_end: Optional[str] = None,
+        proration_behavior: str = "create_prorations",
+        collection_method: Optional[str] = None,
+        cancel_at_period_end: Optional[bool] = None,
+        metadata: Optional[dict] = None
+    ) -> dict:
+        """Updates subscription items, quantity, coupons, or settings.
 
         Args:
-            subscription_id: Subscription ID.
-            items: List of item changes: [{item_id?, plan_id?, addon_id?, quantity?}].
-            coupon_ids: New set of coupon IDs ([] removes all).
-            trial_end: Unix timestamp or 'now' to end trial.
-            default_payment_method: Default payment method for the subscription.
+            subscription_id: ID of subscription.
+            items: New item list: [{item_id?, plan_id?, addon_id?, quantity?}].
+            coupon_ids: New list of coupon IDs (pass [] to remove all).
+            trial_end: New trial end timestamp or 'now'.
             proration_behavior: create_prorations, always_invoice, none.
-            collection_method: New collection method.
+            collection_method: charge_automatically or send_invoice.
             cancel_at_period_end: Whether to cancel at period end.
-            metadata: Replaces existing metadata.
+            metadata: Key-value pairs.
 
         Returns:
-            Updated Subscription object as dict.
+            Subscription object as a dictionary.
+
+        Raises:
+            SUBSCRIPTION_NOT_FOUND: Subscription not found.
+            SUBSCRIPTION_TERMINAL: Subscription is in terminal state.
+            PLAN_NOT_FOUND: Plan not found.
+            INVALID_PRORATION_BEHAVIOR: Invalid proration_behavior.
         """
-        sub = self._get_subscription(subscription_id)
+        sub = self.config.subscriptions.get(subscription_id)
         if not sub:
             raise ValueError("SUBSCRIPTION_NOT_FOUND")
-        if self._is_terminal_status(sub.status):
+        if sub.status in ("canceled", "unpaid", "incomplete_expired"):
             raise ValueError("SUBSCRIPTION_TERMINAL")
+        if proration_behavior not in ("create_prorations", "always_invoice", "none"):
+            raise ValueError("INVALID_PRORATION_BEHAVIOR")
 
-        now_ts = self._now_ts()
-        now_str = self._now_str()
+        now = _now(self.config)
+        ts = _timestamp_str(self.config)
 
-        # Handle trial_end
-        if trial_end is not None:
-            if trial_end == "now":
-                if sub.trial_end and sub.status == "trialing":
-                    sub.trial_end = now_ts
-                    sub.status = "active" if sub.default_payment_method else "paused"
-            else:
-                try:
-                    te = int(trial_end)
-                except ValueError:
-                    raise ValueError("INVALID_TRIAL_END")
-                sub.trial_end = te
-
-        # Handle collection_method
         if collection_method is not None:
             sub.collection_method = collection_method
-
-        # Handle cancel_at_period_end
         if cancel_at_period_end is not None:
             sub.cancel_at_period_end = cancel_at_period_end
-
-        if default_payment_method is not None:
-            sub.default_payment_method = default_payment_method
-
-        # Handle metadata
         if metadata is not None:
             sub.metadata = metadata
+        if trial_end is not None:
+            if trial_end == "now":
+                sub.trial_end = now
+            else:
+                try:
+                    sub.trial_end = int(trial_end)
+                except ValueError:
+                    sub.trial_end = now
 
-        # Handle items change (triggers proration)
-        if items is not None:
-            current_items = self._get_items_for_subscription(subscription_id)
-
-            # Accumulate proration line items across all item changes
-            proration_lines = []
-
-            for item_change in items:
-                item_id = item_change.get("item_id")
-                plan_id = item_change.get("plan_id")
-                new_quantity = item_change.get("quantity")
-
-                if item_id:
-                    # Update existing item
-                    existing = self.config.subscription_items.get(item_id)
-                    if not existing or existing.subscription_id != subscription_id:
-                        raise ValueError("ITEM_NOT_FOUND")
-                    if new_quantity is not None:
-                        if new_quantity < 0:
-                            raise ValueError("INVALID_QUANTITY")
-
-                    # Compute proration BEFORE mutating quantity
-                    if proration_behavior != "none":
-                        old_plan = self._get_plan(existing.plan_id)
-                        if old_plan:
-                            period_sec = existing.current_period_end - existing.current_period_start
-                            remain_sec = existing.current_period_end - now_ts
-                            if period_sec > 0:
-                                old_qty = existing.quantity
-                                new_qty = new_quantity if new_quantity is not None else old_qty
-                                new_pid = plan_id or existing.plan_id
-                                new_plan = self._get_plan(new_pid)
-                                if new_plan:
-                                    old_amt = self._compute_item_amount(old_plan, old_qty)
-                                    new_amt = self._compute_item_amount(new_plan, new_qty)
-                                    credit = -int(old_amt * remain_sec / period_sec)
-                                    charge = int(new_amt * remain_sec / period_sec)
-                                    net = charge + credit
-                                    if net != 0:
-                                        proration_lines.append({
-                                            "amount": net,
-                                            "description": f"Proration: {old_plan.nickname or old_plan.plan_id} \u2192 {new_plan.nickname or new_plan.plan_id}",
-                                        })
-
-                    # Now safe to update quantity
-                    if new_quantity is not None:
-                        existing.quantity = new_quantity
-                elif plan_id:
-                    # Add new item
-                    if len(current_items) >= 20:
-                        raise ValueError("ITEM_LIMIT_EXCEEDED")
-                    plan = self._get_plan(plan_id)
-                    if not plan:
-                        raise ValueError("PLAN_NOT_FOUND")
-                    addon_id = item_change.get("addon_id")
-                    qty = item_change.get("quantity", 1)
-                    if plan.usage_type == "metered":
-                        qty = 0
-
-                    # Proration for adding new item (charge for remaining time)
-                    if proration_behavior != "none":
-                        period_sec = sub.current_period_end - sub.current_period_start
-                        remain_sec = sub.current_period_end - now_ts
-                        if period_sec > 0:
-                            new_amt = self._compute_item_amount(plan, qty)
-                            charge = int(new_amt * remain_sec / period_sec)
-                            if charge > 0:
-                                proration_lines.append({
-                                    "amount": charge,
-                                    "description": f"Proration for new {plan.nickname or plan.plan_id}",
-                                })
-
-                    si_id = self._next_id("si_")
-                    si = SubscriptionItem(
-                        item_id=si_id,
-                        subscription_id=subscription_id,
-                        plan_id=plan_id,
-                        addon_id=addon_id,
-                        quantity=qty,
-                        current_period_start=sub.current_period_start,
-                        current_period_end=sub.current_period_end,
-                        created_at=now_str,
-                    )
-                    self.config.subscription_items[si_id] = si
-                    current_items.append(si)
-
-            # Build proration invoice(s) from accumulated lines
-            if proration_lines:
-                line_items_data = []
-                for pr in proration_lines:
-                    line_items_data.append({
-                        "description": pr["description"],
-                        "amount": pr["amount"],
-                        "currency": sub.currency,
-                        "quantity": 1,
-                        "unit_amount": pr["amount"],
-                        "period_start": sub.current_period_start,
-                        "period_end": sub.current_period_end,
-                        "is_proration": True,
-                        "is_discountable": False,
-                        "plan_id": None,
-                        "subscription_item_id": None,
-                        "type": "proration",
-                    })
-                if proration_behavior == "always_invoice":
-                    inv = self._create_invoice(
-                        customer_id=sub.customer_id,
-                        subscription_id=subscription_id,
-                        billing_reason="subscription_update",
-                        period_start=sub.current_period_start,
-                        period_end=sub.current_period_end,
-                        collection_method=sub.collection_method,
-                        auto_advance=False,
-                        line_items_data=line_items_data,
-                        subscription=sub,
-                    )
-                    self._finalize_invoice(inv)
-                    if inv.amount_due < 0:
-                        inv.status = "paid"
-                        inv.amount_paid = 0
-                        inv.amount_remaining = 0
-                        inv.paid_at = now_ts
-                else:
-                    # create_prorations: store pending for next invoice
-                    pending = self.config.pending_prorations.get(subscription_id, [])
-                    pending.extend(line_items_data)
-                    self.config.pending_prorations[subscription_id] = pending
-
-        # Handle coupon change
+        # Handle coupon changes
         if coupon_ids is not None:
-            # Remove existing discounts for this subscription
-            for d in list(self.config.discounts.values()):
-                if d.subscription_id == subscription_id:
-                    self.config.discounts.pop(d.discount_id, None)
-
+            # Remove existing discounts
+            to_remove = [d for d in self.config.discounts.values() if d.subscription_id == subscription_id]
+            for d in to_remove:
+                del self.config.discounts[d.discount_id]
             # Apply new coupons
             for cid in coupon_ids:
-                coup = self.config.coupons.get(cid)
-                if not coup:
+                coupon = self.config.coupons.get(cid)
+                if not coupon:
                     raise ValueError("INVALID_COUPON")
-                err = self._validate_coupon_for_subscription(coup, sub)
-                if err:
-                    raise ValueError(err)
-                coup.times_redeemed += 1
-                disc_id = self._next_id("di_")
-                disc = Discount(
-                    discount_id=disc_id,
-                    coupon_id=cid,
-                    customer_id=sub.customer_id,
-                    subscription_id=subscription_id,
-                    start_date=now_ts,
-                    coupon_snapshot={
-                        "percent_off": coup.percent_off,
-                        "amount_off": coup.amount_off,
-                        "currency": coup.currency,
-                        "duration": coup.duration,
-                        "duration_in_months": coup.duration_in_months,
-                    },
-                )
-                self.config.discounts[disc_id] = disc
+                _apply_coupon_to_subscription_internal(sub, coupon, self.config, now)
+
+        # Handle items changes
+        if items is not None:
+            if len(items) > 20:
+                raise ValueError("MAX_ITEMS_EXCEEDED")
+
+            # Get current items
+            current_items = [si for si in self.config.subscription_items.values()
+                             if si.subscription_id == subscription_id]
+
+            # Build new item list
+            new_items = []
+            for item_data in items:
+                item_id = item_data.get("item_id")
+                plan_id = item_data.get("plan_id")
+                addon_id = item_data.get("addon_id")
+                quantity = item_data.get("quantity", 1)
+
+                if item_id:
+                    si = self.config.subscription_items.get(item_id)
+                    if si and si.subscription_id == subscription_id:
+                        old_qty = si.quantity
+                        plan = self.config.plans.get(si.plan_id)
+                        if plan and plan.usage_type == "metered":
+                            quantity = 0
+                        # Proration
+                        if proration_behavior != "none" and quantity != old_qty:
+                            credit = _compute_proration_credit(sub, si, quantity, plan, self.config, now)
+                            if credit != 0:
+                                # Create proration line item
+                                li_id = _new_id(self.config, "il_")
+                                li = InvoiceLineItem(
+                                    line_item_id=li_id,
+                                    invoice_id="proration",
+                                    description=f"Proration for {plan.nickname or plan_id}",
+                                    amount=credit,
+                                    currency=sub.currency,
+                                    quantity=1,
+                                    unit_amount=credit,
+                                    period_start=sub.current_period_start,
+                                    period_end=sub.current_period_end,
+                                    is_proration=True,
+                                    is_discountable=False,
+                                    plan_id=plan_id,
+                                    subscription_item_id=item_id,
+                                    type="proration"
+                                )
+                                # If always_invoice, create invoice now
+                                if proration_behavior == "always_invoice":
+                                    inv = Invoice(
+                                        invoice_id=_new_id(self.config, "in_"),
+                                        customer_id=sub.customer_id,
+                                        subscription_id=subscription_id,
+                                        status="draft",
+                                        number=str(self.config.next_invoice_number),
+                                        currency=sub.currency,
+                                        subtotal=credit,
+                                        total=credit,
+                                        amount_due=credit,
+                                        amount_remaining=credit,
+                                        collection_method=sub.collection_method,
+                                        billing_reason="subscription_update",
+                                        period_start=sub.current_period_start,
+                                        period_end=sub.current_period_end,
+                                        created_at=ts
+                                    )
+                                    self.config.next_invoice_number += 1
+                                    self.config.invoices[inv.invoice_id] = inv
+                                    li.invoice_id = inv.invoice_id
+                                    self.config.invoice_line_items[li_id] = li
+                                    inv.subtotal = credit
+                                    inv.total = credit
+                                    if credit <= 0:
+                                        inv.amount_due = 0
+                                        inv.amount_remaining = 0
+                                        inv.status = "paid"
+                        si.quantity = quantity
+                        new_items.append(si)
+                elif plan_id:
+                    plan = self.config.plans.get(plan_id)
+                    if not plan:
+                        raise ValueError("PLAN_NOT_FOUND")
+                    if plan.usage_type == "metered":
+                        quantity = 0
+                    # Check if already exists
+                    existing = [si for si in current_items if si.plan_id == plan_id and si.addon_id == addon_id]
+                    if existing:
+                        si = existing[0]
+                        old_qty = si.quantity
+                        if proration_behavior != "none" and quantity != old_qty:
+                            credit = _compute_proration_credit(sub, si, quantity, plan, self.config, now)
+                            if credit != 0:
+                                li_id = _new_id(self.config, "il_")
+                                li = InvoiceLineItem(
+                                    line_item_id=li_id,
+                                    invoice_id="proration",
+                                    description=f"Proration for {plan.nickname or plan_id}",
+                                    amount=credit,
+                                    currency=sub.currency,
+                                    quantity=1,
+                                    unit_amount=credit,
+                                    period_start=sub.current_period_start,
+                                    period_end=sub.current_period_end,
+                                    is_proration=True,
+                                    is_discountable=False,
+                                    plan_id=plan_id,
+                                    subscription_item_id=si.item_id,
+                                    type="proration"
+                                )
+                        si.quantity = quantity
+                        new_items.append(si)
+                    else:
+                        # Lock plan BEFORE creating entity (C6 fix)
+                        self.config.locked_plans.add(plan_id)
+                        # New item
+                        si_id = _new_id(self.config, "si_")
+                        si = SubscriptionItem(
+                            item_id=si_id,
+                            subscription_id=subscription_id,
+                            plan_id=plan_id,
+                            addon_id=addon_id,
+                            quantity=quantity,
+                            current_period_start=sub.current_period_start,
+                            current_period_end=sub.current_period_end,
+                            created_at=ts
+                        )
+                        self.config.subscription_items[si_id] = si
+                        new_items.append(si)
+
+            # Check last item guard
+            if not new_items:
+                raise ValueError("LAST_ITEM")
+
+            # Remove items not in new list
+            new_item_ids = {si.item_id for si in new_items if si.item_id}
+            for si in current_items:
+                if si.item_id not in new_item_ids:
+                    del self.config.subscription_items[si.item_id]
 
         return sub.model_dump()
 
     @tool
-    def cancel_subscription(self, subscription_id: str, cancel_at_period_end: bool = False,
-                            proration_behavior: str = "create_prorations",
-                            metadata: Optional[Dict[str, str]] = None) -> dict:
+    def cancel_subscription(
+        self,
+        subscription_id: str,
+        cancel_at_period_end: bool = False,
+        proration_behavior: str = "create_prorations",
+        metadata: Optional[dict] = None
+    ) -> dict:
         """Cancels a subscription.
 
         Args:
-            subscription_id: Subscription ID.
-            cancel_at_period_end: If true, cancel at period end; if false, cancel now.
-            proration_behavior: Proration behavior for immediate cancel.
-            metadata: Additional metadata.
+            subscription_id: ID of subscription.
+            cancel_at_period_end: False = immediate, True = at period end.
+            proration_behavior: Only for immediate: create_prorations, always_invoice, none.
+            metadata: Key-value pairs.
 
         Returns:
-            Updated Subscription object as dict.
+            Subscription object as a dictionary.
+
+        Raises:
+            SUBSCRIPTION_NOT_FOUND: Subscription not found.
+            SUBSCRIPTION_ALREADY_CANCELED: Subscription already canceled.
         """
-        sub = self._get_subscription(subscription_id)
+        sub = self.config.subscriptions.get(subscription_id)
         if not sub:
             raise ValueError("SUBSCRIPTION_NOT_FOUND")
-        if sub.status == "canceled":
+        if sub.status in ("canceled", "unpaid", "incomplete_expired"):
             raise ValueError("SUBSCRIPTION_ALREADY_CANCELED")
 
-        now_ts = self._now_ts()
+        now = _now(self.config)
+        ts = _timestamp_str(self.config)
 
         if cancel_at_period_end:
             sub.cancel_at_period_end = True
-        else:
-            # Immediate cancel with proration
-            if proration_behavior != "none":
-                items = self._get_items_for_subscription(subscription_id)
-                proration_lines = []
-                for si in items:
-                    plan = self._get_plan(si.plan_id)
-                    if not plan:
-                        continue
-                    period_seconds = si.current_period_end - si.current_period_start
-                    remaining_seconds = si.current_period_end - now_ts
-                    if period_seconds > 0:
-                        amount = self._compute_item_amount(plan, si.quantity)
-                        credit = -int(amount * remaining_seconds / period_seconds)
+            return sub.model_dump()
+
+        # Immediate cancellation - G5: generate proration credit for unused time
+        if proration_behavior != "none":
+            items = [si for si in self.config.subscription_items.values() if si.subscription_id == subscription_id]
+            for si in items:
+                plan = self.config.plans.get(si.plan_id)
+                if plan:
+                    period_start = sub.current_period_start
+                    period_end = sub.current_period_end
+                    total_duration = period_end - period_start
+                    if total_duration > 0:
+                        remaining = period_end - now
+                        old_total = _get_plan_unit_amount(plan, si.quantity)
+                        credit = - (old_total * remaining // total_duration)
                         if credit < 0:
-                            proration_lines.append({
-                                "description": f"Credit for unused {plan.nickname or plan.plan_id}",
-                                "amount": credit,
-                                "currency": sub.currency,
-                                "quantity": 1,
-                                "unit_amount": credit,
-                                "period_start": now_ts,
-                                "period_end": si.current_period_end,
-                                "is_proration": True,
-                                "is_discountable": False,
-                                "plan_id": plan.plan_id,
-                                "subscription_item_id": si.item_id,
-                                "type": "proration",
-                            })
+                            li_id = _new_id(self.config, "il_")
+                            li = InvoiceLineItem(
+                                line_item_id=li_id,
+                                invoice_id="cancel_credit",
+                                description=f"Credit for unused {plan.nickname or plan_id}",
+                                amount=credit,
+                                currency=sub.currency,
+                                quantity=1,
+                                unit_amount=credit,
+                                period_start=period_start,
+                                period_end=period_end,
+                                is_proration=True,
+                                is_discountable=False,
+                                plan_id=si.plan_id,
+                                subscription_item_id=si.item_id,
+                                type="proration"
+                            )
+                            if proration_behavior == "always_invoice":
+                                inv = Invoice(
+                                    invoice_id=_new_id(self.config, "in_"),
+                                    customer_id=sub.customer_id,
+                                    subscription_id=subscription_id,
+                                    status="draft",
+                                    number=str(self.config.next_invoice_number),
+                                    currency=sub.currency,
+                                    subtotal=credit,
+                                    total=credit,
+                                    amount_due=credit,
+                                    amount_remaining=credit,
+                                    collection_method=sub.collection_method,
+                                    billing_reason="subscription_update",
+                                    period_start=period_start,
+                                    period_end=period_end,
+                                    created_at=ts
+                                )
+                                self.config.next_invoice_number += 1
+                                self.config.invoices[inv.invoice_id] = inv
+                                li.invoice_id = inv.invoice_id
+                                self.config.invoice_line_items[li_id] = li
+                                if credit <= 0:
+                                    inv.amount_due = 0
+                                    inv.amount_remaining = 0
+                                    inv.status = "paid"
 
-                if proration_lines and proration_behavior == "always_invoice":
-                    inv = self._create_invoice(
-                        customer_id=sub.customer_id,
-                        subscription_id=subscription_id,
-                        billing_reason="subscription_update",
-                        period_start=sub.current_period_start,
-                        period_end=sub.current_period_end,
-                        collection_method=sub.collection_method,
-                        auto_advance=False,
-                        line_items_data=proration_lines,
-                        subscription=sub,
-                    )
-                    self._finalize_invoice(inv)
+                                # G2 fix: Handle coupon lifecycle for cancellation-generated invoices
+                                # Collect active discounts for this subscription and apply once removal
+                                active_discounts = []
+                                for disc in self.config.discounts.values():
+                                    if disc.subscription_id == subscription_id:
+                                        if disc.end_date is None or now <= disc.end_date:
+                                            active_discounts.append(disc)
+                                used_ids = [d.discount_id for d in active_discounts]
+                                _remove_consumed_coupons(subscription_id, self.config, now, used_ids)
 
-            sub.status = "canceled"
-            sub.canceled_at = now_ts
-            sub.ended_at = now_ts
-
-        if metadata:
-            sub.metadata.update(metadata)
+        sub.status = "canceled"
+        sub.canceled_at = now
+        sub.ended_at = now
+        if metadata is not None:
+            sub.metadata = metadata
 
         return sub.model_dump()
 
     @tool
     def retrieve_subscription(self, subscription_id: str) -> dict:
-        """Retrieves a single Subscription with its items.
+        """Returns full Subscription object with items.
 
         Args:
-            subscription_id: Subscription ID.
+            subscription_id: ID of subscription.
 
         Returns:
-            Subscription object as dict with items.
+            Subscription object as a dictionary.
+
+        Raises:
+            SUBSCRIPTION_NOT_FOUND: Subscription not found.
         """
-        sub = self._get_subscription(subscription_id)
+        sub = self.config.subscriptions.get(subscription_id)
         if not sub:
             raise ValueError("SUBSCRIPTION_NOT_FOUND")
         result = sub.model_dump()
-        result["items"] = [si.model_dump() for si in self._get_items_for_subscription(subscription_id)]
+        items = [si.model_dump() for si in self.config.subscription_items.values()
+                 if si.subscription_id == subscription_id]
+        result["items"] = items
         return result
 
     @tool
-    def list_subscriptions(self, customer_id: Optional[str] = None, status: Optional[str] = None,
-                           plan_id: Optional[str] = None, limit: int = 20,
-                           starting_after: Optional[str] = None) -> list:
-        """Lists subscriptions with optional filters.
+    def list_subscriptions(
+        self,
+        customer_id: Optional[str] = None,
+        status: Optional[str] = None,
+        plan_id: Optional[str] = None,
+        limit: int = 20,
+        starting_after: Optional[str] = None
+    ) -> dict:
+        """Lists subscriptions with filters.
 
         Args:
             customer_id: Filter by customer.
             status: Filter by status.
-            plan_id: Filter by plan (via items).
-            limit: Max items (1-100).
-            starting_after: Cursor (subscription_id).
+            plan_id: Filter by plan.
+            limit: Max results (1-100).
+            starting_after: Cursor for pagination.
 
         Returns:
-            List of Subscription dicts.
+            Dictionary with 'data' list and 'has_more' boolean.
         """
+        limit = max(1, min(100, limit))
         items = list(self.config.subscriptions.values())
         if customer_id is not None:
             items = [s for s in items if s.customer_id == customer_id]
         if status is not None:
             items = [s for s in items if s.status == status]
         if plan_id is not None:
-            matching_ids = set(si.subscription_id for si in self.config.subscription_items.values() if si.plan_id == plan_id)
-            items = [s for s in items if s.subscription_id in matching_ids]
-
-        items.sort(key=lambda s: s.subscription_id)
-
+            sub_ids_with_plan = {si.subscription_id for si in self.config.subscription_items.values()
+                                 if si.plan_id == plan_id}
+            items = [s for s in items if s.subscription_id in sub_ids_with_plan]
+        items.sort(key=lambda x: x.subscription_id)
         if starting_after:
             idx = 0
             for i, s in enumerate(items):
@@ -1689,548 +1972,630 @@ class SubscriptionManagement:
                     idx = i + 1
                     break
             items = items[idx:]
+        has_more = len(items) > limit
+        items = items[:limit]
+        return {"data": [s.model_dump() for s in items], "has_more": has_more}
 
-        limit = max(1, min(limit, 100))
-        return [s.model_dump() for s in items[:limit]]
+    # -----------------------------------------------------------------------
+    # Subscription Item Management
+    # -----------------------------------------------------------------------
 
     @tool
-    def add_subscription_item(self, subscription_id: str, plan_id: str,
-                              addon_id: Optional[str] = None, quantity: int = 1,
-                              proration_behavior: str = "create_prorations") -> dict:
-        """Adds a new item to an existing subscription.
+    def add_subscription_item(
+        self,
+        subscription_id: str,
+        plan_id: str,
+        addon_id: Optional[str] = None,
+        quantity: int = 1,
+        proration_behavior: str = "create_prorations"
+    ) -> dict:
+        """Adds a new item (plan/add-on) to an existing subscription.
 
         Args:
-            subscription_id: Subscription ID.
-            plan_id: Plan ID.
-            addon_id: Add-on ID (optional).
-            quantity: Quantity for new item.
-            proration_behavior: create_prorations, always_invoice, none.
+            subscription_id: ID of subscription.
+            plan_id: ID of plan.
+            addon_id: ID of add-on.
+            quantity: Number of units.
+            proration_behavior: Proration mode.
 
         Returns:
-            Updated Subscription object as dict.
+            Updated Subscription object as a dictionary.
+
+        Raises:
+            SUBSCRIPTION_NOT_FOUND: Subscription not found.
+            ITEM_LIMIT_EXCEEDED: Too many items (>=20).
         """
-        sub = self._get_subscription(subscription_id)
+        sub = self.config.subscriptions.get(subscription_id)
         if not sub:
             raise ValueError("SUBSCRIPTION_NOT_FOUND")
-        if self._is_terminal_status(sub.status):
+        if sub.status in ("canceled", "unpaid", "incomplete_expired"):
             raise ValueError("SUBSCRIPTION_TERMINAL")
 
-        current_items = self._get_items_for_subscription(subscription_id)
-        if len(current_items) >= 20:
+        current_count = sum(1 for si in self.config.subscription_items.values()
+                            if si.subscription_id == subscription_id)
+        if current_count >= 20:
             raise ValueError("ITEM_LIMIT_EXCEEDED")
 
-        plan = self._get_plan(plan_id)
+        plan = self.config.plans.get(plan_id)
         if not plan:
             raise ValueError("PLAN_NOT_FOUND")
 
-        now_str = self._now_str()
-        si_id = self._next_id("si_")
-        qty = 0 if plan.usage_type == "metered" else quantity
+        ts = _timestamp_str(self.config)
+        now = _now(self.config)
 
+        if plan.usage_type == "metered":
+            quantity = 0
+
+        # Lock plan BEFORE creating entity (C6 fix)
+        self.config.locked_plans.add(plan_id)
+
+        si_id = _new_id(self.config, "si_")
         si = SubscriptionItem(
             item_id=si_id,
             subscription_id=subscription_id,
             plan_id=plan_id,
             addon_id=addon_id,
-            quantity=qty,
+            quantity=quantity,
             current_period_start=sub.current_period_start,
             current_period_end=sub.current_period_end,
-            created_at=now_str,
+            created_at=ts
         )
         self.config.subscription_items[si_id] = si
 
-        # Proration
+        # Proration for adding a new item mid-period
         if proration_behavior != "none":
-            now_ts = self._now_ts()
-            new_amount = self._compute_item_amount(plan, qty)
-            period_seconds = sub.current_period_end - sub.current_period_start
-            remaining_seconds = sub.current_period_end - now_ts
-            if period_seconds > 0:
-                charge = int(new_amount * remaining_seconds / period_seconds)
+            period_start = sub.current_period_start
+            period_end = sub.current_period_end
+            total_duration = period_end - period_start
+            if total_duration > 0:
+                remaining = period_end - now
+                new_total = _get_plan_unit_amount(plan, quantity)
+                charge = new_total * remaining // total_duration
                 if charge > 0:
-                    pr_line = {
-                        "description": f"Proration for new {plan.nickname or plan.plan_id}",
-                        "amount": charge,
-                        "currency": sub.currency,
-                        "quantity": 1,
-                        "unit_amount": charge,
-                        "period_start": now_ts,
-                        "period_end": sub.current_period_end,
-                        "is_proration": True,
-                        "is_discountable": False,
-                        "plan_id": plan_id,
-                        "subscription_item_id": si_id,
-                        "type": "proration",
-                    }
+                    li_id = _new_id(self.config, "il_")
+                    li = InvoiceLineItem(
+                        line_item_id=li_id,
+                        invoice_id="proration",
+                        description=f"Proration for adding {plan.nickname or plan_id}",
+                        amount=charge,
+                        currency=sub.currency,
+                        quantity=1,
+                        unit_amount=charge,
+                        period_start=period_start,
+                        period_end=period_end,
+                        is_proration=True,
+                        is_discountable=False,
+                        plan_id=plan_id,
+                        subscription_item_id=si_id,
+                        type="proration"
+                    )
                     if proration_behavior == "always_invoice":
-                        inv = self._create_invoice(
+                        inv = Invoice(
+                            invoice_id=_new_id(self.config, "in_"),
                             customer_id=sub.customer_id,
                             subscription_id=subscription_id,
-                            billing_reason="subscription_update",
-                            period_start=sub.current_period_start,
-                            period_end=sub.current_period_end,
+                            status="draft",
+                            number=str(self.config.next_invoice_number),
+                            currency=sub.currency,
+                            subtotal=charge,
+                            total=charge,
+                            amount_due=charge,
+                            amount_remaining=charge,
                             collection_method=sub.collection_method,
-                            auto_advance=False,
-                            line_items_data=[pr_line],
-                            subscription=sub,
+                            billing_reason="subscription_update",
+                            period_start=period_start,
+                            period_end=period_end,
+                            created_at=ts
                         )
-                        self._finalize_invoice(inv)
-                    else:
-                        # create_prorations: store pending for next invoice
-                        pending = self.config.pending_prorations.get(subscription_id, [])
-                        pending.append(pr_line)
-                        self.config.pending_prorations[subscription_id] = pending
+                        self.config.next_invoice_number += 1
+                        self.config.invoices[inv.invoice_id] = inv
+                        li.invoice_id = inv.invoice_id
+                        self.config.invoice_line_items[li_id] = li
 
-        return sub.model_dump()
+        return self.retrieve_subscription(subscription_id)
 
     @tool
-    def update_subscription_item(self, item_id: str, quantity: Optional[int] = None,
-                                 proration_behavior: str = "create_prorations") -> dict:
-        """Changes quantity on an existing subscription item.
+    def update_subscription_item(
+        self,
+        item_id: str,
+        quantity: Optional[int] = None,
+        proration_behavior: str = "create_prorations"
+    ) -> dict:
+        """Changes quantity on a subscription item.
 
         Args:
-            item_id: SubscriptionItem ID.
+            item_id: ID of subscription item.
             quantity: New quantity.
-            proration_behavior: create_prorations, always_invoice, none.
+            proration_behavior: Proration mode.
 
         Returns:
-            Updated Subscription object as dict.
+            Updated Subscription object as a dictionary.
+
+        Raises:
+            ITEM_NOT_FOUND: Item not found.
+            INVALID_QUANTITY: Invalid quantity.
         """
         si = self.config.subscription_items.get(item_id)
         if not si:
             raise ValueError("ITEM_NOT_FOUND")
 
-        sub = self._get_subscription(si.subscription_id)
+        sub = self.config.subscriptions.get(si.subscription_id)
         if not sub:
             raise ValueError("SUBSCRIPTION_NOT_FOUND")
 
+        plan = self.config.plans.get(si.plan_id)
+        if plan and plan.usage_type == "metered":
+            raise ValueError("INVALID_QUANTITY")
+
         if quantity is not None:
-            if quantity < 0:
-                raise ValueError("INVALID_QUANTITY")
             old_qty = si.quantity
             si.quantity = quantity
 
-            # Proration
-            if proration_behavior != "none" and old_qty != quantity:
-                now_ts = self._now_ts()
-                plan = self._get_plan(si.plan_id)
-                if plan:
-                    old_amount = self._compute_item_amount(plan, old_qty)
-                    new_amount = self._compute_item_amount(plan, quantity)
-                    period_seconds = si.current_period_end - si.current_period_start
-                    remaining_seconds = si.current_period_end - now_ts
-                    if period_seconds > 0:
-                        credit = -int(old_amount * remaining_seconds / period_seconds)
-                        charge = int(new_amount * remaining_seconds / period_seconds)
-                        net = charge + credit
-                        if net != 0:
-                            pr_line = {
-                                "description": f"Proration for {plan.nickname or plan.plan_id} qty change",
-                                "amount": net,
-                                "currency": sub.currency,
-                                "quantity": 1,
-                                "unit_amount": net,
-                                "period_start": now_ts,
-                                "period_end": si.current_period_end,
-                                "is_proration": True,
-                                "is_discountable": False,
-                                "plan_id": si.plan_id,
-                                "subscription_item_id": item_id,
-                                "type": "proration",
-                            }
-                            if proration_behavior == "always_invoice":
-                                inv = self._create_invoice(
-                                    customer_id=sub.customer_id,
-                                    subscription_id=si.subscription_id,
-                                    billing_reason="subscription_update",
-                                    period_start=sub.current_period_start,
-                                    period_end=sub.current_period_end,
-                                    collection_method=sub.collection_method,
-                                    auto_advance=False,
-                                    line_items_data=[pr_line],
-                                    subscription=sub,
-                                )
-                                self._finalize_invoice(inv)
-                            else:
-                                # create_prorations: store pending for next invoice
-                                pending = self.config.pending_prorations.get(si.subscription_id, [])
-                                pending.append(pr_line)
-                                self.config.pending_prorations[si.subscription_id] = pending
+            if proration_behavior != "none" and quantity != old_qty and plan:
+                now = _now(self.config)
+                ts = _timestamp_str(self.config)
+                credit = _compute_proration_credit(sub, si, quantity, plan, self.config, now)
+                if credit != 0:
+                    li_id = _new_id(self.config, "il_")
+                    li = InvoiceLineItem(
+                        line_item_id=li_id,
+                        invoice_id="proration",
+                        description=f"Proration for {plan.nickname or si.plan_id}",
+                        amount=credit,
+                        currency=sub.currency,
+                        quantity=1,
+                        unit_amount=credit,
+                        period_start=sub.current_period_start,
+                        period_end=sub.current_period_end,
+                        is_proration=True,
+                        is_discountable=False,
+                        plan_id=si.plan_id,
+                        subscription_item_id=item_id,
+                        type="proration"
+                    )
+                    if proration_behavior == "always_invoice":
+                        inv = Invoice(
+                            invoice_id=_new_id(self.config, "in_"),
+                            customer_id=sub.customer_id,
+                            subscription_id=si.subscription_id,
+                            status="draft",
+                            number=str(self.config.next_invoice_number),
+                            currency=sub.currency,
+                            subtotal=credit,
+                            total=credit,
+                            amount_due=credit,
+                            amount_remaining=credit,
+                            collection_method=sub.collection_method,
+                            billing_reason="subscription_update",
+                            period_start=sub.current_period_start,
+                            period_end=sub.current_period_end,
+                            created_at=ts
+                        )
+                        self.config.next_invoice_number += 1
+                        self.config.invoices[inv.invoice_id] = inv
+                        li.invoice_id = inv.invoice_id
+                        self.config.invoice_line_items[li_id] = li
 
-        return sub.model_dump()
+        return self.retrieve_subscription(si.subscription_id)
 
     @tool
-    def remove_subscription_item(self, item_id: str,
-                                 proration_behavior: str = "create_prorations") -> dict:
-        """Removes a subscription item.
+    def remove_subscription_item(
+        self,
+        item_id: str,
+        proration_behavior: str = "create_prorations"
+    ) -> dict:
+        """Removes an item from a subscription.
 
         Args:
-            item_id: SubscriptionItem ID.
-            proration_behavior: create_prorations, always_invoice, none.
+            item_id: ID of subscription item.
+            proration_behavior: Proration mode.
 
         Returns:
-            Updated Subscription object as dict.
+            Updated Subscription object as a dictionary.
+
+        Raises:
+            ITEM_NOT_FOUND: Item not found.
+            LAST_ITEM: Cannot remove the last item.
         """
         si = self.config.subscription_items.get(item_id)
         if not si:
             raise ValueError("ITEM_NOT_FOUND")
 
-        sub = self._get_subscription(si.subscription_id)
+        # Check if last item
+        sub = self.config.subscriptions.get(si.subscription_id)
         if not sub:
             raise ValueError("SUBSCRIPTION_NOT_FOUND")
 
-        current_items = self._get_items_for_subscription(si.subscription_id)
-        if len(current_items) <= 1:
+        remaining = [s for s in self.config.subscription_items.values()
+                     if s.subscription_id == si.subscription_id and s.item_id != item_id]
+        if not remaining:
             raise ValueError("LAST_ITEM")
 
-        # Proration credit (computed BEFORE removing the item)
-        if proration_behavior != "none":
-            now_ts = self._now_ts()
-            plan = self._get_plan(si.plan_id)
-            if plan:
-                amount = self._compute_item_amount(plan, si.quantity)
-                period_seconds = si.current_period_end - si.current_period_start
-                remaining_seconds = si.current_period_end - now_ts
-                if period_seconds > 0:
-                    credit = -int(amount * remaining_seconds / period_seconds)
-                    if credit < 0:
-                        pr_line = {
-                            "description": f"Credit for removed {plan.nickname or plan.plan_id}",
-                            "amount": credit,
-                            "currency": sub.currency,
-                            "quantity": 1,
-                            "unit_amount": credit,
-                            "period_start": now_ts,
-                            "period_end": si.current_period_end,
-                            "is_proration": True,
-                            "is_discountable": False,
-                            "plan_id": si.plan_id,
-                            "subscription_item_id": item_id,
-                            "type": "proration",
-                        }
-                        if proration_behavior == "always_invoice":
-                            inv = self._create_invoice(
-                                customer_id=sub.customer_id,
-                                subscription_id=si.subscription_id,
-                                billing_reason="subscription_update",
-                                period_start=sub.current_period_start,
-                                period_end=sub.current_period_end,
-                                collection_method=sub.collection_method,
-                                auto_advance=False,
-                                line_items_data=[pr_line],
-                                subscription=sub,
-                            )
-                            self._finalize_invoice(inv)
-                        else:
-                            # create_prorations: store pending for next invoice
-                            pending = self.config.pending_prorations.get(si.subscription_id, [])
-                            pending.append(pr_line)
-                            self.config.pending_prorations[si.subscription_id] = pending
+        sub_id = si.subscription_id
+        plan = self.config.plans.get(si.plan_id)
 
-        # Remove the item
-        self.config.subscription_items.pop(item_id, None)
+        # Proration credit for removed item
+        if proration_behavior != "none" and plan:
+            now = _now(self.config)
+            ts = _timestamp_str(self.config)
+            period_start = sub.current_period_start
+            period_end = sub.current_period_end
+            total_duration = period_end - period_start
+            if total_duration > 0:
+                remaining_sec = period_end - now
+                old_total = _get_plan_unit_amount(plan, si.quantity)
+                credit = - (old_total * remaining_sec // total_duration)
+                if credit < 0:
+                    li_id = _new_id(self.config, "il_")
+                    li = InvoiceLineItem(
+                        line_item_id=li_id,
+                        invoice_id="proration",
+                        description=f"Credit for removing {plan.nickname or si.plan_id}",
+                        amount=credit,
+                        currency=sub.currency,
+                        quantity=1,
+                        unit_amount=credit,
+                        period_start=period_start,
+                        period_end=period_end,
+                        is_proration=True,
+                        is_discountable=False,
+                        plan_id=si.plan_id,
+                        subscription_item_id=item_id,
+                        type="proration"
+                    )
+                    if proration_behavior == "always_invoice":
+                        inv = Invoice(
+                            invoice_id=_new_id(self.config, "in_"),
+                            customer_id=sub.customer_id,
+                            subscription_id=sub_id,
+                            status="draft",
+                            number=str(self.config.next_invoice_number),
+                            currency=sub.currency,
+                            subtotal=credit,
+                            total=credit,
+                            amount_due=credit,
+                            amount_remaining=credit,
+                            collection_method=sub.collection_method,
+                            billing_reason="subscription_update",
+                            period_start=period_start,
+                            period_end=period_end,
+                            created_at=ts
+                        )
+                        self.config.next_invoice_number += 1
+                        self.config.invoices[inv.invoice_id] = inv
+                        li.invoice_id = inv.invoice_id
+                        self.config.invoice_line_items[li_id] = li
 
-        return sub.model_dump()
+        del self.config.subscription_items[item_id]
+        return self.retrieve_subscription(sub_id)
+
+    # -----------------------------------------------------------------------
+    # Usage Recording
+    # -----------------------------------------------------------------------
 
     @tool
-    def create_usage_record(self, subscription_item_id: str, quantity: int,
-                            timestamp: Optional[int] = None,
-                            action: str = "increment") -> dict:
+    def create_usage_record(
+        self,
+        subscription_item_id: str,
+        quantity: int,
+        timestamp: Optional[int] = None,
+        action: str = "increment"
+    ) -> dict:
         """Records usage for a metered subscription item.
 
         Args:
-            subscription_item_id: SubscriptionItem ID.
+            subscription_item_id: ID of metered subscription item.
             quantity: Usage quantity.
-            timestamp: Unix timestamp (default now).
+            timestamp: Unix timestamp of usage.
             action: increment or set.
 
         Returns:
-            UsageRecord object as dict.
+            UsageRecord object as a dictionary.
+
+        Raises:
+            ITEM_NOT_FOUND: Item not found.
+            ITEM_NOT_METERED: Item is not metered.
+            TIMESTAMP_OUTSIDE_PERIOD: Timestamp outside billing period.
         """
         si = self.config.subscription_items.get(subscription_item_id)
         if not si:
             raise ValueError("ITEM_NOT_FOUND")
 
-        plan = self._get_plan(si.plan_id)
+        plan = self.config.plans.get(si.plan_id)
         if not plan or plan.usage_type != "metered":
-            raise ValueError("ITEM_NOT_METERED")
+            raise ValueError("ITEM_NOT_METERED")  # G15
 
-        sub = self._get_subscription(si.subscription_id)
-        if not sub or sub.status not in ("active", "trialing"):
-            raise ValueError("SUBSCRIPTION_NOT_ACTIVE")
+        now = _now(self.config)
+        ts = timestamp if timestamp is not None else now
 
-        ts = timestamp if timestamp is not None else self._now_ts()
         if ts < si.current_period_start or ts > si.current_period_end:
             raise ValueError("TIMESTAMP_OUTSIDE_PERIOD")
 
-        now_str = self._now_str()
-        record_id = self._next_id("mbur_")
-        record = UsageRecord(
-            record_id=record_id,
+        sub = self.config.subscriptions.get(si.subscription_id)
+        if sub and sub.status not in ("active", "trialing"):
+            raise ValueError("TIMESTAMP_OUTSIDE_PERIOD")
+
+        ts_str = _timestamp_str(self.config)
+        rid = _new_id(self.config, "mbur_")
+        ur = UsageRecord(
+            record_id=rid,
             subscription_item_id=subscription_item_id,
             quantity=quantity,
             timestamp=ts,
             action=action,
-            created_at=now_str,
+            created_at=ts_str
         )
-        self.config.usage_records[record_id] = record
-        return record.model_dump()
+        self.config.usage_records[rid] = ur
+        return ur.model_dump()
 
     @tool
     def get_usage_summary(self, subscription_item_id: str) -> dict:
         """Returns total usage for a metered subscription item in the current period.
 
         Args:
-            subscription_item_id: SubscriptionItem ID.
+            subscription_item_id: ID of metered subscription item.
 
         Returns:
-            Dict with total_quantity, records_count, period_start, period_end.
+            Dictionary with total_quantity, records_count, period_start, period_end.
+
+        Raises:
+            ITEM_NOT_FOUND: Item not found.
+            ITEM_NOT_METERED: Item is not metered.
         """
         si = self.config.subscription_items.get(subscription_item_id)
         if not si:
             raise ValueError("ITEM_NOT_FOUND")
 
-        plan = self._get_plan(si.plan_id)
+        plan = self.config.plans.get(si.plan_id)
         if not plan or plan.usage_type != "metered":
             raise ValueError("ITEM_NOT_METERED")
 
-        records = []
+        total = 0
+        count = 0
         for ur in self.config.usage_records.values():
-            if ur.subscription_item_id == subscription_item_id and si.current_period_start <= ur.timestamp <= si.current_period_end:
-                records.append(ur)
-        records.sort(key=lambda r: r.timestamp)
-        total_qty = 0
-        for r in records:
-            if r.action == "set":
-                total_qty = r.quantity
-            else:
-                total_qty += r.quantity
-        records_count = len(records)
+            if ur.subscription_item_id == subscription_item_id and ur.timestamp >= si.current_period_start and ur.timestamp <= si.current_period_end:
+                count += 1
+                if ur.action == "set":
+                    total = ur.quantity
+                else:
+                    total += ur.quantity
 
         return {
-            "total_quantity": total_qty,
-            "records_count": records_count,
+            "total_quantity": total,
+            "records_count": count,
             "period_start": si.current_period_start,
-            "period_end": si.current_period_end,
+            "period_end": si.current_period_end
         }
 
+    # -----------------------------------------------------------------------
+    # Invoice Operations
+    # -----------------------------------------------------------------------
+
     @tool
-    def preview_invoice(self, customer_id: Optional[str] = None,
-                        subscription_id: Optional[str] = None,
-                        items: Optional[list] = None,
-                        coupon_ids: Optional[list] = None,
-                        proration_date: Optional[int] = None) -> dict:
-        """Previews the upcoming invoice, optionally simulating changes.
+    def preview_invoice(
+        self,
+        customer_id: Optional[str] = None,
+        subscription_id: Optional[str] = None,
+        items: Optional[list] = None,
+        coupon_ids: Optional[list] = None,
+        proration_date: Optional[int] = None
+    ) -> dict:
+        """Previews what the next invoice would look like.
 
         Args:
-            customer_id: Customer ID.
-            subscription_id: Subscription ID.
+            customer_id: ID of customer.
+            subscription_id: ID of subscription.
             items: Simulated item changes.
-            coupon_ids: Simulated coupon set.
-            proration_date: Unix timestamp for proration anchor.
+            coupon_ids: Simulated coupon IDs.
+            proration_date: Unix timestamp for proration calculation.
 
         Returns:
-            Invoice object (prefixed 'upcoming_in_') as dict.
+            Simulated Invoice object as a dictionary (prefixed 'upcoming_in_').
+
+        Raises:
+            CUSTOMER_NOT_FOUND: Customer not found.
+            SUBSCRIPTION_NOT_FOUND: Subscription not found.
         """
-        if subscription_id:
-            sub = self._get_subscription(subscription_id)
-            if not sub:
-                raise ValueError("SUBSCRIPTION_NOT_FOUND")
-            customer_id = sub.customer_id
-        elif customer_id:
-            cust = self._get_customer(customer_id)
-            if not cust:
-                raise ValueError("CUSTOMER_NOT_FOUND")
-        else:
-            raise ValueError("Either customer_id or subscription_id required")
+        if not subscription_id and not customer_id:
+            raise ValueError("SUBSCRIPTION_NOT_FOUND")
 
-        preview_id = "upcoming_" + self._next_id("in_")
-        now_ts = self._now_ts()
-        now_str = self._now_str()
+        sub = self.config.subscriptions.get(subscription_id) if subscription_id else None
+        if not sub:
+            # Find first subscription for customer
+            for s in self.config.subscriptions.values():
+                if s.customer_id == customer_id:
+                    sub = s
+                    break
+        if not sub:
+            raise ValueError("SUBSCRIPTION_NOT_FOUND")
 
-        # Determine period
-        if subscription_id:
-            sub = self._get_subscription(subscription_id)
-            period_start = sub.current_period_start if sub else now_ts
-            period_end = sub.current_period_end if sub else (now_ts + 2592000)
-        else:
-            period_start = now_ts
-            period_end = now_ts + 2592000
-
-        # Build line items from subscription items
-        line_items_data = []
-        if subscription_id and not items:
-            sub_items = self._get_items_for_subscription(subscription_id)
-            line_items_data = self._generate_period_line_items(
-                sub, sub_items, period_start, period_end
-            )
-
-        # Compute totals
-        subtotal = sum(li.get("amount", 0) for li in line_items_data)
-
-        # Apply discounts if coupon_ids provided
-        total_discounts = 0
-        if coupon_ids:
-            discountable_amount = sum(li["amount"] for li in line_items_data
-                                      if li.get("is_discountable", True) and li["amount"] > 0)
-            for cid in coupon_ids:
-                coup = self.config.coupons.get(cid)
-                if not coup:
-                    continue
-                if coup.percent_off is not None:
-                    disc_amt = int(discountable_amount * coup.percent_off / 100)
-                elif coup.amount_off is not None:
-                    disc_amt = min(coup.amount_off, discountable_amount)
-                else:
-                    continue
-                total_discounts += disc_amt
-
-        total = subtotal - total_discounts
-
-        inv = Invoice(
-            invoice_id=preview_id,
-            customer_id=customer_id or "",
-            subscription_id=subscription_id,
-            status="draft",
-            number="upcoming",
-            currency="usd",
-            subtotal=subtotal,
-            total_discounts=total_discounts,
-            total=total,
-            amount_due=total,
-            amount_remaining=total,
-            billing_reason="subscription_cycle",
-            period_start=period_start,
-            period_end=period_end,
-            created_at=now_str,
-        )
-        result = inv.model_dump()
-        result["line_items"] = line_items_data
-        return result
+        # G17: Return simulated invoice
+        now = _now(self.config)
+        inv = _generate_invoice(sub, [si for si in self.config.subscription_items.values()
+                                       if si.subscription_id == sub.subscription_id],
+                                "subscription_cycle", self.config, now, is_preview=True)
+        # Override ID to use upcoming prefix
+        inv.invoice_id = f"upcoming_in_{self.config.id_counter}"
+        self.config.id_counter += 1
+        return inv.model_dump()
 
     @tool
     def finalize_invoice(self, invoice_id: str) -> dict:
         """Finalizes a draft invoice, transitioning it to 'open'.
 
         Args:
-            invoice_id: Invoice ID.
+            invoice_id: ID of invoice.
 
         Returns:
-            Updated Invoice object as dict.
+            Invoice object as a dictionary.
+
+        Raises:
+            INVOICE_NOT_FOUND: Invoice not found.
+            INVOICE_NOT_DRAFT: Invoice is not in draft status.
         """
-        invoice = self.config.invoices.get(invoice_id)
-        if not invoice:
+        inv = self.config.invoices.get(invoice_id)
+        if not inv:
             raise ValueError("INVOICE_NOT_FOUND")
-        if invoice.status != "draft":
+        if inv.status != "draft":
             raise ValueError("INVOICE_NOT_DRAFT")
 
-        self._finalize_invoice(invoice)
-        return invoice.model_dump()
+        inv.status = "open"
+
+        # G14: If auto_advance and charge_automatically, attempt payment
+        if inv.auto_advance and inv.collection_method == "charge_automatically" and inv.amount_due > 0:
+            sub = self.config.subscriptions.get(inv.subscription_id) if inv.subscription_id else None
+            rng_seed = f"finalize_{invoice_id}_{self.config.id_counter}"
+            self.config.id_counter += 1
+            rng = random.Random(rng_seed)
+            if rng.random() < 0.9 and (sub is None or sub.default_payment_method):
+                inv.amount_paid = inv.total
+                inv.amount_remaining = 0
+                inv.status = "paid"
+                inv.paid_at = _now(self.config)
+                if sub and sub.status == "past_due":
+                    sub.status = "active"
+            else:
+                # Payment failed
+                if sub:
+                    sub.status = "past_due"
+                    _schedule_dunning(inv, sub, self.config, _now(self.config))
+
+        return inv.model_dump()
 
     @tool
-    def pay_invoice(self, invoice_id: str) -> dict:
+    def pay_invoice(
+        self,
+        invoice_id: str,
+        payment_method: Optional[str] = None
+    ) -> dict:
         """Attempts to pay an open invoice.
 
         Args:
-            invoice_id: Invoice ID.
+            invoice_id: ID of invoice.
+            payment_method: Payment method id.
 
         Returns:
-            Updated Invoice object as dict.
+            Invoice object as a dictionary.
+
+        Raises:
+            INVOICE_NOT_FOUND: Invoice not found.
+            INVOICE_NOT_OPEN: Invoice is not open.
+            INVOICE_ALREADY_PAID: Invoice already paid.
+            PAYMENT_FAILED: Payment failed.
+            NO_PAYMENT_METHOD: No payment method.
         """
-        invoice = self.config.invoices.get(invoice_id)
-        if not invoice:
+        inv = self.config.invoices.get(invoice_id)
+        if not inv:
             raise ValueError("INVOICE_NOT_FOUND")
-        if invoice.status == "paid":
+        if inv.status == "paid":
             raise ValueError("INVOICE_ALREADY_PAID")
-        if invoice.status != "open":
+        if inv.status != "open":
             raise ValueError("INVOICE_NOT_OPEN")
-        if invoice.amount_due <= 0:
-            invoice.status = "paid"
-            invoice.amount_paid = 0
-            invoice.amount_remaining = 0
-            invoice.paid_at = self._now_ts()
-            return invoice.model_dump()
 
-        result = self._try_process_payment(invoice)
-        if result == "failure":
+        sub = self.config.subscriptions.get(inv.subscription_id) if inv.subscription_id else None
+        pm = payment_method or (sub.default_payment_method if sub else None)
+
+        if not pm:
+            raise ValueError("NO_PAYMENT_METHOD")
+
+        # G13: 90% success rate
+        rng_seed = f"pay_{invoice_id}_{self.config.id_counter}"
+        self.config.id_counter += 1
+        rng = random.Random(rng_seed)
+        if rng.random() < 0.9:
+            inv.amount_paid = inv.total
+            inv.amount_remaining = 0
+            inv.status = "paid"
+            inv.paid_at = _now(self.config)
+            if sub and sub.status == "past_due":
+                sub.status = "active"
+            return inv.model_dump()
+        else:
             raise ValueError("PAYMENT_FAILED")
-
-        return invoice.model_dump()
 
     @tool
     def void_invoice(self, invoice_id: str) -> dict:
         """Voids an open invoice.
 
         Args:
-            invoice_id: Invoice ID.
+            invoice_id: ID of invoice.
 
         Returns:
-            Updated Invoice object as dict.
+            Invoice object as a dictionary.
+
+        Raises:
+            INVOICE_NOT_FOUND: Invoice not found.
+            INVOICE_NOT_OPEN: Invoice is not open.
+            INVOICE_ALREADY_PAID: Invoice already paid.
         """
-        invoice = self.config.invoices.get(invoice_id)
-        if not invoice:
+        inv = self.config.invoices.get(invoice_id)
+        if not inv:
             raise ValueError("INVOICE_NOT_FOUND")
-        if invoice.status == "paid":
+        if inv.status == "paid":
             raise ValueError("INVOICE_ALREADY_PAID")
-        if invoice.status != "open":
+        if inv.status not in ("open", "draft", "uncollectible"):
             raise ValueError("INVOICE_NOT_OPEN")
 
-        invoice.status = "void"
-        invoice.voided_at = self._now_ts()
-        return invoice.model_dump()
+        inv.status = "void"
+        inv.voided_at = _now(self.config)
+        return inv.model_dump()
 
     @tool
     def retrieve_invoice(self, invoice_id: str) -> dict:
-        """Retrieves a single Invoice with its line items.
+        """Returns full Invoice object with line items.
 
         Args:
-            invoice_id: Invoice ID.
+            invoice_id: ID of invoice.
 
         Returns:
-            Invoice object as dict with line_items.
-        """
-        invoice = self.config.invoices.get(invoice_id)
-        if not invoice:
-            raise ValueError("INVOICE_NOT_FOUND")
+            Invoice object as a dictionary with line_items.
 
-        result = invoice.model_dump()
+        Raises:
+            INVOICE_NOT_FOUND: Invoice not found.
+        """
+        inv = self.config.invoices.get(invoice_id)
+        if not inv:
+            raise ValueError("INVOICE_NOT_FOUND")
+        result = inv.model_dump()
         line_items = [li.model_dump() for li in self.config.invoice_line_items.values()
                       if li.invoice_id == invoice_id]
         result["line_items"] = line_items
         return result
 
     @tool
-    def list_invoices(self, customer_id: Optional[str] = None,
-                      subscription_id: Optional[str] = None,
-                      status: Optional[str] = None,
-                      date_from: Optional[str] = None,
-                      date_to: Optional[str] = None,
-                      limit: int = 20,
-                      starting_after: Optional[str] = None) -> list:
+    def list_invoices(
+        self,
+        customer_id: Optional[str] = None,
+        subscription_id: Optional[str] = None,
+        status: Optional[str] = None,
+        date_from: Optional[str] = None,
+        date_to: Optional[str] = None,
+        limit: int = 20,
+        starting_after: Optional[str] = None
+    ) -> dict:
         """Lists invoices with filters.
 
         Args:
             customer_id: Filter by customer.
             subscription_id: Filter by subscription.
             status: Filter by status.
-            date_from: Start date (ISO 8601).
-            date_to: End date (ISO 8601).
-            limit: Max items (1-100).
-            starting_after: Cursor (invoice_id).
+            date_from: Start date filter.
+            date_to: End date filter.
+            limit: Max results (1-100).
+            starting_after: Cursor for pagination.
 
         Returns:
-            List of Invoice dicts.
+            Dictionary with 'data' list and 'has_more' boolean.
         """
+        limit = max(1, min(100, limit))
         items = list(self.config.invoices.values())
         if customer_id is not None:
-            items = [inv for inv in items if inv.customer_id == customer_id]
+            items = [i for i in items if i.customer_id == customer_id]
         if subscription_id is not None:
-            items = [inv for inv in items if inv.subscription_id == subscription_id]
+            items = [i for i in items if i.subscription_id == subscription_id]
         if status is not None:
-            items = [inv for inv in items if inv.status == status]
-
-        items.sort(key=lambda inv: inv.invoice_id)
-
+            items = [i for i in items if i.status == status]
+        items.sort(key=lambda x: x.invoice_id)
         if starting_after:
             idx = 0
             for i, inv in enumerate(items):
@@ -2238,76 +2603,70 @@ class SubscriptionManagement:
                     idx = i + 1
                     break
             items = items[idx:]
+        has_more = len(items) > limit
+        items = items[:limit]
+        return {"data": [i.model_dump() for i in items], "has_more": has_more}
 
-        limit = max(1, min(limit, 100))
-        return [inv.model_dump() for inv in items[:limit]]
-
-    @tool
-    def list_discounts(self, customer_id: Optional[str] = None,
-                       subscription_id: Optional[str] = None) -> list:
-        """Lists discounts with optional filtering.
-
-        Args:
-            customer_id: Filter by customer.
-            subscription_id: Filter by subscription.
-
-        Returns:
-            List of Discount dicts.
-        """
-        items = list(self.config.discounts.values())
-        if customer_id is not None:
-            items = [d for d in items if d.customer_id == customer_id]
-        if subscription_id is not None:
-            items = [d for d in items if d.subscription_id == subscription_id]
-        items.sort(key=lambda d: d.discount_id)
-        return [d.model_dump() for d in items]
+    # -----------------------------------------------------------------------
+    # Discount Management
+    # -----------------------------------------------------------------------
 
     @tool
     def apply_coupon_to_subscription(self, subscription_id: str, coupon_id: str) -> dict:
         """Applies a coupon to a subscription.
 
         Args:
-            subscription_id: Subscription ID.
-            coupon_id: Coupon ID.
+            subscription_id: ID of subscription.
+            coupon_id: ID of coupon.
 
         Returns:
-            Discount object as dict.
+            Discount object as a dictionary.
+
+        Raises:
+            SUBSCRIPTION_NOT_FOUND: Subscription not found.
+            COUPON_NOT_FOUND: Coupon not found.
+            COUPON_EXPIRED: Coupon expired.
+            COUPON_EXHAUSTED: Coupon exhausted.
+            COUPON_ALREADY_APPLIED: Coupon already applied.
         """
-        sub = self._get_subscription(subscription_id)
+        sub = self.config.subscriptions.get(subscription_id)
         if not sub:
             raise ValueError("SUBSCRIPTION_NOT_FOUND")
 
-        coup = self.config.coupons.get(coupon_id)
-        if not coup:
+        coupon = self.config.coupons.get(coupon_id)
+        if not coupon:
             raise ValueError("COUPON_NOT_FOUND")
 
-        # Check already applied
-        for d in self.config.discounts.values():
-            if d.subscription_id == subscription_id and d.coupon_id == coupon_id:
-                raise ValueError("COUPON_ALREADY_APPLIED")
+        now = _now(self.config)
 
-        err = self._validate_coupon_for_subscription(coup, sub)
-        if err:
-            raise ValueError(err)
+        # G9: Max redemptions check
+        if coupon.max_redemptions is not None and coupon.times_redeemed >= coupon.max_redemptions:
+            raise ValueError("COUPON_EXHAUSTED")
 
-        coup.times_redeemed += 1
-        now_ts = self._now_ts()
-        disc_id = self._next_id("di_")
-        disc = Discount(
-            discount_id=disc_id,
-            coupon_id=coupon_id,
-            customer_id=sub.customer_id,
-            subscription_id=subscription_id,
-            start_date=now_ts,
-            coupon_snapshot={
-                "percent_off": coup.percent_off,
-                "amount_off": coup.amount_off,
-                "currency": coup.currency,
-                "duration": coup.duration,
-                "duration_in_months": coup.duration_in_months,
-            },
-        )
-        self.config.discounts[disc_id] = disc
+        # G10: redeem_by check
+        if coupon.redeem_by is not None and now > coupon.redeem_by:
+            raise ValueError("COUPON_EXPIRED")
+
+        # G11: applies_to_products check
+        if coupon.applies_to_products is not None:
+            items = [si for si in self.config.subscription_items.values() if si.subscription_id == subscription_id]
+            plan_ids = [si.plan_id for si in items]
+            plans = [self.config.plans.get(pid) for pid in plan_ids if self.config.plans.get(pid)]
+            prod_ids = [p.product_id for p in plans if p]
+            if not any(pid in coupon.applies_to_products for pid in prod_ids):
+                raise ValueError("COUPON_EXPIRED")
+
+        # G21: Currency check for amount_off
+        if coupon.amount_off is not None and coupon.currency and coupon.currency != sub.currency:
+            raise ValueError("COUPON_EXPIRED")
+
+        # Check not already applied
+        for disc in self.config.discounts.values():
+            if disc.subscription_id == subscription_id and disc.coupon_id == coupon_id:
+                if disc.end_date is None or now <= disc.end_date:
+                    raise ValueError("COUPON_ALREADY_APPLIED")
+
+        disc = _apply_coupon_to_subscription_internal(sub, coupon, self.config, now)
         return disc.model_dump()
 
     @tool
@@ -2315,13 +2674,17 @@ class SubscriptionManagement:
         """Removes a discount from a subscription.
 
         Args:
-            subscription_id: Subscription ID.
-            discount_id: Discount ID to remove.
+            subscription_id: ID of subscription.
+            discount_id: ID of discount to remove.
 
         Returns:
-            Success message.
+            Status dictionary.
+
+        Raises:
+            SUBSCRIPTION_NOT_FOUND: Subscription not found.
+            DISCOUNT_NOT_FOUND: Discount not found.
         """
-        sub = self._get_subscription(subscription_id)
+        sub = self.config.subscriptions.get(subscription_id)
         if not sub:
             raise ValueError("SUBSCRIPTION_NOT_FOUND")
 
@@ -2329,261 +2692,234 @@ class SubscriptionManagement:
         if not disc or disc.subscription_id != subscription_id:
             raise ValueError("DISCOUNT_NOT_FOUND")
 
-        self.config.discounts.pop(discount_id, None)
+        del self.config.discounts[discount_id]
         return {"status": "removed", "discount_id": discount_id}
 
+    # -----------------------------------------------------------------------
+    # Dunning / Payment Recovery
+    # -----------------------------------------------------------------------
+
     @tool
-    def get_dunning_attempts(self, invoice_id: str) -> list:
-        """Gets the dunning retry history for an invoice.
+    def get_dunning_attempts(self, invoice_id: str) -> dict:
+        """Returns dunning retry history for an invoice.
 
         Args:
-            invoice_id: Invoice ID.
+            invoice_id: ID of invoice.
 
         Returns:
-            List of DunningAttempt dicts.
+            Dictionary with 'data' list of DunningAttempt objects.
+
+        Raises:
+            INVOICE_NOT_FOUND: Invoice not found.
         """
-        invoice = self.config.invoices.get(invoice_id)
-        if not invoice:
+        inv = self.config.invoices.get(invoice_id)
+        if not inv:
             raise ValueError("INVOICE_NOT_FOUND")
 
-        attempts = [a for a in self.config.dunning_attempts.values() if a.invoice_id == invoice_id]
-        attempts.sort(key=lambda a: a.attempt_number)
-        return [a.model_dump() for a in attempts]
+        attempts = [a.model_dump() for a in self.config.dunning_attempts.values()
+                    if a.invoice_id == invoice_id]
+        attempts.sort(key=lambda x: x["attempt_number"])
+        return {"data": attempts}
 
     @tool
     def retry_invoice(self, invoice_id: str) -> dict:
         """Manually triggers a retry attempt for a past_due invoice.
 
         Args:
-            invoice_id: Invoice ID.
+            invoice_id: ID of invoice.
 
         Returns:
-            DunningAttempt object as dict.
+            Status dictionary.
+
+        Raises:
+            INVOICE_NOT_FOUND: Invoice not found.
+            INVOICE_NOT_PAST_DUE: Invoice is not past due.
+            MAX_RETRIES_EXCEEDED: Maximum retries exceeded.
         """
-        invoice = self.config.invoices.get(invoice_id)
-        if not invoice:
+        inv = self.config.invoices.get(invoice_id)
+        if not inv:
             raise ValueError("INVOICE_NOT_FOUND")
 
-        if invoice.status != "open":
+        sub = self.config.subscriptions.get(inv.subscription_id) if inv.subscription_id else None
+        if not sub or sub.status != "past_due":
             raise ValueError("INVOICE_NOT_PAST_DUE")
 
-        # Check existing attempts
+        now = _now(self.config)
         existing = [a for a in self.config.dunning_attempts.values() if a.invoice_id == invoice_id]
-        if len(existing) >= 4:
+        max_attempt = max([a.attempt_number for a in existing], default=0)
+
+        # G12: Max 4 retries
+        if max_attempt >= 4:
             raise ValueError("MAX_RETRIES_EXCEEDED")
 
-        now_ts = self._now_ts()
-        attempt_number = len(existing) + 1
-        attempt_id = self._next_id("dun_")
+        # Simulate retry
+        next_num = max_attempt + 1
+        rng_seed = f"retry_{invoice_id}_{next_num}_{self.config.id_counter}"
+        self.config.id_counter += 1
+        rng = random.Random(rng_seed)
 
         attempt = DunningAttempt(
-            attempt_id=attempt_id,
+            attempt_id=_new_id(self.config, "dun_"),
             invoice_id=invoice_id,
-            subscription_id=invoice.subscription_id or "",
-            attempt_number=attempt_number,
+            subscription_id=sub.subscription_id,
+            attempt_number=next_num,
             status="pending",
-            scheduled_at=now_ts,
-            attempted_at=now_ts,
-            created_at=self._now_str(),
+            scheduled_at=now,
+            created_at=_timestamp_str(self.config)
         )
 
-        # Simulate payment attempt
-        if self._payment_succeeds(invoice_id + "_retry_" + str(attempt_number)):
+        if rng.random() < 0.3:  # 30% success on retry
             attempt.status = "succeeded"
-            invoice.status = "paid"
-            invoice.amount_paid = invoice.amount_due
-            invoice.amount_remaining = 0
-            invoice.paid_at = now_ts
-
-            if invoice.subscription_id:
-                sub = self._get_subscription(invoice.subscription_id)
-                if sub and sub.status == "past_due":
-                    sub.status = "active"
+            attempt.attempted_at = now
+            inv.amount_paid = inv.total
+            inv.amount_remaining = 0
+            inv.status = "paid"
+            inv.paid_at = now
+            sub.status = "active"
         else:
             attempt.status = "failed"
+            attempt.attempted_at = now
             attempt.error_code = "card_declined"
 
-            # If this was the last attempt, transition subscription to unpaid
-            if attempt_number >= 4:
-                if invoice.subscription_id:
-                    sub = self._get_subscription(invoice.subscription_id)
-                    if sub:
-                        sub.status = "unpaid"
-                        sub.canceled_at = now_ts
-                        sub.ended_at = now_ts
+            # If 4th attempt failed, cancel
+            if next_num >= 4:
+                sub.status = "canceled"
+                sub.canceled_at = now
+                sub.ended_at = now
 
-        self.config.dunning_attempts[attempt_id] = attempt
-        return attempt.model_dump()
+        self.config.dunning_attempts[attempt.attempt_id] = attempt
+        return {"status": "retry_completed", "attempt_number": next_num, "attempt": attempt.model_dump()}
+
+    # -----------------------------------------------------------------------
+    # Simulation / Admin
+    # -----------------------------------------------------------------------
 
     @tool
-    def advance_time(self, subscription_id: Optional[str] = None, days: int = 1,
-                     process_events: bool = True) -> dict:
+    def advance_time(
+        self,
+        days: int,
+        subscription_id: Optional[str] = None,
+        process_events: bool = True
+    ) -> dict:
         """Simulates time passing, triggering billing cycle events.
 
         Args:
-            subscription_id: Specific subscription to advance.
             days: Number of days to advance (1-365).
-            process_events: Whether to process billing events.
+            subscription_id: If provided, advance only this subscription.
+            process_events: Whether to generate invoices and process dunning.
 
         Returns:
-            Summary of changes.
+            Status dictionary with events processed.
         """
-        if days < 1 or days > 365:
-            raise ValueError("days must be 1-365")
+        days = max(1, min(365, days))
+        seconds = _days_to_seconds(days)
+        old_time = self.config.current_time
+        self.config.current_time += seconds
+        now = self.config.current_time
 
-        now_ts = self._now_ts()
-        new_ts = now_ts + days * 86400
-        self.config.current_time = new_ts
-
-        events_processed = []
+        events = []
 
         if process_events:
-            # Expire incomplete subscriptions (unpaid for > 1 day)
-            for sub in list(self.config.subscriptions.values()):
-                if sub.status == "incomplete" and days >= 1:
-                    sub.status = "incomplete_expired"
-                    sub.ended_at = self._now_ts()
-                    events_processed.append(f"Subscription {sub.subscription_id} expired (incomplete)")
-
-            # Process subscriptions
-            subs_to_check = []
+            subs_to_process = []
             if subscription_id:
-                sub = self._get_subscription(subscription_id)
+                sub = self.config.subscriptions.get(subscription_id)
                 if sub:
-                    subs_to_check = [sub]
+                    subs_to_process = [sub]
             else:
-                subs_to_check = list(self.config.subscriptions.values())
+                subs_to_process = list(self.config.subscriptions.values())
 
-            for sub in subs_to_check:
-                # Check trial endings
-                if sub.status == "trialing" and sub.trial_end and new_ts >= sub.trial_end:
+            for sub in subs_to_process:
+                if sub.status in ("canceled", "unpaid", "incomplete_expired"):
+                    continue
+
+                # Check if trial has ended
+                if sub.status == "trialing" and sub.trial_end and now >= sub.trial_end:
+                    # G8: Trial ends - check payment method
                     if sub.default_payment_method:
                         sub.status = "active"
-                        # Generate first real invoice
-                        items = self._get_items_for_subscription(sub.subscription_id)
-                        line_items = self._generate_period_line_items(sub, items, sub.trial_end, sub.current_period_end)
-                        inv = self._create_invoice(
-                            customer_id=sub.customer_id,
-                            subscription_id=sub.subscription_id,
-                            billing_reason="subscription_cycle",
-                            period_start=sub.trial_end,
-                            period_end=sub.current_period_end,
-                            collection_method=sub.collection_method,
-                            auto_advance=(sub.collection_method == "charge_automatically"),
-                            line_items_data=line_items,
-                            subscription=sub,
-                        )
-                        sub.latest_invoice_id = inv.invoice_id
-                        if sub.collection_method == "charge_automatically":
-                            self._finalize_invoice(inv)
-                        events_processed.append(f"Trial ended for {sub.subscription_id}")
+                        events.append(f"trial_ended: {sub.subscription_id} -> active")
+                        # Generate first paid invoice
+                        items = [si for si in self.config.subscription_items.values()
+                                 if si.subscription_id == sub.subscription_id]
+                        _create_invoice_and_finalize(sub, items, "subscription_cycle", self.config, now)
+                        events.append(f"invoice_generated: {sub.subscription_id} (post-trial)")
                     else:
                         sub.status = "paused"
-                        events_processed.append(f"Trial ended, no payment method - paused {sub.subscription_id}")
+                        events.append(f"trial_ended: {sub.subscription_id} -> paused (no payment method)")
 
-                # Check billing cycles
-                if sub.status in ("active", "trialing") and new_ts >= sub.current_period_end:
-                    # Generate renewal invoice
-                    old_start = sub.current_period_start
-                    old_end = sub.current_period_end
-                    new_start = old_end
-                    plan = None
-                    items = self._get_items_for_subscription(sub.subscription_id)
-                    if items:
-                        first_item = items[0]
-                        plan = self._get_plan(first_item.plan_id)
-
-                    if plan:
-                        new_end = new_start + self._seconds_in_interval(plan.interval, plan.interval_count)
-                    else:
-                        new_end = new_start + 2592000
-
-                    sub.current_period_start = new_start
-                    sub.current_period_end = new_end
-
-                    # Update items' periods
-                    for si in items:
-                        si.current_period_start = new_start
-                        si.current_period_end = new_end
-
+                # Check if billing period has ended
+                if sub.status in ("active", "past_due") and now >= sub.current_period_end:
                     # Check cancel_at_period_end
                     if sub.cancel_at_period_end:
                         sub.status = "canceled"
-                        sub.canceled_at = new_ts
-                        sub.ended_at = new_ts
-                        events_processed.append(f"Subscription {sub.subscription_id} canceled at period end")
+                        sub.canceled_at = sub.current_period_end
+                        sub.ended_at = sub.current_period_end
+                        events.append(f"canceled_at_period_end: {sub.subscription_id}")
                         continue
 
-                    # Include pending prorations
-                    pending = self.config.pending_prorations.pop(sub.subscription_id, [])
-                    line_items = self._generate_period_line_items(sub, items, new_start, new_end)
-                    line_items.extend(pending)
+                    # Advance period
+                    interval_seconds = _get_interval_seconds(
+                        "month", 1
+                    )  # Default
+                    # Try to get from first plan
+                    items = [si for si in self.config.subscription_items.values()
+                             if si.subscription_id == sub.subscription_id]
+                    if items:
+                        plan = self.config.plans.get(items[0].plan_id)
+                        if plan:
+                            interval_seconds = _get_interval_seconds(plan.interval, plan.interval_count)
 
-                    inv = self._create_invoice(
-                        customer_id=sub.customer_id,
-                        subscription_id=sub.subscription_id,
-                        billing_reason="subscription_cycle",
-                        period_start=new_start,
-                        period_end=new_end,
-                        collection_method=sub.collection_method,
-                        auto_advance=(sub.collection_method == "charge_automatically"),
-                        line_items_data=line_items,
-                        subscription=sub,
-                    )
-                    sub.latest_invoice_id = inv.invoice_id
+                    sub.current_period_start = sub.current_period_end
+                    sub.current_period_end = sub.current_period_start + interval_seconds
 
-                    if sub.collection_method == "charge_automatically":
-                        self._finalize_invoice(inv)
+                    # Update subscription items periods
+                    for si in items:
+                        si.current_period_start = sub.current_period_start
+                        si.current_period_end = sub.current_period_end
 
-                    # Handle coupon duration expiry
-                    for d in list(self.config.discounts.values()):
-                        if d.subscription_id == sub.subscription_id:
-                            coup = self.config.coupons.get(d.coupon_id)
-                            if not coup:
-                                continue
-                            if coup.duration == "once":
-                                self.config.discounts.pop(d.discount_id, None)
-                            elif coup.duration == "repeating" and coup.duration_in_months:
-                                # Count billing cycles elapsed (all invoices regardless of status)
-                                cycle_count = sum(
-                                    1 for inv in self.config.invoices.values()
-                                    if inv.subscription_id == sub.subscription_id
-                                    and inv.billing_reason == "subscription_cycle"
-                                )
-                                if cycle_count >= coup.duration_in_months:
-                                    self.config.discounts.pop(d.discount_id, None)
+                    # Generate invoice for the new period
+                    invoice = _create_invoice_and_finalize(sub, items, "subscription_cycle", self.config, now)
+                    events.append(f"invoice_generated: {sub.subscription_id} (new period, {invoice.invoice_id})")
 
-                    events_processed.append(f"Billing cycle for {sub.subscription_id}")
-
-                # Check dunning
-                if sub.status == "past_due":
-                    for attempt in list(self.config.dunning_attempts.values()):
-                        if attempt.subscription_id == sub.subscription_id and attempt.status == "pending" and new_ts >= attempt.scheduled_at:
-                            # Execute dunning attempt
-                            attempt.attempted_at = new_ts
-                            invoice = self.config.invoices.get(attempt.invoice_id)
-                            if invoice and self._payment_succeeds(invoice.invoice_id + "_dun_" + str(attempt.attempt_number)):
-                                attempt.status = "succeeded"
-                                invoice.status = "paid"
-                                invoice.amount_paid = invoice.amount_due
-                                invoice.amount_remaining = 0
-                                invoice.paid_at = new_ts
+            # Process dunning - check scheduled attempts
+            for attempt in list(self.config.dunning_attempts.values()):
+                if attempt.status == "pending" and now >= attempt.scheduled_at:
+                    inv = self.config.invoices.get(attempt.invoice_id)
+                    if inv and inv.status == "open" and inv.amount_remaining > 0:
+                        sub = self.config.subscriptions.get(attempt.subscription_id)
+                        # Attempt payment
+                        rng_seed = f"dunning_auto_{attempt.attempt_id}_{self.config.id_counter}"
+                        self.config.id_counter += 1
+                        rng = random.Random(rng_seed)
+                        if rng.random() < 0.3:  # 30% success
+                            attempt.status = "succeeded"
+                            attempt.attempted_at = now
+                            inv.amount_paid = inv.total
+                            inv.amount_remaining = 0
+                            inv.status = "paid"
+                            inv.paid_at = now
+                            if sub:
                                 sub.status = "active"
-                                events_processed.append(f"Dunning succeeded for {sub.subscription_id} (attempt {attempt.attempt_number})")
-                            else:
-                                attempt.status = "failed"
-                                attempt.error_code = "card_declined"
-                                events_processed.append(f"Dunning failed for {sub.subscription_id} (attempt {attempt.attempt_number})")
+                            events.append(f"dunning_success: {attempt.attempt_id}")
+                        else:
+                            attempt.status = "failed"
+                            attempt.attempted_at = now
+                            attempt.error_code = "card_declined"
+                            events.append(f"dunning_failed: {attempt.attempt_id}")
 
-                                if attempt.attempt_number >= 4:
-                                    sub.status = "unpaid"
-                                    sub.ended_at = new_ts
-                                    events_processed.append(f"Subscription {sub.subscription_id} marked unpaid after max dunning")
+                            # If last attempt, cancel
+                            if attempt.attempt_number >= 4:
+                                if sub:
+                                    sub.status = "canceled"
+                                    sub.canceled_at = now
+                                    sub.ended_at = now
+                                    events.append(f"subscription_canceled_after_dunning: {sub.subscription_id}")
 
         return {
-            "advanced_days": days,
-            "new_time": new_ts,
-            "events_processed": events_processed,
+            "old_time": old_time,
+            "new_time": now,
+            "days_advanced": days,
+            "events": events
         }
 
 

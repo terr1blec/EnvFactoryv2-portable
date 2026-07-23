@@ -1,6 +1,6 @@
 {
   "name": "DeepBlue",
-  "description": "A marine aquarium ecosystem simulation where the agent starts with a bare 55-gallon saltwater tank and must establish a stable, healthy reef ecosystem over 90 simulated days. The core challenge involves discovering and managing hidden biogeochemical cycles such as the three-phase nitrogen cycle (ammonia → nitrite → nitrate via bacterial colonies that take days to establish), the interdependent calcium/alkalinity/magnesium chemistry, and delayed-consequence failure modes like disease introduction from unquarantined fish and overfeeding-triggered algae blooms. The agent uses qualitative test kits and must infer exact thresholds from repeated testing. Win condition: 30 consecutive healthy days with no fish or coral deaths and all water parameters in range.",
+  "description": "A closed marine aquarium ecosystem simulation with hidden biogeochemical cycles. The agent starts with a bare tank and must establish a stable reef over 90 simulated days, discovering the nitrogen cycle, interdependent water chemistry, and delayed failure modes through qualitative tests and observable events.",
   "domain": "environment",
   "entities": [
     {
@@ -14,52 +14,37 @@
         {
           "name": "is_active",
           "type": "boolean",
-          "description": "True while episode runs; set false on win, loss (all fish dead or budget depleted) or call limit (250)."
-        },
-        {
-          "name": "total_calls",
-          "type": "integer",
-          "description": "Cumulative tool calls this episode."
+          "description": "True while episode runs; set false on win, loss, or call limit."
         },
         {
           "name": "budget",
           "type": "integer",
-          "description": "Budget units. Spent on fish, coral, equipment, and supplies. Receives subsidies of 100 at day 30 and day 60."
-        },
-        {
-          "name": "temperature_f",
-          "type": "float",
-          "description": "Water temperature in Fahrenheit. Set by adjust_temperature; drifts ±0.5°F per day toward ambient (76°F)."
-        },
-        {
-          "name": "salinity_ppt",
-          "type": "float",
-          "description": "Salinity in parts per thousand; drifts +0.1/day from evaporation."
+          "description": "Budget units (max 500). Spent on livestock, equipment, water changes, and precise tests."
         },
         {
           "name": "consecutive_healthy_days",
           "type": "integer",
-          "description": "Days with all water params in range and no deaths; reset to 0 on any death. Win requires ≥ 30."
+          "description": "Days with all water parameters in range and no deaths. Win requires ≥ 30."
         },
         {
           "name": "total_deaths",
           "type": "integer",
-          "description": "Cumulative livestock deaths."
+          "description": "Cumulative livestock deaths. Resets consecutive_healthy_days to 0 on any death."
         },
         {
           "name": "algae_bloom_type",
           "type": "string",
-          "description": "Current nuisance algae: null, 'diatoms', 'green_hair', 'cyanobacteria', 'dinoflagellates'. Set by advance_time when conditions trigger."
+          "description": "Current nuisance algae: null, 'diatoms', 'green_hair', 'cyanobacteria', 'dinoflagellates'."
         },
         {
           "name": "algae_coverage_pct",
           "type": "float",
-          "description": "Visible surface coverage (0–100). Readable via inspect_tank in qualitative bands."
+          "description": "0–100. Visible surface coverage. Readable via inspect_tank in qualitative bands."
         },
         {
           "name": "disease_active",
           "type": "boolean",
-          "description": "True if a disease outbreak (ich/velvet) is ongoing."
+          "description": "True if an ich or velvet outbreak is ongoing."
         },
         {
           "name": "disease_type",
@@ -67,14 +52,24 @@
           "description": "'ich' or 'velvet' if disease_active."
         },
         {
+          "name": "temperature_f",
+          "type": "float",
+          "description": "Water temperature °F. Set by adjust_temperature; drifts ±0.3°F per day toward 76°F."
+        },
+        {
+          "name": "salinity_ppt",
+          "type": "float",
+          "description": "Salinity in ppt. Drifts +0.1/day from evaporation."
+        },
+        {
           "name": "light_photoperiod_hours",
           "type": "integer",
-          "description": "Hours of light per day (4–16), set by adjust_lighting."
+          "description": "Hours of light per day (4–16). Set by adjust_lighting."
         },
         {
           "name": "light_intensity",
           "type": "string",
-          "description": "'low', 'medium', 'high', set by adjust_lighting."
+          "description": "'low', 'medium', or 'high'. Set by adjust_lighting."
         },
         {
           "name": "last_event_log",
@@ -89,47 +84,47 @@
         {
           "name": "ammonia_ppm",
           "type": "float",
-          "description": "NH3/NH4 concentration (0.0–10.0). Toxic > 0.5."
+          "description": "NH3/NH4 concentration (0.0–10.0). Toxic > 0.5. Produced by waste and decay."
         },
         {
           "name": "nitrite_ppm",
           "type": "float",
-          "description": "NO2 concentration (0.0–10.0). Toxic > 1.0."
+          "description": "NO2 concentration (0.0–10.0). Toxic > 1.0. Produced by ammonia-oxidizing bacteria."
         },
         {
           "name": "nitrate_ppm",
           "type": "float",
-          "description": "NO3 concentration (0.0–100.0). Low toxicity; >20 fuels algae blooms."
+          "description": "NO3 concentration (0.0–100.0). >20 fuels algae."
         },
         {
           "name": "phosphate_ppm",
           "type": "float",
-          "description": "PO4 concentration (0.0–5.0). >0.10 fuels algae blooms."
+          "description": "PO4 concentration (0.0–5.0). >0.10 fuels algae."
         },
         {
           "name": "ph",
           "type": "float",
-          "description": "Acidity (7.6–8.6). Drifts down from CO2 buildup."
+          "description": "7.6–8.6. Drifts down 0.01/day from CO2 buildup."
         },
         {
           "name": "alkalinity_dkh",
           "type": "float",
-          "description": "Carbonate hardness (2–16 dKH). Consumed by coral growth."
+          "description": "2–16 dKH. Consumed by corals; below 4 causes pH instability."
         },
         {
           "name": "calcium_ppm",
           "type": "float",
-          "description": "Ca2+ concentration (200–500). Consumed by coral growth."
+          "description": "200–500 ppm. Consumed by stony corals."
         },
         {
           "name": "magnesium_ppm",
           "type": "float",
-          "description": "Mg2+ concentration (1000–1600). Below 1200 causes calcium/alkalinity precipitation."
+          "description": "1000–1600 ppm. Below 1200 causes precipitation of calcium and alkalinity."
         },
         {
           "name": "oxygen_saturation_pct",
           "type": "float",
-          "description": "DO saturation (60–110%). Drops at high temp and high bioload."
+          "description": "60–110%. Drops at high temp and high bioload."
         }
       ]
     },
@@ -139,22 +134,22 @@
         {
           "name": "ammonia_oxidizer_population",
           "type": "float",
-          "description": "Nitrosomonas-type bacteria population (0–1000). Converts ammonia → nitrite. Growth depends on available ammonia."
+          "description": "Nitrosomonas population (0–1000). Grows with ammonia availability; converts ammonia to nitrite."
         },
         {
           "name": "nitrite_oxidizer_population",
           "type": "float",
-          "description": "Nitrospira-type bacteria population (0–1000). Converts nitrite → nitrate. Grows slower than ammonia oxidizers."
+          "description": "Nitrospira population (0–1000). Grows with nitrite; converts nitrite to nitrate. Grows slower than ammonia-oxidizers."
         },
         {
           "name": "biofilm_maturity",
           "type": "float",
-          "description": "Composite maturity (0.0–1.0) of the biological filter; increases as both bacteria colonize."
+          "description": "0.0–1.0 composite maturity of biological filter. Increases as both bacteria colonize."
         },
         {
           "name": "surface_area_factor",
           "type": "float",
-          "description": "Effective biological surface area multiplier (0.3–2.0). Increased by live rock, sand bed, bio-media."
+          "description": "0.3–2.0. Multiplier for biological processing capacity. Increased by live rock, sand bed, bio media."
         }
       ]
     },
@@ -164,7 +159,7 @@
         {
           "name": "fish_id",
           "type": "string",
-          "description": "Unique identifier: e.g., 'clownfish_01'."
+          "description": "Unique identifier, e.g., 'clownfish_01'."
         },
         {
           "name": "species",
@@ -174,7 +169,7 @@
         {
           "name": "size_cm",
           "type": "float",
-          "description": "Size in cm; affects bioload and aggression."
+          "description": "Size in cm. Determines bioload weight and aggression."
         },
         {
           "name": "health_status",
@@ -184,7 +179,7 @@
         {
           "name": "stress_level",
           "type": "float",
-          "description": "0.0–1.0; at 1.0, fish dies."
+          "description": "0.0–1.0. Increases from poor water quality, aggression, temperature swings. At 1.0, dies."
         },
         {
           "name": "days_in_tank",
@@ -194,12 +189,12 @@
         {
           "name": "hunger_level",
           "type": "float",
-          "description": "0.0–1.0; at 0.7+ stress increases; at 1.0 starves."
+          "description": "0.0–1.0. Increases 0.2/day without feeding. At 0.7+ causes stress; at 1.0 dies of starvation."
         },
         {
           "name": "last_fed_day",
           "type": "integer",
-          "description": "Day of last feeding."
+          "description": "Day of last feeding, reset by feed_fish."
         }
       ]
     },
@@ -209,7 +204,7 @@
         {
           "name": "coral_id",
           "type": "string",
-          "description": "Unique identifier: e.g., 'hammer_01'."
+          "description": "Unique identifier, e.g., 'hammer_01'."
         },
         {
           "name": "species",
@@ -224,27 +219,27 @@
         {
           "name": "growth_pct",
           "type": "float",
-          "description": "0–100; growth completion toward visible size increase."
+          "description": "0–100. Growth completion toward visible size increase."
         },
         {
           "name": "color_quality",
           "type": "string",
-          "description": "'good', 'fading', 'browned', 'bleached'."
+          "description": "'good', 'fading', 'browned', 'bleached'. Reflects nutrient/light balance."
         },
         {
           "name": "coral_type",
           "type": "string",
-          "description": "'SPS', 'LPS', 'soft', 'zoanthid'; affects calcium/alkalinity consumption."
+          "description": "'SPS', 'LPS', 'soft', 'zoanthid'. Determines calcium/alkalinity consumption rate."
         }
       ]
     },
     {
-      "name": "Invertebrate",
+      "name": "Invert",
       "fields": [
         {
           "name": "invert_id",
           "type": "string",
-          "description": "Unique identifier: e.g., 'snail_trochus_01'."
+          "description": "Unique identifier, e.g., 'snail_trochus_01'."
         },
         {
           "name": "species",
@@ -254,7 +249,7 @@
         {
           "name": "is_alive",
           "type": "boolean",
-          "description": "Alive/dead status."
+          "description": "Alive or dead."
         },
         {
           "name": "algae_consumption_rate",
@@ -269,42 +264,42 @@
         {
           "name": "has_protein_skimmer",
           "type": "boolean",
-          "description": "If true, reduces nitrate and phosphate daily."
+          "description": "If true, reduces DOC by 30% per day, slowing nitrate/phosphate buildup."
         },
         {
           "name": "skimmer_efficiency",
           "type": "float",
-          "description": "0.0–1.0; decreases by 0.05/day from clogging; restored by cleaning."
+          "description": "0.0–1.0. Decreases by 0.05/day; restored to 1.0 by cleaning."
         },
         {
           "name": "has_heater",
           "type": "boolean",
-          "description": "Heater present. Maintains temperature within 1°F of setpoint if within 72–84°F."
+          "description": "True by default. Maintains temperature within 1°F of setpoint."
         },
         {
           "name": "has_filter",
           "type": "boolean",
-          "description": "Basic mechanical filter present."
+          "description": "True by default. Basic mechanical filter present."
         },
         {
           "name": "filter_efficiency",
           "type": "float",
-          "description": "0.0–1.0; decreases by 0.05/day; restored by cleaning."
+          "description": "0.0–1.0. Decreases by 0.05/day; restored to 0.8 by cleaning."
         },
         {
           "name": "has_live_rock_lbs",
           "type": "integer",
-          "description": "Pounds of live rock; each 10 lbs adds 0.3 surface_area_factor."
+          "description": "Pounds of live rock. Each 10 lbs adds 0.3 to surface_area_factor."
         },
         {
           "name": "has_sand_bed",
           "type": "boolean",
-          "description": "If true, provides denitrification (1 ppm nitrate/day) and adds 0.1 surface_area_factor."
+          "description": "If true, provides denitrification (reduces nitrate by 1 ppm/day) and adds 0.1 surface_area_factor."
         },
         {
           "name": "has_quarantine_tank",
           "type": "boolean",
-          "description": "If true, new fish have 2% disease introduction chance instead of 15%."
+          "description": "If true, reduces disease introduction chance from 15% to 2%."
         }
       ]
     }
@@ -312,29 +307,22 @@
   "tools": [
     {
       "name": "inspect_tank",
-      "description": "Returns a qualitative snapshot of the tank: day, temperature_f (integer rounded), salinity_ppt (integer rounded), algae_bloom_type, algae_coverage_pct as a band ('none','trace','light','moderate','heavy'), livestock counts (fish_count, coral_count, invert_count, total_deaths), consecutive_healthy_days, equipment_status (skimmer present/absent, filter condition band, live rock lbs), and last_event_log. No parameters, no failures.",
+      "description": "Returns a qualitative snapshot of the aquarium: day, temperature (rounded integer), salinity (rounded integer), algae bloom type and coverage band, livestock counts, consecutive healthy days, equipment status, and last event log. No failures.",
       "parameters": []
     },
     {
       "name": "test_water",
-      "description": "Returns qualitative water parameter readings using a test kit metaphor. Each parameter in qualitative bands (e.g., ammonia: 'undetectable', 'trace', 'low', 'elevated', 'high', 'dangerous'; calcium: 'low', 'moderate', 'good', 'high', 'very high'). pH numeric to one decimal, temperature integer °F, salinity one decimal ppt. No cost. No failures.",
+      "description": "Returns qualitative water parameter readings using a test kit metaphor. Each parameter returned as a qualitative band (e.g., 'undetectable', 'trace', 'low', 'elevated', 'high', 'dangerous'; pH numeric rounded to one decimal). No failures.",
       "parameters": []
     },
     {
       "name": "test_water_precise",
-      "description": "Returns semi-quantitative readings at a cost of 10 budget. Same parameters as test_water but with finer bands (e.g., ammonia bands of 0.25, nitrate bands of 5, etc.). Fails with 'BUDGET EXHAUSTED.' if budget < 10.",
-      "parameters": [
-        {
-          "name": "budget_cost",
-          "type": "integer",
-          "description": "Cost incurred when calling this tool; not a user parameter.",
-          "default": null
-        }
-      ]
+      "description": "Returns semi-quantitative readings at finer resolution (e.g., ammonia in 0.25 ppm bands, nitrate in 5 ppm bands). Costs 10 budget. Fails with 'BUDGET EXHAUSTED.' if budget < 10.",
+      "parameters": []
     },
     {
       "name": "add_fish",
-      "description": "Attempts to introduce a fish to the tank. Checks budget (deducts cost from reference data). If fish count >= max_stocking_level (floor(surface_area_factor * 4)), refuses: 'Biological filter cannot support more fish — ammonia risk too high.' If quarantine_tank is absent, rolls 15% disease introduction (2% with quarantine). If disease introduced, sets disease_active and disease_type after 3-5 day incubation. Checks species compatibility against existing fish; if conflict, returns warning and fish added with elevated initial stress (0.3). Adds fish with unique fish_id, health_status='healthy', stress_level=0.1 (0.3 if conflict), days_in_tank=0, hunger_level=0.0, last_fed_day=current day. Returns dict with fish_id, species, cost, compatibility_warning (if any). Failures: 'Unknown species.', 'BUDGET EXHAUSTED.', 'Tank cannot support more fish — ammonia risk too high.'",
+      "description": "Attempts to introduce a fish to the tank. Deducts cost from budget. Checks that total fish count does not exceed stocking limit (floor(surface_area_factor * 4)). If the limit is reached, refuses with 'Biological filter cannot support more fish — ammonia risk too high.' If no quarantine tank, rolls 15% disease introduction chance; with quarantine tank, 2%. Disease incubates 3–5 days before symptoms appear. Checks species compatibility; if conflict, returns a warning but adds fish with stress 0.3. Returns fish_id, species, cost, and any compatibility warning. Failures: unknown species, budget exhausted, stocking limit reached.",
       "parameters": [
         {
           "name": "species",
@@ -352,43 +340,43 @@
     },
     {
       "name": "remove_fish",
-      "description": "Removes a fish from the tank (simulates rehoming). Removes fish from array. If fish had disease, reduces disease_active transmission potential. No refund. Returns confirmation message. Fails with 'Fish not found.' if fish_id invalid.",
+      "description": "Removes a fish from the tank (simulates rehoming). No refund. If the fish had disease, reduces transmission potential. Returns confirmation. Fails with 'Fish not found.' if fish_id invalid.",
       "parameters": [
         {
           "name": "fish_id",
           "type": "string",
-          "description": "Fish ID to remove (e.g., 'clownfish_01').",
+          "description": "ID of the fish to remove (e.g., 'clownfish_01').",
           "default": null
         }
       ]
     },
     {
       "name": "add_coral",
-      "description": "Introduces a coral to the tank. Checks budget. Checks water parameters against coral's hidden tolerance ranges (e.g., SPS corals require alkalinity ≥ 7 dKH, calcium ≥ 400); if not met, returns warning and initial health is 'stressed'. Adds to coral array with unique coral_id. Returns dict with coral_id, cost, water_quality_warning (if any). Failures: 'Unknown coral species.', 'BUDGET EXHAUSTED.'",
+      "description": "Introduces a coral. Checks budget. Checks water parameters against the coral's tolerance (e.g., SPS requires alkalinity ≥ 7 dKH, calcium ≥ 400). If not met, returns a water_quality_warning and the coral starts 'stressed'. Returns coral_id, cost, warning. Failures: unknown species, budget exhausted.",
       "parameters": [
         {
           "name": "species",
           "type": "string",
-          "description": "Coral species key from reference data (e.g., 'hammer_coral').",
+          "description": "Coral species key from reference data.",
           "default": null
         }
       ]
     },
     {
       "name": "add_invert",
-      "description": "Introduces a cleanup crew invertebrate. Checks budget. Adds to invert array with unique invert_id. Each invert consumes algae at its consumption_rate per day. Returns invert_id and cost. Failures: 'Unknown invertebrate species.', 'BUDGET EXHAUSTED.'",
+      "description": "Introduces a cleanup crew invertebrate. Checks budget. Adds to invert array; its algae_consumption_rate is applied each advance_time. Returns invert_id and cost. Failures: unknown species, budget exhausted.",
       "parameters": [
         {
           "name": "species",
           "type": "string",
-          "description": "Invertebrate species key (e.g., 'trochus_snail').",
+          "description": "Invert species key from reference data.",
           "default": null
         }
       ]
     },
     {
       "name": "feed_fish",
-      "description": "Feeds the fish. Resets all fish hunger_level to 0.0. Adds nutrients for ammonia processing: 'light' → 0.1, 'normal' → 0.3, 'heavy' → 0.8 (ammonia_production). Heavy feeding also adds 0.02 phosphate. If no fish present, returns warning but still adds nutrients (decaying food). Returns confirmation with amount. No failures.",
+      "description": "Feeds the fish. Resets all fish hunger_level to 0.0. Adds nutrients processed into ammonia and phosphate on next advance_time: 'light' → 0.1 ammonia precursor, 'normal' → 0.3, 'heavy' → 0.8; heavy also adds 0.02 phosphate. If no fish present, returns warning but still adds nutrients (decaying food). No failures.",
       "parameters": [
         {
           "name": "amount",
@@ -400,31 +388,31 @@
     },
     {
       "name": "change_water",
-      "description": "Performs a partial water change of 10, 20, or 30 percent. Reduces nitrate and phosphate by percentage/100, dilutes other toxins proportionally. Replenishes calcium, alkalinity, magnesium by 5% of deficit from target ranges. Costs: 5 budget per 10% change. Causes temporary fish stress: +0.05 stress per 10% change (cumulative), decaying at 0.02/day. Returns confirmation with cost and qualitative before/after on nitrate. Failures: 'BUDGET EXHAUSTED.', 'Percentage must be 10, 20, or 30.'",
+      "description": "Performs a partial water change. Reduces nitrate and phosphate by (percentage/100) each. Replenishes calcium, alkalinity, and magnesium by 5% of deficit from target ranges. Costs 5 budget per 10% change. Causes temporary fish stress: +0.05 per 10% changed, decaying 0.02/day. Returns confirmation with cost and qualitative before/after on nitrate. Failures: 'BUDGET EXHAUSTED.' if insufficient budget; 'Percentage must be 10, 20, or 30.' if invalid.",
       "parameters": [
         {
           "name": "percentage",
           "type": "integer",
-          "description": "10, 20, or 30 percent.",
+          "description": "Percentage of water to change: 10, 20, or 30. Default 20.",
           "default": 20
         }
       ]
     },
     {
       "name": "adjust_temperature",
-      "description": "Sets heater temperature to target between 72 and 84°F. Rapid changes (>2°F from current) cause fish stress: +0.1 per °F over 2. Returns confirmation. Fails: 'Temperature must be between 72 and 84°F.'",
+      "description": "Sets the heater target temperature. Rapid changes (>2°F from current) cause +0.1 stress per °F over 2 to all fish. Returns confirmation. Fails with 'Temperature must be between 72 and 84°F.' if target outside range.",
       "parameters": [
         {
           "name": "target_f",
           "type": "float",
-          "description": "Target temperature in °F.",
+          "description": "Target temperature in °F (72–84).",
           "default": null
         }
       ]
     },
     {
       "name": "adjust_lighting",
-      "description": "Sets light photoperiod (4–16 hours) and intensity ('low','medium','high'). Updates settings. Combination of long photoperiod >10h + high intensity + elevated nutrients (nitrate>20 or phosphate>0.10) triggers algae bloom acceleration on next advance_time. Returns confirmation. Fails: 'Photoperiod must be 4–16 hours.' 'Intensity must be low, medium, or high.'",
+      "description": "Sets light photoperiod and intensity. Long photoperiod (>10h) + high intensity + elevated nutrients (nitrate >20 or phosphate >0.10) accelerates algae bloom on next advance_time. Fails if photoperiod not 4–16 or intensity not low/medium/high.",
       "parameters": [
         {
           "name": "photoperiod_hours",
@@ -442,49 +430,49 @@
     },
     {
       "name": "add_equipment",
-      "description": "Purchases and installs equipment: 'protein_skimmer' (cost 50), 'live_rock_10lbs' (cost 30, adds +0.3 surface_area_factor), 'live_rock_20lbs' (cost 55, adds +0.6), 'sand_bed' (cost 25, enables denitrification), 'quarantine_tank' (cost 35), 'bio_media' (cost 20, adds +0.2 surface_area_factor). Equipment that can only be installed once (skimmer, sand_bed, quarantine_tank, bio_media) returns failure if already present. Live rock can be added multiple times up to max surface_area_factor 2.0. Returns confirmation with cost. Failures: 'BUDGET EXHAUSTED.', 'Equipment already installed.'",
+      "description": "Purchases and installs equipment. Updates equipment state and affect tank dynamics. Equipment types: 'protein_skimmer' (cost 50), 'live_rock_10lbs' (cost 30, adds 0.3 surface_area_factor), 'live_rock_20lbs' (cost 55, adds 0.6), 'sand_bed' (cost 25, enables denitrification +0.1 surface), 'quarantine_tank' (cost 35), 'bio_media' (cost 20, adds 0.2 surface). Each non-live-rock type can be installed only once. Returns confirmation with cost. Failures: budget exhausted, already installed.",
       "parameters": [
         {
           "name": "equipment_type",
           "type": "string",
-          "description": "'protein_skimmer', 'live_rock_10lbs', 'live_rock_20lbs', 'sand_bed', 'quarantine_tank', 'bio_media'.",
+          "description": "Type of equipment to add.",
           "default": null
         }
       ]
     },
     {
       "name": "clean_equipment",
-      "description": "Cleans filter or protein skimmer. Resets filter_efficiency to 0.8 or skimmer_efficiency to 1.0. Costs 0 but uses a maintenance action slot (max 1 per day). Returns confirmation. Failures: 'Item must be filter or skimmer.', 'Already performed maintenance today.'",
+      "description": "Cleans either the filter or protein skimmer. Resets filter_efficiency to 0.8 or skimmer_efficiency to 1.0. Costs 0 budget but can only be performed once per day (enforced by environment). Fails with 'Item must be filter or skimmer.' or 'Already performed maintenance today.'",
       "parameters": [
         {
           "name": "item",
           "type": "string",
-          "description": "'filter' or 'skimmer'.",
+          "description": "Which item to clean: 'filter' or 'skimmer'.",
           "default": null
         }
       ]
     },
     {
       "name": "dose_supplement",
-      "description": "Doses a chemical supplement: 'alkalinity', 'calcium', 'magnesium', or 'bacteria_starter'. Amount: 'light', 'standard', 'heavy'. Effects and costs: alkalinity: light +0.5 dKH (5), standard +1.0 (8), heavy +2.0 (12); calcium: light +10 ppm (5), standard +20 (8), heavy +40 (12); magnesium: light +15 ppm (5), standard +30 (8), heavy +60 (12); bacteria_starter: adds 50 to ammonia_oxidizer_population and 30 to nitrite_oxidizer_population (cost 15). If both calcium and alkalinity are dosed on the same day (checked via day tracking), and alkalinity > 10 and calcium > 450, they precipitate: alkalinity drops by 2, calcium drops by 40, water turns cloudy for 1 day. Returns confirmation with before/after qualitative. Failures: 'BUDGET EXHAUSTED.', 'Unknown supplement.'",
+      "description": "Doses a chemical supplement. Changes water parameters: alkalinity, calcium, magnesium (light/standard/heavy increments) or bacteria_starter (adds 50 ammonia-oxidizers and 30 nitrite-oxidizers, cost 15). If calcium and alkalinity are both dosed on the same day without separation (enforced by day tracking), and alkalinity >10 and calcium >450, they precipitate: alkalinity -2, calcium -40, water cloudy for 1 day. Returns confirmation with before/after qualitative. Failures: 'BUDGET EXHAUSTED.' or 'Unknown supplement.'",
       "parameters": [
         {
           "name": "supplement",
           "type": "string",
-          "description": "'alkalinity', 'calcium', 'magnesium', 'bacteria_starter'.",
+          "description": "One of 'alkalinity', 'calcium', 'magnesium', 'bacteria_starter'.",
           "default": null
         },
         {
           "name": "amount",
           "type": "string",
-          "description": "'light', 'standard', 'heavy'. Default 'standard'.",
+          "description": "'light', 'standard', or 'heavy'. Default 'standard'.",
           "default": "standard"
         }
       ]
     },
     {
       "name": "advance_time",
-      "description": "Advances the simulation by 1–7 days. Performs a detailed day-by-day update including fish metabolism (ammonia production), uneaten food decay, bacterial processing of ammonia and nitrite, bacterial population growth/die-off, coral consumption of alkalinity/calcium/magnesium, algae dynamics (growth from nutrients and light), disease progression and spread, fish stress updates (from poor water, temperature, hunger), evaporation, pH drift, hunger accumulation, equipment effects (skimmer, sand bed denitrification), temperature drift toward ambient, death checks, win condition progress (consecutive_healthy_days), and budget subsidy at day 30 and 60. Returns dict with new day, events list (descriptive strings), deaths (list of fish_ids), disease_status_change, and consecutive_healthy_days. Fails: 'Days must be 1–7.' If is_active false, returns 'Episode is no longer active.'",
+      "description": "Advances the simulation by the given number of days (1–7). Each day processes: fish metabolism produces ammonia, uneaten food decays, bacterial colonies process ammonia→nitrite→nitrate (with growth/die-off dynamics), corals consume calcium/alkalinity, algae grows if nutrients high and lighting long, disease spreads and incubates, fish stress updates from water quality and hunger, temperature drifts, salinity evaporates, pH drops, skimmer and sand bed reduce nutrients, deaths are checked, and win-condition counter updated. Returns new day, list of events, any fish deaths, disease status changes, and consecutive healthy days. Fails with 'Days must be 1–7.' or 'Episode is no longer active.' if is_active false.",
       "parameters": [
         {
           "name": "days",
@@ -495,20 +483,8 @@
       ]
     },
     {
-      "name": "add_live_rock",
-      "description": "Alias/convenience for add_equipment('live_rock_10lbs') and add_equipment('live_rock_20lbs'). Same behavior and costs.",
-      "parameters": [
-        {
-          "name": "pounds",
-          "type": "integer",
-          "description": "'10' or '20' for 10 lbs or 20 lbs.",
-          "default": null
-        }
-      ]
-    },
-    {
       "name": "declare_success",
-      "description": "Attempts to win the episode. Checks consecutive_healthy_days >= 30 AND day >= 30. If met, sets is_active=false and returns 'SUCCESS — Reef ecosystem stable for 30 consecutive days.' Otherwise returns why not met. No failures.",
+      "description": "Checks if consecutive_healthy_days >= 30 and day >= 30. If yes, sets is_active=false and returns 'SUCCESS — Reef ecosystem stable for 30 consecutive days.' Otherwise returns why the condition is not yet met. No failures.",
       "parameters": []
     }
   ]

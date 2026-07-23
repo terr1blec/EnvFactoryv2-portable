@@ -7,6 +7,8 @@ import os
 from functools import lru_cache
 from typing import Any, Dict, List, Optional
 
+from pydantic import BaseModel
+
 from .tool_schema import OpenAIFunctionToolSchema
 from .tool_validation import validate_env_file
 
@@ -41,7 +43,7 @@ class ToolManager:
             servers = json.load(f)
 
         for server_name, server_info in servers.items():
-            self._register_server(
+            self.register_server(
                 server_name = server_name,
                 server_path = server_info["path"],
             )
@@ -49,13 +51,16 @@ class ToolManager:
         logger.info(f"✅ Load {len(self._servers)} / {len(servers)} servers from {config_path}.")
 
 
-    def _register_server(self, server_name: str, server_path: str) -> None:
-        """Register a tool server and its schemas via the shared validator."""
+    def register_server(self, server_name: str, server_path: str) -> bool:
+        """Register a tool server."""
         try:
             result = validate_env_file(server_name, server_path, check_behavior=self._check_behavior)
         except Exception as e:
             logger.warning(f"❌ Fail to load server {server_name}: {e}")
-            return
+            return False
+
+        if server_name in self._servers:
+            self.unregister_server(server_name)
 
         self._servers[server_name] = {
             "tool_class": result.tool_class,
@@ -63,11 +68,32 @@ class ToolManager:
             "database_schema": result.database_schema,
         }
 
-        # Register tool schemas (already built by the validator — no rebuild).
+        # Register tool schemas
         for tool_name, schema in result.tools.items():
-            full_name = f"{server_name.lower()}_{tool_name}"
+            prefix = f"{server_name.lower()}_"
+            full_name = tool_name if tool_name.lower().startswith(prefix) else f"{prefix}{tool_name}"
             schema.function.name = full_name
             self._tool_schemas[full_name] = schema
+        return True
+
+    def unregister_server(self, server_name: str) -> bool:
+        """Remove a registered server with its tool schemas and live clients; return whether it existed."""
+        if server_name not in self._servers:
+            return False
+
+        # Close any live clients belonging to this server (client_id -> "server-...").
+        stale_clients = [cid for cid in self._clients if cid.split("-")[0] == server_name]
+        for client_id in stale_clients:
+            self.close_client(client_id)
+
+        # Drop the server's namespaced tool schemas.
+        prefix = server_name.lower()
+        stale_schemas = [name for name in self._tool_schemas if name.split("_", 1)[0] == prefix]
+        for full_name in stale_schemas:
+            self._tool_schemas.pop(full_name, None)
+
+        self._servers.pop(server_name, None)
+        return True
 
     # ------------------------------------------------------------------
     # Tool schemas
@@ -172,19 +198,24 @@ class ToolManager:
 
     def call_tool(self, client_id: str, tool_name: str, tool_args: dict | str) -> str:
         """Execute a tool."""
-        # Process tool name and arguments
+        # Validate tool name and arguments
+        if "_" not in tool_name:
+            return f"Error calling {tool_name}: unknown tool. Tools are namespaced as '<server>_<tool>'."
         server, tool = tool_name.split("_", 1)
-        args = json.loads(tool_args) if isinstance(tool_args, str) else tool_args
+        try:
+            args = json.loads(tool_args) if isinstance(tool_args, str) else tool_args
+        except (json.JSONDecodeError, TypeError) as e:
+            return f"Error calling {tool_name}: invalid arguments ({e})."
 
         # Get client session
         session = self._clients[client_id]
+        fn = session["tools"].get(tool)
+        if fn is None:
+            available = [f"{server.lower()}_{name}" for name in session["tools"]]
+            return f"Error calling {tool_name}: unknown tool for environment {server}. Available tools: {available}"
 
         # Execute tool
         try:
-            fn = session["tools"].get(tool)
-            if fn is None:
-                raise ValueError(f"Unknown tool '{tool}' for server '{server}'")
-
             result = fn(**args)
 
             if isinstance(result, dict):
@@ -199,9 +230,11 @@ class ToolManager:
         session = self._clients.get(client_id)
         if session is None:
             return {}
-        instance = session["instance"]
-        if hasattr(instance, "config") and hasattr(instance.config, "model_dump"):
-            return instance.config.model_dump(mode="json")
+        config = getattr(session["instance"], "config", None)
+        if isinstance(config, BaseModel):
+            return BaseModel.model_dump(config, mode="json")
+        if hasattr(config, "model_dump"):
+            return config.model_dump(mode="json")
         return {}
 
     def close_client(self, client_id: str) -> dict:

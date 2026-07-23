@@ -67,6 +67,31 @@ def _require_attrs(module):
         raise ToolValidationError([f"Miss required attribution `{a}`" for a in missing])
     return module.TOOL_CLASS, module.DATABASE_SCHEMA
 
+def _check_no_excluded_fields(database_schema: list) -> List[str]:
+    """Reject any schema field declared with `Field(exclude=True)`."""
+    errors: List[str] = []
+    for model in database_schema:
+        for field_name, field_info in model.model_fields.items():
+            if field_info.exclude:
+                errors.append(
+                    f"`{model.__name__}.{field_name}` uses `Field(exclude=True)`, which is not allowed since it breaks consistency for `MainModel(**config).model_dump() == config`."
+                )
+    return errors
+
+def _check_load_dump_consistency(tool_class) -> List[str]:
+    """Check consistency for `MainModel(**config).model_dump() == config`."""
+    try:
+        base = tool_class({}).config.model_dump(mode="json")
+    except Exception:
+        return []
+
+    try:
+        if tool_class(base).config.model_dump(mode="json") != base:
+            return ["Inconsistent state: `TOOL_CLASS(config.model_dump())` produced a different state."]
+    except Exception as e:
+        return [f"Inconsistent state: `TOOL_CLASS(config.model_dump())` raised {e!r}."]
+    return []
+
 def _iter_agent_tools(instance):
     """Yield name and method for every @tool-decorated method."""
     for name, method in inspect.getmembers(instance, predicate=inspect.ismethod):
@@ -167,7 +192,7 @@ def _dotted_name(node) -> str:
     return ".".join(reversed(parts))
 
 def _check_behavior(tool_class, path: str) -> List[str]:
-    """Static nondeterministic-call scan plus state round-trip and determinism checks."""
+    """Static nondeterministic-call scan plus determinism checks."""
     errors: List[str] = []
 
     # Static scan: nondeterminism stable within a process but varying across processes (e.g. `hash()`).
@@ -202,7 +227,7 @@ def _check_behavior(tool_class, path: str) -> List[str]:
                 "deterministically from state (e.g. an incrementing counter in self.config)."
             )
 
-    # Round-trip + determinism, which need a dumpable `self.config`.
+    # Determinism, which needs a dumpable `self.config`.
     try:
         base = tool_class({}).config.model_dump()
     except AttributeError:
@@ -211,12 +236,6 @@ def _check_behavior(tool_class, path: str) -> List[str]:
     except Exception as e:
         errors.append(f"Could not read initial state via `self.config.model_dump()`: {e!r}.")
         return errors
-
-    try:
-        if tool_class(base).config.model_dump() != base:
-            errors.append("Inconsistent state: `TOOL_CLASS(config.model_dump())` produced a different state.")
-    except Exception as e:
-        errors.append(f"Inconsistent state: `TOOL_CLASS(config.model_dump())` raised {e!r}.")
 
     if tool_class({}).config.model_dump() != base:
         errors.append("Nondeterministic default state: two fresh `TOOL_CLASS({})` differ.")
@@ -230,14 +249,20 @@ def validate_env_file(server_name: str, path: str, *, check_behavior: bool = Tru
     module = load_module_from_path(server_name, path)
     tool_class, database_schema = _require_attrs(module)
 
+    # Check consistency
+    errors = _check_no_excluded_fields(database_schema)
+
     # Instantiate from empty dict
     try:
         instance = tool_class({})
     except Exception as e:
-        raise ToolValidationError([f"Cannot instantiate TOOL_CLASS with empty config {{}}: {e!r}"])
+        raise ToolValidationError(errors + [f"Cannot instantiate TOOL_CLASS with empty config {{}}: {e!r}"])
+
+    errors += _check_load_dump_consistency(tool_class)
 
     # Validate and build tool schemas
-    tools, errors = _build_tools(instance)
+    built_tools, build_errors = _build_tools(instance)
+    errors += build_errors
 
     # Check for nondeterministic behaviors
     if check_behavior:
@@ -247,4 +272,4 @@ def validate_env_file(server_name: str, path: str, *, check_behavior: bool = Tru
     if errors:
         raise ToolValidationError(errors)
 
-    return ToolValidationResult(module, tool_class, database_schema, tools)
+    return ToolValidationResult(module, tool_class, database_schema, built_tools)

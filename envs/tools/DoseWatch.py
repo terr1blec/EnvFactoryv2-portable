@@ -1,858 +1,709 @@
-"""
-DoseWatch — Clinical Pharmacology Therapeutic Drug Monitoring Simulation.
-
-Phase I trial of Compound Z, a narrow-therapeutic-index investigational drug.
-The agent manages a cohort of 6 volunteers, discovering hidden CYP3A4-mediated
-drug-drug interactions, steady-state kinetics, food-effect bioavailability,
-and delayed safety signals. Goal: identify the Recommended Phase II Dose (RP2D).
-"""
-
-from __future__ import annotations
-
-import math
+from pydantic import BaseModel, Field
 from typing import Dict, List, Optional, Tuple, Union
+import math
+import random
 
-from pydantic import BaseModel, Field, field_validator, model_validator
 from src.utils.decorator import tool
 
 # ---------------------------------------------------------------------------
-# Internal PK / interaction parameters (hidden from agent)
+# Database Schema – Pydantic v2 models
 # ---------------------------------------------------------------------------
-
-PK_PARAMS = {
-    "half_life_hours": 24.0,
-    "vd_L": 5.0,                   # 5 L → expected trough ~7 mg/L for 100 mg at 24 h
-    "ka_per_hour": 2.0,            # fasted absorption rate (Tmax ~2 h)
-    "ka_fed_per_hour": 0.8,        # fed absorption rate (delays Tmax to ~4 h)
-    "cl_baseline_L_per_hour": 0.144,  # = 0.693 * 5 / 24
-    "bioavailability_fasted": 0.70,
-    "bioavailability_fed": 0.90,
-    "therapeutic_range_low": 10.0,
-    "therapeutic_range_high": 20.0,
-    "toxic_threshold": 25.0,
-    "subtherapeutic_threshold": 8.0,
-}
-
-# Concomitant drug effect parameters
-CONCOMITANT_PARAMS = {
-    "clarithromycin": {
-        "cl_multiplier": 0.20,  # 80% reduction in CL → ~5× AUC increase
-        "onset_days": 2,
-        "offset_days": 3,
-        "effect_description": "Strong CYP3A4 inhibitor — reduces Compound Z clearance to 20% of baseline",
-    },
-    "rifampin": {
-        "cl_multiplier": 5.0,  # 400% increase in CL → ~80% AUC decrease
-        "onset_days": 4,       # 3-5 days; use midpoint
-        "offset_days": 5,
-        "effect_description": "Strong CYP3A4 inducer — increases Compound Z clearance to 500% of baseline",
-    },
-    "fluconazole": {
-        "cl_multiplier": 0.40,  # 60% reduction in CL → ~2.5× AUC increase
-        "onset_days": 2,
-        "offset_days": 3,
-        "effect_description": "Moderate CYP3A4 inhibitor — reduces Compound Z clearance to 40% of baseline",
-    },
-}
-
-# Drug reference data (read-only)
-DRUG_INFO = {
-    "compound_z": {
-        "drug_id": "compound_z",
-        "name": "Compound Z",
-        "drug_type": "investigational",
-        "known_interactions": "Primarily hepatically metabolized. Narrow therapeutic index. Caution with CYP3A4 modulators.",
-    },
-    "clarithromycin": {
-        "drug_id": "clarithromycin",
-        "name": "Clarithromycin",
-        "drug_type": "inhibitor",
-        "known_interactions": "Strong CYP3A4 inhibitor. May significantly increase exposure of CYP3A4 substrates. Monitor levels and reduce dose.",
-    },
-    "rifampin": {
-        "drug_id": "rifampin",
-        "name": "Rifampin",
-        "drug_type": "inducer",
-        "known_interactions": "Strong CYP3A4 inducer. May significantly decrease exposure of CYP3A4 substrates. Monitor levels and increase dose.",
-    },
-    "fluconazole": {
-        "drug_id": "fluconazole",
-        "name": "Fluconazole",
-        "drug_type": "inhibitor",
-        "known_interactions": "Moderate CYP3A4 inhibitor / strong CYP2C9 inhibitor. May increase exposure of CYP3A4 substrates.",
-    },
-}
-
-VALID_DOSES = [10, 25, 50, 100, 200, 400]
-VALID_SUBJECT_IDS = ["S01", "S02", "S03", "S04", "S05", "S06"]
-CONCOMITANT_DRUG_IDS = ["clarithromycin", "rifampin", "fluconazole"]
-SAD_WASHOUT_DAYS = 3
-MAD_DURATION_DAYS = 7
-MAX_TRIAL_DAYS = 15
-CALL_LIMIT = 250
-
-
-# ---------------------------------------------------------------------------
-# Database schema — Pydantic v2 models
-# ---------------------------------------------------------------------------
-
-class DrugInfo(BaseModel):
-    """Read-only reference information about a drug available in the trial."""
-    drug_id: str = Field(..., description="Unique drug identifier")
-    name: str = Field(..., description="Display name")
-    drug_type: str = Field(..., pattern=r"^(investigational|inhibitor|inducer)$",
-                           description="Drug classification")
-    known_interactions: str = Field(..., description="Human-readable interaction hint")
-
 
 class DoseEvent(BaseModel):
     """A single dose administration event."""
-    day: int = Field(..., ge=0, description="Trial day of administration")
+    day: int = Field(..., ge=0, description="Day of administration")
     dose_mg: int = Field(..., ge=0, description="Dose in milligrams")
-    drug: str = Field(..., description="Drug ID administered")
-    food_condition: str = Field(default="none",
-                                pattern=r"^(none|fasted|fed)$",
-                                description="Food condition at time of dose")
+    drug_id: str = Field(..., description="Drug identifier")
+    food_condition: str = Field(..., description="Food condition at time of dose ('fasted', 'fed', or 'none')")
 
 
-class PkSample(BaseModel):
+class PKSample(BaseModel):
     """A single PK blood-sample observation."""
-    day: int = Field(..., ge=0, description="Trial day of sampling")
-    hours_post_dose: int = Field(..., ge=1, le=48,
-                                 description="Hours since most recent dose")
-    drug_concentration_mg_per_L: float = Field(..., ge=0,
-                                               description="Measured plasma concentration")
-    drug_name: str = Field(default="Compound Z", description="Drug measured")
+    day: int = Field(..., ge=0, description="Day the sample was drawn")
+    hours_post_dose: int = Field(..., ge=1, le=48, description="Hours after the most recent dose")
+    drug_concentration_mg_per_L: float = Field(..., ge=0, description="Measured plasma concentration (mg/L)")
+    drug_name: str = Field(..., description="Drug that was measured")
 
 
-class ConcomitantEntry(BaseModel):
-    """Schedule entry for a concomitant drug's active period."""
-    drug_id: str = Field(..., description="Concomitant drug ID")
-    start_day: int = Field(..., ge=0, description="Day co-administration began")
-    stop_day: Optional[int] = Field(default=None, ge=0,
-                                    description="Day co-administration ended (None if still active)")
+class SubjectCohort(BaseModel):
+    """The cohort of enrolled subjects."""
+    subject_ids: List[str] = Field(
+        default=["S01", "S02", "S03", "S04", "S05", "S06"],
+        description="Fixed set of subject identifiers"
+    )
+    doses_administered: List[dict] = Field(
+        default=[],
+        description="History of dose events: {day, dose_mg, drug_id, food_condition}"
+    )
+    pk_samples: List[dict] = Field(
+        default=[],
+        description="PK observations: {day, hours_post_dose, drug_concentration_mg_per_L, drug_name}"
+    )
+    concomitant_drugs: List[str] = Field(
+        default=[],
+        description="Currently co-administered drugs (clarithromycin, rifampin, fluconazole)"
+    )
 
 
-class DoseWatchState(BaseModel):
-    """Complete state of the DoseWatch clinical trial simulation.
-
-    All fields have defaults so that DoseWatchState() yields a valid starting state.
-    """
-    # Core trial tracking
-    trial_day: int = Field(default=0, ge=0, le=MAX_TRIAL_DAYS,
-                           description="Current day of the trial")
-    is_active: bool = Field(default=True,
-                            description="True while the trial can continue")
-    total_calls: int = Field(default=0, ge=0,
-                             description="Cumulative tool calls this episode")
-    call_limit: int = Field(default=CALL_LIMIT, ge=1,
-                            description="Hard cap on total tool calls")
-
-    # Phase tracking
-    phase: str = Field(default="sad",
-                       pattern=r"^(sad|mad)$",
-                       description="'sad' (single ascending dose) or 'mad' (multiple ascending dose)")
-    sad_doses_completed: int = Field(default=0, ge=0, le=4,
-                                     description="Number of SAD cohorts dosed")
-    mad_days_completed: int = Field(default=0, ge=0, le=MAD_DURATION_DAYS,
-                                    description="Days of MAD dosing completed")
-    rp2d_declared: bool = Field(default=False,
-                                description="True after a successful declare_rp2d call")
-
-    # Dosing state
-    current_dose_mg: int = Field(default=0, ge=0,
-                                 description="Most recent dose of Compound Z administered (mg)")
-    food_condition: str = Field(default="none",
-                                pattern=r"^(none|fasted|fed)$",
-                                description="Food condition for the next dose")
-    last_sad_dose_day: int = Field(default=-1,
-                                   description="Trial day of the most recent SAD dose")
-
-    # Safety and efficacy
-    safety_grade_max: int = Field(default=0, ge=0, le=4,
-                                  description="Highest adverse event grade observed")
-    biomarker_mean: float = Field(default=0.0, ge=0, le=100,
-                                  description="Mean therapeutic biomarker level across cohort")
-
-    # Subject data
-    doses_administered: List[DoseEvent] = Field(default_factory=list,
-                                                description="History of all dose events")
-    pk_samples: List[PkSample] = Field(default_factory=list,
-                                       description="History of all PK sample observations")
-
-    # Concomitant drug management
-    concomitant_drugs: List[str] = Field(default_factory=list,
-                                         description="Currently active concomitant drug IDs")
-    concomitant_schedule: List[ConcomitantEntry] = Field(default_factory=list,
-                                                         description="Schedule of concomitant drug periods")
-
-    # Internal tracking for PK computation
-    mad_dose_set: bool = Field(default=False,
-                               description="Whether a MAD dose has been set")
-    mad_start_day: int = Field(default=-1,
-                               description="Trial day when MAD phase began (for counting MAD regimen doses)")
-    consecutive_toxic_days: int = Field(default=0, ge=0,
-                                        description="Consecutive days with Cmax above toxic threshold")
-
-    @model_validator(mode="after")
-    def _check_call_limit(self) -> "DoseWatchState":
-        if self.total_calls >= self.call_limit:
-            self.is_active = False
-        return self
+class TrialState(BaseModel):
+    """Top-level state of the DoseWatch clinical trial simulation."""
+    trial_day: int = Field(default=0, ge=0, le=15, description="Current day of the trial (0–15)")
+    is_active: bool = Field(default=True, description="True until declare_rp2d succeeds or call limit reached")
+    total_calls: int = Field(default=0, ge=0, description="Cumulative tool calls this episode")
+    call_limit: int = Field(default=250, ge=0, description="Hard cap; when total_calls reaches this, is_active forced False")
+    cohort_size: int = Field(default=6, ge=0, description="Number of enrolled volunteers (fixed)")
+    phase: str = Field(default="sad", pattern="^(sad|mad)$", description="'sad' (single ascending dose) or 'mad' (multiple ascending dose)")
+    sad_doses_completed: int = Field(default=0, ge=0, le=4, description="Number of SAD cohorts dosed (0–4)")
+    mad_days_completed: int = Field(default=0, ge=0, le=7, description="Days of MAD dosing completed (0–7)")
+    rp2d_declared: bool = Field(default=False, description="True after a successful declare_rp2d call")
+    current_dose_mg: int = Field(default=0, ge=0, description="Most recent dose level administered (mg)")
+    safety_grade_max: int = Field(default=0, ge=0, le=4, description="Highest adverse event grade observed (0–4)")
+    biomarker_mean: float = Field(default=5.0, ge=0, le=100, description="Mean therapeutic biomarker level (0–100)")
+    food_condition: str = Field(default="none", pattern="^(none|fasted|fed)$", description="Food condition for next dose")
+    cohort: SubjectCohort = Field(default=SubjectCohort(), description="The subject cohort")
+    last_dose_day: int = Field(default=-1, ge=-1, le=15, description="Day of the most recent dose administration (-1 = none)")
+    mad_dose_settled: bool = Field(default=False, description="Whether the current MAD dose has been set for the regimen")
+    mad_start_day: int = Field(default=-1, ge=-1, le=15, description="Day MAD phase was initiated (-1 = not yet)")
+    concomitant_schedule: List[dict] = Field(
+        default=[],
+        description="Schedule of concomitant drugs: [{drug_id, start_day, end_day_or_null}]"
+    )
 
 
-DATABASE_SCHEMA = [DrugInfo, DoseEvent, PkSample, ConcomitantEntry, DoseWatchState]
+class DrugInfo(BaseModel):
+    """Read-only reference entry for a drug."""
+    drug_id: str = Field(..., description="Unique identifier")
+    name: str = Field(..., description="Display name")
+    drug_type: str = Field(..., description="'investigational', 'inhibitor', or 'inducer'")
+    known_interactions: str = Field(..., description="Human-readable interaction hint")
 
+
+# Reference drug data (read-only)
+DRUG_REFERENCE: Dict[str, DrugInfo] = {
+    "compound_z": DrugInfo(
+        drug_id="compound_z",
+        name="Compound Z",
+        drug_type="investigational",
+        known_interactions="Primarily hepatically metabolized. Narrow therapeutic index. Caution with CYP3A4 modulators.",
+    ),
+    "clarithromycin": DrugInfo(
+        drug_id="clarithromycin",
+        name="Clarithromycin",
+        drug_type="inhibitor",
+        known_interactions="Strong CYP3A4 inhibitor. May significantly increase exposure of CYP3A4 substrates. Monitor levels and reduce dose.",
+    ),
+    "rifampin": DrugInfo(
+        drug_id="rifampin",
+        name="Rifampin",
+        drug_type="inducer",
+        known_interactions="Strong CYP3A4 inducer. May significantly decrease exposure of CYP3A4 substrates. Monitor levels and increase dose.",
+    ),
+    "fluconazole": DrugInfo(
+        drug_id="fluconazole",
+        name="Fluconazole",
+        drug_type="inhibitor",
+        known_interactions="Moderate CYP3A4 inhibitor / strong CYP2C9 inhibitor. May increase exposure of CYP3A4 substrates.",
+    ),
+}
+
+# Hidden PK parameters (used internally, never returned)
+PK_PARAMS = {
+    "t_half_hours": 24.0,
+    "Vd_eff_L": 5.3,           # calibrated so 100mg SS Cmax ~24.6 (<25 toxic threshold)
+    "ke_per_hour": 0.0289,     # = ln(2) / 24.0
+    "ka_fasted": 2.0,          # gives Tmax ~2h
+    "ka_fed": 0.7,             # gives Tmax ~4-5h
+    "F_fasted": 0.70,
+    "F_fed": 0.90,
+    "CL_baseline_L_per_hour": 1.44,
+    "therapeutic_low": 10.0,
+    "therapeutic_high": 20.0,
+    "toxic_threshold_cmax": 25.0,
+    "subtherapeutic_threshold": 8.0,
+}
+
+# Concomitant drug effects
+CONCOMITANT_EFFECTS = {
+    "clarithromycin": {"cl_multiplier": 0.20, "onset_days": 2, "offset_days": 3},
+    "rifampin":       {"cl_multiplier": 5.0,  "onset_days": 4, "offset_days": 5},
+    "fluconazole":    {"cl_multiplier": 0.40, "onset_days": 2, "offset_days": 3},
+}
+
+VALID_DOSES = [10, 25, 50, 100, 200, 400]
+VALID_SUBJECTS = {"S01", "S02", "S03", "S04", "S05", "S06"}
+
+DATABASE_SCHEMA = [DoseEvent, PKSample, SubjectCohort, TrialState, DrugInfo]
 
 # ---------------------------------------------------------------------------
-# Environment class
+# Environment Class – DoseWatch
 # ---------------------------------------------------------------------------
 
 class DoseWatch:
-    """Clinical pharmacology simulation of a Phase I trial for Compound Z."""
+    """Clinical pharmacology Phase I trial simulation of Compound Z.
+
+    The agent manages a cohort of 6 volunteers over up to 15 days,
+    administering doses, drawing PK samples, co-administering CYP3A4 modulators,
+    and handling food conditions, with the goal of discovering the Recommended
+    Phase II Dose (RP2D) by maintaining trough concentrations within 10–20 mg/L
+    without Grade >=3 adverse events.
+    """
 
     def __init__(self, config: dict):
         """Initialize the environment; ALL state lives in self.config."""
-        self.config = DoseWatchState(**config)
+        self.config = TrialState(**config)
+        # Deterministic RNG seeded from state for reproducibility
+        self._rng = random.Random(42)
 
-    # ── Internal helpers ──────────────────────────────────────────────
+    # ------------------------------------------------------------------
+    # Private helpers
+    # ------------------------------------------------------------------
 
-    def _increment_calls(self) -> None:
+    def _check_active(self) -> None:
+        """Enforce call limit; raise ValueError if inactive."""
+        if not self.config.is_active:
+            raise ValueError("Trial is no longer active (is_active=False).")
         self.config.total_calls += 1
         if self.config.total_calls >= self.config.call_limit:
             self.config.is_active = False
 
-    def _check_active(self) -> None:
-        if not self.config.is_active:
-            raise RuntimeError("Trial is no longer active.")
-
-    def _validate_subjects(self, subject_ids: List[str]) -> None:
+    def _valid_subjects(self, subject_ids: list) -> list:
+        """Validate subject IDs, return sorted list or raise."""
         for sid in subject_ids:
-            if sid not in VALID_SUBJECT_IDS:
-                raise ValueError(f"Invalid subject ID: {sid}. Valid IDs: {VALID_SUBJECT_IDS}")
+            if sid not in VALID_SUBJECTS:
+                raise ValueError(f"Invalid subject ID: {sid}")
+        return sorted(subject_ids)
 
-    def _get_effective_clearance_multiplier(self, day: Optional[int] = None) -> float:
-        """Compute the overall clearance multiplier from all concomitant drug effects.
-
-        Args:
-            day: The trial day to evaluate (defaults to current trial_day).
-
-        Returns:
-            Multiplier applied to baseline clearance. <1 means inhibition (lower CL,
-            higher exposure), >1 means induction (higher CL, lower exposure).
-        """
-        if day is None:
-            day = self.config.trial_day
-        multiplier = 1.0
+    def _current_cl_multiplier(self) -> float:
+        """Compute the effective CL multiplier from active concomitant drugs
+        with onset/offset dynamics on the current trial_day."""
+        mult = 1.0
         for entry in self.config.concomitant_schedule:
-            params = CONCOMITANT_PARAMS.get(entry.drug_id)
-            if params is None:
-                continue
-            if day < entry.start_day:
-                continue
-            if entry.stop_day is not None and day >= entry.stop_day + params["offset_days"]:
-                # Fully washed out — no effect
-                continue
+            drug_id = entry["drug_id"]
+            start_day = entry["start_day"]
+            end_day = entry.get("end_day")
+            effect = CONCOMITANT_EFFECTS[drug_id]
+            target_mult = effect["cl_multiplier"]
 
-            # Determine effective multiplier for this drug at this day
-            if entry.stop_day is None:
-                # Drug still active
-                days_active = day - entry.start_day
-                if days_active >= params["onset_days"]:
-                    eff = params["cl_multiplier"]
+            if end_day is None:
+                # Drug is still active
+                days_active = self.config.trial_day - start_day
+                onset = effect["onset_days"]
+                if days_active <= 0:
+                    factor = 1.0
+                elif days_active >= onset:
+                    factor = target_mult
                 else:
                     # Linear interpolation during onset
-                    frac = days_active / params["onset_days"]
-                    eff = 1.0 + (params["cl_multiplier"] - 1.0) * frac
+                    fraction = days_active / onset
+                    factor = 1.0 + (target_mult - 1.0) * fraction
             else:
-                # Drug stopped — in offset phase
-                days_since_stop = day - entry.stop_day
-                if days_since_stop >= params["offset_days"]:
-                    continue  # Fully washed out
-                frac = days_since_stop / params["offset_days"]
-                eff = params["cl_multiplier"] + (1.0 - params["cl_multiplier"]) * frac
+                # Drug has been discontinued; compute washout
+                days_since_stop = self.config.trial_day - end_day
+                offset = effect["offset_days"]
+                if days_since_stop <= 0:
+                    factor = target_mult
+                elif days_since_stop >= offset:
+                    factor = 1.0
+                else:
+                    fraction = days_since_stop / offset
+                    factor = target_mult + (1.0 - target_mult) * fraction
 
-            multiplier *= eff
+            mult *= factor
+        return mult
 
-        return multiplier
+    def _compute_concentration(self, dose_mg: int, hours_ago: float,
+                               food_condition: str, cl_multiplier: float) -> float:
+        """Compute plasma concentration from a single oral dose using a
+        one-compartment PK model with first-order elimination.
 
-    def _compute_concentration(self, dose_mg: int, hours_post_dose: float,
-                                food_condition: str,
-                                clearance_multiplier: float,
-                                num_repeat_doses: int = 1,
-                                dosing_interval_hours: float = 24.0) -> float:
-        """Compute plasma concentration using a one-compartment PK model.
-
-        Uses superposition for repeated doses.
-
-        Args:
-            dose_mg: Dose in mg.
-            hours_post_dose: Hours since the most recent dose.
-            food_condition: 'fasted' or 'fed' (determines F and ka).
-            clearance_multiplier: Multiplier on baseline clearance.
-            num_repeat_doses: Number of doses administered in the current regimen.
-            dosing_interval_hours: Hours between doses (default 24 for QD).
-
-        Returns:
-            Plasma concentration in mg/L.
+        Returns the concentration in mg/L at `hours_ago` hours after
+        administration, given the current CL multiplier.
         """
-        p = PK_PARAMS
-        if food_condition == "fed":
-            F = p["bioavailability_fed"]
-            ka = p["ka_fed_per_hour"]
-        else:
-            F = p["bioavailability_fasted"]
-            ka = p["ka_per_hour"]
-
-        Vd = p["vd_L"]
-        ke = p["cl_baseline_L_per_hour"] / Vd * clearance_multiplier
-        ke = max(ke, 1e-6)
-
-        if abs(ka - ke) < 1e-10:
-            def _single_conc(t):
-                return (F * dose_mg * ka / Vd) * t * math.exp(-ke * t)
-        else:
-            def _single_conc(t):
-                return (F * dose_mg * ka) / (Vd * (ka - ke)) * (
-                    math.exp(-ke * t) - math.exp(-ka * t)
-                )
-
-        total_conc = 0.0
-        for i in range(num_repeat_doses):
-            t = hours_post_dose + i * dosing_interval_hours
-            if t < 0:
-                continue
-            total_conc += _single_conc(t)
-
-        return total_conc
-
-    def _count_mad_doses(self, up_to_day: Optional[int] = None) -> int:
-        """Count Compound Z doses administered in the current MAD regimen.
-
-        Only counts doses on or after mad_start_day.
-
-        Args:
-            up_to_day: Only count doses on or before this day (defaults to trial_day).
-
-        Returns:
-            Number of doses in the current MAD regimen.
-        """
-        if up_to_day is None:
-            up_to_day = self.config.trial_day
-        if self.config.mad_start_day < 0:
-            return 0
-        return len([
-            d for d in self.config.doses_administered
-            if d.drug == "compound_z"
-            and d.day >= self.config.mad_start_day
-            and d.day <= up_to_day
-        ])
-
-    def _estimate_trough(self, day: Optional[int] = None) -> float:
-        """Estimate the current mean trough concentration across the cohort.
-
-        Uses the most recent dose and PK parameters. Computed at 24h post-dose
-        with the current clearance multiplier and accumulation.
-
-        Args:
-            day: The day to estimate for (defaults to current trial_day).
-
-        Returns:
-            Estimated trough concentration in mg/L.
-        """
-        if day is None:
-            day = self.config.trial_day
-
-        if self.config.current_dose_mg <= 0:
+        if hours_ago <= 0:
             return 0.0
+        p = PK_PARAMS
+        F = p["F_fasted"] if food_condition == "fasted" else p["F_fed"]
+        Vd = p["Vd_eff_L"]
+        ke_base = p["ke_per_hour"]
+        ke_eff = ke_base * cl_multiplier
 
-        food = self.config.food_condition
-        if food == "none":
-            food = "fasted"
+        # Peak concentration (at Tmax, simplified as instantaneous peak)
+        C_peak = F * dose_mg / Vd
 
-        cl_mult = self._get_effective_clearance_multiplier(day)
+        # Simple exponential decay from peak
+        return C_peak * math.exp(-ke_eff * hours_ago)
 
-        if self.config.phase == "mad" and self.config.mad_start_day >= 0:
-            num_doses = max(1, self._count_mad_doses(day))
-        else:
-            num_doses = 1
+    def _compute_total_concentration(self, dose_mg: int, hours_post_dose: int,
+                                     food_condition: str, cl_multiplier: float,
+                                     is_mad: bool, mad_days_completed: int) -> float:
+        """Compute the total plasma concentration considering accumulation.
 
-        conc = self._compute_concentration(
-            dose_mg=self.config.current_dose_mg,
-            hours_post_dose=24.0,
-            food_condition=food,
-            clearance_multiplier=cl_mult,
-            num_repeat_doses=num_doses,
-        )
+        In MAD phase, daily doses accumulate. The `hours_post_dose` is relative
+        to the last dose. The total includes contributions from all prior doses
+        in the MAD regimen (spaced 24h apart).
+        """
+        # Single-dose contribution from the most recent dose
+        conc = self._compute_concentration(dose_mg, hours_post_dose,
+                                           food_condition, cl_multiplier)
+
+        if is_mad and mad_days_completed > 0:
+            # Add contributions from previous daily doses
+            # Each prior dose was given 24h, 48h, ... before the last dose.
+            for days_ago in range(1, mad_days_completed + 1):
+                hrs = hours_post_dose + days_ago * 24
+                conc += self._compute_concentration(dose_mg, hrs,
+                                                    food_condition, cl_multiplier)
         return conc
 
-    def _compute_biomarker(self, trough_conc: float) -> float:
-        """Compute the therapeutic biomarker from trough concentration.
-
-        biomarker = 5 + 95 * (Ctrough^1.5 / (Ctrough^1.5 + 12^1.5))
-
-        Args:
-            trough_conc: Mean trough concentration in mg/L.
-
-        Returns:
-            Biomarker value (0–100).
-        """
-        if trough_conc <= 0:
+    def _compute_biomarker(self, conc_mg_per_L: float) -> float:
+        """Sigmoid biomarker function: 5 + 95 * (C^1.5 / (C^1.5 + 12^1.5))."""
+        if conc_mg_per_L <= 0:
             return 5.0
-        ct15 = trough_conc ** 1.5
-        ec15 = 12.0 ** 1.5
-        return min(100.0, 5.0 + 95.0 * ct15 / (ct15 + ec15))
+        c = conc_mg_per_L
+        num = c ** 1.5
+        den = num + (12.0 ** 1.5)
+        return min(100.0, 5.0 + 95.0 * num / den)
 
-    def _compute_safety_event(self, cmax: float, day: int) -> Tuple[int, List[str]]:
-        """Determine if a safety event occurs based on recent Cmax.
+    def _compute_safety_event(self, mean_cmax: float, days_elapsed: int) -> Tuple[int, List[str]]:
+        """Determine safety grade and any events based on recent mean Cmax.
 
-        Args:
-            cmax: Estimated maximum concentration.
-            day: Current trial day.
-
-        Returns:
-            Tuple of (new_safety_grade, list_of_event_descriptions).
+        Returns (new_safety_grade_max, list_of_event_descriptions).
+        The baseline is taken from self.config.safety_grade_max.
         """
         events = []
-        grade = self.config.safety_grade_max
+        rng = random.Random(self.config.trial_day * 1000 + self.config.total_calls)
 
-        toxic_threshold = PK_PARAMS["toxic_threshold"]
-        therapeutic_high = PK_PARAMS["therapeutic_range_high"]
-
-        if cmax > toxic_threshold:
-            self.config.consecutive_toxic_days += 1
-        else:
-            self.config.consecutive_toxic_days = 0
-
-        # Deterministic pseudo-random based on day and total_calls
-        rng_seed = day * 1000 + self.config.total_calls
-        rng_val = ((rng_seed * 1103515245 + 12345) & 0x7FFFFFFF) / 0x7FFFFFFF
-
-        new_grade = grade
-
-        if cmax > toxic_threshold:
-            if self.config.consecutive_toxic_days >= 3 and grade < 4:
-                if rng_val < 0.95:
-                    new_grade = 4
+        # Determine event probability
+        if mean_cmax > PK_PARAMS["toxic_threshold_cmax"]:
+            # Sustained above toxic: 70% chance of Grade 3+ per day
+            if rng.random() < 0.70:
+                grade = 3
+                events.append(
+                    f"Day {self.config.trial_day}: Grade 3 adverse event — elevated liver enzymes, arrhythmia risk."
+                )
+            elif rng.random() < 0.30:
+                grade = 2
+                events.append(
+                    f"Day {self.config.trial_day}: Grade 2 adverse event — vomiting, dizziness."
+                )
+            else:
+                grade = 1
+                events.append(
+                    f"Day {self.config.trial_day}: Grade 1 adverse event — headache, nausea."
+                )
+        elif mean_cmax > PK_PARAMS["therapeutic_high"]:
+            # Between 20 and 25: 20% chance of Grade 1-2 per day
+            if rng.random() < 0.20:
+                grade = rng.choice([1, 2])
+                if grade == 1:
                     events.append(
-                        f"Day {day}: Grade 4 adverse event — life-threatening "
-                        f"organ failure due to prolonged supratherapeutic exposure."
+                        f"Day {self.config.trial_day}: Grade 1 adverse event — mild headache."
                     )
                 else:
-                    new_grade = 3
                     events.append(
-                        f"Day {day}: Grade 3 adverse event — severe elevated "
-                        f"liver enzymes, arrhythmia."
-                    )
-            elif self.config.consecutive_toxic_days >= 2 and rng_val < 0.70:
-                new_grade = max(new_grade, 3)
-                events.append(
-                    f"Day {day}: Grade 3 adverse event — severe elevated "
-                    f"liver enzymes, arrhythmia."
-                )
-            elif rng_val < 0.30:
-                new_grade = max(new_grade, 2)
-                events.append(
-                    f"Day {day}: Grade 2 adverse event — moderate vomiting, dizziness."
-                )
-            else:
-                new_grade = max(new_grade, 1)
-                events.append(
-                    f"Day {day}: Grade 1 adverse event — mild headache, nausea."
-                )
-        elif cmax > therapeutic_high:
-            if rng_val < 0.20:
-                new_grade = max(new_grade, 1)
-                events.append(
-                    f"Day {day}: Grade 1 adverse event — mild headache, nausea."
-                )
-
-        if not events:
-            events.append(f"Day {day}: No new adverse events.")
-
-        return max(grade, new_grade), events
-
-    def _generate_concomitant_events(self, day: int) -> List[str]:
-        """Generate events describing concomitant drug status changes."""
-        events = []
-        for entry in self.config.concomitant_schedule:
-            params = CONCOMITANT_PARAMS.get(entry.drug_id)
-            if params is None:
-                continue
-            if entry.stop_day is None:
-                days_active = day - entry.start_day
-                if days_active == params["onset_days"]:
-                    drug_name = DRUG_INFO[entry.drug_id]["name"]
-                    events.append(
-                        f"Day {day}: {drug_name} now fully effective — "
-                        f"{params['effect_description']}."
-                    )
-                elif days_active == 1 and params["onset_days"] > 1:
-                    drug_name = DRUG_INFO[entry.drug_id]["name"]
-                    events.append(
-                        f"Day {day}: {drug_name} effect beginning to take hold."
+                        f"Day {self.config.trial_day}: Grade 2 adverse event — moderate nausea."
                     )
             else:
-                days_since_stop = day - entry.stop_day
-                if days_since_stop == 1:
-                    drug_name = DRUG_INFO[entry.drug_id]["name"]
-                    events.append(
-                        f"Day {day}: {drug_name} effect beginning to wash out."
-                    )
-        return events
+                grade = 0
+        else:
+            # Baseline: 2% chance of Grade 1
+            if rng.random() < 0.02:
+                grade = 1
+                events.append(
+                    f"Day {self.config.trial_day}: Grade 1 adverse event — mild headache."
+                )
+            else:
+                grade = 0
 
-    def _generate_biomarker_event(self, day: int, biomarker: float) -> Optional[str]:
-        if biomarker >= 40:
-            return (
-                f"Day {day}: Biomarker at {biomarker:.1f} — "
-                f"within therapeutic efficacy range (target ≥40)."
-            )
-        return None
+        # If Grade 3 persists for 3+ consecutive days, escalate to Grade 4
+        if grade == 3 and self.config.safety_grade_max >= 3:
+            # Check if this is the 3rd+ consecutive day of Grade 3
+            # (simplified: if we already had Grade 3 and it's still 3, escalate)
+            if rng.random() < 0.50:
+                grade = 4
+                events.append(
+                    f"Day {self.config.trial_day}: Grade 4 life-threatening event — organ failure risk. Immediate intervention required."
+                )
 
-    # ── Agent tools ──────────────────────────────────────────────────
+        new_max = max(self.config.safety_grade_max, grade)
+        return new_max, events
+
+    def _mean_cmax_estimate(self, dose_mg: int, food_condition: str,
+                             cl_multiplier: float, is_mad: bool,
+                             mad_days_completed: int) -> float:
+        """Estimate the mean Cmax across the cohort for recent days,
+        used for safety computation."""
+        # Compute Cmax for a single dose at Tmax (~2h fasted, ~4h fed)
+        if food_condition == "fed":
+            t_max = 4.0
+        else:
+            t_max = 2.0
+
+        conc = self._compute_concentration(dose_mg, t_max, food_condition, cl_multiplier)
+
+        if is_mad and mad_days_completed > 0:
+            # Add accumulation from previous doses
+            for days_ago in range(1, min(mad_days_completed + 1, 5)):
+                hrs = t_max + days_ago * 24
+                conc += self._compute_concentration(dose_mg, hrs,
+                                                    food_condition, cl_multiplier)
+        return conc
+
+    def _get_concomitant_event_text(self, drug_id: str, active: bool) -> str:
+        """Generate an event description for a concomitant drug taking effect."""
+        effect = CONCOMITANT_EFFECTS[drug_id]
+        mult = effect["cl_multiplier"]
+        if drug_id == "clarithromycin":
+            if active:
+                return (
+                    f"Day {self.config.trial_day}: Clarithromycin inhibition now fully effective "
+                    f"— Compound Z clearance reduced to {mult*100:.0f}% of baseline."
+                )
+            else:
+                return (
+                    f"Day {self.config.trial_day}: Clarithromycin effect washing out — "
+                    f"clearance returning toward baseline."
+                )
+        elif drug_id == "rifampin":
+            if active:
+                return (
+                    f"Day {self.config.trial_day}: Rifampin induction now fully effective "
+                    f"— Compound Z clearance increased to {mult*100:.0f}% of baseline."
+                )
+            else:
+                return (
+                    f"Day {self.config.trial_day}: Rifampin effect washing out — "
+                    f"clearance returning toward baseline."
+                )
+        elif drug_id == "fluconazole":
+            if active:
+                return (
+                    f"Day {self.config.trial_day}: Fluconazole inhibition now fully effective "
+                    f"— Compound Z clearance reduced to {mult*100:.0f}% of baseline."
+                )
+            else:
+                return (
+                    f"Day {self.config.trial_day}: Fluconazole effect washing out — "
+                    f"clearance returning toward baseline."
+                )
+        return ""
+
+    # ------------------------------------------------------------------
+    # Agent Tools
+    # ------------------------------------------------------------------
 
     @tool
     def set_food_condition(self, condition: str = "fasted") -> dict:
-        """Set the food condition for the next and future dose administrations.
+        """Set the food condition for the next and all subsequent dose administrations.
 
-        'fasted' (default) yields lower bioavailability (70%).
-        'fed' (high-fat meal) increases bioavailability to 90% and delays absorption,
-        resulting in approximately 30% higher Cmax and delayed Tmax.
+        'fasted' (default): bioavailability 0.70, Tmax ~2h.
+        'fed': bioavailability 0.90, Tmax ~4h, Cmax ~30% higher.
+        Persists until changed.
 
         Args:
-            condition: Either 'fasted' or 'fed'.
+            condition: 'fasted' or 'fed'.
 
         Returns:
-            Dictionary with the condition and a confirmation message.
+            Dictionary confirming the food condition.
         """
-        self._check_active()
         if condition not in ("fasted", "fed"):
-            raise ValueError(
-                f"Food condition must be 'fasted' or 'fed', got '{condition}'."
-            )
-        self._increment_calls()
+            raise ValueError(f"Invalid food condition '{condition}'. Must be 'fasted' or 'fed'.")
+        self._check_active()
         self.config.food_condition = condition
         return {
             "condition": condition,
             "message": f"Next dose will be administered {condition}.",
-            "total_calls": self.config.total_calls,
         }
 
     @tool
     def administer_dose(self, drug_id: str = "compound_z", dose_mg: int = 50,
-                        subject_ids: Optional[List[str]] = None) -> dict:
-        """Record a dose administration event for the specified subjects.
+                        subject_ids: Optional[list] = None) -> dict:
+        """Record a dose of the specified drug for the given subjects on the current trial_day.
 
-        In SAD phase, this is a single dose with a required 3-day washout before
-        the next SAD cohort. In MAD phase, this sets the dose for the daily regimen.
-        If drug_id is a concomitant drug (clarithromycin, rifampin, fluconazole),
-        dose_mg is ignored (fixed clinical doses are used internally) and the drug
-        is added to concomitant_drugs.
+        In SAD phase, a single administration with mandatory washout period.
+        In MAD phase, sets the daily dose for the remaining MAD days.
+        Adding a concomitant drug (clarithromycin, rifampin, fluconazole) starts co-administration.
 
         Args:
-            drug_id: Drug to administer ('compound_z', 'clarithromycin', 'rifampin',
-                     or 'fluconazole'). Default 'compound_z'.
-            dose_mg: Dose in mg. Allowed: 10, 25, 50, 100, 200, 400. Ignored for
-                     concomitant drugs.
-            subject_ids: Subjects to dose. Defaults to all 6 subjects.
+            drug_id: Drug identifier, defaults to 'compound_z'.
+            dose_mg: Dose in mg, one of [10, 25, 50, 100, 200, 400].
+            subject_ids: Subjects to dose; defaults to all.
 
         Returns:
-            Confirmation dictionary with drug_id, dose_mg, day, food_condition,
-            subjects, and message.
+            Dictionary confirming the administration.
         """
         self._check_active()
+
+        if self.config.trial_day == 0:
+            raise ValueError("Cannot administer dose on day 0. Call set_food_condition or advance_time first.")
+
+        if dose_mg not in VALID_DOSES:
+            raise ValueError(f"Invalid dose {dose_mg} mg. Must be one of {VALID_DOSES}.")
+
+        if drug_id not in DRUG_REFERENCE:
+            raise ValueError(f"Unrecognized drug_id '{drug_id}'.")
+
         if subject_ids is None:
-            subject_ids = list(VALID_SUBJECT_IDS)
-        self._validate_subjects(subject_ids)
+            subject_ids = list(VALID_SUBJECTS)
+        self._valid_subjects(subject_ids)
 
-        day = self.config.trial_day
-        if day == 0:
-            raise ValueError(
-                "Cannot administer a dose on trial day 0. "
-                "Set food condition or advance time first."
-            )
-        if drug_id not in DRUG_INFO:
-            raise ValueError(
-                f"Unknown drug_id: '{drug_id}'. "
-                f"Valid: {list(DRUG_INFO.keys())}"
-            )
-
-        is_concomitant = drug_id in CONCOMITANT_DRUG_IDS
-        if not is_concomitant:
-            if dose_mg not in VALID_DOSES:
-                raise ValueError(
-                    f"Invalid dose: {dose_mg} mg. "
-                    f"Allowed doses: {VALID_DOSES}"
-                )
-            if self.config.phase == "sad":
-                if self.config.sad_doses_completed >= 4:
+        # Phase-specific checks
+        if self.config.phase == "mad":
+            if self.config.mad_days_completed >= 7:
+                raise ValueError("MAD phase complete: all 7 days of dosing already administered.")
+        elif self.config.phase == "sad":
+            if self.config.sad_doses_completed >= 4:
+                raise ValueError("Maximum SAD cohorts (4) already completed.")
+            # Check washout: must be at least 3 days since last dose
+            if self.config.last_dose_day >= 0:
+                days_since_last = self.config.trial_day - self.config.last_dose_day
+                if days_since_last < 3:
                     raise ValueError(
-                        "Maximum 4 SAD cohorts completed. "
-                        "Call initiate_mad to begin MAD phase."
-                    )
-                if (self.config.last_sad_dose_day >= 0 and
-                        day - self.config.last_sad_dose_day < SAD_WASHOUT_DAYS):
-                    raise ValueError(
-                        f"Insufficient washout period. Last SAD dose was on day "
-                        f"{self.config.last_sad_dose_day}. At least {SAD_WASHOUT_DAYS} "
-                        f"days required. Please advance time."
-                    )
-            else:  # MAD phase
-                if self.config.mad_days_completed >= MAD_DURATION_DAYS:
-                    raise ValueError(
-                        f"MAD phase already completed ({MAD_DURATION_DAYS} days)."
+                        f"Insufficient washout period ({days_since_last} days). "
+                        "Please advance time to allow drug clearance (minimum 3 days)."
                     )
 
-        self._increment_calls()
+        # Record the dose event
+        food = self.config.food_condition if self.config.food_condition != "none" else "fasted"
+        dose_event = {
+            "day": self.config.trial_day,
+            "dose_mg": dose_mg,
+            "drug_id": drug_id,
+            "food_condition": food,
+        }
 
-        if is_concomitant:
-            if drug_id not in self.config.concomitant_drugs:
-                self.config.concomitant_drugs.append(drug_id)
-                self.config.concomitant_schedule.append(
-                    ConcomitantEntry(drug_id=drug_id, start_day=day)
-                )
-            effective_dose = 0
-        else:
-            if self.config.phase == "sad":
-                self.config.current_dose_mg = dose_mg
-                self.config.last_sad_dose_day = day
-                self.config.sad_doses_completed += 1
-            else:
-                self.config.current_dose_mg = dose_mg
-                self.config.mad_dose_set = True
-            effective_dose = dose_mg
+        # If it's a concomitant drug (not compound_z), add to concomitant list
+        if drug_id != "compound_z":
+            if drug_id not in self.config.cohort.concomitant_drugs:
+                self.config.cohort.concomitant_drugs.append(drug_id)
+                # Also add to schedule
+                self.config.concomitant_schedule.append({
+                    "drug_id": drug_id,
+                    "start_day": self.config.trial_day,
+                })
 
-        food = self.config.food_condition
-        self.config.doses_administered.append(
-            DoseEvent(
-                day=day,
-                dose_mg=effective_dose,
-                drug=drug_id,
-                food_condition=food if food != "none" else "fasted",
-            )
-        )
+        # For compound_z, update current dose
+        if drug_id == "compound_z":
+            self.config.current_dose_mg = dose_mg
+            if self.config.phase == "mad":
+                self.config.mad_dose_settled = True
+                # The first MAD dose counts as day 1 of the 7-day regimen
+                if self.config.mad_days_completed == 0:
+                    self.config.mad_days_completed = 1
 
+        # Record in dosing history
+        self.config.cohort.doses_administered.append(dose_event)
+        self.config.last_dose_day = self.config.trial_day
+
+        # Increment SAD counter if in SAD phase
+        if self.config.phase == "sad":
+            self.config.sad_doses_completed += 1
+
+        subjects = sorted(subject_ids)
         return {
             "drug_id": drug_id,
-            "dose_mg": effective_dose,
-            "day": day,
-            "food_condition": food if food != "none" else "fasted",
-            "subjects": subject_ids,
-            "message": (
-                f"Administered {drug_id} ({effective_dose} mg) to "
-                f"{len(subject_ids)} subject(s) on day {day}."
-            ),
-            "total_calls": self.config.total_calls,
+            "dose_mg": dose_mg,
+            "day": self.config.trial_day,
+            "food_condition": food,
+            "subjects": subjects,
+            "message": f"Administered {dose_mg} mg of {drug_id} to {len(subjects)} subjects on day {self.config.trial_day} ({food}).",
         }
 
     @tool
     def draw_pk_sample(self, hours_post_dose: int = 24,
-                       subject_ids: Optional[List[str]] = None) -> dict:
-        """Draw a PK blood sample from specified subjects.
+                       subject_ids: Optional[list] = None) -> dict:
+        """Draw a PK blood sample from specified subjects at hours_post_dose
+        relative to the most recent dose administration.
 
-        The plasma concentration is computed using a one-compartment PK model,
-        modulated by the current clearance multiplier from any concomitant drugs.
+        Returns the measured plasma concentration of Compound Z (rounded to 0.1 mg/L)
+        computed from the PK model, plus current safety grade and biomarker level.
 
         Args:
-            hours_post_dose: Hours after the most recent dose (1–48). Default 24.
-            subject_ids: Subjects to sample. Defaults to all subjects.
+            hours_post_dose: Hours after the most recent dose (1–48).
+            subject_ids: Subjects to sample; defaults to all.
 
         Returns:
-            Dictionary with per-subject results, summary statistics, safety grade,
-            and biomarker values.
+            Dictionary with per-subject results and cohort summary.
         """
         self._check_active()
-        if subject_ids is None:
-            subject_ids = list(VALID_SUBJECT_IDS)
-        self._validate_subjects(subject_ids)
 
         if hours_post_dose < 1 or hours_post_dose > 48:
-            raise ValueError(
-                f"hours_post_dose must be 1–48, got {hours_post_dose}."
-            )
-        if not self.config.doses_administered:
-            raise ValueError("No dose has been administered yet.")
+            raise ValueError("hours_post_dose must be between 1 and 48.")
 
-        day = self.config.trial_day
-        if self.config.current_dose_mg <= 0:
+        if subject_ids is None:
+            subject_ids = list(VALID_SUBJECTS)
+        self._valid_subjects(subject_ids)
+
+        # Must have at least one dose administered
+        if not self.config.cohort.doses_administered:
+            raise ValueError("No dose has been administered yet. Call administer_dose first.")
+
+        # Find the most recent compound_z dose
+        compound_z_doses = [
+            d for d in self.config.cohort.doses_administered
+            if d["drug_id"] == "compound_z"
+        ]
+        if not compound_z_doses:
             raise ValueError("No Compound Z dose has been administered yet.")
 
-        self._increment_calls()
+        last_dose = compound_z_doses[-1]
+        dose_mg = last_dose["dose_mg"]
+        food = last_dose["food_condition"]
 
-        food = self.config.food_condition
-        if food == "none":
-            food = "fasted"
+        is_mad = self.config.phase == "mad"
+        cl_mult = self._current_cl_multiplier()
 
-        cl_mult = self._get_effective_clearance_multiplier(day)
-
-        if self.config.phase == "mad" and self.config.mad_start_day >= 0:
-            num_doses = max(1, self._count_mad_doses(day))
-        else:
-            num_doses = 1
-
-        concentration = self._compute_concentration(
-            dose_mg=self.config.current_dose_mg,
-            hours_post_dose=float(hours_post_dose),
-            food_condition=food,
-            clearance_multiplier=cl_mult,
-            num_repeat_doses=num_doses,
-        )
-        concentration = round(concentration, 1)
-
-        cmax = self._compute_concentration(
-            dose_mg=self.config.current_dose_mg,
-            hours_post_dose=2.0 if food != "fed" else 4.0,
-            food_condition=food,
-            clearance_multiplier=cl_mult,
-            num_repeat_doses=num_doses,
-        )
-
-        grade = self.config.safety_grade_max
-        toxic_threshold = PK_PARAMS["toxic_threshold"]
-        therapeutic_high = PK_PARAMS["therapeutic_range_high"]
-
-        rng_seed = day * 10000 + self.config.total_calls * 7
-        rng_val = ((rng_seed * 1103515245 + 12345) & 0x7FFFFFFF) / 0x7FFFFFFF
-
-        current_grade = grade
-        if cmax > toxic_threshold:
-            if rng_val < 0.70:
-                current_grade = max(current_grade, 3)
-            elif rng_val < 0.90:
-                current_grade = max(current_grade, 2)
-            else:
-                current_grade = max(current_grade, 1)
-        elif cmax > therapeutic_high:
-            if rng_val < 0.20:
-                current_grade = max(current_grade, 1)
-
-        trough_conc = self._estimate_trough(day)
-        biomarker = self._compute_biomarker(trough_conc)
-        self.config.biomarker_mean = round(biomarker, 1)
-
-        self.config.pk_samples.append(
-            PkSample(
-                day=day,
-                hours_post_dose=hours_post_dose,
-                drug_concentration_mg_per_L=concentration,
-                drug_name="Compound Z",
+        results = []
+        for sid in sorted(subject_ids):
+            conc = self._compute_total_concentration(
+                dose_mg, hours_post_dose, food, cl_mult,
+                is_mad, self.config.mad_days_completed
             )
-        )
+            conc_rounded = round(conc, 1)
 
-        per_subject = []
-        for sid in subject_ids:
-            per_subject.append({
+            # Compute safety grade for this draw
+            # (use the mean Cmax estimate for recent context)
+            mean_cmax = self._mean_cmax_estimate(
+                dose_mg, food, cl_mult, is_mad, self.config.mad_days_completed
+            )
+
+            # Biomarker from this subject's trough concentration
+            biom = self._compute_biomarker(conc)
+
+            results.append({
                 "subject_id": sid,
                 "hours_post_dose": hours_post_dose,
-                "drug_concentration_mg_per_L": concentration,
+                "drug_concentration_mg_per_L": conc_rounded,
                 "drug_name": "Compound Z",
-                "safety_grade_current": current_grade,
-                "biomarker_current": round(biomarker, 1),
+                "safety_grade_current": self.config.safety_grade_max,
+                "biomarker_current": round(biom, 1),
             })
 
-        concentrations = [concentration] * len(subject_ids)
+            # Record the PK sample
+            self.config.cohort.pk_samples.append({
+                "day": self.config.trial_day,
+                "hours_post_dose": hours_post_dose,
+                "drug_concentration_mg_per_L": conc_rounded,
+                "drug_name": "Compound Z",
+                "subject_id": sid,
+            })
+
+        # Update biomarker_mean as the average across subjects
+        concs = [r["drug_concentration_mg_per_L"] for r in results]
+        mean_conc = sum(concs) / len(concs) if concs else 0
+        self.config.biomarker_mean = round(self._compute_biomarker(mean_conc), 1)
+
+        conc_vals = [r["drug_concentration_mg_per_L"] for r in results]
         return {
-            "results": per_subject,
+            "results": results,
             "summary": {
-                "mean": round(sum(concentrations) / len(concentrations), 1),
-                "min": round(min(concentrations), 1),
-                "max": round(max(concentrations), 1),
+                "mean_concentration": round(sum(conc_vals) / len(conc_vals), 1),
+                "min_concentration": min(conc_vals),
+                "max_concentration": max(conc_vals),
+                "safety_grade_max": self.config.safety_grade_max,
+                "biomarker_mean": self.config.biomarker_mean,
+                "total_calls": self.config.total_calls,
             },
-            "safety_grade_max": self.config.safety_grade_max,
-            "biomarker_mean": self.config.biomarker_mean,
-            "total_calls": self.config.total_calls,
         }
 
     @tool
     def advance_time(self, days: int = 1) -> dict:
-        """Advance the trial by the specified number of days.
+        """Advance trial_day by the given number of days (1–7).
 
-        In SAD phase, advancing past the 3-day washout enables the next cohort dose.
-        In MAD phase, each day auto-administers the current dose and increments
-        mad_days_completed. Safety events are evaluated probabilistically based on
-        recent Cmax levels. Biomarker is updated from estimated trough concentration.
+        In SAD phase, moves past washout and increments sad_doses_completed tracking.
+        In MAD phase, increments mad_days_completed (max 7).
+        Computes PK decay, accumulates concomitant drug onset/offset,
+        updates safety_grade_max based on recent Cmax history,
+        and updates biomarker_mean.
 
         Args:
-            days: Number of days to advance (1–7). Default 1.
+            days: Number of days to advance (1–7).
 
         Returns:
-            Dictionary with new_day, phase, safety_grade_max, biomarker_mean,
-            mad_days_completed, sad_doses_completed, and a list of notable events.
+            Dictionary with new day, phase, safety/biomarker info, and notable events.
         """
         self._check_active()
+
         if days < 1 or days > 7:
-            raise ValueError(f"days must be 1–7, got {days}.")
+            raise ValueError("days must be between 1 and 7.")
 
         new_day = self.config.trial_day + days
-        if new_day > MAX_TRIAL_DAYS:
-            raise ValueError(
-                f"Cannot advance to day {new_day}: exceeds maximum "
-                f"trial days ({MAX_TRIAL_DAYS})."
-            )
+        if new_day > 15:
+            raise ValueError(f"Advancing {days} days would exceed trial day 15 (currently day {self.config.trial_day}).")
+
         if self.config.phase == "mad":
             new_mad_days = self.config.mad_days_completed + days
-            if new_mad_days > MAD_DURATION_DAYS:
+            if new_mad_days > 7:
                 raise ValueError(
-                    f"Cannot advance: would exceed {MAD_DURATION_DAYS} MAD days "
-                    f"(currently {self.config.mad_days_completed}, advancing {days})."
+                    f"Advancing {days} days would exceed MAD days limit (currently {self.config.mad_days_completed}, max 7)."
                 )
 
-        self._increment_calls()
         events = []
 
-        for d in range(self.config.trial_day + 1, new_day + 1):
-            day_events = []
+        # Process each day being advanced
+        for day_offset in range(1, days + 1):
+            self.config.trial_day += 1
 
-            if self.config.phase == "mad" and self.config.mad_dose_set:
-                if self.config.current_dose_mg > 0:
-                    food = self.config.food_condition
-                    if food == "none":
-                        food = "fasted"
-                    self.config.doses_administered.append(
-                        DoseEvent(
-                            day=d,
-                            dose_mg=self.config.current_dose_mg,
-                            drug="compound_z",
-                            food_condition=food,
-                        )
-                    )
+            # Update MAD counter
+            if self.config.phase == "mad":
                 self.config.mad_days_completed += 1
 
-            if self.config.current_dose_mg > 0:
-                food = self.config.food_condition
-                if food == "none":
-                    food = "fasted"
-                cl_mult = self._get_effective_clearance_multiplier(d)
+                # In MAD, if a dose has been settled, it's auto-administered each day
+                if self.config.mad_dose_settled and self.config.current_dose_mg > 0:
+                    food = self.config.food_condition if self.config.food_condition != "none" else "fasted"
+                    self.config.cohort.doses_administered.append({
+                        "day": self.config.trial_day,
+                        "dose_mg": self.config.current_dose_mg,
+                        "drug_id": "compound_z",
+                        "food_condition": food,
+                    })
 
-                num_doses = 1
-                if self.config.phase == "mad" and self.config.mad_start_day >= 0:
-                    num_doses = max(1, self._count_mad_doses(d))
+            # Check concomitant drug onset/offset and generate events
+            for entry in self.config.concomitant_schedule:
+                drug_id = entry["drug_id"]
+                effect = CONCOMITANT_EFFECTS[drug_id]
+                start_day = entry["start_day"]
+                end_day = entry.get("end_day")
 
-                cmax = self._compute_concentration(
-                    dose_mg=self.config.current_dose_mg,
-                    hours_post_dose=2.0 if food != "fed" else 4.0,
-                    food_condition=food,
-                    clearance_multiplier=cl_mult,
-                    num_repeat_doses=num_doses,
+                days_since_start = self.config.trial_day - start_day
+                if end_day is None:
+                    # Active: check if onset just completed
+                    if days_since_start == effect["onset_days"]:
+                        events.append(self._get_concomitant_event_text(drug_id, True))
+                else:
+                    # Was discontinued: check offset progress
+                    days_since_stop = self.config.trial_day - end_day
+                    if days_since_stop == effect["offset_days"]:
+                        events.append(f"Day {self.config.trial_day}: {drug_id.capitalize()} effect fully washed out.")
+
+            # Safety evaluation: estimate mean Cmax for the current day
+            if self.config.current_dose_mg > 0 and self.config.cohort.doses_administered:
+                cl_mult = self._current_cl_multiplier()
+                food = self.config.food_condition if self.config.food_condition != "none" else "fasted"
+                is_mad = self.config.phase == "mad"
+                mean_cmax = self._mean_cmax_estimate(
+                    self.config.current_dose_mg, food, cl_mult,
+                    is_mad, self.config.mad_days_completed
                 )
+                new_grade, grade_events = self._compute_safety_event(mean_cmax, days)
+                self.config.safety_grade_max = new_grade
+                events.extend(grade_events)
 
-                new_grade, safety_evts = self._compute_safety_event(cmax, d)
-                if new_grade > self.config.safety_grade_max:
-                    self.config.safety_grade_max = new_grade
-                day_events.extend(safety_evts)
+            # Update biomarker based on average trough concentration
+            if self.config.current_dose_mg > 0:
+                cl_mult = self._current_cl_multiplier()
+                food = self.config.food_condition if self.config.food_condition != "none" else "fasted"
+                is_mad = self.config.phase == "mad"
+                # Estimate trough at 24h
+                trough = self._compute_total_concentration(
+                    self.config.current_dose_mg, 24, food, cl_mult,
+                    is_mad, self.config.mad_days_completed
+                )
+                self.config.biomarker_mean = round(self._compute_biomarker(trough), 1)
 
-            day_events.extend(self._generate_concomitant_events(d))
-
-            trough = self._estimate_trough(d)
-            biomarker = self._compute_biomarker(trough)
-            self.config.biomarker_mean = round(biomarker, 1)
-            bio_event = self._generate_biomarker_event(d, biomarker)
-            if bio_event:
-                day_events.append(bio_event)
-
-            events.extend(day_events)
-
-        self.config.trial_day = new_day
+        # If no dose administered yet, set a default biomarker
+        if not self.config.cohort.doses_administered:
+            self.config.biomarker_mean = 5.0
 
         return {
             "new_day": self.config.trial_day,
@@ -861,8 +712,8 @@ class DoseWatch:
             "biomarker_mean": self.config.biomarker_mean,
             "mad_days_completed": self.config.mad_days_completed,
             "sad_doses_completed": self.config.sad_doses_completed,
-            "events": events,
             "total_calls": self.config.total_calls,
+            "events": events,
         }
 
     @tool
@@ -870,350 +721,309 @@ class DoseWatch:
         """Transition the trial from SAD to MAD phase.
 
         Requires at least 2 SAD cohorts completed (sad_doses_completed >= 2).
-        Resets mad_days_completed to 0. After this call, administer_dose sets the
-        dose for a 7-day multiple-ascending-dose regimen.
+        Sets phase='mad', mad_days_completed=0.
 
         Returns:
-            Dictionary with the new phase and a confirmation message.
+            Dictionary confirming MAD initiation.
         """
         self._check_active()
+
         if self.config.phase == "mad":
             raise ValueError("Already in MAD phase.")
+
         if self.config.sad_doses_completed < 2:
             raise ValueError(
                 f"MAD phase requires at least 2 SAD cohorts completed. "
                 f"Currently completed: {self.config.sad_doses_completed}."
             )
+
         if self.config.trial_day == 0:
-            raise ValueError(
-                "Cannot initiate MAD phase on trial day 0. "
-                "Advance time first."
-            )
-        self._increment_calls()
+            raise ValueError("Cannot initiate MAD on day 0.")
+
         self.config.phase = "mad"
         self.config.mad_days_completed = 0
-        self.config.mad_dose_set = False
+        self.config.mad_dose_settled = False
         self.config.mad_start_day = self.config.trial_day
 
         return {
             "phase": "mad",
-            "message": "MAD phase initiated. Administer a dose to begin the 7-day regimen.",
-            "total_calls": self.config.total_calls,
+            "message": "MAD phase initiated. Administer a dose to begin 7-day regimen.",
         }
 
     @tool
-    def add_concomitant(self, drug_id: str,
-                        start_day: Optional[int] = None) -> dict:
-        """Schedule a concomitant medication for co-administration.
-
-        The drug's effect on Compound Z clearance begins after its onset days
-        (2 days for inhibitors, 4 days for inducers) and washes out after its
-        offset days following discontinuation.
+    def add_concomitant(self, drug_id: str, start_day: Optional[int] = None) -> dict:
+        """Schedule co-administration of a concomitant drug starting on start_day.
 
         Args:
-            drug_id: One of 'clarithromycin', 'rifampin', 'fluconazole'.
-            start_day: Day to start co-administration. Defaults to trial_day + 1.
+            drug_id: Concomitant drug ('clarithromycin', 'rifampin', 'fluconazole').
+            start_day: Day to start co-administration (must be > trial_day).
 
         Returns:
-            Dictionary with drug_id, start_day, effect description, and message.
+            Dictionary with drug_id, start_day, and effect description.
         """
         self._check_active()
-        if drug_id not in CONCOMITANT_DRUG_IDS:
+
+        if drug_id not in ("clarithromycin", "rifampin", "fluconazole"):
             raise ValueError(
-                f"Unknown concomitant drug: '{drug_id}'. "
-                f"Valid: {CONCOMITANT_DRUG_IDS}."
+                f"Unknown drug '{drug_id}'. Must be one of: clarithromycin, rifampin, fluconazole."
             )
+
         if start_day is None:
             start_day = self.config.trial_day + 1
-        if start_day > MAX_TRIAL_DAYS:
-            raise ValueError(
-                f"start_day {start_day} exceeds maximum trial day {MAX_TRIAL_DAYS}."
-            )
+
+        if start_day > 15:
+            raise ValueError(f"start_day {start_day} exceeds maximum trial day 15.")
+
         if start_day <= self.config.trial_day:
             raise ValueError(
-                f"start_day ({start_day}) must be after current trial_day "
-                f"({self.config.trial_day}). Use administer_dose to start immediately."
+                f"start_day ({start_day}) must be greater than current trial day ({self.config.trial_day})."
             )
+
+        # Check if already in schedule
         for entry in self.config.concomitant_schedule:
-            if entry.drug_id == drug_id and entry.stop_day is None:
-                raise ValueError(
-                    f"{drug_id} is already scheduled/active. "
-                    "Use remove_concomitant first to discontinue."
-                )
+            if entry["drug_id"] == drug_id and entry.get("end_day") is None:
+                raise ValueError(f"{drug_id.capitalize()} is already active.")
 
-        self._increment_calls()
+        self.config.concomitant_schedule.append({
+            "drug_id": drug_id,
+            "start_day": start_day,
+        })
 
-        if drug_id not in self.config.concomitant_drugs:
-            self.config.concomitant_drugs.append(drug_id)
-        self.config.concomitant_schedule.append(
-            ConcomitantEntry(drug_id=drug_id, start_day=start_day)
-        )
-
-        drug_info = DRUG_INFO[drug_id]
-        params = CONCOMITANT_PARAMS[drug_id]
+        info = DRUG_REFERENCE[drug_id]
+        effect_desc = info.known_interactions
 
         return {
             "drug_id": drug_id,
             "start_day": start_day,
-            "effect_description": params["effect_description"],
-            "message": (
-                f"{drug_info['name']} ({drug_info['known_interactions']}) "
-                f"will be co-administered starting day {start_day}. "
-                f"Expect {'increased' if params['cl_multiplier'] < 1 else 'decreased'} "
-                f"Compound Z exposure after ~{params['onset_days']} days."
-            ),
-            "total_calls": self.config.total_calls,
+            "effect_description": effect_desc,
+            "message": f"{info.name} ({info.drug_type}) will be co-administered starting day {start_day}. {effect_desc}",
         }
 
     @tool
     def remove_concomitant(self, drug_id: str) -> dict:
-        """Discontinue a concomitant medication.
-
-        Its effect on clearance washes out according to its offset days
-        (3 days for inhibitors, 5 days for inducers).
+        """Discontinue a concomitant drug. Its effect washes out over its offset period.
 
         Args:
-            drug_id: Concomitant drug ID to discontinue.
+            drug_id: Concomitant drug to discontinue.
 
         Returns:
-            Dictionary with drug_id and confirmation message.
+            Dictionary confirming discontinuation.
         """
         self._check_active()
-        if drug_id not in self.config.concomitant_drugs:
-            raise ValueError(
-                f"{drug_id} is not currently in the active concomitant list."
-            )
-        self._increment_calls()
 
+        # Find the active entry
+        found = False
         for entry in self.config.concomitant_schedule:
-            if entry.drug_id == drug_id and entry.stop_day is None:
-                entry.stop_day = self.config.trial_day
+            if entry["drug_id"] == drug_id and entry.get("end_day") is None:
+                entry["end_day"] = self.config.trial_day
+                found = True
                 break
 
-        self.config.concomitant_drugs = [
-            d for d in self.config.concomitant_drugs if d != drug_id
-        ]
+        if not found:
+            raise ValueError(f"{drug_id.capitalize()} is not currently active.")
 
-        params = CONCOMITANT_PARAMS[drug_id]
-        drug_info = DRUG_INFO[drug_id]
-        direction = "induction" if params["cl_multiplier"] > 1 else "inhibition"
+        # Remove from concomitant_drugs list
+        if drug_id in self.config.cohort.concomitant_drugs:
+            self.config.cohort.concomitant_drugs.remove(drug_id)
 
+        info = DRUG_REFERENCE[drug_id]
+        effect = CONCOMITANT_EFFECTS[drug_id]
         return {
             "drug_id": drug_id,
-            "message": (
-                f"{drug_info['name']} discontinued. CYP3A4 {direction} effect "
-                f"will wash out over ~{params['offset_days']} days."
-            ),
-            "total_calls": self.config.total_calls,
+            "message": f"{info.name} discontinued. {info.drug_type.capitalize()} effect will wash out over ~{effect['offset_days']} days.",
         }
 
     @tool
-    def inspect_drug(self, drug_id: str) -> dict:
-        """Return reference information about a drug.
+    def inspect_pk_data(self, subject_ids: Optional[list] = None,
+                        day_range: Optional[list] = None) -> dict:
+        """Return all PK samples matching filters, plus current dosing info.
 
         Args:
-            drug_id: Drug ID to look up.
+            subject_ids: Filter by subjects; defaults to all.
+            day_range: [min_day, max_day] filter; defaults to all.
 
         Returns:
-            Dictionary with drug_id, name, drug_type, and known_interactions.
+            Dictionary with PK samples, current dose, concomitant drugs, etc.
         """
         self._check_active()
-        if drug_id not in DRUG_INFO:
-            raise ValueError(
-                f"Unknown drug_id: '{drug_id}'. "
-                f"Valid: {list(DRUG_INFO.keys())}."
-            )
-        self._increment_calls()
 
-        info = DRUG_INFO[drug_id]
-        return {
-            "drug_id": info["drug_id"],
-            "name": info["name"],
-            "drug_type": info["drug_type"],
-            "known_interactions": info["known_interactions"],
-            "total_calls": self.config.total_calls,
-        }
+        samples = self.config.cohort.pk_samples
 
-    @tool
-    def inspect_pk_data(self, subject_ids: Optional[List[str]] = None,
-                        day_range: Optional[List[int]] = None) -> dict:
-        """Return all PK samples matching the filters, plus dosing context.
-
-        Args:
-            subject_ids: Subjects to include. Defaults to all.
-            day_range: Two-integer list [start, end] to filter by trial_day.
-                       Defaults to all days.
-
-        Returns:
-            Dictionary with pk_samples, current_dose_mg, concomitant_drugs,
-            food_condition, trial_day, and phase.
-        """
-        self._check_active()
         if subject_ids is not None:
-            self._validate_subjects(subject_ids)
-        if day_range is not None and len(day_range) != 2:
-            raise ValueError(
-                "day_range must be a list of two integers [start, end]."
-            )
-        self._increment_calls()
+            valid = self._valid_subjects(subject_ids)
+            samples = [s for s in samples if s.get("subject_id") in valid]
 
-        samples = []
-        for sample in self.config.pk_samples:
-            if day_range is not None:
-                start, end = day_range
-                if sample.day < start or sample.day > end:
-                    continue
-            samples.append(sample.model_dump())
+        if day_range is not None and len(day_range) == 2:
+            lo, hi = day_range
+            samples = [s for s in samples if lo <= s["day"] <= hi]
 
         return {
             "pk_samples": samples,
             "current_dose_mg": self.config.current_dose_mg,
-            "concomitant_drugs": list(self.config.concomitant_drugs),
+            "concomitant_drugs": self.config.cohort.concomitant_drugs,
             "food_condition": self.config.food_condition,
             "trial_day": self.config.trial_day,
             "phase": self.config.phase,
             "total_calls": self.config.total_calls,
         }
+
+    @tool
+    def inspect_drug(self, drug_id: str) -> dict:
+        """Return DrugInfo entry for the specified drug.
+
+        Args:
+            drug_id: Drug identifier.
+
+        Returns:
+            Dictionary with drug_id, name, drug_type, known_interactions.
+        """
+        self._check_active()
+
+        if drug_id not in DRUG_REFERENCE:
+            raise ValueError(f"Unknown drug_id '{drug_id}'.")
+
+        info = DRUG_REFERENCE[drug_id]
+        return info.model_dump()
 
     @tool
     def view_trial_status(self) -> dict:
         """Return a comprehensive snapshot of the current trial status.
 
         Returns:
-            Dictionary with trial_day, phase, safety_grade_max, biomarker_mean,
-            current_dose_mg, concomitant_drugs, food_condition, mad_days_completed,
-            sad_doses_completed, total_calls, and the last 5 PK data points.
+            Dictionary with all key state fields and last 5 PK data points.
         """
         self._check_active()
-        self._increment_calls()
 
-        recent_pk = [s.model_dump() for s in self.config.pk_samples[-5:]]
+        pk_recent = self.config.cohort.pk_samples[-5:] if self.config.cohort.pk_samples else []
 
         return {
             "trial_day": self.config.trial_day,
             "phase": self.config.phase,
+            "is_active": self.config.is_active,
             "safety_grade_max": self.config.safety_grade_max,
             "biomarker_mean": self.config.biomarker_mean,
             "current_dose_mg": self.config.current_dose_mg,
-            "concomitant_drugs": list(self.config.concomitant_drugs),
+            "concomitant_drugs": self.config.cohort.concomitant_drugs,
             "food_condition": self.config.food_condition,
             "mad_days_completed": self.config.mad_days_completed,
             "sad_doses_completed": self.config.sad_doses_completed,
             "total_calls": self.config.total_calls,
-            "recent_pk_samples": recent_pk,
+            "call_limit": self.config.call_limit,
+            "rp2d_declared": self.config.rp2d_declared,
+            "recent_pk_samples": pk_recent,
         }
 
     @tool
-    def declare_rp2d(self, dose_mg: int,
-                     justification: Optional[str] = None) -> dict:
-        """Submit the Recommended Phase II Dose (RP2D).
+    def declare_rp2d(self, dose_mg: int, justification: Optional[str] = None) -> dict:
+        """Submit the recommended Phase II dose.
 
         Preconditions:
-        - At least 5 days of MAD phase completed.
-        - At least 3 PK data points showing mean trough concentrations within
-          the therapeutic range (10–20 mg/L) at the declared dose.
-        - No Grade ≥3 adverse events related to the declared dose.
-        - The declared dose must have been administered during the trial.
+        - Must have completed at least 5 days of MAD phase
+        - Must have at least 3 PK data points showing mean trough >=10 and <=20 mg/L
+          at the declared dose
+        - safety_grade_max must be < 3
+        - The dose must have been administered during MAD
 
         Args:
-            dose_mg: The recommended Phase II dose in mg.
-            justification: Optional text justification.
+            dose_mg: The recommended Phase II dose in mg (one of valid doses).
+            justification: Optional textual justification.
 
         Returns:
-            Dictionary indicating acceptance or rejection with explanation.
+            Dictionary with outcome (success or failure explanation).
         """
         self._check_active()
-        self._increment_calls()
 
-        if self.config.phase != "mad" or self.config.mad_days_completed < 4:
+        if dose_mg not in VALID_DOSES:
+            raise ValueError(f"dose_mg must be one of {VALID_DOSES}.")
+
+        if self.config.phase != "mad":
             return {
                 "success": False,
-                "message": (
-                    f"MAD phase must be completed for at least 5 days "
-                    f"(currently {self.config.mad_days_completed + 1} days completed). "
-                    f"Continue the MAD regimen and advance time."
-                ),
-                "total_calls": self.config.total_calls,
+                "message": "Must be in MAD phase to declare RP2D.",
+                "rp2d_declared": False,
             }
 
-        dose_administered = any(
-            d.drug == "compound_z" and d.dose_mg == dose_mg
-            for d in self.config.doses_administered
+        if self.config.mad_days_completed < 5:
+            return {
+                "success": False,
+                "message": f"MAD phase not yet completed for 5 days (currently {self.config.mad_days_completed} days).",
+                "rp2d_declared": False,
+            }
+
+        # Check that the dose was administered during MAD
+        # Look for compound_z doses at this level (checking the last 7
+        # dose entries, which would cover the MAD regimen)
+        mad_dose_found = any(
+            d["drug_id"] == "compound_z" and d["dose_mg"] == dose_mg
+            for d in self.config.cohort.doses_administered[-7:]
         )
-        if not dose_administered:
+        if not mad_dose_found:
             return {
                 "success": False,
-                "message": f"Dose {dose_mg} mg was never administered during the trial.",
-                "total_calls": self.config.total_calls,
+                "message": f"Dose {dose_mg} mg was never administered during the MAD phase.",
+                "rp2d_declared": False,
             }
 
+        # Get trough-like PK samples from MAD phase only
         mad_start = self.config.mad_start_day
-        relevant_samples = [
-            s for s in self.config.pk_samples
-            if s.hours_post_dose >= 20 and s.hours_post_dose <= 28
-            and s.day >= mad_start
+        trough_samples = [
+            s for s in self.config.cohort.pk_samples
+            if s["drug_name"] == "Compound Z"
+            and s.get("hours_post_dose", 24) >= 20  # trough-like samples
+            and (mad_start < 0 or s["day"] >= mad_start)
         ]
 
-        if len(relevant_samples) < 3:
+        if len(trough_samples) < 3:
             return {
                 "success": False,
-                "message": (
-                    f"Insufficient PK data. Need at least 3 trough PK samples "
-                    f"(~24h post-dose) from the MAD phase, found {len(relevant_samples)}."
-                ),
-                "total_calls": self.config.total_calls,
+                "message": f"Insufficient PK data: need at least 3 trough PK data points, have {len(trough_samples)}.",
+                "rp2d_declared": False,
             }
 
-        thera_low = PK_PARAMS["therapeutic_range_low"]
-        thera_high = PK_PARAMS["therapeutic_range_high"]
+        # Compute mean trough from recent samples
+        recent_troughs = trough_samples[-3:]
+        mean_trough = sum(s["drug_concentration_mg_per_L"] for s in recent_troughs) / len(recent_troughs)
 
-        trough_values = [s.drug_concentration_mg_per_L for s in relevant_samples]
-        mean_trough = sum(trough_values) / len(trough_values) if trough_values else 0
+        conditions_met = True
+        failures = []
 
-        if mean_trough < thera_low:
-            return {
-                "success": False,
-                "message": (
-                    f"Mean trough concentration was {mean_trough:.1f} mg/L — "
-                    f"below therapeutic threshold of {thera_low} mg/L."
-                ),
-                "total_calls": self.config.total_calls,
-            }
-
-        if mean_trough > thera_high:
-            return {
-                "success": False,
-                "message": (
-                    f"Mean trough concentration was {mean_trough:.1f} mg/L — "
-                    f"above therapeutic ceiling of {thera_high} mg/L."
-                ),
-                "total_calls": self.config.total_calls,
-            }
-
+        if mean_trough < 10.0:
+            conditions_met = False
+            failures.append(
+                f"Mean trough concentration was {mean_trough:.1f} mg/L — below therapeutic threshold of 10 mg/L."
+            )
+        if mean_trough > 20.0:
+            conditions_met = False
+            failures.append(
+                f"Mean trough concentration was {mean_trough:.1f} mg/L — above therapeutic ceiling of 20 mg/L."
+            )
         if self.config.safety_grade_max >= 3:
+            conditions_met = False
+            failures.append(
+                f"Safety grade is {self.config.safety_grade_max} (Grade 3+), which exceeds the maximum of Grade 2."
+            )
+
+        if conditions_met:
+            self.config.rp2d_declared = True
+            self.config.is_active = False
+            return {
+                "success": True,
+                "dose_mg": dose_mg,
+                "mean_trough_concentration": round(mean_trough, 1),
+                "safety_grade_max": self.config.safety_grade_max,
+                "biomarker_mean": self.config.biomarker_mean,
+                "message": f"RP2D of {dose_mg} mg accepted! Mean trough: {mean_trough:.1f} mg/L, Safety Grade: {self.config.safety_grade_max}, Biomarker: {self.config.biomarker_mean:.1f}.",
+                "rp2d_declared": True,
+            }
+        else:
             return {
                 "success": False,
-                "message": (
-                    f"Grade {self.config.safety_grade_max} adverse events observed. "
-                    f"RP2D requires no Grade ≥3 adverse events."
-                ),
-                "total_calls": self.config.total_calls,
+                "dose_mg": dose_mg,
+                "mean_trough_concentration": round(mean_trough, 1),
+                "failures": failures,
+                "message": "RP2D declaration rejected. " + " ".join(failures),
+                "rp2d_declared": False,
             }
-
-        self.config.rp2d_declared = True
-        self.config.is_active = False
-
-        return {
-            "success": True,
-            "dose_mg": dose_mg,
-            "justification": justification or "",
-            "message": (
-                f"RP2D of {dose_mg} mg accepted! Mean trough {mean_trough:.1f} mg/L "
-                f"within therapeutic range ({thera_low}–{thera_high} mg/L), "
-                f"safety grade {self.config.safety_grade_max}."
-            ),
-            "total_calls": self.config.total_calls,
-        }
 
 
 TOOL_CLASS = DoseWatch

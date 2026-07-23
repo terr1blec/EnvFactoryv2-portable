@@ -1,0 +1,448 @@
+{
+  "name": "ThePatentExaminer",
+  "description": "Simulation of USPTO patent examination. The assistant must discover hidden mechanics (claim dependency cascades, classification-based prior art relevance, restriction requirement gating, analogous art constraints on obviousness, new matter prohibition, and applicant patience budgeting) by probing with office actions, interpreting responses, and iterating toward a correct Notice of Allowance.",
+  "domain": "ip",
+  "entities": [
+    {
+      "name": "PatentApplication",
+      "fields": [
+        {
+          "name": "application_number",
+          "type": "string",
+          "description": "Unique identifier, e.g. 'APP-10001'. Set on creation and immutable."
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "description": "Invention title, e.g. 'Recombinant IL-2 Fusion Protein for Cancer Therapy'. Read-only."
+        },
+        {
+          "name": "filing_date",
+          "type": "string",
+          "description": "Filing date in 'YYYY-MM-DD' format, e.g. '2024-01-15'. Read-only."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "One of: filed, under_examination, allowed, abandoned. Updated by examination actions."
+        },
+        {
+          "name": "phase",
+          "type": "string",
+          "description": "One of: pre_examination, merits_examination, appeal. Updated by procedural steps."
+        },
+        {
+          "name": "restriction_required",
+          "type": "boolean",
+          "description": "True when claims span multiple invention categories."
+        },
+        {
+          "name": "restriction_issued",
+          "type": "boolean",
+          "description": "True once a restriction requirement has been issued."
+        },
+        {
+          "name": "election_received",
+          "type": "boolean",
+          "description": "True once applicant elects a group after restriction."
+        },
+        {
+          "name": "applicant_patience",
+          "type": "integer",
+          "description": "Hidden. Initial value 10 (varies ±2 per episode). Decremented by office actions; reaches 0 → abandonment."
+        },
+        {
+          "name": "specification_text",
+          "type": "string",
+          "description": "Full specification describing the invention. Visible via read_specification."
+        },
+        {
+          "name": "field_of_invention",
+          "type": "string",
+          "description": "Hidden. One of: 'biotechnology', 'pharmaceutical', 'chemical', 'medical_device'. Determines correct CPC class."
+        },
+        {
+          "name": "correct_cpc_class",
+          "type": "string",
+          "description": "Hidden. The CPC classification that yields relevant prior art, e.g. 'C12N15/00'."
+        },
+        {
+          "name": "total_oa_count",
+          "type": "integer",
+          "description": "Count of office actions issued this episode."
+        },
+        {
+          "name": "is_active",
+          "type": "boolean",
+          "description": "Set false on win, loss, or 200 calls exhausted."
+        }
+      ]
+    },
+    {
+      "name": "Claim",
+      "fields": [
+        {
+          "name": "claim_id",
+          "type": "string",
+          "description": "Unique identifier, e.g. 'CLM-01'."
+        },
+        {
+          "name": "number",
+          "type": "integer",
+          "description": "Claim number as drafted (1-20)."
+        },
+        {
+          "name": "type",
+          "type": "string",
+          "description": "'independent' or 'dependent'."
+        },
+        {
+          "name": "parent_claim_id",
+          "type": "string",
+          "description": "Nullable. If dependent, the claim_id of the parent; null otherwise."
+        },
+        {
+          "name": "category",
+          "type": "string",
+          "description": "One of: 'composition', 'method_of_making', 'method_of_using', 'vector', 'kit'."
+        },
+        {
+          "name": "text",
+          "type": "string",
+          "description": "Current claim text (original or amended)."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "One of: 'pending', 'allowed', 'rejected', 'objected', 'canceled', 'withdrawn'."
+        },
+        {
+          "name": "rejection_basis",
+          "type": "string",
+          "description": "Nullable. Basis if rejected: '101', '102', '103', '112_written_desc', '112_enablement', '112_indefinite', 'double_patenting', 'new_matter'."
+        },
+        {
+          "name": "rejection_references",
+          "type": "list",
+          "description": "List of prior_art_reference ref_ids cited in the rejection."
+        },
+        {
+          "name": "amended_text",
+          "type": "string",
+          "description": "Nullable. Text as last amended by applicant."
+        },
+        {
+          "name": "originally_filed_text",
+          "type": "string",
+          "description": "Original claim text as filed."
+        },
+        {
+          "name": "is_elected",
+          "type": "boolean",
+          "description": "True only for the elected group after restriction; false for withdrawn claims."
+        }
+      ]
+    },
+    {
+      "name": "PriorArtReference",
+      "fields": [
+        {
+          "name": "ref_id",
+          "type": "string",
+          "description": "Unique identifier, e.g. 'REF-001'."
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "description": "Title of the prior art document."
+        },
+        {
+          "name": "authors",
+          "type": "string",
+          "description": "Author list."
+        },
+        {
+          "name": "publication_date",
+          "type": "string",
+          "description": "Publication date in 'YYYY-MM-DD' format."
+        },
+        {
+          "name": "abstract",
+          "type": "string",
+          "description": "Summary of the reference (snippet)."
+        },
+        {
+          "name": "cpc_classification",
+          "type": "string",
+          "description": "CPC classification string, e.g. 'C12N15/00'."
+        },
+        {
+          "name": "field_of_endeavor",
+          "type": "string",
+          "description": "Hidden. One of: 'biotechnology','pharmaceutical','chemical','medical_device','mechanical','software','materials','agriculture'. Determines analogous art."
+        },
+        {
+          "name": "relevance_to_claim",
+          "type": "dict",
+          "description": "Hidden. Maps claim_id → integer relevance score (0-10)."
+        },
+        {
+          "name": "full_text",
+          "type": "string",
+          "description": "Detailed disclosure of the reference. Visible via examine_reference."
+        },
+        {
+          "name": "is_prior_art",
+          "type": "boolean",
+          "description": "Always true in sandbox."
+        }
+      ]
+    },
+    {
+      "name": "OfficeAction",
+      "fields": [
+        {
+          "name": "oa_id",
+          "type": "string",
+          "description": "Sequential identifier, e.g. 'OA-01'."
+        },
+        {
+          "name": "oa_type",
+          "type": "string",
+          "description": "One of: 'restriction_requirement', 'non_final_rejection', 'final_rejection', 'notice_of_allowance', 'advisory_action'."
+        },
+        {
+          "name": "issue_day",
+          "type": "integer",
+          "description": "Simulation day when issued."
+        },
+        {
+          "name": "issued_claims_rejected",
+          "type": "list",
+          "description": "List of claim IDs rejected in this action."
+        },
+        {
+          "name": "issued_claims_allowed",
+          "type": "list",
+          "description": "List of claim IDs allowed in this action."
+        },
+        {
+          "name": "oa_summary",
+          "type": "string",
+          "description": "Narrative explanation of the action."
+        }
+      ]
+    },
+    {
+      "name": "ApplicantResponse",
+      "fields": [
+        {
+          "name": "response_id",
+          "type": "string",
+          "description": "Sequential identifier, e.g. 'RESP-01'."
+        },
+        {
+          "name": "responding_to_oa",
+          "type": "string",
+          "description": "OA ID this responds to."
+        },
+        {
+          "name": "response_type",
+          "type": "string",
+          "description": "One of: 'amendment', 'argument', 'amendment_and_argument', 'election', 'abandonment'."
+        },
+        {
+          "name": "amendments",
+          "type": "dict",
+          "description": "Maps claim_id → amended text."
+        },
+        {
+          "name": "arguments",
+          "type": "string",
+          "description": "Applicant's legal arguments."
+        },
+        {
+          "name": "contains_new_matter",
+          "type": "boolean",
+          "description": "Hidden. True if amendments add elements not in original specification."
+        },
+        {
+          "name": "election_group",
+          "type": "string",
+          "description": "Nullable; which invention group elected if restriction required."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "assign_application",
+      "description": "Must be called first to begin an episode. Returns application details and claim summary. If called again mid-episode, returns error stating an application is already assigned.",
+      "parameters": [],
+      "returns": "dict with application_number, title, filing_date, status, phase, number_of_claims, claim_summary (list of claim numbers, types, categories), technology_area_note."
+    },
+    {
+      "name": "read_specification",
+      "description": "Returns the full specification text and a field_of_invention_hint string. Requires application assigned.",
+      "parameters": [],
+      "returns": "dict with specification_text (string) and field_of_invention_hint (string)."
+    },
+    {
+      "name": "read_claims",
+      "description": "Returns structured list of all claims with numbers, types, parent references, categories, status, and text. Also returns a dependency_graph hint string. Requires application assigned.",
+      "parameters": [],
+      "returns": "dict with 'claims' (list of claim dicts) and 'dependency_graph' (string)."
+    },
+    {
+      "name": "read_claim_detail",
+      "description": "Returns full detail for a single claim: number, type, parent_claim_number (null if independent), category, text, status, rejection_basis (nullable), amended_text (nullable), originally_filed_text. Requires valid claim_number.",
+      "parameters": [
+        {
+          "name": "claim_number",
+          "type": "integer",
+          "description": "The claim number to retrieve.",
+          "default": null
+        }
+      ],
+      "returns": "dict with all claim fields. If claim_number invalid, returns error message and state unchanged."
+    },
+    {
+      "name": "search_prior_art",
+      "description": "Searches for prior art using a CPC classification and/or keywords. Returns matching references with qualitative relevance assessment. Searching in the correct CPC class yields high relevance; incorrect classes yield low relevance. Optionally specify max_results (1-10, default 5).",
+      "parameters": [
+        {
+          "name": "cpc_class",
+          "type": "string",
+          "description": "CPC classification string, e.g. 'C12N15/00'. Optional, but with no filter broad search may return low relevance.",
+          "default": null
+        },
+        {
+          "name": "keywords",
+          "type": "string",
+          "description": "Comma-separated search terms, e.g. 'fusion protein, IL-2'. Optional.",
+          "default": null
+        },
+        {
+          "name": "max_results",
+          "type": "integer",
+          "description": "Maximum references to return (1-10). Default 5.",
+          "default": 5
+        }
+      ],
+      "returns": "dict with 'results' (list of ref summaries: ref_id, title, authors, publication_date, cpc_classification, abstract_snippet) and 'assessment' (string with relevance: high/moderate/low/none). State unchanged on invalid CPC format."
+    },
+    {
+      "name": "examine_reference",
+      "description": "Returns full text of a prior art reference and a qualitative field_of_endeavor_hint (e.g. 'This reference appears to be in the field of biotechnology'). Also lists claim_ids this reference is relevant to (if known from search).",
+      "parameters": [
+        {
+          "name": "ref_id",
+          "type": "string",
+          "description": "Reference ID from a search result, e.g. 'REF-001'.",
+          "default": null
+        }
+      ],
+      "returns": "dict with ref_id, title, authors, publication_date, cpc_classification, field_of_endeavor_hint (string), full_text, relevant_claims (list of claim_ids). State unchanged on unknown ref_id."
+    },
+    {
+      "name": "issue_restriction",
+      "description": "Issues a restriction requirement to the applicant when claims span multiple invention categories. Can only be called in pre_examination phase and only if restriction_required is true. Decrements applicant patience by 2.",
+      "parameters": [
+        {
+          "name": "group_definitions",
+          "type": "string",
+          "description": "Description of invention groups, e.g. 'Group I: composition claims (1-3). Group II: method of making claims (4-5).'",
+          "default": null
+        },
+        {
+          "name": "reasoning",
+          "type": "string",
+          "description": "Explanation of why restriction is proper.",
+          "default": null
+        }
+      ],
+      "returns": "dict with oa_id, oa_type='restriction_requirement', message, and patience_change. Failure conditions: phase not pre_examination, restriction not required, restriction already issued, or applicant already abandoned."
+    },
+    {
+      "name": "receive_applicant_election",
+      "description": "Receives the applicant's election of invention group after a restriction requirement. Advances phase to merits_examination, restricts active claims to elected group, sets election_received=true. No parameters.",
+      "parameters": [],
+      "returns": "dict with election_group, elected_claim_numbers, unelected_claim_numbers. Failure if no restriction issued, election already received, or applicant abandoned."
+    },
+    {
+      "name": "issue_rejection",
+      "description": "Issues a non-final rejection (or objection) against specified claims. The assistant specifies claim_numbers, basis (one of '102_anticipation','103_obviousness','101_eligibility','112_written_description','112_enablement','112_indefinite','objection'), optional prior_art_refs (required for 102/103), and reasoning. The environment evaluates reference relevance, analogous art constraints, and cascades rejections to dependent claims. Decrements applicant patience by 2.",
+      "parameters": [
+        {
+          "name": "claim_numbers",
+          "type": "list",
+          "description": "List of claim numbers being rejected (integers).",
+          "default": null
+        },
+        {
+          "name": "basis",
+          "type": "string",
+          "description": "Rejection basis, one of the enumerated values.",
+          "default": null
+        },
+        {
+          "name": "prior_art_refs",
+          "type": "list",
+          "description": "Optional list of reference IDs (strings) for prior art support. Required for 102/103.",
+          "default": null
+        },
+        {
+          "name": "reasoning",
+          "type": "string",
+          "description": "Explanation of the rejection.",
+          "default": null
+        }
+      ],
+      "returns": "dict with oa_id, oa_type, issued_claims_rejected list, effects_summary (including dependency cascade info, reference relevance feedback, analogous art feedback, patience_change). Failure if restriction gate not cleared, claim not elected, missing refs for 102/103, unknown ref, or applicant abandoned."
+    },
+    {
+      "name": "allow_claims",
+      "description": "Allows specified claims as patentable. If all pending claims are allowed, triggers notice of allowance candidate. Claims that were rejected and not amended cannot be allowed.",
+      "parameters": [
+        {
+          "name": "claim_numbers",
+          "type": "list",
+          "description": "List of claim numbers to allow (integers).",
+          "default": null
+        }
+      ],
+      "returns": "dict with oa_id, oa_type, claims_allowed list, effects_summary. Failure if claim not pending, claim is rejected and not amended, or applicant abandoned."
+    },
+    {
+      "name": "receive_applicant_response",
+      "description": "Receives the applicant's next response to the most recent office action. Returns amendments and arguments, and evaluates whether amendments introduce new matter and whether rejections are overcome. No parameters; response is generated automatically.",
+      "parameters": [],
+      "returns": "dict with response_id, response_type, amendments (dict mapping claim_number → amended_text), arguments (string), evaluation (new_matter_flag boolean with message, rejection_overcome dict, dependency_impact string). Failure if no outstanding office action or applicant abandoned."
+    },
+    {
+      "name": "issue_final_action",
+      "description": "Issues a final office action: 'final_rejection' or 'notice_of_allowance'. For notice_of_allowance, win is triggered if all conditions met (claims allowed, patient > 0, no new matter, no improper rejections). For final_rejection, decrements patience by 3 and closes prosecution.",
+      "parameters": [
+        {
+          "name": "action_type",
+          "type": "string",
+          "description": "'final_rejection' or 'notice_of_allowance'.",
+          "default": null
+        },
+        {
+          "name": "reasoning",
+          "type": "string",
+          "description": "Explanation for the final action.",
+          "default": null
+        }
+      ],
+      "returns": "dict with oa_id, oa_type, allowed_claims (if allowance), win flag, message. Failure if unresolved rejections, claims still rejected when trying allowance, new matter unresolved, or applicant patience would drop to 0."
+    },
+    {
+      "name": "status",
+      "description": "Returns a comprehensive snapshot of the current examination state: application info, phase, restriction flags, applicant patience as qualitative label (never numeric), total OA count, claim status summary, and prosecution history summary.",
+      "parameters": [],
+      "returns": "dict with application_number, status, phase, current_day, applicant_patience_label (string), restriction_required, restriction_issued, election_received, total_oa_count, claim_summary (list of claim statuses), prosecution_history_summary (list of past OAs and responses with IDs and types), remaining_tool_calls."
+    }
+  ]
+}

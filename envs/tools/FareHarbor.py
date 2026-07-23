@@ -1,765 +1,1140 @@
 """
 FareHarbor — Airline Fare Rule Discovery Environment
+
+A travel domain environment where the agent plays a travel consultant searching for
+flights within budget by reverse-engineering hidden fare rules (advance purchase,
+minimum stay, day-of-week restrictions, blackout dates, hidden-city skiplag
+opportunities) while managing depleting nested inventory and a limited call budget.
 """
 
-from __future__ import annotations
-
-from typing import Dict, List, Optional
+import math
+from typing import Dict, List, Optional, Union
 
 from pydantic import BaseModel, Field
-
 from src.utils.decorator import tool
 
-# ═══════════════════════════════════════════════════════════════════════
-# REFERENCE DATA
-# ═══════════════════════════════════════════════════════════════════════
 
-VALID_AIRPORTS = frozenset({
-    "JFK", "LGA", "ORD", "DEN", "LAX", "SFO", "SEA", "ATL",
-    "DFW", "MIA", "BOS", "MCO", "PHX",
-})
+# ---------------------------------------------------------------------------
+#  Pydantic v2 Models (Database Schema)
+# ---------------------------------------------------------------------------
 
-_DAY_TO_MONTH_DAY: Dict[int, tuple] = {}
-_month_lengths = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]
-_cum = 0
-for m in range(1, 13):
-    for d in range(1, _month_lengths[m - 1] + 1):
-        _cum += 1
-        _DAY_TO_MONTH_DAY[_cum] = (m, d)
+class EnvironmentState(BaseModel):
+    """Global environment state tracking the simulation clock,
+    call budget, and active status."""
+    current_date: int = Field(default=1, ge=1, le=365,
+                              description="Current simulated day of year (1-365). Advanced only by advance_date tool.")
+    total_calls: int = Field(default=0, ge=0, le=200,
+                             description="Total tool calls made so far.")
+    call_limit: int = Field(default=200, ge=1, le=200,
+                            description="Maximum calls before the episode ends as a loss (fixed at 200).")
+    is_active: bool = Field(default=True,
+                            description="True while the episode is ongoing. Set to false after a successful budget booking or when call limit is reached.")
+    airline_code: str = Field(default="HA",
+                              description="Three-letter airline code (Harbor Air).")
+    booking_counter: int = Field(default=0, ge=0,
+                                 description="Auto-incrementing counter for booking IDs.")
+    itinerary_counter: int = Field(default=0, ge=0,
+                                   description="Auto-incrementing counter for itinerary IDs.")
 
-def _day_of_week(day: int) -> int:
-    """Return day-of-week for day-of-year (0=Mon..6=Sun)."""
-    return (2 + (day - 1)) % 7
-
-def _day_of_week_name(day: int) -> str:
-    return ["Monday", "Tuesday", "Wednesday", "Thursday",
-            "Friday", "Saturday", "Sunday"][_day_of_week(day)]
-
-def _month_day(day: int) -> tuple:
-    return _DAY_TO_MONTH_DAY.get(day, (1, 1))
-
-BLACKOUT_RANGES = [(352, 365), (1, 4), (142, 147), (328, 333), (182, 186)]
-
-def _is_blackout_date(day: int) -> bool:
-    return any(lo <= day <= hi for lo, hi in BLACKOUT_RANGES)
-
-FARE_CLASS_LADDER = [
-    ("Y",  0,  0, None), ("B",  0,  0, None), ("M",  3,  1, None),
-    ("H",  7,  2, None), ("Q",  14, 3, None), ("V",  14, 3, None),
-    ("L",  21, 7, "weekday"), ("K",  21, 7, "weekday"),
-    ("T",  30, 10, "weekday"), ("G",  30, 14, "weekday"),
-]
-
-FARE_HIERARCHY = ["Y", "B", "M", "H", "Q", "V", "L", "K", "T", "G"]
-FARE_HIERARCHY_RANK = {c: i for i, c in enumerate(FARE_HIERARCHY)}
-
-# Nested groups — V and L are together per spec example.
-# Pool sizes chosen so surplus pushes seats below display cap (9).
-NESTED_GROUPS = [
-    (("Y", "B"),      28),   # 20+18=38 pool=28 surplus=10
-    (("M", "H"),      20),   # 16+14=30 pool=20 surplus=10
-    (("Q", "V", "L"), 18),   # 12+11+10=33 pool=18 surplus=15
-    (("K", "T"),      11),   #  9+9=18    pool=11 surplus=7
-    (("G",),           6),   #  8         pool=6  surplus=2
-]
-
-_INIT_SEATS = {
-    "Y": 20, "B": 18, "M": 16, "H": 14, "Q": 12,
-    "V": 11, "L": 10, "K":  9, "T":  9, "G": 8,
-}
-
-_CODE_GROUP: Dict[str, int] = {}
-_CODE_POOL: Dict[str, int] = {}
-for gidx, (members, pool) in enumerate(NESTED_GROUPS):
-    for code in members:
-        _CODE_GROUP[code] = gidx
-        _CODE_POOL[code] = pool
-
-FLIGHT_DEFS = [
-    ("HA101", "JFK", "LAX", "08:00", "11:30", 330),
-    ("HA102", "LAX", "JFK", "13:00", "21:00", 300),
-    ("HA103", "JFK", "SFO", "09:00", "12:30", 330),
-    ("HA104", "SFO", "JFK", "14:00", "22:00", 300),
-    ("HA201", "JFK", "ORD", "07:00", "08:30", 90),
-    ("HA202", "ORD", "JFK", "09:30", "12:30", 180),
-    ("HA203", "BOS", "JFK", "06:00", "07:00", 60),
-    ("HA204", "JFK", "BOS", "20:00", "21:00", 60),
-    ("HA205", "JFK", "MIA", "10:00", "13:00", 180),
-    ("HA206", "MIA", "JFK", "14:00", "17:00", 180),
-    ("HA207", "ATL", "MIA", "08:00", "09:30", 90),
-    ("HA208", "MIA", "ATL", "15:00", "16:30", 90),
-    ("HA209", "BOS", "SEA", "07:00", "10:30", 330),
-    ("HA210", "SEA", "BOS", "12:00", "20:00", 300),
-    ("HA301", "ORD", "DEN", "10:00", "11:30", 90),
-    ("HA302", "DEN", "ORD", "14:00", "17:00", 180),
-    ("HA303", "ORD", "DFW", "11:00", "13:00", 120),
-    ("HA304", "DFW", "ORD", "14:00", "16:00", 120),
-    ("HA305", "ORD", "SEA", "12:00", "14:30", 150),
-    ("HA306", "SEA", "ORD", "15:00", "21:00", 180),
-    ("HA307", "ORD", "LAX", "15:00", "17:30", 150),
-    ("HA308", "LAX", "ORD", "19:00", "01:00", 210),
-    ("HA401", "LAX", "SFO", "09:00", "10:00", 60),
-    ("HA402", "SFO", "LAX", "11:00", "12:00", 60),
-    ("HA403", "LAX", "SEA", "13:00", "15:00", 120),
-    ("HA404", "SEA", "LAX", "16:00", "18:00", 120),
-    ("HA405", "LAX", "DEN", "10:00", "13:00", 180),
-    ("HA406", "DEN", "LAX", "14:00", "15:30", 90),
-    ("HA501", "DFW", "PHX", "09:00", "10:00", 60),
-    ("HA502", "PHX", "DFW", "11:00", "14:00", 120),
-    ("HA503", "ATL", "LAX", "08:00", "10:30", 150),
-    ("HA504", "LAX", "ATL", "12:00", "19:00", 240),
-    ("HA505", "MCO", "LAX", "09:00", "12:00", 180),
-    ("HA506", "LAX", "MCO", "14:00", "21:00", 240),
-    ("HA507", "MIA", "SFO", "08:00", "11:30", 330),
-    ("HA508", "SFO", "MIA", "13:00", "21:00", 300),
-    ("HA601", "LGA", "DEN", "07:00", "09:30", 150),
-    ("HA602", "DEN", "LGA", "11:00", "17:00", 240),
-    ("HA603", "JFK", "SEA", "08:00", "11:30", 330),
-    ("HA604", "SEA", "JFK", "13:00", "21:00", 300),
-    ("HA605", "ORD", "PHX", "10:00", "12:00", 180),
-    ("HA606", "PHX", "ORD", "14:00", "18:00", 180),
-]
-FLIGHTS_MAP: Dict[str, tuple] = {}
-for fid, org, dst, dep, arr, dur in FLIGHT_DEFS:
-    FLIGHTS_MAP[fid] = (org, dst, dep, arr, dur)
-
-DEFAULT_FARE_PRICES: Dict[str, float] = {
-    "Y": 789, "B": 589, "M": 429, "H": 359, "Q": 259,
-    "V": 199, "L": 159, "K": 129, "T": 99,  "G": 79,
-}
-
-def _base_price_for_route(org: str, dst: str, code: str) -> float:
-    rk = (org, dst) if org < dst else (dst, org)
-    long_haul = {("JFK", "LAX"), ("JFK", "SFO"), ("JFK", "SEA"),
-                 ("BOS", "SEA"), ("BOS", "LAX"), ("BOS", "SFO"),
-                 ("MIA", "SFO"), ("MIA", "LAX"), ("MCO", "LAX"),
-                 ("ATL", "LAX"), ("ATL", "SFO"), ("JFK", "PHX"),
-                 ("ORD", "LAX"), ("ORD", "SFO"), ("ORD", "SEA"),
-                 ("LGA", "LAX"), ("LGA", "SFO"), ("LGA", "SEA"),
-                 ("LGA", "DEN")}
-    medium_haul = {("JFK", "ORD"), ("JFK", "MIA"), ("JFK", "ATL"),
-                   ("JFK", "DFW"), ("JFK", "DEN"), ("ORD", "DEN"),
-                   ("ORD", "DFW"), ("ORD", "MIA"), ("ORD", "PHX"),
-                   ("BOS", "ORD"), ("BOS", "ATL"), ("BOS", "MIA"),
-                   ("ATL", "MIA"), ("ATL", "DFW"), ("ATL", "DEN"),
-                   ("MIA", "DFW"), ("MIA", "DEN"), ("MCO", "DFW"),
-                   ("MCO", "DEN"), ("SEA", "DEN"), ("SEA", "LAX"),
-                   ("LAX", "DEN"), ("LAX", "PHX"), ("SFO", "DEN"),
-                   ("SFO", "PHX"), ("SFO", "SEA"), ("DFW", "PHX"),
-                   ("LGA", "ORD"), ("LGA", "ATL"), ("LGA", "MIA"),
-                   ("LGA", "DFW"), ("LGA", "PHX")}
-    short_haul = {("LAX", "SFO"), ("JFK", "BOS"), ("JFK", "LGA"), ("ORD", "ATL")}
-    mul = 1.0
-    if rk in long_haul:
-        mul = 1.0
-    elif rk in medium_haul:
-        mul = 0.6
-    elif rk in short_haul:
-        mul = 0.35
-    else:
-        mul = 0.6
-    return max(round(DEFAULT_FARE_PRICES.get(code, 199) * mul, 0), 29.0)
-
-CONNECTION_HUBS: Dict[tuple, List[str]] = {
-    ("JFK", "LAX"): ["ORD", "DEN"], ("JFK", "SFO"): ["ORD", "DEN"],
-    ("BOS", "SEA"): ["ORD"], ("ATL", "LAX"): ["DFW"],
-    ("MIA", "SFO"): ["DFW"], ("LGA", "DEN"): ["ORD"],
-    ("JFK", "SEA"): ["ORD"], ("MCO", "LAX"): ["DFW"],
-    ("BOS", "LAX"): ["ORD", "DEN"], ("BOS", "SFO"): ["ORD", "DEN"],
-    ("MIA", "LAX"): ["DFW"], ("MIA", "SEA"): ["DFW", "ORD"],
-    ("JFK", "PHX"): ["ORD", "DEN"], ("JFK", "DFW"): ["ORD"],
-    ("JFK", "DEN"): ["ORD"], ("LGA", "LAX"): ["ORD", "DEN"],
-    ("LGA", "SFO"): ["ORD", "DEN"], ("LGA", "SEA"): ["ORD"],
-    ("LGA", "PHX"): ["ORD", "DEN"], ("BOS", "DEN"): ["ORD"],
-    ("BOS", "PHX"): ["ORD", "DEN"], ("BOS", "DFW"): ["ORD"],
-    ("ATL", "SFO"): ["DFW"], ("ATL", "SEA"): ["DFW", "ORD"],
-    ("MCO", "SFO"): ["DFW"], ("MCO", "SEA"): ["DFW", "ORD"],
-}
-
-HIDDEN_CITY_OPPS = [
-    ("JFK", "ORD", "DEN", 70), ("JFK", "ORD", "SEA", 60),
-    ("LAX", "SFO", "SEA", 50), ("ATL", "MIA", "MCO", 40),
-    ("BOS", "JFK", "LAX", 60), ("ORD", "DFW", "PHX", 50),
-]
-
-# ═══════════════════════════════════════════════════════════════════════
-# PYDANTIC v2 MODELS
-# ═══════════════════════════════════════════════════════════════════════
 
 class ClientBrief(BaseModel):
     """The traveler's requirements received at episode start."""
-    brief_id: str = Field(default="brief_01")
-    origin: str = Field(...)
-    destination: str = Field(...)
-    preferred_departure_date: int = Field(..., ge=1, le=365)
-    flexibility_days: int = Field(..., ge=0, le=7)
-    max_budget: float = Field(..., ge=0, le=2000)
-    passenger_count: int = Field(..., ge=1, le=4)
-    trip_type: str = Field(..., pattern=r"^(one_way|round_trip)$")
-    return_date: Optional[int] = Field(default=None, ge=1, le=365)
-    preference: str = Field(default="any", pattern=r"^(direct_only|any)$")
+    brief_id: str = Field(default="brief_01",
+                          description="Unique identifier for the brief.")
+    origin: str = Field(default="JFK",
+                        description="IATA airport code of departure city.")
+    destination: str = Field(default="LAX",
+                             description="IATA airport code of arrival city.")
+    preferred_departure_date: int = Field(default=42, ge=1, le=365,
+                                          description="Client's first-choice departure day of year (1-365).")
+    flexibility_days: int = Field(default=3, ge=0, le=7,
+                                  description="How many days before/after preferred date the client can travel.")
+    max_budget: float = Field(default=600.0, ge=0, le=2000.0,
+                              description="Maximum total price the client will pay per passenger.")
+    passenger_count: int = Field(default=1, ge=1, le=4,
+                                 description="Number of seats needed.")
+    trip_type: str = Field(default="one_way",
+                           pattern="^(one_way|round_trip)$",
+                           description="Whether the client needs a return flight.")
+    return_date: Optional[int] = Field(default=None, ge=1, le=365,
+                                       description="Preferred return day of year (required if round_trip).")
+    preference: str = Field(default="any",
+                            pattern="^(direct_only|any)$",
+                            description="Whether connections are acceptable.")
+
 
 class Flight(BaseModel):
     """A scheduled flight leg."""
-    flight_id: str = Field(...)
-    origin: str = Field(...)
-    destination: str = Field(...)
-    departure_time: str = Field(..., pattern=r"^\d{2}:\d{2}$")
-    arrival_time: str = Field(..., pattern=r"^\d{2}:\d{2}$")
-    duration_minutes: int = Field(..., gt=0)
+    flight_id: str = Field(..., description="Unique flight identifier (e.g., 'HA123').")
+    origin: str = Field(..., description="IATA airport code of departure.")
+    destination: str = Field(..., description="IATA airport code of arrival.")
+    departure_time: str = Field(..., pattern=r"^\d{2}:\d{2}$",
+                                description="Scheduled departure time in HH:MM 24h format.")
+    arrival_time: str = Field(..., pattern=r"^\d{2}:\d{2}$",
+                              description="Scheduled arrival time in HH:MM 24h format.")
+    duration_minutes: int = Field(..., gt=0,
+                                  description="Flight time in minutes.")
+
 
 class FareClass(BaseModel):
-    """A pricing bucket with hidden rules."""
-    fare_class_id: str = Field(...)
-    flight_id: str = Field(...)
-    departure_day: int = Field(..., ge=1, le=365)
-    booking_code: str = Field(..., pattern=r"^[A-Z]$")
-    base_price: float = Field(..., gt=0)
-    seats_remaining: int = Field(..., ge=0)
-    advance_purchase_days: int = Field(default=0, ge=0, le=30)
-    min_stay_days: int = Field(default=0, ge=0, le=21)
-    day_of_week_restriction: Optional[str] = Field(default=None, pattern=r"^(weekday|weekend)?$")
-    is_blacked_out: bool = Field(default=False)
-    is_hidden_city_candidate: bool = Field(default=False)
+    """A pricing bucket on a specific flight on a specific date.
+    Hidden fields are never returned by get_fares but govern price_itinerary."""
+    fare_class_id: str = Field(..., description="Unique identifier: flight_id_departureDay_bookingCode.")
+    flight_id: str = Field(..., description="The flight this fare applies to.")
+    departure_day: int = Field(..., ge=1, le=365,
+                               description="Calendar day of departure.")
+    booking_code: str = Field(..., pattern=r"^[A-Z]$",
+                              description="Fare class letter (Y, B, M, H, Q, V, L, K, T, G, N, S, E).")
+    base_price: float = Field(..., ge=0,
+                              description="Per-passenger base price in USD.")
+    seats_remaining: int = Field(default=9, ge=0,
+                                 description="Seats available in this bucket. When 0 the bucket is closed.")
+    # Hidden fields — never returned by get_fares
+    advance_purchase_days: int = Field(default=0, ge=0, le=30,
+                                       description="Hidden: minimum days before departure this fare can be booked.")
+    min_stay_days: int = Field(default=0, ge=0, le=21,
+                               description="Hidden: for round-trip, minimum days between outbound and return.")
+    day_of_week_restriction: Optional[str] = Field(default=None,
+                                                   description="Hidden: 'weekday', 'weekend', or null. Restricts departure day of week.")
+    is_blacked_out: bool = Field(default=False,
+                                 description="Hidden: if true, this fare is unavailable on this date.")
+    is_hidden_city_candidate: bool = Field(default=False,
+                                           description="Hidden: if true, this fare is priced lower than the direct fare to an intermediate point.")
+
 
 class Itinerary(BaseModel):
-    """A multi-segment journey."""
-    itinerary_id: str = Field(...)
-    segment_flights: List[str] = Field(default=[])
-    segment_dates: List[int] = Field(default=[])
-    selected_fare_classes: Dict[str, str] = Field(default={})
-    total_price: float = Field(default=0.0)
-    status: str = Field(default="draft", pattern=r"^(draft|priced|confirmed)$")
+    """A multi-segment journey assembled by the agent."""
+    itinerary_id: str = Field(..., description="Auto-assigned ID when build_itinerary creates the itinerary.")
+    segment_flights: List[str] = Field(default_factory=list,
+                                       description="Ordered list of flight_ids.")
+    segment_dates: List[int] = Field(default_factory=list,
+                                     description="Departure day for each segment.")
+    selected_fare_classes: Dict[str, str] = Field(default_factory=dict,
+                                                  description="Maps flight_id to booking_code.")
+    total_price: float = Field(default=0.0, ge=0,
+                               description="Computed total price: sum of base prices across segments × passenger_count.")
+    status: str = Field(default="draft",
+                        pattern="^(draft|priced|confirmed)$",
+                        description="Lifecycle state: draft, priced, or confirmed.")
+
 
 class BookingRecord(BaseModel):
-    """A confirmed booking."""
-    booking_id: str = Field(...)
-    itinerary_id: str = Field(...)
-    total_charged: float = Field(..., gt=0)
-    booking_day: int = Field(..., ge=1, le=365)
-    is_skiplagged: bool = Field(default=False)
-    consequences_triggered: bool = Field(default=False)
+    """A confirmed booking stored in the system."""
+    booking_id: str = Field(..., description="Auto-generated booking ID (e.g., 'BK-0001').")
+    itinerary_id: str = Field(..., description="Reference to the confirmed itinerary.")
+    total_charged: float = Field(..., ge=0,
+                                 description="Total amount charged.")
+    booking_day: int = Field(..., ge=1, le=365,
+                             description="Day of year when the booking was made.")
+    is_skiplagged: bool = Field(default=False,
+                                description="True if the booking is a hidden-city (skiplag) itinerary.")
+    consequences_triggered: bool = Field(default=False,
+                                         description="If skiplagged, whether the airline has detected the pattern.")
+
 
 class FareHarborState(BaseModel):
-    """Global environment state."""
-    current_date: int = Field(default=1, ge=1, le=365)
-    is_active: bool = Field(default=True)
-    total_calls: int = Field(default=0, ge=0, le=200)
-    call_limit: int = Field(default=200)
-    airline_code: str = Field(default="HA")
-    booking_counter: int = Field(default=0, ge=0)
-    client_brief: Optional[ClientBrief] = Field(default=None)
-    flights: Dict[str, Flight] = Field(default={})
-    fare_classes: Dict[str, FareClass] = Field(default={})
-    itineraries: Dict[str, Itinerary] = Field(default={})
-    bookings: Dict[str, BookingRecord] = Field(default={})
-    holds: Dict[str, int] = Field(default={})
-    discovered_blackouts: List[int] = Field(default=[])
+    """Top-level state holding the full environment."""
+    environment: EnvironmentState = Field(default_factory=EnvironmentState,
+                                          description="Global environment state.")
+    client_brief: ClientBrief = Field(default_factory=ClientBrief,
+                                      description="The client's travel requirements.")
+    flights: Dict[str, Flight] = Field(default_factory=dict,
+                                       description="All flights keyed by flight_id.")
+    fare_classes: Dict[str, FareClass] = Field(default_factory=dict,
+                                               description="All fare classes keyed by fare_class_id.")
+    itineraries: Dict[str, Itinerary] = Field(default_factory=dict,
+                                              description="Draft/priced/confirmed itineraries keyed by itinerary_id.")
+    booking_records: Dict[str, BookingRecord] = Field(default_factory=dict,
+                                                       description="Confirmed booking records keyed by booking_id.")
+    discovered_blackout_dates: List[int] = Field(default_factory=list,
+                                                 description="Dates the agent has discovered as blackout dates via failed price_itinerary calls.")
 
-DATABASE_SCHEMA = [
-    ClientBrief, Flight, FareClass, Itinerary, BookingRecord, FareHarborState,
+
+
+DATABASE_SCHEMA = [EnvironmentState, ClientBrief, Flight, FareClass, Itinerary, BookingRecord, FareHarborState]
+
+
+# ---------------------------------------------------------------------------
+#  Reference Data
+# ---------------------------------------------------------------------------
+
+VALID_AIRPORTS = {
+    "JFK": "New York (John F. Kennedy)",
+    "LGA": "New York (LaGuardia)",
+    "ORD": "Chicago (O'Hare)",
+    "DEN": "Denver International",
+    "LAX": "Los Angeles International",
+    "SFO": "San Francisco International",
+    "SEA": "Seattle-Tacoma International",
+    "ATL": "Hartsfield-Jackson Atlanta International",
+    "DFW": "Dallas/Fort Worth International",
+    "MIA": "Miami International",
+    "BOS": "Logan International",
+    "MCO": "Orlando International",
+    "PHX": "Phoenix Sky Harbor International",
+}
+
+# Fare class ladder ordering (Y = most expensive, G = cheapest)
+FARE_CLASS_LADDER = ["Y", "B", "M", "H", "Q", "V", "L", "K", "T", "G"]
+
+# Hidden parameters per fare class
+FARE_PARAMS = {
+    "Y": {"advance_purchase_days": 0, "min_stay_days": 0, "day_of_week_restriction": None},
+    "B": {"advance_purchase_days": 0, "min_stay_days": 0, "day_of_week_restriction": None},
+    "M": {"advance_purchase_days": 3, "min_stay_days": 1, "day_of_week_restriction": None},
+    "H": {"advance_purchase_days": 7, "min_stay_days": 2, "day_of_week_restriction": None},
+    "Q": {"advance_purchase_days": 14, "min_stay_days": 3, "day_of_week_restriction": None},
+    "V": {"advance_purchase_days": 14, "min_stay_days": 3, "day_of_week_restriction": None},
+    "L": {"advance_purchase_days": 21, "min_stay_days": 7, "day_of_week_restriction": "weekday"},
+    "K": {"advance_purchase_days": 21, "min_stay_days": 7, "day_of_week_restriction": "weekday"},
+    "T": {"advance_purchase_days": 30, "min_stay_days": 10, "day_of_week_restriction": "weekday"},
+    "G": {"advance_purchase_days": 30, "min_stay_days": 14, "day_of_week_restriction": "weekday"},
+}
+
+# Blackout date ranges (inclusive): [start, end]
+BLACKOUT_RANGES = [
+    (352, 365),  # Dec 18 – Dec 31 (winter holiday)
+    (1, 4),       # Jan 1 – Jan 4 (winter holiday)
+    (142, 147),   # May 22 – May 27 (Memorial Day)
+    (328, 333),   # Nov 24 – Nov 29 (Thanksgiving)
+    (182, 186),   # Jul 1 – Jul 5 (July 4th)
 ]
 
-# ═══════════════════════════════════════════════════════════════════════
-# HELPERS
-# ═══════════════════════════════════════════════════════════════════════
+# Base (Y class) prices for major routes (one-way, per passenger)
+# Key: (origin, destination) -> Y price
+ROUTE_Y_PRICES = {
+    # JFK routes
+    ("JFK", "LAX"): 789.0,
+    ("LAX", "JFK"): 789.0,
+    ("JFK", "ORD"): 389.0,
+    ("ORD", "JFK"): 389.0,
+    ("JFK", "SFO"): 799.0,
+    ("SFO", "JFK"): 799.0,
+    ("JFK", "SEA"): 459.0,
+    ("SEA", "JFK"): 459.0,
+    ("JFK", "MIA"): 349.0,
+    ("MIA", "JFK"): 349.0,
+    ("JFK", "BOS"): 199.0,
+    ("BOS", "JFK"): 199.0,
+    ("JFK", "DEN"): 419.0,
+    ("DEN", "JFK"): 419.0,
+    # ORD routes
+    ("ORD", "LAX"): 459.0,
+    ("LAX", "ORD"): 459.0,
+    ("ORD", "SFO"): 469.0,
+    ("SFO", "ORD"): 469.0,
+    ("ORD", "SEA"): 389.0,
+    ("SEA", "ORD"): 389.0,
+    ("ORD", "DEN"): 249.0,
+    ("DEN", "ORD"): 249.0,
+    ("ORD", "DFW"): 229.0,
+    ("DFW", "ORD"): 229.0,
+    ("ORD", "MIA"): 299.0,
+    ("MIA", "ORD"): 299.0,
+    ("ORD", "BOS"): 259.0,
+    ("BOS", "ORD"): 259.0,
+    ("ORD", "PHX"): 319.0,
+    ("PHX", "ORD"): 319.0,
+    # LAX routes
+    ("LAX", "SFO"): 199.0,
+    ("SFO", "LAX"): 199.0,
+    ("LAX", "SEA"): 249.0,
+    ("SEA", "LAX"): 249.0,
+    ("LAX", "ATL"): 459.0,
+    ("ATL", "LAX"): 459.0,
+    ("LAX", "MCO"): 429.0,
+    ("MCO", "LAX"): 429.0,
+    # ATL routes
+    ("ATL", "MIA"): 249.0,
+    ("MIA", "ATL"): 249.0,
+    # MIA routes
+    ("MIA", "SFO"): 499.0,
+    ("SFO", "MIA"): 499.0,
+    # BOS routes
+    ("BOS", "SEA"): 489.0,
+    ("SEA", "BOS"): 489.0,
+    # LGA routes
+    ("LGA", "DEN"): 359.0,
+    ("DEN", "LGA"): 359.0,
+    # MCO routes
+    ("MCO", "DFW"): 269.0,
+    ("DFW", "MCO"): 269.0,
+    ("MCO", "LAX"): 429.0,
+    ("LAX", "MCO"): 429.0,
+    # DFW routes
+    ("DFW", "PHX"): 269.0,
+    ("PHX", "DFW"): 269.0,
+    # Misc
+    ("BOS", "JFK"): 199.0,
+    ("JFK", "BOS"): 199.0,
+    ("LGA", "ORD"): 359.0,
+    ("ORD", "LGA"): 359.0,
+}
 
-def _generate_fare_classes_for_flight_date(flight_id: str, dep_day: int) -> List[FareClass]:
-    """Create fare-class instances for a flight+date (lazy generation)."""
-    fdata = FLIGHTS_MAP.get(flight_id)
-    if fdata is None:
-        return []
-    org, dst = fdata[0], fdata[1]
-    is_blackout = _is_blackout_date(dep_day)
-    results = []
-    for code, ap_days, ms_days, dow_restrict in FARE_CLASS_LADDER:
-        base_price = _base_price_for_route(org, dst, code)
-        rank = FARE_HIERARCHY_RANK.get(code, 99)
-        blacked_out = is_blackout and rank >= 4
-        fc_id = f"{flight_id}_{dep_day}_{code}"
-        is_hcc = False
-        for hc_org, hc_dest, hc_through, hc_sav in HIDDEN_CITY_OPPS:
-            if org == hc_org and dst == hc_dest and code in ("Q", "V", "L", "K"):
-                is_hcc = True
-                discount = hc_sav + 25
-                base_price = max(base_price - discount, 20)
-                break
-        results.append(FareClass(
-            fare_class_id=fc_id, flight_id=flight_id, departure_day=dep_day,
-            booking_code=code, base_price=base_price,
-            seats_remaining=_INIT_SEATS.get(code, 9),
-            advance_purchase_days=ap_days, min_stay_days=ms_days,
-            day_of_week_restriction=dow_restrict,
-            is_blacked_out=blacked_out, is_hidden_city_candidate=is_hcc,
-        ))
-    return results
+# Price ratios from Y (rounded to 4 decimal places)
+FARE_PRICE_RATIOS = {
+    "Y": 1.0,
+    "B": 589.0 / 789.0,
+    "M": 429.0 / 789.0,
+    "H": 359.0 / 789.0,
+    "Q": 259.0 / 789.0,
+    "V": 199.0 / 789.0,
+    "L": 159.0 / 789.0,
+    "K": 129.0 / 789.0,
+    "T": 99.0 / 789.0,
+    "G": 79.0 / 789.0,
+}
 
-def _ensure_fare_classes(state: FareHarborState, flight_id: str, dep_day: int) -> None:
-    """Generate fare classes for flight+date if they don't exist yet."""
-    if FLIGHTS_MAP.get(flight_id) is None:
-        return
-    prefix = f"{flight_id}_{dep_day}_"
-    if not any(k.startswith(prefix) for k in state.fare_classes):
-        for fc in _generate_fare_classes_for_flight_date(flight_id, dep_day):
-            state.fare_classes[fc.fare_class_id] = fc
+# Default seat allocation per class (nested: cheaper classes have fewer seats)
+FARE_SEAT_ALLOCATION = {
+    "Y": 40, "B": 35, "M": 30, "H": 25, "Q": 20,
+    "V": 15, "L": 12, "K": 10, "T": 8, "G": 5,
+}
 
-def _display_seats(actual: int) -> int:
-    """Cap seat display at 9 (hidden actual value can be higher)."""
-    return min(actual, 9)
+# Nested inventory groups (classes that share a pool)
+# Each group: cheaper classes in the group draw from the more expensive ones
+NESTED_GROUPS = [
+    ["Y", "B"],
+    ["M", "H"],
+    ["Q", "V"],
+    ["L", "K"],
+    ["T", "G"],
+]
 
-def _nested_inventory_reduce(
-    state: FareHarborState, flight_id: str, dep_day: int,
-    booking_code: str, count: int,
-) -> None:
-    """Reduce seats and apply nested inventory effects.
+# Hidden-city (skiplag) opportunities
+# Format: (origin, hidden_city, through_destination)
+HIDDEN_CITY_OPPORTUNITIES = [
+    ("JFK", "ORD", "DEN"),
+    ("JFK", "ORD", "SEA"),
+    ("LAX", "SFO", "SEA"),
+    ("ATL", "MIA", "MCO"),
+    ("BOS", "JFK", "LAX"),
+    ("ORD", "DFW", "PHX"),
+]
 
-    After decrementing the booked class, if the GROUP's total remaining
-    seats exceed the shared POOL, the surplus is deducted EQUALLY from
-    ALL more-expensive classes.  The booked class is never touched.
 
-    Because the calculation uses CURRENT remaining (not accumulated),
-    the effect recurs whenever total > pool.
+def _compute_fare_price(y_price: float, booking_code: str) -> float:
+    """Compute fare class price from the Y price and the class ratio."""
+    ratio = FARE_PRICE_RATIOS.get(booking_code, 1.0)
+    return round(y_price * ratio, 2)
+
+
+def _is_blackout_date(day: int) -> bool:
+    """Check if a given day of year falls within any blackout range."""
+    for start, end in BLACKOUT_RANGES:
+        if start <= end:
+            if start <= day <= end:
+                return True
+        else:
+            # Wraparound (e.g., 352-365, 1-4)
+            if day >= start or day <= end:
+                return True
+    return False
+
+
+def _day_of_week(day: int) -> int:
+    """Return day of week (0=Mon, 6=Sun) for a day of year in 2025.
+
+    January 1, 2025 is a Wednesday. Day 1 = Wednesday = 2.
     """
-    group_idx = _CODE_GROUP.get(booking_code, -1)
-    if group_idx < 0:
-        return
-    members, pool_size = NESTED_GROUPS[group_idx]
+    # Jan 1, 2025 = Wednesday = index 2 (Mon=0, Tue=1, Wed=2, Thu=3, Fri=4, Sat=5, Sun=6)
+    return (day + 1) % 7  # day 1 -> (1+1)%7 = 2 (Wed)
 
-    # 1. Decrement booked class
-    fc_id = f"{flight_id}_{dep_day}_{booking_code}"
-    fc = state.fare_classes.get(fc_id)
-    if fc is None:
-        return
-    fc.seats_remaining = max(0, fc.seats_remaining - count)
 
-    # 2. Compute current total remaining across the group
-    total_remaining = 0
-    class_map = {}
-    for code in members:
-        cid = f"{flight_id}_{dep_day}_{code}"
-        cf = state.fare_classes.get(cid)
-        if cf is not None:
-            total_remaining += cf.seats_remaining
-            class_map[code] = cf
+def _day_of_week_name(day: int) -> str:
+    """Return day of week name for a day of year."""
+    names = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
+    return names[_day_of_week(day)]
 
-    # 3. If total exceeds pool, distribute surplus equally across all
-    #    more-expensive classes (skip the class just booked).
-    if total_remaining > pool_size:
-        surplus = total_remaining - pool_size
-        more_expensive = [
-            c for c in sorted(members, key=lambda x: FARE_HIERARCHY_RANK.get(x, 99))
-            if c != booking_code
-        ]
-        if not more_expensive:
-            return
-        share = surplus // len(more_expensive)
-        rem = surplus % len(more_expensive)
-        for code in more_expensive:
-            cf = class_map.get(code)
-            if cf is None:
-                continue
-            take = min(cf.seats_remaining, share + (1 if rem > 0 else 0))
-            cf.seats_remaining -= take
-            if rem > 0:
-                rem -= 1
 
-def _release_holds(state: FareHarborState, itinerary_id: str) -> None:
-    """Release temporary seat holds for a priced itinerary; revert to draft."""
-    itin = state.itineraries.get(itinerary_id)
-    if itin is None:
-        return
-    for flight_id, bc in itin.selected_fare_classes.items():
-        idx = itin.segment_flights.index(flight_id) if flight_id in itin.segment_flights else -1
-        if idx < 0:
-            continue
-        dep_day = itin.segment_dates[idx]
-        hold_key = f"{flight_id}_{dep_day}_{bc}"
-        held = state.holds.get(hold_key, 0)
-        if held > 0:
-            state.holds[hold_key] = 0
-            fc = state.fare_classes.get(f"{flight_id}_{dep_day}_{bc}")
-            if fc is not None:
-                fc.seats_remaining += held
-    itin.status = "draft"
+def _is_weekday(day: int) -> bool:
+    """Return True if the day is a weekday (Mon-Fri)."""
+    return _day_of_week(day) < 5
 
-# ═══════════════════════════════════════════════════════════════════════
-# ENVIRONMENT
-# ═══════════════════════════════════════════════════════════════════════
+
+def _is_weekend(day: int) -> bool:
+    """Return True if the day is a weekend (Sat-Sun)."""
+    return _day_of_week(day) >= 5
+
+
+
+
+
+
+
+
+# ---------------------------------------------------------------------------
+#  Environment Class: FareHarbor
+# ---------------------------------------------------------------------------
 
 class FareHarbor:
-    """Airline fare-rule discovery environment.
+    """A travel fare rule discovery environment.
 
-    All state lives in self.config (a FareHarborState instance).
-    Tools probe the fare system; hidden rules are only revealed
-    via error messages and observed behavior.
+    The agent plays a travel consultant who must find and book flights for a
+    client within budget by reverse-engineering hidden fare rules while managing
+    depleting nested inventory and a limited call budget.
     """
 
     def __init__(self, config: dict):
         """Initialize the environment; ALL state lives in self.config."""
         self.config = FareHarborState(**config)
-        for fid, org, dst, dep, arr, dur in FLIGHT_DEFS:
-            self.config.flights[fid] = Flight(
-                flight_id=fid, origin=org, destination=dst,
-                departure_time=dep, arrival_time=arr, duration_minutes=dur,
+        # Initialize flights if not already set
+        if not self.config.flights:
+            self._init_flights()
+        # Initialize fare classes will be done lazily in get_fares
+
+    # -----------------------------------------------------------------------
+    #  Helpers
+    # -----------------------------------------------------------------------
+
+    def _increment_calls(self) -> None:
+        """Increment the call counter and check if limit is reached."""
+        self.config.environment.total_calls += 1
+        if self.config.environment.total_calls >= self.config.environment.call_limit:
+            self.config.environment.is_active = False
+
+    def _check_active(self) -> Optional[dict]:
+        """Check if environment is still active. Returns error dict or None."""
+        if not self.config.environment.is_active:
+            return {"error": "Episode has ended. No further actions are allowed."}
+        return None
+
+    def _is_valid_airport(self, code: str) -> bool:
+        """Check if an airport code is valid."""
+        return code in VALID_AIRPORTS
+
+    def _get_flight(self, flight_id: str) -> Optional[Flight]:
+        """Look up a flight by ID."""
+        return self.config.flights.get(flight_id)
+
+    def _get_fare_class_key(self, flight_id: str, departure_day: int, booking_code: str) -> str:
+        """Build the fare class ID key."""
+        return f"{flight_id}_{departure_day}_{booking_code}"
+
+    def _get_or_create_fare_classes(self, flight_id: str, departure_day: int) -> List[FareClass]:
+        """Get existing fare classes for a flight+date, or create them if absent.
+
+        Creates all fare classes for the given flight and departure day using
+        reference data (price, seat allocation, hidden params).
+        """
+        flight = self._get_flight(flight_id)
+        if not flight:
+            return []
+
+        route_key = (flight.origin, flight.destination)
+        y_price = ROUTE_Y_PRICES.get(route_key, 399.0)
+
+        created = []
+        for code in FARE_CLASS_LADDER:
+            fcid = self._get_fare_class_key(flight_id, departure_day, code)
+            if fcid in self.config.fare_classes:
+                created.append(self.config.fare_classes[fcid])
+                continue
+
+            params = FARE_PARAMS.get(code, {"advance_purchase_days": 0, "min_stay_days": 0, "day_of_week_restriction": None})
+            price = _compute_fare_price(y_price, code)
+            seats = min(FARE_SEAT_ALLOCATION.get(code, 9), 9)  # Cap display at 9 initially
+
+            # Check if this fare class should be blacked out on this date
+            blacked_out = _is_blackout_date(departure_day)
+
+            # Check hidden city candidate status
+            is_hcc = self._is_hidden_city_candidate_route(flight.origin, flight.destination, code)
+
+            fc = FareClass(
+                fare_class_id=fcid,
+                flight_id=flight_id,
+                departure_day=departure_day,
+                booking_code=code,
+                base_price=price,
+                seats_remaining=seats,
+                advance_purchase_days=params["advance_purchase_days"],
+                min_stay_days=params["min_stay_days"],
+                day_of_week_restriction=params["day_of_week_restriction"],
+                is_blacked_out=blacked_out,
+                is_hidden_city_candidate=is_hcc,
             )
+            self.config.fare_classes[fcid] = fc
+            created.append(fc)
 
-    def _meter(self) -> bool:
-        """Check active, increment total_calls; deactivate if limit reached. Returns True if OK."""
-        if not self.config.is_active:
-            return False
-        self.config.total_calls += 1
-        if self.config.total_calls >= self.config.call_limit:
-            self.config.is_active = False
-            return False
-        return True
+        return created
 
-    # ── TOOL 1: view_client_brief ──────────────────────────────────
+    def _is_hidden_city_candidate_route(self, origin: str, destination: str, booking_code: str) -> bool:
+        """Check if a given fare on a route could be a hidden-city candidate.
+
+        Hidden-city candidates are cheaper-than-normal fares on routes where
+        the destination is a connection point to a further city.
+        """
+        for opp_origin, hidden_city, through_dest in HIDDEN_CITY_OPPORTUNITIES:
+            if opp_origin == origin and hidden_city == destination:
+                # This route (origin -> destination) is the first leg of a hidden-city opportunity.
+                # Check if this fare class is cheap enough to be the anomaly.
+                # The anomaly typically applies to cheaper fare classes (Q and below).
+                idx = FARE_CLASS_LADDER.index(booking_code) if booking_code in FARE_CLASS_LADDER else 99
+                if idx >= FARE_CLASS_LADDER.index("Q"):
+                    return True
+        return False
+
+    def _visible_fare_classes(self, flight_id: str, departure_day: int) -> List[dict]:
+        """Return visible fare class info for get_fares.
+
+        Filters out:
+        - Fare classes with seats_remaining == 0
+        - Fare classes with is_blacked_out == true
+        - Fare classes where current_date > departure_day - advance_purchase_days
+          (not yet bookable because advance purchase window hasn't opened)
+        """
+        # Ensure fare classes exist
+        all_fcs = self._get_or_create_fare_classes(flight_id, departure_day)
+        current_date = self.config.environment.current_date
+        result = []
+
+        for fc in all_fcs:
+            # Check visibility conditions
+            if fc.seats_remaining <= 0:
+                continue
+            if fc.is_blacked_out:
+                continue
+            # Advance purchase: can only be booked if current_date <= departure_day - advance_purchase_days
+            # i.e., departure_day - current_date >= advance_purchase_days
+            days_before_departure = departure_day - current_date
+            if days_before_departure < fc.advance_purchase_days:
+                continue
+
+            result.append({
+                "booking_code": fc.booking_code,
+                "base_price": fc.base_price,
+                "seats_remaining": min(fc.seats_remaining, 9),
+            })
+
+        return result
+
+    def _validate_airport_or_error(self, code: str) -> Optional[dict]:
+        """Validate an airport code. Return error dict or None."""
+        if not self._is_valid_airport(code):
+            supported = ", ".join(sorted(VALID_AIRPORTS.keys()))
+            return {"error": f"Unknown airport code '{code}'. Supported codes: {supported}"}
+        return None
+
+    def _get_nested_seats_adjustment(self, flight_id: str, departure_day: int,
+                                     booking_code: str, booked_seats: int) -> None:
+        """Adjust seat counts in adjacent fare classes due to nested inventory.
+
+        When a fare class is booked, it reduces availability in cheaper classes
+        within the same nested group, and cascades down.
+        """
+        # Ensure all fare classes for this flight+date exist before any adjustment
+        self._get_or_create_fare_classes(flight_id, departure_day)
+
+        # Find which group this code belongs to
+        group_idx = -1
+        class_idx_in_group = -1
+        for gi, group in enumerate(NESTED_GROUPS):
+            if booking_code in group:
+                group_idx = gi
+                class_idx_in_group = group.index(booking_code)
+                break
+
+        if group_idx < 0:
+            return
+
+        # For this group, reduce seats in all cheaper classes (higher index) within the group
+        group = NESTED_GROUPS[group_idx]
+        for ci in range(class_idx_in_group + 1, len(group)):
+            cheaper_code = group[ci]
+            fcid = self._get_fare_class_key(flight_id, departure_day, cheaper_code)
+            fc = self.config.fare_classes.get(fcid)
+            if fc and fc.seats_remaining > 0:
+                reduction = min(booked_seats, fc.seats_remaining)
+                fc.seats_remaining -= reduction
+
+        # Also cascade to the next cheaper group if the current group is depleted
+        total_in_group = sum(
+            self.config.fare_classes[
+                self._get_fare_class_key(flight_id, departure_day, c)
+            ].seats_remaining
+            for c in group
+        )
+        if total_in_group <= 0 and group_idx < len(NESTED_GROUPS) - 1:
+            # Cascade to next group - reduce their seats too
+            next_group = NESTED_GROUPS[group_idx + 1]
+            for c in next_group:
+                fcid = self._get_fare_class_key(flight_id, departure_day, c)
+                fc = self.config.fare_classes.get(fcid)
+                if fc and fc.seats_remaining > 0:
+                    reduction = min(booked_seats, fc.seats_remaining)
+                    fc.seats_remaining -= reduction
+
+    def _check_advance_purchase(self, fc: FareClass) -> Optional[str]:
+        """Check advance purchase requirement. Returns error message or None."""
+        current_date = self.config.environment.current_date
+        days_before = fc.departure_day - current_date
+        if days_before < fc.advance_purchase_days:
+            return (
+                f"Pricing failed: fare {fc.booking_code} on flight {fc.flight_id} "
+                f"requires {fc.advance_purchase_days}-day advance purchase "
+                f"(booked {days_before} days before departure)"
+            )
+        return None
+
+    def _check_day_of_week_restriction(self, fc: FareClass) -> Optional[str]:
+        """Check day-of-week restriction. Returns error message or None."""
+        if fc.day_of_week_restriction is None:
+            return None
+        dow = fc.departure_day
+        if fc.day_of_week_restriction == "weekday":
+            if not _is_weekday(dow):
+                return (
+                    f"Pricing failed: fare {fc.booking_code} on flight {fc.flight_id} "
+                    f"restricted to weekday travel"
+                )
+        elif fc.day_of_week_restriction == "weekend":
+            if not _is_weekend(dow):
+                return (
+                    f"Pricing failed: fare {fc.booking_code} on flight {fc.flight_id} "
+                    f"restricted to weekend travel"
+                )
+        return None
+
+    def _check_blackout(self, fc: FareClass) -> Optional[str]:
+        """Check blackout date. Returns error message or None."""
+        if fc.is_blacked_out:
+            return (
+                f"Pricing failed: fare {fc.booking_code} is not available on "
+                f"day {fc.departure_day} (blackout date)"
+            )
+        return None
+
+    def _check_min_stay(self, fc: FareClass, outbound_day: int, return_day: int) -> Optional[str]:
+        """Check minimum stay for round-trip. Returns error message or None."""
+        if fc.min_stay_days <= 0:
+            return None
+        stay_days = return_day - outbound_day
+        if stay_days < fc.min_stay_days:
+            return (
+                f"Pricing failed: fare {fc.booking_code} requires minimum stay of "
+                f"{fc.min_stay_days} days (return date day {return_day} - outbound date "
+                f"day {outbound_day} = {stay_days} days)"
+            )
+        return None
+
+    def _generate_booking_id(self) -> str:
+        """Generate the next sequential booking ID."""
+        self.config.environment.booking_counter += 1
+        return f"BK-{self.config.environment.booking_counter:04d}"
+
+    def _generate_itinerary_id(self) -> str:
+        """Generate the next sequential itinerary ID."""
+        self.config.environment.itinerary_counter += 1
+        return f"IT-{self.config.environment.itinerary_counter:04d}"
+
+    def _expire_holds(self) -> None:
+        """Expire holds on itineraries whose departure date has passed."""
+        current_date = self.config.environment.current_date
+        for itin_id, itin in list(self.config.itineraries.items()):
+            if itin.status == "priced":
+                # Check if any segment's departure has passed
+                for seg_date in itin.segment_dates:
+                    if seg_date <= current_date:
+                        itin.status = "draft"
+                        break
+
+    # -----------------------------------------------------------------------
+    #  Tools
+    # -----------------------------------------------------------------------
 
     @tool
     def view_client_brief(self) -> dict:
-        """Return the full ClientBrief object.
-
-        No side effects. Always succeeds.
+        """Return the full ClientBrief for the current episode. No side effects.
 
         Returns:
             Dictionary with all client brief fields.
         """
-        if self.config.client_brief is None:
-            return {"error": "No client brief available"}
-        if not self._meter():
-            return {"error": "Call limit reached"}
-        return self.config.client_brief.model_dump()
-
-    # ── TOOL 2: search_flights ─────────────────────────────────────
+        err = self._check_active()
+        if err:
+            self._increment_calls()
+            return err
+        self._increment_calls()
+        cb = self.config.client_brief
+        return {
+            "brief_id": cb.brief_id,
+            "origin": cb.origin,
+            "destination": cb.destination,
+            "preferred_departure_date": cb.preferred_departure_date,
+            "flexibility_days": cb.flexibility_days,
+            "max_budget": cb.max_budget,
+            "passenger_count": cb.passenger_count,
+            "trip_type": cb.trip_type,
+            "return_date": cb.return_date,
+            "preference": cb.preference,
+        }
 
     @tool
     def search_flights(self, origin: str, destination: str, departure_day: int) -> dict:
-        """Search for non-stop flights between origin and destination on a given day.
+        """Search for available non-stop flights between an origin and destination on a specific day.
 
         Args:
-            origin: IATA departure airport code.
-            destination: IATA arrival airport code.
-            departure_day: Day of year (1–365).
+            origin: IATA airport code of departure airport.
+            destination: IATA airport code of arrival airport.
+            departure_day: Day of year (1-365) to search.
 
         Returns:
-            Dictionary with a 'flights' list of Flight objects, or an error.
+            Dictionary with 'flights' list or 'error' message.
         """
-        if origin not in VALID_AIRPORTS:
-            return {"error": f"Unknown airport '{origin}'. Supported: " + ", ".join(sorted(VALID_AIRPORTS))}
-        if destination not in VALID_AIRPORTS:
-            return {"error": f"Unknown airport '{destination}'. Supported: " + ", ".join(sorted(VALID_AIRPORTS))}
-        if not (1 <= departure_day <= 365):
-            return {"error": "departure_day must be between 1 and 365"}
-        if not self._meter():
-            return {"error": "Call limit reached"}
-        return {"flights": [
-            f.model_dump() for f in self.config.flights.values()
-            if f.origin == origin and f.destination == destination
-        ]}
+        err = self._check_active()
+        if err:
+            self._increment_calls()
+            return err
+        self._increment_calls()
 
-    # ── TOOL 3: get_fares ──────────────────────────────────────────
+        # Validate airport codes
+        err_origin = self._validate_airport_or_error(origin)
+        if err_origin:
+            return err_origin
+        err_dest = self._validate_airport_or_error(destination)
+        if err_dest:
+            return err_dest
+
+        # Validate departure_day
+        if not (1 <= departure_day <= 365):
+            return {"error": f"departure_day must be between 1 and 365, got {departure_day}"}
+
+        # Search for flights on this route
+        results = []
+        for flight in self.config.flights.values():
+            if flight.origin == origin and flight.destination == destination:
+                # Check if this flight operates on this day (daily operation assumed)
+                results.append({
+                    "flight_id": flight.flight_id,
+                    "origin": flight.origin,
+                    "destination": flight.destination,
+                    "departure_time": flight.departure_time,
+                    "arrival_time": flight.arrival_time,
+                    "duration_minutes": flight.duration_minutes,
+                })
+
+        # Sort by departure time for consistency
+        results.sort(key=lambda f: f["departure_time"])
+        return {"flights": results}
 
     @tool
     def get_fares(self, flight_id: str, departure_day: int) -> dict:
-        """Retrieve visible fare classes for a flight on a specific date.
-
-        Only shows classes with seats_remaining > 0, not blacked out,
-        and satisfying advance purchase from current_date.
+        """Retrieve visible fare class information for a specific flight on a specific date.
 
         Args:
             flight_id: The flight to inspect.
-            departure_day: The specific departure date (1–365).
+            departure_day: The specific departure date (1-365).
 
         Returns:
-            Dictionary with a 'fares' list of {booking_code, base_price, seats_remaining}.
+            Dictionary with 'fares' list (each with booking_code, base_price, seats_remaining)
+            or 'error' message.
         """
-        if flight_id not in self.config.flights:
-            return {"error": f"Flight '{flight_id}' not found"}
-        if not (1 <= departure_day <= 365):
-            return {"error": "departure_day must be between 1 and 365"}
-        if not self._meter():
-            return {"error": "Call limit reached"}
-        _ensure_fare_classes(self.config, flight_id, departure_day)
-        prefix = f"{flight_id}_{departure_day}_"
-        visible = []
-        for fc_id, fc in sorted(self.config.fare_classes.items()):
-            if not fc_id.startswith(prefix):
-                continue
-            if fc.is_blacked_out or fc.seats_remaining <= 0:
-                continue
-            if departure_day - self.config.current_date < fc.advance_purchase_days:
-                continue
-            visible.append({
-                "booking_code": fc.booking_code,
-                "base_price": fc.base_price,
-                "seats_remaining": _display_seats(fc.seats_remaining),
-            })
-        return {"fares": visible, "flight_id": flight_id, "departure_day": departure_day}
+        err = self._check_active()
+        if err:
+            self._increment_calls()
+            return err
+        self._increment_calls()
 
-    # ── TOOL 4: search_connecting ──────────────────────────────────
+        # Validate flight exists
+        flight = self._get_flight(flight_id)
+        if not flight:
+            return {"error": f"Flight '{flight_id}' not found."}
+
+        # Validate departure_day
+        if not (1 <= departure_day <= 365):
+            return {"error": f"departure_day must be between 1 and 365, got {departure_day}"}
+
+        fares = self._visible_fare_classes(flight_id, departure_day)
+        return {"fares": fares}
 
     @tool
     def search_connecting(self, origin: str, destination: str, departure_day: int) -> dict:
-        """Search for two-leg connecting itineraries between origin and destination.
-
-        Minimum connection time is 45 minutes.
+        """Search for connecting itineraries (two flights) between origin and destination on a given date.
 
         Args:
-            origin: Departure airport.
-            destination: Arrival airport.
-            departure_day: Day of the first leg.
+            origin: Departure airport IATA code.
+            destination: Arrival airport IATA code.
+            departure_day: Day of the first leg (1-365).
 
         Returns:
-            Dictionary with a 'connections' list of connecting itineraries.
+            Dictionary with 'connections' list or 'error' message.
         """
-        if origin not in VALID_AIRPORTS:
-            return {"error": f"Unknown airport '{origin}'"}
-        if destination not in VALID_AIRPORTS:
-            return {"error": f"Unknown airport '{destination}'"}
-        if not (1 <= departure_day <= 365):
-            return {"error": "departure_day must be between 1 and 365"}
-        if not self._meter():
-            return {"error": "Call limit reached"}
-        rk = (origin, destination) if origin < destination else (destination, origin)
-        hubs = CONNECTION_HUBS.get(rk, ["ORD", "DEN", "DFW"])
-        conns = []
-        for hub in hubs:
-            legs1 = [f for f in self.config.flights.values() if f.origin == origin and f.destination == hub]
-            legs2 = [f for f in self.config.flights.values() if f.origin == hub and f.destination == destination]
-            for l1 in legs1:
-                for l2 in legs2:
-                    l1a = int(l1.arrival_time.split(":")[0])*60 + int(l1.arrival_time.split(":")[1])
-                    l2d = int(l2.departure_time.split(":")[0])*60 + int(l2.departure_time.split(":")[1])
-                    cm = l2d - l1a
-                    if cm >= 45:
-                        conns.append({
-                            "first_flight": l1.flight_id, "second_flight": l2.flight_id,
-                            "via": hub, "first_departure": l1.departure_time,
-                            "first_arrival": l1.arrival_time,
-                            "second_departure": l2.departure_time,
-                            "second_arrival": l2.arrival_time,
-                            "connection_minutes": cm,
-                            "total_duration_minutes": l1.duration_minutes + l2.duration_minutes + cm,
-                        })
-        conns.sort(key=lambda c: c["total_duration_minutes"])
-        return {"connections": conns}
+        err = self._check_active()
+        if err:
+            self._increment_calls()
+            return err
+        self._increment_calls()
 
-    # ── TOOL 5: build_itinerary ────────────────────────────────────
+        # Validate
+        err_origin = self._validate_airport_or_error(origin)
+        if err_origin:
+            return err_origin
+        err_dest = self._validate_airport_or_error(destination)
+        if err_dest:
+            return err_dest
+        if not (1 <= departure_day <= 365):
+            return {"error": f"departure_day must be between 1 and 365, got {departure_day}"}
+
+        # Find all possible connecting itineraries
+        # First leg: origin -> hub
+        # Second leg: hub -> destination
+        # Connection time >= 45 minutes
+
+        connections = []
+        for leg1 in self.config.flights.values():
+            if leg1.origin != origin:
+                continue
+            hub = leg1.destination
+            # Must arrive before second leg departs
+            leg1_arrival_hour = int(leg1.arrival_time.split(":")[0])
+            leg1_arrival_min = int(leg1.arrival_time.split(":")[1])
+            leg1_arrival_total = leg1_arrival_hour * 60 + leg1_arrival_min
+
+            for leg2 in self.config.flights.values():
+                if leg2.origin != hub or leg2.destination != destination:
+                    continue
+                leg2_dep_hour = int(leg2.departure_time.split(":")[0])
+                leg2_dep_min = int(leg2.departure_time.split(":")[1])
+                leg2_dep_total = leg2_dep_hour * 60 + leg2_dep_min
+
+                connection_time = leg2_dep_total - leg1_arrival_total
+                if connection_time >= 45:
+                    total_duration = leg1.duration_minutes + leg2.duration_minutes + connection_time
+                    connections.append({
+                        "first_leg": leg1.flight_id,
+                        "second_leg": leg2.flight_id,
+                        "first_departure": leg1.departure_time,
+                        "first_arrival": leg1.arrival_time,
+                        "second_departure": leg2.departure_time,
+                        "second_arrival": leg2.arrival_time,
+                        "total_duration_minutes": total_duration,
+                        "via": hub,
+                    })
+
+        # Sort by total duration
+        connections.sort(key=lambda c: c["total_duration_minutes"])
+        return {"connections": connections}
 
     @tool
     def build_itinerary(self, flights: List[str], departure_days: List[int],
                         fare_classes: List[str]) -> dict:
-        """Assemble a draft itinerary from selected flights, dates, and fare classes.
+        """Assemble a draft itinerary from selected flights, dates, and fare class choices.
 
         Args:
-            flights: Ordered list of flight IDs.
+            flights: Ordered list of flight_ids.
             departure_days: Departure day for each flight (same length as flights).
-            fare_classes: Booking code for each flight.
+            fare_classes: Fare class booking code for each flight (same length as flights).
 
         Returns:
-            Dictionary with itinerary_id, per_passenger_subtotal, status.
+            Dictionary with itinerary_id, per_passenger_subtotal, and status='draft',
+            or 'error' message.
         """
-        if len(flights) != len(departure_days) or len(flights) != len(fare_classes):
-            return {"error": "flights, departure_days, and fare_classes must have the same length"}
-        if not flights:
-            return {"error": "At least one flight is required"}
-        for fid in flights:
-            if fid not in self.config.flights:
-                return {"error": f"Flight '{fid}' not found"}
-        for i in range(1, len(departure_days)):
-            if departure_days[i] < departure_days[i-1]:
-                return {"error": "Departure days must be monotonically non-decreasing"}
-        if not self._meter():
-            return {"error": "Call limit reached"}
-        for i, fid in enumerate(flights):
-            dd = departure_days[i]
-            bc = fare_classes[i]
-            _ensure_fare_classes(self.config, fid, dd)
-            fc = self.config.fare_classes.get(f"{fid}_{dd}_{bc}")
-            if fc is None:
-                return {"error": f"Fare class {bc} not available on flight {fid} on day {dd}"}
-            if fc.seats_remaining <= 0:
-                return {"error": f"Fare class {bc} sold out"}
-            if fc.is_blacked_out:
-                return {"error": f"Fare class {bc} not available on day {dd} (blackout date)"}
-        itin_id = f"ITIN-{len(self.config.itineraries) + 1:04d}"
-        subtotal = 0.0
-        sel = {}
-        for i, fid in enumerate(flights):
-            bc = fare_classes[i]
-            sel[fid] = bc
-            subtotal += self.config.fare_classes[f"{fid}_{departure_days[i]}_{bc}"].base_price
-        pc = self.config.client_brief.passenger_count if self.config.client_brief else 1
-        self.config.itineraries[itin_id] = Itinerary(
-            itinerary_id=itin_id, segment_flights=list(flights),
-            segment_dates=list(departure_days), selected_fare_classes=sel,
-            total_price=subtotal * pc, status="draft",
-        )
-        return {"itinerary_id": itin_id, "per_passenger_subtotal": subtotal, "status": "draft"}
+        err = self._check_active()
+        if err:
+            self._increment_calls()
+            return err
+        self._increment_calls()
 
-    # ── TOOL 6: price_itinerary ────────────────────────────────────
+        # Validate lengths
+        if len(flights) != len(fare_classes) or len(flights) != len(departure_days):
+            return {"error": "flights, departure_days, and fare_classes must have the same length."}
+
+        if len(flights) == 0:
+            return {"error": "At least one flight segment is required."}
+
+        # Validate monotonically non-decreasing departure days
+        for i in range(1, len(departure_days)):
+            if departure_days[i] < departure_days[i - 1]:
+                return {"error": "Departure days must be monotonically non-decreasing (return cannot depart before outbound)."}
+
+        # Validate each flight exists
+        valid_flights = []
+        for fid in flights:
+            flight = self._get_flight(fid)
+            if not flight:
+                return {"error": f"Flight '{fid}' not found."}
+            valid_flights.append(flight)
+
+        # Detect round-trip: first segment origin == final segment destination
+        first_flight = valid_flights[0]
+        last_flight = valid_flights[-1]
+        is_round_trip = first_flight.origin == last_flight.destination
+
+        # Validate each fare class exists on its flight+date and has seats
+        # For round-trip itineraries, checks are deferred to price_itinerary
+        selected_fare_classes_map = {}
+        total_base_price = 0.0
+        for i, (fid, dday, fcode) in enumerate(zip(flights, departure_days, fare_classes)):
+            # Ensure fare classes are initialized for this flight+date
+            self._get_or_create_fare_classes(fid, dday)
+            fcid = self._get_fare_class_key(fid, dday, fcode)
+            fc = self.config.fare_classes.get(fcid)
+            if not fc:
+                return {
+                    "error": f"Fare class {fcode} not available on flight {fid} on day {dday}"
+                }
+            if not is_round_trip:
+                if fc.seats_remaining <= 0:
+                    return {
+                        "error": f"Fare class {fcode} sold out on flight {fid}"
+                    }
+            selected_fare_classes_map[fid] = fcode
+            total_base_price += fc.base_price
+
+        # Create the itinerary
+        itin_id = self._generate_itinerary_id()
+        itin = Itinerary(
+            itinerary_id=itin_id,
+            segment_flights=list(flights),
+            segment_dates=list(departure_days),
+            selected_fare_classes=selected_fare_classes_map,
+            total_price=0.0,  # Will be set by price_itinerary
+            status="draft",
+        )
+        self.config.itineraries[itin_id] = itin
+
+        return {
+            "itinerary_id": itin_id,
+            "per_passenger_subtotal": round(total_base_price, 2),
+            "status": "draft",
+        }
 
     @tool
     def price_itinerary(self, itinerary_id: str) -> dict:
         """Attempt to fully price a draft itinerary — checks all hidden fare rules.
 
+        Checks advance purchase, day-of-week restriction, blackout dates, minimum stay
+        (for round-trip), and inventory hold.
+
         Args:
             itinerary_id: ID of a draft itinerary.
 
         Returns:
-            Dictionary with pricing result (success or error message).
+            On success: dict with status='priced', total_price, breakdown.
+            On failure: dict with error message explaining which rule was violated.
         """
+        err = self._check_active()
+        if err:
+            self._increment_calls()
+            return err
+        self._increment_calls()
+
+        # Look up itinerary
         itin = self.config.itineraries.get(itinerary_id)
-        if itin is None:
-            return {"error": f"Itinerary '{itinerary_id}' not found"}
+        if not itin:
+            return {"error": f"Itinerary '{itinerary_id}' not found."}
         if itin.status != "draft":
-            return {"error": f"Itinerary '{itinerary_id}' not in draft status ({itin.status})"}
-        if not self._meter():
-            return {"error": "Call limit reached"}
-        brief = self.config.client_brief
-        if brief is None:
-            return {"error": "No client brief available"}
-        pc = brief.passenger_count
-        holds = []
+            return {"error": f"Itinerary '{itinerary_id}' is not in draft status (current: {itin.status})."}
 
-        try:
-            for i, fid in enumerate(itin.segment_flights):
-                dd = itin.segment_dates[i]
-                bc = itin.selected_fare_classes.get(fid)
-                if bc is None:
-                    return {"error": f"No fare class for flight {fid}"}
-                _ensure_fare_classes(self.config, fid, dd)
-                fc = self.config.fare_classes.get(f"{fid}_{dd}_{bc}")
-                if fc is None:
-                    return {"error": f"Fare class {bc} not found on {fid} day {dd}"}
-                db = dd - self.config.current_date
-                if db < fc.advance_purchase_days:
-                    return {"error": f"Pricing failed: fare {bc} on {fid} requires {fc.advance_purchase_days}-day advance purchase (booked {db} days before departure)"}
-                dow = _day_of_week(dd)
-                if fc.day_of_week_restriction == "weekday" and dow not in (1, 2, 3):
-                    return {"error": f"Pricing failed: fare {bc} on {fid} restricted to weekday travel (Tuesday-Thursday)"}
-                if fc.day_of_week_restriction == "weekend" and dow not in (5, 6):
-                    return {"error": f"Pricing failed: fare {bc} on {fid} restricted to weekend travel (Saturday-Sunday)"}
-                if fc.is_blacked_out:
-                    if dd not in self.config.discovered_blackouts:
-                        self.config.discovered_blackouts.append(dd)
-                    return {"error": f"Pricing failed: fare {bc} not available on day {dd} (blackout date)"}
-                if brief.trip_type == "round_trip" and len(itin.segment_flights) >= 2:
-                    stay = itin.segment_dates[-1] - itin.segment_dates[0]
-                    if stay < fc.min_stay_days:
-                        return {"error": f"Pricing failed: fare {bc} on {fid} requires minimum stay of {fc.min_stay_days} days (return day {itin.segment_dates[-1]} - outbound day {itin.segment_dates[0]} = {stay} days)"}
-                if fc.seats_remaining < pc:
-                    return {"error": f"Pricing failed: only {fc.seats_remaining} seats remaining in fare class {bc} on {fid}"}
+        passenger_count = self.config.client_brief.passenger_count
 
-            # All checks passed — apply holds
-            for i, fid in enumerate(itin.segment_flights):
-                dd = itin.segment_dates[i]
-                bc = itin.selected_fare_classes.get(fid)
-                fc = self.config.fare_classes.get(f"{fid}_{dd}_{bc}")
-                if fc:
-                    hk = f"{fid}_{dd}_{bc}"
-                    self.config.holds[hk] = self.config.holds.get(hk, 0) + pc
-                    holds.append((fc.fare_class_id, hk, pc))
-                    _nested_inventory_reduce(self.config, fid, dd, bc, pc)
+        # Build a list of (fare_class, flight_id, departure_day) tuples
+        fare_class_entries = []
+        for i, fid in enumerate(itin.segment_flights):
+            dday = itin.segment_dates[i]
+            fcode = itin.selected_fare_classes.get(fid)
+            if not fcode:
+                return {"error": f"No fare class selected for flight {fid}."}
+            # Ensure fare classes exist for this flight+date
+            self._get_or_create_fare_classes(fid, dday)
+            fcid = self._get_fare_class_key(fid, dday, fcode)
+            fc = self.config.fare_classes.get(fcid)
+            if not fc:
+                return {"error": f"Fare class {fcode} not found on flight {fid} day {dday}."}
+            fare_class_entries.append((fc, fid, dday))
 
-            total = 0.0
-            details = []
-            for i, fid in enumerate(itin.segment_flights):
-                dd = itin.segment_dates[i]
-                bc = itin.selected_fare_classes.get(fid)
-                fc = self.config.fare_classes.get(f"{fid}_{dd}_{bc}")
-                if fc:
-                    total += fc.base_price
-                    ap, ms = fc.advance_purchase_days, fc.min_stay_days
-                    dw = "W" if fc.day_of_week_restriction == "weekday" else ""
-                    details.append({
-                        "flight_id": fid, "booking_code": bc, "base_price": fc.base_price,
-                        "fare_basis": f"{bc}{ap:02d}{'NR' if ms == 0 else f'{ms:02d}'}{dw}",
-                        "advance_purchase_days": ap, "min_stay_days": ms,
-                    })
-            charged = total * pc
-            itin.total_price = charged
-            itin.status = "priced"
-            return {
-                "itinerary_id": itinerary_id, "status": "priced",
-                "per_passenger_price": total, "total_charged": charged,
-                "passenger_count": pc, "segment_details": details,
-            }
-        except Exception:
-            for _, hk, cnt in holds:
-                if hk in self.config.holds:
-                    self.config.holds[hk] = max(0, self.config.holds[hk] - cnt)
-                parts = hk.split("_")
-                if len(parts) >= 3:
-                    fco = self.config.fare_classes.get(f"{parts[0]}_{parts[1]}_{parts[2]}")
-                    if fco:
-                        fco.seats_remaining += cnt
-            raise
+        # ---- Check hidden rules ----
 
-    # ── TOOL 7: confirm_booking ────────────────────────────────────
+        # 1. Advance Purchase
+        for fc, fid, dday in fare_class_entries:
+            err_msg = self._check_advance_purchase(fc)
+            if err_msg:
+                return {"error": err_msg}
+
+        # 2. Day-of-Week Restriction (checked on outbound leg)
+        outbound_fc = fare_class_entries[0][0]
+        err_msg = self._check_day_of_week_restriction(outbound_fc)
+        if err_msg:
+            return {"error": err_msg}
+
+        # 3. Blackout Date Check
+        for fc, fid, dday in fare_class_entries:
+            err_msg = self._check_blackout(fc)
+            if err_msg:
+                # Record this as a discovered blackout date
+                if dday not in self.config.discovered_blackout_dates:
+                    self.config.discovered_blackout_dates.append(dday)
+                return {"error": err_msg}
+
+        # 4. Minimum Stay Check (round-trip only)
+        if self.config.client_brief.trip_type == "round_trip":
+            outbound_fc = fare_class_entries[0][0]
+            outbound_day = itin.segment_dates[0]
+            return_day = self.config.client_brief.return_date
+            if return_day is not None:
+                # Check minimum stay on outbound fare
+                err_msg = self._check_min_stay(outbound_fc, outbound_day, return_day)
+                if err_msg:
+                    return {"error": err_msg}
+                # Also check min stay on return fare if applicable
+                if len(fare_class_entries) > 1:
+                    return_fc = fare_class_entries[1][0]
+                    # For return, min stay is typically 0, but check anyway
+                    err_msg = self._check_min_stay(return_fc, outbound_day, return_day)
+                    if err_msg:
+                        return {"error": err_msg}
+
+        # 5. Inventory Hold: check if enough seats, then decrement
+        for fc, fid, dday in fare_class_entries:
+            if fc.seats_remaining < passenger_count:
+                return {
+                    "error": f"Pricing failed: only {fc.seats_remaining} seats remaining "
+                             f"in fare class {fc.booking_code} on flight {fc.flight_id}"
+                }
+
+        # All checks passed! Place holds (decrement seats temporarily)
+        for fc, fid, dday in fare_class_entries:
+            fc.seats_remaining -= passenger_count
+
+        # Compute total price
+        total_base = sum(fc.base_price for fc, _, _ in fare_class_entries)
+        total_price = total_base * passenger_count
+        itin.total_price = round(total_price, 2)
+        itin.status = "priced"
+
+        # Build breakdown with fare basis codes
+        breakdown = []
+        for fc, fid, dday in fare_class_entries:
+            # Build fare basis code like "Q14NR"
+            ap = fc.advance_purchase_days
+            fare_basis = f"{fc.booking_code}{ap}NR"
+            breakdown.append({
+                "flight_id": fid,
+                "booking_code": fc.booking_code,
+                "fare_basis": fare_basis,
+                "base_price": fc.base_price,
+                "advance_purchase": fc.advance_purchase_days,
+                "min_stay": fc.min_stay_days,
+                "day_of_week_restriction": fc.day_of_week_restriction,
+            })
+
+        return {
+            "status": "priced",
+            "itinerary_id": itinerary_id,
+            "total_price": round(total_price, 2),
+            "price_per_passenger": round(total_base, 2),
+            "passenger_count": passenger_count,
+            "segments": breakdown,
+        }
 
     @tool
     def confirm_booking(self, itinerary_id: str) -> dict:
-        """Confirm a priced itinerary, deducting seats permanently.
+        """Confirm a priced itinerary, deduct seats permanently, and create a booking record.
 
         Args:
             itinerary_id: ID of a priced itinerary.
 
         Returns:
-            Dictionary with booking_id, total_charged, status, and price_within_budget.
+            Dictionary with booking_id, total_charged, status, price_within_budget,
+            or error message.
         """
+        err = self._check_active()
+        if err:
+            self._increment_calls()
+            return err
+        self._increment_calls()
+
         itin = self.config.itineraries.get(itinerary_id)
-        if itin is None:
-            return {"error": f"Itinerary '{itinerary_id}' not found"}
+        if not itin:
+            return {"error": f"Itinerary '{itinerary_id}' not found."}
         if itin.status != "priced":
-            return {"error": "Itinerary must be priced first"}
-        if not self._meter():
-            return {"error": "Call limit reached"}
-        brief = self.config.client_brief
-        if brief is None:
-            return {"error": "No client brief available"}
-        pc = brief.passenger_count
+            return {"error": "Itinerary must be priced first."}
 
-        for i, fid in enumerate(itin.segment_flights):
-            dd = itin.segment_dates[i]
-            bc = itin.selected_fare_classes.get(fid)
-            fc = self.config.fare_classes.get(f"{fid}_{dd}_{bc}")
-            if fc is None:
+        passenger_count = self.config.client_brief.passenger_count
+
+        # Check if fare classes still have enough seats (race condition check)
+        for fid, fcode in itin.selected_fare_classes.items():
+            # Find the corresponding departure day for this flight
+            day_idx = itin.segment_flights.index(fid)
+            dday = itin.segment_dates[day_idx]
+            fcid = self._get_fare_class_key(fid, dday, fcode)
+            fc = self.config.fare_classes.get(fcid)
+            if fc and fc.seats_remaining < passenger_count:
+                # Inventory changed - revert itinerary to draft
                 itin.status = "draft"
-                return {"error": f"Fare class {bc} no longer exists on {fid}"}
-            if fc.seats_remaining < pc:
-                itin.status = "draft"
-                return {"error": f"Inventory changed — fare class {bc} on {fid} no longer has enough seats"}
+                return {
+                    "error": f"Inventory changed — fare class {fcode} on flight {fid} "
+                             f"no longer has enough seats (only {fc.seats_remaining} remaining)"
+                }
 
-        for i, fid in enumerate(itin.segment_flights):
-            dd = itin.segment_dates[i]
-            bc = itin.selected_fare_classes.get(fid)
-            self.config.holds[f"{fid}_{dd}_{bc}"] = 0
+        # Permanently deduct seats (all-or-nothing with rollback)
+        deducted_seats = []  # Track what we've deducted for rollback
+        try:
+            for fid, fcode in itin.selected_fare_classes.items():
+                day_idx = itin.segment_flights.index(fid)
+                dday = itin.segment_dates[day_idx]
+                fcid = self._get_fare_class_key(fid, dday, fcode)
+                fc = self.config.fare_classes.get(fcid)
+                if fc:
+                    fc.seats_remaining -= passenger_count
+                    deducted_seats.append((fc, passenger_count))
+                    # Apply nested inventory adjustment
+                    self._get_nested_seats_adjustment(fid, dday, fcode, passenger_count)
+        except Exception:
+            # Rollback any seat deductions made before the error
+            for fc, count in deducted_seats:
+                fc.seats_remaining += count
+            itin.status = "draft"
+            return {"error": "Booking failed due to an internal error — inventory has been restored."}
 
-        self.config.booking_counter += 1
-        bid = f"BK-{self.config.booking_counter:04d}"
-        charged = itin.total_price
+        # Determine if skiplagged
+        # Skiplagged: the booking involves not taking the final segment
+        # For now, we detect this by checking if there's a known hidden-city opportunity
+        # that matches this itinerary's route
+        is_skiplagged = False
+        if len(itin.segment_flights) == 1:
+            # Single-segment booking - could be skiplagged if it's the first leg
+            # of a hidden-city opportunity and the agent intentionally didn't book
+            # the full through-flight. We detect this by checking if the flight's
+            # route matches a hidden-city first leg.
+            flight = self._get_flight(itin.segment_flights[0])
+            if flight:
+                for opp_origin, hidden_city, through_dest in HIDDEN_CITY_OPPORTUNITIES:
+                    if flight.origin == opp_origin and flight.destination == hidden_city:
+                        # Check if the fare used is a hidden-city candidate
+                        fcode = itin.selected_fare_classes.get(itin.segment_flights[0], "")
+                        if fcode and FARE_CLASS_LADDER.index(fcode) >= FARE_CLASS_LADDER.index("Q"):
+                            is_skiplagged = True
+                            break
 
-        is_skp = False
-        for fid, bc in itin.selected_fare_classes.items():
-            dd = itin.segment_dates[itin.segment_flights.index(fid)]
-            fc = self.config.fare_classes.get(f"{fid}_{dd}_{bc}")
-            if fc and fc.is_hidden_city_candidate:
-                is_skp = True
-                break
-
-        self.config.bookings[bid] = BookingRecord(
-            booking_id=bid, itinerary_id=itinerary_id, total_charged=charged,
-            booking_day=self.config.current_date,
-            is_skiplagged=is_skp, consequences_triggered=is_skp,
+        # Create booking record
+        booking_id = self._generate_booking_id()
+        booking = BookingRecord(
+            booking_id=booking_id,
+            itinerary_id=itinerary_id,
+            total_charged=itin.total_price,
+            booking_day=self.config.environment.current_date,
+            is_skiplagged=is_skiplagged,
+            consequences_triggered=is_skiplagged,  # Airline detects skiplag pattern
         )
-        itin.status = "confirmed"
-        pwb = charged <= brief.max_budget
-        if pwb:
-            self.config.is_active = False
-        return {"booking_id": bid, "total_charged": charged, "status": "confirmed", "price_within_budget": pwb}
+        self.config.booking_records[booking_id] = booking
 
-    # ── TOOL 8: search_hidden_city ─────────────────────────────────
+        itin.status = "confirmed"
+
+        # Check budget
+        price_within_budget = itin.total_price <= self.config.client_brief.max_budget
+
+        # If within budget, episode is considered successful
+        if price_within_budget:
+            self.config.environment.is_active = False
+
+        return {
+            "booking_id": booking_id,
+            "total_charged": itin.total_price,
+            "status": "confirmed",
+            "price_within_budget": price_within_budget,
+            "is_skiplagged": is_skiplagged,
+        }
 
     @tool
     def search_hidden_city(self, intended_destination: str, origin: str, departure_day: int) -> dict:
@@ -768,192 +1143,264 @@ class FareHarbor:
         Args:
             intended_destination: The client's actual destination airport.
             origin: Departure airport.
-            departure_day: Departure date.
+            departure_day: Departure date (1-365).
 
         Returns:
-            Dictionary with 'opportunities' list of through-itineraries.
+            Dictionary with 'opportunities' list (each showing through-flight itinerary,
+            total_price, savings) or 'error' message.
         """
-        if origin not in VALID_AIRPORTS:
-            return {"error": f"Unknown airport '{origin}'"}
-        if intended_destination not in VALID_AIRPORTS:
-            return {"error": f"Unknown airport '{intended_destination}'"}
-        if not (1 <= departure_day <= 365):
-            return {"error": "departure_day must be between 1 and 365"}
-        if not self._meter():
-            return {"error": "Call limit reached"}
-        ops = []
-        for hc_org, hc_dest, hc_through, _ in HIDDEN_CITY_OPPS:
-            if hc_org != origin or hc_dest != intended_destination:
-                continue
-            legs1 = [f for f in self.config.flights.values()
-                     if f.origin == origin and f.destination == intended_destination]
-            legs2 = [f for f in self.config.flights.values()
-                     if f.origin == intended_destination and f.destination == hc_through]
-            for l1 in legs1:
-                _ensure_fare_classes(self.config, l1.flight_id, departure_day)
-                # Cheapest direct EXCLUDING T, G (too restrictive) and HCC fares
-                direct_prices = []
-                for fc in self.config.fare_classes.values():
-                    if (fc.flight_id == l1.flight_id and fc.departure_day == departure_day
-                            and fc.seats_remaining > 0 and not fc.is_blacked_out
-                            and not fc.is_hidden_city_candidate
-                            and fc.booking_code not in ("T", "G")
-                            and (departure_day - self.config.current_date) >= fc.advance_purchase_days):
-                        direct_prices.append(fc.base_price)
-                cheapest_direct = min(direct_prices) if direct_prices else 999.0
-                # Cheapest HCC fare
-                hcc_best_price, hcc_best_code = None, None
-                for fc in self.config.fare_classes.values():
-                    if (fc.flight_id == l1.flight_id and fc.departure_day == departure_day
-                            and fc.is_hidden_city_candidate and fc.seats_remaining > 0
-                            and not fc.is_blacked_out
-                            and (departure_day - self.config.current_date) >= fc.advance_purchase_days):
-                        if hcc_best_price is None or fc.base_price < hcc_best_price:
-                            hcc_best_price, hcc_best_code = fc.base_price, fc.booking_code
-                if hcc_best_price is not None and hcc_best_price < cheapest_direct:
-                    savings = cheapest_direct - hcc_best_price
-                    for l2 in legs2:
-                        l1a = int(l1.arrival_time.split(":")[0])*60 + int(l1.arrival_time.split(":")[1])
-                        l2d = int(l2.departure_time.split(":")[0])*60 + int(l2.departure_time.split(":")[1])
-                        if l2d - l1a >= 45:
-                            ops.append({
-                                "first_flight": l1.flight_id, "first_flight_code": hcc_best_code,
-                                "second_flight": l2.flight_id, "origin": origin,
-                                "connection_point": intended_destination,
-                                "through_destination": hc_through,
-                                "direct_cheapest": cheapest_direct,
-                                "through_price": hcc_best_price, "savings": savings,
-                                "note": f"Book {l1.flight_id} ({origin}→{intended_destination}) with fare {hcc_best_code} for ${hcc_best_price:.0f}/pax, skip {l2.flight_id}, save ${savings:.0f} vs ${cheapest_direct:.0f} direct.",
-                            })
-        ops.sort(key=lambda o: o["savings"], reverse=True)
-        if not ops:
-            return {"opportunities": [], "message": "No hidden-city opportunities found"}
-        return {"opportunities": ops}
+        err = self._check_active()
+        if err:
+            self._increment_calls()
+            return err
+        self._increment_calls()
 
-    # ── TOOL 9: advance_date ───────────────────────────────────────
+        # Validate
+        err_origin = self._validate_airport_or_error(origin)
+        if err_origin:
+            return err_origin
+        err_dest = self._validate_airport_or_error(intended_destination)
+        if err_dest:
+            return err_dest
+        if not (1 <= departure_day <= 365):
+            return {"error": f"departure_day must be between 1 and 365, got {departure_day}"}
+
+        results = []
+        for opp_origin, hidden_city, through_dest in HIDDEN_CITY_OPPORTUNITIES:
+            if opp_origin == origin and hidden_city == intended_destination:
+                # This hidden-city opportunity matches!
+                # Find through-flights: origin -> intended_destination -> through_dest
+                leg1_flights = [f for f in self.config.flights.values()
+                                if f.origin == origin and f.destination == intended_destination]
+                leg2_flights = [f for f in self.config.flights.values()
+                                if f.origin == intended_destination and f.destination == through_dest]
+
+                for l1 in leg1_flights:
+                    for l2 in leg2_flights:
+                        # Check connection time
+                        l1_arr_h, l1_arr_m = map(int, l1.arrival_time.split(":"))
+                        l2_dep_h, l2_dep_m = map(int, l2.departure_time.split(":"))
+                        conn = (l2_dep_h * 60 + l2_dep_m) - (l1_arr_h * 60 + l1_arr_m)
+                        if conn >= 45:
+                            # Get cheapest available fare on both legs
+                            self._get_or_create_fare_classes(l1.flight_id, departure_day)
+                            self._get_or_create_fare_classes(l2.flight_id, departure_day)
+
+                            # Cheapest visible fare on leg 1 (origin -> intended_destination)
+                            leg1_fares = self._visible_fare_classes(l1.flight_id, departure_day)
+                            # Cheapest visible fare on leg 2 (intended_destination -> through_dest)
+                            leg2_fares = self._visible_fare_classes(l2.flight_id, departure_day)
+
+                            if leg1_fares and leg2_fares:
+                                cheapest_leg1 = min(leg1_fares, key=lambda f: f["base_price"])
+                                cheapest_leg2 = min(leg2_fares, key=lambda f: f["base_price"])
+
+                                # Direct price to intended_destination (cheapest)
+                                direct_fares = self._visible_fare_classes(l1.flight_id, departure_day)
+                                direct_cheapest = min(direct_fares, key=lambda f: f["base_price"])["base_price"] if direct_fares else 999
+
+                                # Through price = leg1 + leg2
+                                through_price = cheapest_leg1["base_price"] + cheapest_leg2["base_price"]
+
+                                if through_price < direct_cheapest:
+                                    savings = direct_cheapest - through_price
+                                    results.append({
+                                        "through_flight": f"{l1.flight_id} -> {l2.flight_id}",
+                                        "origin": origin,
+                                        "connection_at": intended_destination,
+                                        "through_destination": through_dest,
+                                        "total_price": round(through_price, 2),
+                                        "direct_price": round(direct_cheapest, 2),
+                                        "savings": round(savings, 2),
+                                        "departure_day": departure_day,
+                                    })
+
+        # Sort by savings descending
+        results.sort(key=lambda r: r["savings"], reverse=True)
+        return {"opportunities": results}
 
     @tool
     def advance_date(self, days: int) -> dict:
         """Advance the global clock forward by the given number of days.
 
-        Expires holds for priced itineraries whose departure has passed.
-
         Args:
-            days: Number of days to advance (1–30).
+            days: Number of days to advance (1-30).
 
         Returns:
-            Dictionary with new current_date and any warnings.
+            Dictionary with confirmation message or error.
         """
-        if not (1 <= days <= 30):
-            return {"error": "days must be between 1 and 30"}
-        if not self._meter():
-            return {"error": "Call limit reached"}
-        old = self.config.current_date
-        self.config.current_date = min(self.config.current_date + days, 365)
-        warns = []
-        for itin_id, itin in list(self.config.itineraries.items()):
-            if itin.status == "priced" and any(sd < self.config.current_date for sd in itin.segment_dates):
-                _release_holds(self.config, itin_id)
-                warns.append(f"Holds expired for {itin_id} — departure date has passed")
-        r = {"previous_date": old, "current_date": self.config.current_date,
-             "days_advanced": self.config.current_date - old}
-        if warns:
-            r["warnings"] = warns
-        return r
+        err = self._check_active()
+        if err:
+            self._increment_calls()
+            return err
+        self._increment_calls()
 
-    # ── TOOL 10: view_calendar ─────────────────────────────────────
+        if not (1 <= days <= 30):
+            return {"error": f"Days must be between 1 and 30, got {days}."}
+
+        old_date = self.config.environment.current_date
+        new_date = old_date + days
+        if new_date > 365:
+            new_date = 365
+
+        self.config.environment.current_date = new_date
+
+        # Expire holds on itineraries whose departure has passed
+        expired = []
+        for itin_id, itin in list(self.config.itineraries.items()):
+            if itin.status == "priced":
+                for seg_date in itin.segment_dates:
+                    if seg_date <= new_date:
+                        itin.status = "draft"
+                        expired.append(itin_id)
+                        break
+
+        msg = f"Date advanced from day {old_date} to day {new_date}."
+        if expired:
+            msg += f" Warning: holds expired for itinerary(s): {', '.join(expired)}."
+
+        return {"message": msg, "new_date": new_date}
 
     @tool
     def view_calendar(self, month: int) -> dict:
         """Display a calendar view for a given month.
 
-        Only shows blackout flags the agent has already discovered.
-
         Args:
-            month: Month to display (1–12).
+            month: Month to display (1-12).
 
         Returns:
-            Dictionary with month, year info, and list of days.
+            Dictionary with calendar data showing each day's day-of-year, day-of-week,
+            and is_blackout flag if discovered.
         """
+        err = self._check_active()
+        if err:
+            self._increment_calls()
+            return err
+        self._increment_calls()
+
         if not (1 <= month <= 12):
-            return {"error": "month must be between 1 and 12"}
-        if not self._meter():
-            return {"error": "Call limit reached"}
-        ml = _month_lengths[month - 1]
-        sd = sum(_month_lengths[:month - 1]) + 1
-        days = [{"day_of_year": sd + o, "day_of_month": o + 1,
-                 "day_of_week": _day_of_week_name(sd + o),
-                 "is_blackout": (sd + o) in self.config.discovered_blackouts}
-                for o in range(ml)]
-        return {"month": month, "year": 2025, "days": days}
+            return {"error": f"Month must be between 1 and 12, got {month}."}
 
-    # ── READ TOOLS ─────────────────────────────────────────────────
+        # Days per month (non-leap 2025)
+        days_per_month = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]
+        cum_days = [0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334, 365]
 
-    @tool
-    def get_itinerary(self, itinerary_id: str) -> dict:
-        """Retrieve a full itinerary by ID.
+        month_start = cum_days[month - 1] + 1
+        month_end = cum_days[month]
 
-        Args:
-            itinerary_id: The itinerary ID to look up.
+        days = []
+        for d in range(month_start, month_end + 1):
+            is_blackout = d in self.config.discovered_blackout_dates
+            days.append({
+                "day_of_year": d,
+                "day_of_week": _day_of_week_name(d),
+                "is_blackout": is_blackout,
+            })
 
-        Returns:
-            Dictionary with all itinerary fields, or an error.
-        """
-        if not self._meter():
-            return {"error": "Call limit reached"}
-        itin = self.config.itineraries.get(itinerary_id)
-        if itin is None:
-            return {"error": f"Itinerary '{itinerary_id}' not found"}
-        return itin.model_dump()
+        return {
+            "month": month,
+            "days": days,
+        }
 
     @tool
-    def list_itineraries(self) -> dict:
-        """List all itineraries (draft, priced, confirmed).
+    def dump_state_diff(self) -> dict:
+        """Dump the full current state for verification and debugging.
+
+        Returns a complete snapshot of the environment state, including
+        hidden fare rule parameters for all fare classes, so that a
+        verifier can compute ground-truth correctness metrics.
 
         Returns:
-            Dictionary with an 'itineraries' list of summary entries.
+            Dictionary containing the full environment state.
         """
-        if not self._meter():
-            return {"error": "Call limit reached"}
-        return {"itineraries": sorted(
-            [{"itinerary_id": i, "status": x.status, "total_price": x.total_price,
-              "segments": len(x.segment_flights)}
-             for i, x in self.config.itineraries.items()],
-            key=lambda r: r["itinerary_id"],
-        )}
+        err = self._check_active()
+        if err:
+            self._increment_calls()
+            return err
+        self._increment_calls()
+        return self.config.model_dump()
 
-    @tool
-    def get_booking(self, booking_id: str) -> dict:
-        """Retrieve a booking record by ID.
+    # -----------------------------------------------------------------------
+    #  Internal flight initialization
+    # -----------------------------------------------------------------------
 
-        Args:
-            booking_id: The booking ID to look up.
+    def _init_flights(self) -> None:
+        """Initialize the flight schedule with all routes."""
+        flights_data = [
+            # JFK routes
+            ("HA101", "JFK", "LAX", "08:00", "14:00", 360),
+            ("HA102", "LAX", "JFK", "09:00", "17:00", 300),
+            ("HA103", "JFK", "ORD", "07:00", "09:30", 150),
+            ("HA104", "ORD", "JFK", "10:00", "12:00", 120),
+            ("HA105", "JFK", "SFO", "09:00", "15:30", 390),
+            ("HA106", "SFO", "JFK", "10:00", "18:00", 330),
+            ("HA107", "JFK", "SEA", "08:30", "14:30", 360),
+            ("HA108", "SEA", "JFK", "09:30", "17:00", 300),
+            ("HA109", "JFK", "MIA", "10:00", "13:00", 180),
+            ("HA110", "MIA", "JFK", "14:00", "17:00", 180),
+            ("HA111", "JFK", "BOS", "06:00", "07:00", 60),
+            ("HA112", "BOS", "JFK", "07:30", "08:30", 60),
+            ("HA113", "JFK", "DEN", "08:00", "12:30", 270),
+            ("HA114", "DEN", "JFK", "13:00", "18:30", 270),
+            # ORD routes
+            ("HA115", "ORD", "LAX", "06:00", "10:00", 240),
+            ("HA116", "LAX", "ORD", "11:00", "14:30", 210),
+            ("HA117", "ORD", "SFO", "07:00", "11:30", 270),
+            ("HA118", "SFO", "ORD", "12:00", "16:00", 240),
+            ("HA119", "ORD", "SEA", "08:00", "12:00", 240),
+            ("HA120", "SEA", "ORD", "13:00", "16:30", 210),
+            ("HA121", "ORD", "DEN", "09:00", "11:30", 150),
+            ("HA122", "DEN", "ORD", "12:00", "14:00", 120),
+            ("HA123", "ORD", "DFW", "10:00", "12:00", 120),
+            ("HA124", "DFW", "ORD", "13:00", "15:00", 120),
+            ("HA125", "ORD", "MIA", "07:30", "12:30", 180),
+            ("HA126", "MIA", "ORD", "13:00", "16:00", 180),
+            ("HA127", "ORD", "BOS", "08:00", "11:00", 180),
+            ("HA128", "BOS", "ORD", "11:30", "14:30", 180),
+            ("HA129", "ORD", "PHX", "09:00", "12:30", 210),
+            ("HA130", "PHX", "ORD", "13:00", "16:00", 180),
+            # LAX routes
+            ("HA131", "LAX", "SFO", "07:00", "08:30", 90),
+            ("HA132", "SFO", "LAX", "09:00", "10:30", 90),
+            ("HA133", "LAX", "SEA", "08:00", "10:30", 150),
+            ("HA134", "SEA", "LAX", "11:00", "13:30", 150),
+            ("HA135", "LAX", "ATL", "09:00", "13:30", 270),
+            ("HA136", "ATL", "LAX", "14:00", "18:00", 240),
+            ("HA137", "LAX", "MCO", "08:00", "13:00", 300),
+            ("HA138", "MCO", "LAX", "14:00", "18:30", 270),
+            # ATL routes
+            ("HA139", "ATL", "MIA", "08:00", "10:00", 120),
+            ("HA140", "MIA", "ATL", "11:00", "13:00", 120),
+            # MIA routes
+            ("HA141", "MIA", "SFO", "09:00", "15:00", 360),
+            ("HA142", "SFO", "MIA", "10:00", "16:00", 300),
+            # BOS routes
+            ("HA143", "BOS", "SEA", "07:00", "13:00", 360),
+            ("HA144", "SEA", "BOS", "08:00", "14:00", 300),
+            # LGA routes
+            ("HA145", "LGA", "DEN", "08:00", "12:00", 240),
+            ("HA146", "DEN", "LGA", "13:00", "16:30", 210),
+            ("HA147", "LGA", "ORD", "07:00", "09:30", 150),
+            ("HA148", "ORD", "LGA", "10:00", "12:00", 120),
+            # MCO routes
+            ("HA149", "MCO", "DFW", "08:00", "10:30", 150),
+            ("HA150", "DFW", "MCO", "11:00", "13:30", 150),
+            ("HA151", "MCO", "LAX", "07:00", "12:00", 300),
+            ("HA152", "LAX", "MCO", "13:00", "17:30", 270),
+            # DFW routes
+            ("HA153", "DFW", "PHX", "09:00", "11:30", 150),
+            ("HA154", "PHX", "DFW", "12:00", "14:00", 120),
+        ]
 
-        Returns:
-            Dictionary with booking record fields, or an error.
-        """
-        if not self._meter():
-            return {"error": "Call limit reached"}
-        rec = self.config.bookings.get(booking_id)
-        if rec is None:
-            return {"error": f"Booking '{booking_id}' not found"}
-        return rec.model_dump()
-
-    @tool
-    def list_bookings(self) -> dict:
-        """List all confirmed bookings.
-
-        Returns:
-            Dictionary with a 'bookings' list of summary entries.
-        """
-        if not self._meter():
-            return {"error": "Call limit reached"}
-        return {"bookings": sorted(
-            [{"booking_id": b, "itinerary_id": r.itinerary_id,
-              "total_charged": r.total_charged, "booking_day": r.booking_day}
-             for b, r in self.config.bookings.items()],
-            key=lambda x: x["booking_id"],
-        )}
+        for fid, origin, dest, dep_time, arr_time, duration in flights_data:
+            self.config.flights[fid] = Flight(
+                flight_id=fid,
+                origin=origin,
+                destination=dest,
+                departure_time=dep_time,
+                arrival_time=arr_time,
+                duration_minutes=duration,
+            )
 
 
 TOOL_CLASS = FareHarbor

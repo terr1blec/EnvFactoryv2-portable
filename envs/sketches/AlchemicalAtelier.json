@@ -1,0 +1,263 @@
+{
+  "name": "AlchemicalAtelier",
+  "description": "A medieval alchemical workshop where the apprentice must uncover hidden qualities, operation-chaining rules, and resource constraints through experimentation. The atelier tracks a global work stage, shared Aether reserve, and operation history. The ultimate undiscovered goal is to advance through the four stages of the Great Work (Nigredo → Albedo → Citrinitas → Rubedo) and create the Philosopher's Stone. A significant milestone is reaching Albedo and producing the Fixed Salt of Lead.",
+  "domain": "gaming",
+  "entities": [
+    {
+      "name": "Atelier",
+      "fields": [
+        {
+          "name": "aether",
+          "type": "integer",
+          "description": "Ambient magical energy (0–100, default 50). Consumed by operations, recovered on every 3rd operation (+2). When below 10 and not in Rubedo, the next operation gains a hidden +1 recovery before consumption."
+        },
+        {
+          "name": "work_stage",
+          "type": "string",
+          "description": "Hidden progression stage, one of nigredo, albedo, citrinitas, rubedo. Advances automatically when enough total operations and diverse operation types are performed. Descriptions hint at stage via ambient colors (black pall, silver sheen, golden warmth, crimson flares)."
+        },
+        {
+          "name": "operation_count",
+          "type": "dict",
+          "description": "Hidden dictionary mapping each operation type to its total use count. Used to compute Aether cost escalation and stage advancement."
+        },
+        {
+          "name": "last_operation_type",
+          "type": "string",
+          "description": "Hidden: the operation type used on the most recent successful operation, or null if none. Used to detect consecutive repetitions."
+        },
+        {
+          "name": "consecutive_same_operation",
+          "type": "integer",
+          "description": "Hidden: how many times the same operation type has been used in a row. Each increment beyond 1 adds +3 to the Aether cost for that operation type."
+        },
+        {
+          "name": "day_phase",
+          "type": "integer",
+          "description": "Hidden simulated planetary day (1=Saturn, 2=Jupiter, 3=Mars, 4=Sun, 5=Venus, 6=Mercury, 7=Moon). Affects operation outcomes for matching planetary metals: -1 Aether cost, +0.05 purity, +15% conjunction success rate. Subtle flavour text hints at this."
+        }
+      ]
+    },
+    {
+      "name": "Substance",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Unique internal identifier (e.g. fire_element, lead, salt_of_sulphur)."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Display name with alchemical symbol (e.g. Fire 🜂, Lead ♄, Salt of Sulphur)."
+        },
+        {
+          "name": "category",
+          "type": "string",
+          "description": "One of element, tria_prima, planetary_metal, compound, intermediate, product. Visible on examine."
+        },
+        {
+          "name": "quantity",
+          "type": "integer",
+          "description": "How many units the apprentice holds. Base substances (elements, tria prima, planetary metals) are effectively infinite (-1). Compounds are finite, consumed on use."
+        },
+        {
+          "name": "state",
+          "type": "string",
+          "description": "Physical form: solid, powder, liquid, vapor, ash, fixed, solution, putrefied. Changes through operations. Visible on examine."
+        },
+        {
+          "name": "purity",
+          "type": "float",
+          "description": "Hidden (0.0–1.0). Purity below 0.3 causes side-reactions and unpredictable results. Operations can lower or raise purity. Sublimate (+0.2) and distill (+0.15) restore purity."
+        },
+        {
+          "name": "qualities",
+          "type": "dict",
+          "description": "Hidden dictionary of four elemental qualities (hot, cold, dry, wet), each integer 1–10. Sum to ~20. Determine conjunction compatibility."
+        },
+        {
+          "name": "planetary_correspondence",
+          "type": "string",
+          "description": "Hidden: for planetary metals, the associated celestial body (e.g. Saturn, Jupiter). Used with day_phase modifier."
+        },
+        {
+          "name": "is_catalyst",
+          "type": "boolean",
+          "description": "Hidden: if true, substance amplifies effects without being consumed. Salt and Mercury are catalysts."
+        },
+        {
+          "name": "discovered",
+          "type": "boolean",
+          "description": "Whether the substance’s true name and properties are known. Undiscovered compounds appear as 'Unknown Grey Powder #3'."
+        }
+      ]
+    },
+    {
+      "name": "Apparatus",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Unique internal identifier (e.g. crucible, alembic, athanor)."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Display name (e.g. Crucible, Alembic, Athanor)."
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "Flavour text visible on examine."
+        },
+        {
+          "name": "contents",
+          "type": "list",
+          "description": "List of substance IDs currently loaded into the apparatus (typically 0, 1, or 2 substances)."
+        },
+        {
+          "name": "temperature",
+          "type": "string",
+          "description": "Current setting: ambient, warm, hot, fierce, cool, slow_fire, brisk_fire, dry, wet, gentle, strong. Set by prepare. Determines which operations are effective."
+        },
+        {
+          "name": "state",
+          "type": "string",
+          "description": "Operational state: ready, busy, ruined. Only ready allows operations."
+        }
+      ]
+    },
+    {
+      "name": "Journal",
+      "fields": [
+        {
+          "name": "entries",
+          "type": "list",
+          "description": "List of strings recording newly discovered recipes, compounds, and successful operations. Appended automatically."
+        },
+        {
+          "name": "recipe_hints",
+          "type": "list",
+          "description": "List of strings with vague observations from failed combinations (e.g. 'the mixture bubbled strangely but produced nothing')."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "examine",
+      "description": "Returns a detailed description of the target. For atelier: ambient colour hinting at work_stage, vague Aether level, list of apparatus states, list of available substances (name, category, state, quantity). For substance: name, category, state, quantity. For apparatus: name, description, temperature, contents, state. For journal: all discovered entries and recipe hints. If target does not exist returns 'You see nothing by that name.'",
+      "parameters": [
+        {
+          "name": "target",
+          "type": "string",
+          "description": "One of: 'atelier', a substance name, an apparatus name, or 'journal'.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "prepare",
+      "description": "Changes the apparatus temperature or setting. Consumes 0 Aether. If setting is invalid for the apparatus returns 'The [apparatus] cannot be set to that.' If apparatus is busy or ruined returns 'The [apparatus] is not ready.' On success returns 'You set the [apparatus] to [setting].'",
+      "parameters": [
+        {
+          "name": "apparatus",
+          "type": "string",
+          "description": "Which apparatus to prepare (e.g. crucible, alembic, athanor).",
+          "default": null
+        },
+        {
+          "name": "setting",
+          "type": "string",
+          "description": "For crucible/athanor: cool, warm, hot, fierce. For alembic: slow_fire, brisk_fire. For mortar: dry, wet. For sublimation flask: gentle, strong.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "load",
+      "description": "Loads a substance into the apparatus. If apparatus already has contents, fails with 'The [apparatus] already holds [contents]. Unload it first.' If substance quantity is 0, fails with 'You have no [substance] left.' Reduces substance quantity by 1 if finite (base substances infinite). Returns 'You place the [substance] into the [apparatus].'",
+      "parameters": [
+        {
+          "name": "apparatus",
+          "type": "string",
+          "description": "Which apparatus to load into.",
+          "default": null
+        },
+        {
+          "name": "substance",
+          "type": "string",
+          "description": "Name of the substance to load.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "unload",
+      "description": "Removes contents from the apparatus and returns them to the apprentice's available substances. If the substance transformed during an operation, returns the new form. If apparatus is empty returns 'The [apparatus] holds nothing.' Returns 'You remove [substance_mass] from the [apparatus].'",
+      "parameters": [
+        {
+          "name": "apparatus",
+          "type": "string",
+          "description": "Which apparatus to unload.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "operate",
+      "description": "Performs an alchemical operation on the substance(s) loaded in the apparatus. Consumes Aether (base cost modified by hidden rules). Transforms the substance(s) according to hidden state transition rules, quality compatibility, and purity. If no substance loaded fails with 'The [apparatus] is empty. Load a substance first.' If operation cannot be done on this apparatus fails with 'You cannot [operation] in a [apparatus].' If Aether is insufficient fails with a descriptive message. On success returns a flavour description of the result and may create a new substance (recorded in journal).",
+      "parameters": [
+        {
+          "name": "operation",
+          "type": "string",
+          "description": "One of: calcine, distill, digest, sublimate, triturate, dissolve, coagulate, separate, conjoin, ferment.",
+          "default": null
+        },
+        {
+          "name": "apparatus",
+          "type": "string",
+          "description": "Apparatus used: crucible (calcine, dissolve, conjoin), alembic (distill, separate), athanor (digest, coagulate, ferment), mortar (triturate), sublimation flask (sublimate).",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "combine",
+      "description": "Shortcut for load A, load B, then operate 'conjoin' on the given apparatus (default mortar). Combines two substances into a compound if their hidden qualities are complementary (one's primary active quality opposes the other's primary active quality, and passive quality opposes). If incompatible, returns description of repulsion and consumption (purity may drop). If opposing qualities are extreme, violent repulsion with purity loss. Uses Aether as per conjoin plus repetition penalty. Results recorded in journal on success.",
+      "parameters": [
+        {
+          "name": "substance_a",
+          "type": "string",
+          "description": "First substance name.",
+          "default": null
+        },
+        {
+          "name": "substance_b",
+          "type": "string",
+          "description": "Second substance name.",
+          "default": null
+        },
+        {
+          "name": "apparatus",
+          "type": "string",
+          "description": "Apparatus to use (default 'mortar').",
+          "default": "mortar"
+        }
+      ]
+    },
+    {
+      "name": "inspect",
+      "description": "Performs deeper analysis of a substance. Consumes 1 Aether. Reveals qualities as vague descriptors (e.g. 'warm to the touch and crumbles easily' for hot+dry). Reveals purity as a quality band: 'pristine' (0.9+), 'pure' (0.7-0.9), 'slightly tainted' (0.5-0.7), 'impure' (0.3-0.5), 'corrupted' (<0.3). If substance does not exist returns 'You have no such substance.'",
+      "parameters": [
+        {
+          "name": "substance",
+          "type": "string",
+          "description": "Name of the substance to inspect.",
+          "default": null
+        }
+      ]
+    }
+  ]
+}

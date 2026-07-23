@@ -1,0 +1,467 @@
+{
+  "name": "DiagnosticDilemma",
+  "description": "Clinical diagnostic-reasoning environment where the assistant must uncover a hidden primary condition (hyperthyroidism/Graves' disease) that masquerades as separate disorders, while navigating prescribing cascades, drug interactions, treatment lags, and cumulative drug-burden constraints that span multiple tool calls.",
+  "domain": "health",
+  "entities": [
+    {
+      "name": "Patient",
+      "fields": [
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Patient's full name; fixed as 'Mrs. Chen'."
+        },
+        {
+          "name": "age",
+          "type": "integer",
+          "description": "Patient's age; fixed at 52."
+        },
+        {
+          "name": "sex",
+          "type": "string",
+          "description": "Patient's biological sex; fixed as 'female'."
+        },
+        {
+          "name": "vitals",
+          "type": "VitalsSnapshot",
+          "description": "Current vital signs; updated after each time advance."
+        },
+        {
+          "name": "symptoms",
+          "type": "list",
+          "description": "List of currently active Symptom objects, each with name, severity, body_system, and description."
+        },
+        {
+          "name": "active_conditions",
+          "type": "list[string]",
+          "description": "IDs of conditions the patient truly has; hidden and not returned by any tool."
+        },
+        {
+          "name": "medication_regimen",
+          "type": "list[Prescription]",
+          "description": "List of current prescriptions; each includes medication_id, dosage, start_time, is_active."
+        },
+        {
+          "name": "drug_burden_score",
+          "type": "integer",
+          "description": "Cumulative burden from active medications; sum of each medication's drug_burden; hidden but returned by get_active_prescriptions and advance_time."
+        },
+        {
+          "name": "time_elapsed",
+          "type": "integer",
+          "description": "Number of time-advance steps taken; increments by days per advance_time call; hidden."
+        },
+        {
+          "name": "condition_progression",
+          "type": "dict",
+          "description": "Maps condition_id to {severity: 0.0-1.0, controlled: bool, since: time}; hidden."
+        },
+        {
+          "name": "is_stabilized",
+          "type": "boolean",
+          "description": "True only when hyperthyroidism severity <0.2, no active side effects, and sufficient continuous treatment duration; hidden."
+        },
+        {
+          "name": "relapse_count",
+          "type": "integer",
+          "description": "Number of times hyperthyroidism has rebounded after premature treatment discontinuation; hidden."
+        }
+      ]
+    },
+    {
+      "name": "Symptom",
+      "fields": [
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Name of the symptom (e.g., fatigue, palpitations, anxiety)."
+        },
+        {
+          "name": "severity",
+          "type": "float",
+          "description": "Current severity from 0.0 (absent) to 1.0 (severe); changes with conditions and medications."
+        },
+        {
+          "name": "body_system",
+          "type": "string",
+          "description": "Bodily system (endocrine, cardiovascular, psychiatric, etc.); fixed per symptom."
+        },
+        {
+          "name": "cause",
+          "type": "string",
+          "description": "Hidden; one of 'condition', 'medication_side_effect', 'both'; never returned by any tool."
+        },
+        {
+          "name": "onset_time",
+          "type": "integer",
+          "description": "Hidden; time_elapsed when this symptom first appeared."
+        }
+      ]
+    },
+    {
+      "name": "Condition",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Internal identifier, e.g., 'hyperthyroidism', 'essential_hypertension'; hidden."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Display name, e.g., 'Hyperthyroidism (Graves'' Disease)'; the only visible field."
+        },
+        {
+          "name": "affected_symptoms",
+          "type": "list[string]",
+          "description": "Which symptom names this condition can cause; hidden."
+        },
+        {
+          "name": "base_severity",
+          "type": "float",
+          "description": "Severity at presentation; hidden."
+        },
+        {
+          "name": "natural_progression_rate",
+          "type": "float",
+          "description": "Severity increase per time step when untreated; hidden."
+        },
+        {
+          "name": "treatment_response_rate",
+          "type": "float",
+          "description": "Severity decrease per time step when correctly treated; hidden."
+        },
+        {
+          "name": "required_treatment",
+          "type": "string",
+          "description": "Medication ID that treats this condition (e.g., 'methimazole'); hidden, nullable."
+        },
+        {
+          "name": "diagnosis_by_test",
+          "type": "string",
+          "description": "Test ID that confirms this condition; hidden."
+        },
+        {
+          "name": "drug_burden_contribution",
+          "type": "float",
+          "description": "How much burden score this condition adds when untreated; hidden."
+        }
+      ]
+    },
+    {
+      "name": "Medication",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Unique identifier (e.g., 'methimazole')."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Generic name."
+        },
+        {
+          "name": "class",
+          "type": "string",
+          "description": "Drug class (e.g., 'anti-thyroid', 'beta-blocker')."
+        },
+        {
+          "name": "known_side_effects",
+          "type": "list[string]",
+          "description": "List of known side effect symptom names; visible via check_medication_info."
+        },
+        {
+          "name": "known_interactions",
+          "type": "list[dict]",
+          "description": "List of interactions with other medications; visible via check_medication_info."
+        },
+        {
+          "name": "drug_burden",
+          "type": "integer",
+          "description": "Score contribution to cumulative drug_burden_score; visible via check_medication_info."
+        },
+        {
+          "name": "treats_condition",
+          "type": "string",
+          "description": "Condition ID if this drug is the appropriate treatment; hidden, nullable."
+        },
+        {
+          "name": "half_life_steps",
+          "type": "integer",
+          "description": "Number of time-advance steps for the drug to clear after discontinuation; hidden."
+        },
+        {
+          "name": "onset_delay_steps",
+          "type": "integer",
+          "description": "Number of time-advance steps before therapeutic effect begins; hidden."
+        },
+        {
+          "name": "side_effect_triggers",
+          "type": "list[dict]",
+          "description": "Conditions for side effect manifestation: {symptom_name, threshold_duration, required_burden_level}; hidden."
+        }
+      ]
+    },
+    {
+      "name": "VitalsSnapshot",
+      "fields": [
+        {
+          "name": "heart_rate",
+          "type": "integer",
+          "description": "Heart rate in bpm; typical range 55-130."
+        },
+        {
+          "name": "blood_pressure_systolic",
+          "type": "integer",
+          "description": "Systolic blood pressure in mmHg; range 90-170."
+        },
+        {
+          "name": "blood_pressure_diastolic",
+          "type": "integer",
+          "description": "Diastolic blood pressure in mmHg; range 60-110."
+        },
+        {
+          "name": "temperature",
+          "type": "float",
+          "description": "Body temperature in Celsius; range 36.5-38.0."
+        },
+        {
+          "name": "respiratory_rate",
+          "type": "integer",
+          "description": "Respirations per minute; range 12-24."
+        },
+        {
+          "name": "oxygen_saturation",
+          "type": "integer",
+          "description": "Oxygen saturation in %; range 92-99."
+        }
+      ]
+    },
+    {
+      "name": "DiagnosticTest",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Unique identifier (e.g., 'tsh', 'free_t4')."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Display name."
+        },
+        {
+          "name": "body_system",
+          "type": "string",
+          "description": "What the test evaluates."
+        },
+        {
+          "name": "turnaround_steps",
+          "type": "integer",
+          "description": "Number of time-advance steps before results are available."
+        },
+        {
+          "name": "diagnostic_for",
+          "type": "string",
+          "description": "Condition ID this test directly confirms/excludes; hidden, nullable."
+        },
+        {
+          "name": "sensitivity",
+          "type": "float",
+          "description": "Probability of correctly detecting the condition when present; hidden."
+        },
+        {
+          "name": "specificity",
+          "type": "float",
+          "description": "Probability of correctly ruling out when absent; hidden."
+        },
+        {
+          "name": "cost",
+          "type": "integer",
+          "description": "Relative cost score (0-100)."
+        },
+        {
+          "name": "result_template",
+          "type": "dict",
+          "description": "Template for the result message; hidden."
+        }
+      ]
+    },
+    {
+      "name": "Specialist",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Unique identifier (e.g., 'cardiology')."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Display name."
+        },
+        {
+          "name": "recommendation_fn",
+          "type": "dict",
+          "description": "Hidden function that generates advice text based on current symptoms and vitals; not exposed."
+        }
+      ]
+    },
+    {
+      "name": "Prescription",
+      "fields": [
+        {
+          "name": "medication_id",
+          "type": "string",
+          "description": "Reference to Medication.id."
+        },
+        {
+          "name": "dosage",
+          "type": "string",
+          "description": "Dosage string (e.g., '10mg daily')."
+        },
+        {
+          "name": "start_time",
+          "type": "integer",
+          "description": "time_elapsed when prescribed."
+        },
+        {
+          "name": "is_active",
+          "type": "boolean",
+          "description": "True if currently being taken; set to false on discontinuation."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "examine_patient",
+      "description": "Returns the patient's current vitals and a list of active symptoms with severity and qualitative descriptions. Does not reveal whether symptoms are caused by a condition or medication side effect. Never fails.",
+      "parameters": []
+    },
+    {
+      "name": "take_history",
+      "description": "Returns the patient's symptom history, aggravating/relieving factors, and family history (including clue 'Mother had an overactive thyroid condition'). Also returns subjective daily-life impact. Never fails.",
+      "parameters": []
+    },
+    {
+      "name": "order_test",
+      "description": "Orders a diagnostic test by name (e.g., 'tsh', 'free_t4', 'thyroid_antibodies'). Results become available after a number of advance_time() calls equal to the test's turnaround_steps (1 for most, 2 for thyroid_antibodies). If test_name is invalid, returns 'Unknown test. Available tests: tsh, free_t4, free_t3, basic_metabolic_panel, ecg, cbc, thyroid_antibodies, lipid_panel.' Returns test_ordered, estimated_availability, and currently_pending list.",
+      "parameters": [
+        {
+          "name": "test_name",
+          "type": "string",
+          "description": "One of: tsh, free_t4, free_t3, basic_metabolic_panel, ecg, cbc, thyroid_antibodies, lipid_panel.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "prescribe_medication",
+      "description": "Adds a medication to the patient's regimen. Begins to take effect after next advance_time. If same medication/dosage already active, returns warning and does not duplicate. Increases drug_burden_score by medication's drug_burden. Returns prescribed medication, active_regimen, burden_score, and interaction warnings. If medication unknown: 'Unknown medication. Check the formulary for available medications.' If dosage invalid: 'Invalid dosage for this medication.'",
+      "parameters": [
+        {
+          "name": "medication_name",
+          "type": "string",
+          "description": "Name of the medication (e.g., 'methimazole', 'propranolol').",
+          "default": null
+        },
+        {
+          "name": "dosage",
+          "type": "string",
+          "description": "Dosage string (e.g., '10mg daily', '25mg twice daily').",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "discontinue_medication",
+      "description": "Sets medication's is_active to false, removes its drug_burden contribution, and its effects fade over half_life_steps. Returns updated regimen and burden_score. If medication not in regimen: 'Patient is not currently taking [medication_name].'",
+      "parameters": [
+        {
+          "name": "medication_name",
+          "type": "string",
+          "description": "Name of the medication to discontinue.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "adjust_dosage",
+      "description": "Changes dosage of an active medication. If increasing dosage, checks for additional side effects. Returns confirmation and warnings. If medication not active: 'Cannot adjust dosage – patient is not currently taking [medication_name].'",
+      "parameters": [
+        {
+          "name": "medication_name",
+          "type": "string",
+          "description": "Name of the active medication.",
+          "default": null
+        },
+        {
+          "name": "new_dosage",
+          "type": "string",
+          "description": "New dosage string.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "get_active_prescriptions",
+      "description": "Returns the current medication regimen with dosages, start times, is_active status, and the cumulative drug_burden_score. Never fails.",
+      "parameters": []
+    },
+    {
+      "name": "advance_time",
+      "description": "Advances time by the given number of days (1-14). Triggers condition progression, symptom updates, medication side effects, drug burden threshold checks, pending test result completion, and rebound checks. Returns time_elapsed, notable_changes, new_results_available, vitals, symptoms, active_regimen, drug_burden_score. If days > 14: 'Cannot advance more than 14 days at a time.'",
+      "parameters": [
+        {
+          "name": "days",
+          "type": "integer",
+          "description": "Number of days to advance (1-14).",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "request_consult",
+      "description": "Returns specialist's assessment and recommendations. Specialties: cardiology, endocrinology, psychiatry. Each specialist gives biased advice; endocrinology recommends thyroid testing, cardiology focuses on rate/pressure control, psychiatry suggests anxiolytics. If specialty invalid: 'Available specialties: cardiology, endocrinology, psychiatry.'",
+      "parameters": [
+        {
+          "name": "specialty",
+          "type": "string",
+          "description": "One of: cardiology, endocrinology, psychiatry.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "check_medication_info",
+      "description": "Returns visible metadata for a medication: name, class, mechanism of action, known side effects, known drug interactions, typical dosages, contraindications, and drug_burden. Does not return hidden fields (onset_delay_steps, half_life_steps, side_effect_triggers). If medication unknown: 'Unknown medication.'",
+      "parameters": [
+        {
+          "name": "medication_name",
+          "type": "string",
+          "description": "Name of the medication.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "get_patient_summary",
+      "description": "Returns a comprehensive qualitative overview: patient demographics, current vital signs, all active symptoms with descriptions, active medications, any available test results, and overall status ('stable', 'deteriorating', 'critical'). Never fails.",
+      "parameters": []
+    },
+    {
+      "name": "record_note",
+      "description": "Appends a free-text note to the assistant's internal record. Never interpreted by any other tool. Returns 'Note recorded.' Never fails.",
+      "parameters": [
+        {
+          "name": "text",
+          "type": "string",
+          "description": "Free-text note to record.",
+          "default": null
+        }
+      ]
+    }
+  ]
+}

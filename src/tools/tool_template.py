@@ -4,31 +4,6 @@ from typing import Any, Dict, List, Optional
 from .tool_parser import DeepSeek_V4ToolParser, Qwen3ToolParser, Qwen35ToolParser
 
 
-# Role mapping
-QWEN3_ROLE_MAPPING = {
-    "user": "user",
-    "assistant": "assistant",
-    "tool_call": "assistant",
-    "tool_response": "user",
-}
-
-
-QWEN35_ROLE_MAPPING = {
-    "user": "user",
-    "assistant": "assistant",
-    "tool_call": "assistant",
-    "tool_response": "user",
-}
-
-
-DEEPSEEK_V4_ROLE_MAPPING = {
-    "user": "user",
-    "assistant": "assistant",
-    "tool_call": "assistant",
-    "tool_response": "user",
-}
-
-
 # System prompt template
 # Adapted from https://huggingface.co/Qwen/Qwen3-8B/blob/main/tokenizer_config.json
 QWEN3_TOOL_TEMPLATE = """{instruction}
@@ -144,7 +119,6 @@ def render_tools(tools: List[Dict[str, Any]], mode: str = "json") -> str:
 
 class ToolTemplate:
     """Base tool template for rendering system prompt."""
-    role_mapping: Dict[str, str] = {}
     tool_template: str = ""
     tool_parser: Any = None
 
@@ -163,19 +137,16 @@ class ToolTemplate:
 
 
 class Qwen3_Template(ToolTemplate):
-    role_mapping = QWEN3_ROLE_MAPPING
     tool_template = QWEN3_TOOL_TEMPLATE
     tool_parser = Qwen3ToolParser()
 
 
 class Qwen35_Template(ToolTemplate):
-    role_mapping = QWEN35_ROLE_MAPPING
     tool_template = QWEN35_TOOL_TEMPLATE
     tool_parser = Qwen35ToolParser()
 
 
 class DeepSeek_V4_Template(ToolTemplate):
-    role_mapping = DEEPSEEK_V4_ROLE_MAPPING
     tool_template = DEEPSEEK_V4_TOOL_TEMPLATE
     tool_parser = DeepSeek_V4ToolParser()
 

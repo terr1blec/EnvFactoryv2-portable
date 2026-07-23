@@ -1,817 +1,2018 @@
-from pydantic import BaseModel, Field
-from typing import Dict, List, Optional, Union
-from datetime import datetime, timedelta
+"""
+LabBench — A molecular biology and biochemistry research laboratory simulation.
+The agent discovers hidden reaction compatibility rules, safety constraints, and
+resource degradation mechanics through interactive experimentation.
+"""
 
+from __future__ import annotations
+
+import re
+from datetime import datetime, timedelta
+from typing import Any, Dict, List, Optional, Tuple
+
+from pydantic import BaseModel, Field
 from src.utils.decorator import tool
 
-# ======================================================================
-# Database Schema — Pydantic v2 Models
-# ======================================================================
+
+# ============================================================
+# Compatibility matrix — hidden from agent, used internally
+# ============================================================
+# Maps sorted pair of reactive groups -> (reaction_type, severity, observable_text)
+# severity: "info", "warning", "critical"
+_COMPAT = {
+    ("G1", "G3"): ("neutralization", "mild", "solution warmed significantly, final pH near neutral"),
+    ("G1", "G4"): ("neutralization", "mild", "mild warmth, pH shifted toward neutral"),
+    ("G1", "G7"): ("fire", "critical", "violent reaction! Flames observed!"),
+    ("G1", "G5"): ("toxic_gas", "critical", "toxic brown fumes (NO₂) produced!"),
+    ("G2", "G3"): ("neutralization", "info", "slight warmth, pH shifted"),
+    ("G3", "G7"): ("heat", "info", "mild heat produced"),
+    ("G5", "G6"): ("fire", "critical", "violent exothermic reaction! Fire and sparks!"),
+    ("G5", "G7"): ("fire", "critical", "ignition! Flames erupt from mixture!"),
+    ("G5", "G8"): ("toxic_gas", "warning", "toxic gas produced (chlorine/halogen fumes)"),
+    ("G5", "G10"): ("fire", "warning", "heat generated, mixture smoking"),
+    ("G7", "G8"): ("none", "info", "no visible reaction, liquids miscible"),
+    ("G9", "G12"): ("explosion", "critical", "violent reaction! Hydrogen gas produced! Container breached!"),
+    ("G1", "G12"): ("heat", "info", "dilution warms slightly"),
+    ("G7", "G11"): ("denature", "warning", "solution became cloudy — enzyme likely denatured"),
+    ("G1", "G1"): ("none", "info", "no visible reaction"),
+    ("G3", "G3"): ("none", "info", "no visible reaction"),
+    ("G7", "G12"): ("none", "info", "liquids mixed without incident"),
+    ("G8", "G12"): ("none", "info", "liquids mixed without incident"),
+    ("G5", "G12"): ("none", "info", "liquids mixed without incident"),
+    ("G6", "G12"): ("none", "info", "liquids mixed without incident"),
+    ("G11", "G12"): ("none", "info", "enzymatic buffer mix, stable"),
+    ("G2", "G12"): ("none", "info", "no visible reaction"),
+    ("G4", "G12"): ("none", "info", "no visible reaction"),
+    ("G2", "G2"): ("none", "info", "no visible reaction"),
+    ("G3", "G4"): ("neutralization", "info", "mild neutralization, pH shifted"),
+    ("G1", "G2"): ("none", "info", "acid mixture, no visible reaction"),
+    ("G5", "G5"): ("none", "info", "no visible reaction"),
+    ("G6", "G6"): ("none", "info", "no visible reaction"),
+    ("G8", "G8"): ("none", "info", "no visible reaction"),
+    ("G9", "G7"): ("none", "info", "sodium metal appears stable in anhydrous solvent"),
+    ("G9", "G9"): ("none", "info", "no reaction"),
+    ("G11", "G11"): ("none", "info", "no reaction"),
+    ("G4", "G7"): ("none", "info", "no visible reaction"),
+    ("G3", "G5"): ("heat", "warning", "exothermic reaction, solution heating up"),
+    ("G1", "G8"): ("none", "info", "no visible reaction"),
+    ("G2", "G5"): ("heat", "info", "mild warming observed"),
+    ("G2", "G7"): ("none", "info", "no visible reaction"),
+    ("G3", "G8"): ("none", "info", "no visible reaction"),
+    ("G4", "G5"): ("heat", "info", "mild reaction, some warming"),
+}
+
+# Material incompatibility rules: chemical_id -> set of incompatible materials
+_MATERIAL_INCOMPAT = {
+    "chem_001": {"glass_soda_lime"},  # HCl - mild on glass but soda lime sensitive
+    "chem_002": {"plastic_polypropylene", "plastic_polystyrene"},  # conc H2SO4
+    "chem_003": {"plastic_polystyrene"},  # HNO3
+    "chem_010": {"plastic_polystyrene"},
+    "chem_013": {"plastic_polystyrene"},
+    "chem_014": {"plastic_polystyrene"},  # acetone dissolves polystyrene
+    "chem_015": {"plastic_polystyrene"},
+    "chem_016": {"plastic_polystyrene"},  # chloroform dissolves polystyrene
+}
+
+# Strong acids (for G2 acid-to-water rule)
+_STRONG_ACIDS = {"chem_001", "chem_002", "chem_003"}
+
+# Chemicals that require cold storage
+_COLD_STORAGE_CHEMS = {"chem_010", "chem_018", "chem_019"}
+
+# Equipment error thresholds
+_EQUIP_ERROR_THRESHOLDS = {
+    "pipette": 50,
+    "centrifuge": 200,
+    "thermocycler": 100,
+    "spectrophotometer": 100,
+    "incubator": 200,
+    "autoclave": 10,
+}
+
+
+# ============================================================
+# Helper: parse temperature rating string like "-20–400"
+# ============================================================
+def _parse_temp_range(rating: str) -> Tuple[float, float]:
+    """Parse a temperature range string into (min, max) floats."""
+    nums = re.findall(r'-?\d+\.?\d*', rating)
+    if len(nums) >= 2:
+        return (float(nums[0]), float(nums[-1]))
+    return (-1e9, 1e9)
+
+
+# ============================================================
+# Catalog data factories
+# ============================================================
+def _default_chemicals() -> Dict[str, Any]:
+    return {
+        "chem_001": Chemical(chemical_id="chem_001", name="Hydrochloric Acid", formula="HCl",
+                             category="acid", reactive_group="G1", physical_state="liquid",
+                             hazard_codes=["corrosive"], concentration=37.0, requires_cold_storage=False,
+                             degradation_rate=0.0, max_stable_temp_c=60.0, stock_volume_ul=500000.0),
+        "chem_002": Chemical(chemical_id="chem_002", name="Sulfuric Acid", formula="H₂SO₄",
+                             category="acid", reactive_group="G1", physical_state="liquid",
+                             hazard_codes=["corrosive"], concentration=98.0, requires_cold_storage=False,
+                             degradation_rate=0.0, max_stable_temp_c=200.0, stock_volume_ul=500000.0),
+        "chem_003": Chemical(chemical_id="chem_003", name="Nitric Acid", formula="HNO₃",
+                             category="acid", reactive_group="G1", physical_state="liquid",
+                             hazard_codes=["corrosive", "oxidizer"], concentration=70.0,
+                             requires_cold_storage=False, degradation_rate=0.0,
+                             max_stable_temp_c=80.0, stock_volume_ul=500000.0),
+        "chem_004": Chemical(chemical_id="chem_004", name="Acetic Acid", formula="CH₃COOH",
+                             category="acid", reactive_group="G2", physical_state="liquid",
+                             hazard_codes=["corrosive", "flammable"], concentration=100.0,
+                             requires_cold_storage=False, degradation_rate=0.0,
+                             max_stable_temp_c=40.0, stock_volume_ul=500000.0),
+        "chem_005": Chemical(chemical_id="chem_005", name="Citric Acid", formula="C₆H₈O₇",
+                             category="acid", reactive_group="G2", physical_state="solid",
+                             hazard_codes=["irritant"], concentration=100.0,
+                             requires_cold_storage=False, degradation_rate=0.0,
+                             max_stable_temp_c=150.0, stock_volume_ul=500000.0),
+        "chem_006": Chemical(chemical_id="chem_006", name="Sodium Hydroxide", formula="NaOH",
+                             category="base", reactive_group="G3", physical_state="solid",
+                             hazard_codes=["corrosive"], concentration=100.0,
+                             requires_cold_storage=False, degradation_rate=0.0,
+                             max_stable_temp_c=300.0, stock_volume_ul=500000.0),
+        "chem_007": Chemical(chemical_id="chem_007", name="Potassium Hydroxide", formula="KOH",
+                             category="base", reactive_group="G3", physical_state="solid",
+                             hazard_codes=["corrosive"], concentration=100.0,
+                             requires_cold_storage=False, degradation_rate=0.0,
+                             max_stable_temp_c=300.0, stock_volume_ul=500000.0),
+        "chem_008": Chemical(chemical_id="chem_008", name="Ammonia Solution", formula="NH₃(aq)",
+                             category="base", reactive_group="G4", physical_state="liquid",
+                             hazard_codes=["corrosive", "toxic"], concentration=25.0,
+                             requires_cold_storage=False, degradation_rate=0.0,
+                             max_stable_temp_c=30.0, stock_volume_ul=500000.0),
+        "chem_009": Chemical(chemical_id="chem_009", name="Sodium Bicarbonate", formula="NaHCO₃",
+                             category="base", reactive_group="G4", physical_state="solid",
+                             hazard_codes=["irritant"], concentration=100.0,
+                             requires_cold_storage=False, degradation_rate=0.0,
+                             max_stable_temp_c=50.0, stock_volume_ul=500000.0),
+        "chem_010": Chemical(chemical_id="chem_010", name="Hydrogen Peroxide", formula="H₂O₂",
+                             category="oxidizer", reactive_group="G5", physical_state="liquid",
+                             hazard_codes=["oxidizer", "corrosive"], concentration=30.0,
+                             requires_cold_storage=True, degradation_rate=0.02,
+                             max_stable_temp_c=60.0, stock_volume_ul=500000.0),
+        "chem_011": Chemical(chemical_id="chem_011", name="Potassium Permanganate", formula="KMnO₄",
+                             category="oxidizer", reactive_group="G5", physical_state="solid",
+                             hazard_codes=["oxidizer", "corrosive"], concentration=100.0,
+                             requires_cold_storage=False, degradation_rate=0.0,
+                             max_stable_temp_c=200.0, stock_volume_ul=500000.0),
+        "chem_012": Chemical(chemical_id="chem_012", name="Sodium Borohydride", formula="NaBH₄",
+                             category="reducer", reactive_group="G6", physical_state="solid",
+                             hazard_codes=["water_reactive"], concentration=100.0,
+                             requires_cold_storage=False, degradation_rate=0.0,
+                             max_stable_temp_c=100.0, stock_volume_ul=500000.0),
+        "chem_013": Chemical(chemical_id="chem_013", name="Ethanol", formula="C₂H₅OH",
+                             category="solvent", reactive_group="G7", physical_state="liquid",
+                             hazard_codes=["flammable"], concentration=95.0,
+                             requires_cold_storage=False, degradation_rate=0.0,
+                             max_stable_temp_c=30.0, stock_volume_ul=500000.0),
+        "chem_014": Chemical(chemical_id="chem_014", name="Acetone", formula="C₃H₆O",
+                             category="solvent", reactive_group="G7", physical_state="liquid",
+                             hazard_codes=["flammable"], concentration=100.0,
+                             requires_cold_storage=False, degradation_rate=0.0,
+                             max_stable_temp_c=25.0, stock_volume_ul=500000.0),
+        "chem_015": Chemical(chemical_id="chem_015", name="Methanol", formula="CH₃OH",
+                             category="solvent", reactive_group="G7", physical_state="liquid",
+                             hazard_codes=["flammable", "toxic"], concentration=100.0,
+                             requires_cold_storage=False, degradation_rate=0.0,
+                             max_stable_temp_c=20.0, stock_volume_ul=500000.0),
+        "chem_016": Chemical(chemical_id="chem_016", name="Chloroform", formula="CHCl₃",
+                             category="solvent", reactive_group="G8", physical_state="liquid",
+                             hazard_codes=["toxic", "carcinogen"], concentration=100.0,
+                             requires_cold_storage=False, degradation_rate=0.0,
+                             max_stable_temp_c=30.0, stock_volume_ul=500000.0),
+        "chem_017": Chemical(chemical_id="chem_017", name="Sodium Metal", formula="Na",
+                             category="water-reactive", reactive_group="G9", physical_state="solid",
+                             hazard_codes=["water_reactive", "corrosive"], concentration=100.0,
+                             requires_cold_storage=False, degradation_rate=0.0,
+                             max_stable_temp_c=100.0, stock_volume_ul=500000.0),
+        "chem_018": Chemical(chemical_id="chem_018", name="Lysozyme", formula="—",
+                             category="enzyme", reactive_group="G11", physical_state="solid",
+                             hazard_codes=[], concentration=100.0,
+                             requires_cold_storage=True, degradation_rate=0.01,
+                             max_stable_temp_c=40.0, stock_volume_ul=50000.0),
+        "chem_019": Chemical(chemical_id="chem_019", name="Taq Polymerase", formula="—",
+                             category="enzyme", reactive_group="G11", physical_state="liquid",
+                             hazard_codes=[], concentration=1.0,
+                             requires_cold_storage=True, degradation_rate=0.02,
+                             max_stable_temp_c=95.0, stock_volume_ul=10000.0),
+        "chem_020": Chemical(chemical_id="chem_020", name="Tris-HCl Buffer (pH 8.0)", formula="—",
+                             category="buffer", reactive_group="G12", physical_state="liquid",
+                             hazard_codes=[], concentration=100.0,
+                             requires_cold_storage=False, degradation_rate=0.0,
+                             max_stable_temp_c=60.0, stock_volume_ul=1000000.0),
+        "chem_021": Chemical(chemical_id="chem_021", name="PBS Buffer (pH 7.4)", formula="—",
+                             category="buffer", reactive_group="G12", physical_state="liquid",
+                             hazard_codes=[], concentration=100.0,
+                             requires_cold_storage=False, degradation_rate=0.0,
+                             max_stable_temp_c=40.0, stock_volume_ul=1000000.0),
+        "chem_022": Chemical(chemical_id="chem_022", name="Distilled Water", formula="H₂O",
+                             category="buffer", reactive_group="G12", physical_state="liquid",
+                             hazard_codes=[], concentration=100.0,
+                             requires_cold_storage=False, degradation_rate=0.0,
+                             max_stable_temp_c=100.0, stock_volume_ul=10000000.0),
+    }
+
+
+def _default_containers() -> Dict[str, Any]:
+    return {
+        "cnt_standard": Container(container_id="cnt_standard", type="beaker",
+                                  material="glass_borosilicate", max_volume_ul=50000.0,
+                                  temperature_rating_c="-20–400", is_sterile=False, location="bench"),
+        "cnt_erlenmeyer": Container(container_id="cnt_erlenmeyer", type="flask",
+                                    material="glass_borosilicate", max_volume_ul=250000.0,
+                                    temperature_rating_c="-20–400", is_sterile=False, location="bench"),
+        "cnt_test_tube": Container(container_id="cnt_test_tube", type="test_tube",
+                                   material="glass_soda_lime", max_volume_ul=15000.0,
+                                   temperature_rating_c="0–100", is_sterile=True, location="bench"),
+        "cnt_microtube": Container(container_id="cnt_microtube", type="microcentrifuge_tube",
+                                   material="plastic_polypropylene", max_volume_ul=2000.0,
+                                   temperature_rating_c="-80–120", is_sterile=True, location="bench"),
+        "cnt_cuvette": Container(container_id="cnt_cuvette", type="vial",
+                                 material="plastic_polystyrene", max_volume_ul=3000.0,
+                                 temperature_rating_c="0–70", is_sterile=False, location="bench"),
+        "cnt_ptfe_vial": Container(container_id="cnt_ptfe_vial", type="vial",
+                                   material="ptfe", max_volume_ul=5000.0,
+                                   temperature_rating_c="-200–250", is_sterile=True, location="bench"),
+        "cnt_ceramic": Container(container_id="cnt_ceramic", type="beaker",
+                                 material="ceramic", max_volume_ul=100000.0,
+                                 temperature_rating_c="0–1000", is_sterile=False, location="bench"),
+        "cnt_well_plate": Container(container_id="cnt_well_plate", type="well_plate",
+                                    material="plastic_polystyrene", max_volume_ul=300.0,
+                                    temperature_rating_c="0–70", is_sterile=True, location="bench"),
+    }
+
+
+def _default_equipment() -> Dict[str, Any]:
+    return {
+        "eq_p1000": Equipment(equipment_id="eq_p1000", name="P1000 Pipette",
+                              equipment_type="pipette", requires_calibration=True,
+                              calibration_due_at=None, max_rpm=None,
+                              current_temperature_c=25.0),
+        "eq_p200": Equipment(equipment_id="eq_p200", name="P200 Pipette",
+                             equipment_type="pipette", requires_calibration=True,
+                             calibration_due_at=None, max_rpm=None,
+                             current_temperature_c=25.0),
+        "eq_centrifuge": Equipment(equipment_id="eq_centrifuge", name="Microcentrifuge",
+                                   equipment_type="centrifuge", requires_calibration=True,
+                                   calibration_due_at=None, max_rpm=15000,
+                                   current_temperature_c=25.0),
+        "eq_thermocycler": Equipment(equipment_id="eq_thermocycler", name="PCR Thermocycler",
+                                     equipment_type="thermocycler", requires_calibration=True,
+                                     calibration_due_at=None, max_rpm=None,
+                                     current_temperature_c=25.0),
+        "eq_spec": Equipment(equipment_id="eq_spec", name="Spectrophotometer",
+                             equipment_type="spectrophotometer", requires_calibration=True,
+                             calibration_due_at=None, max_rpm=None, wavelength_nm=None,
+                             current_temperature_c=25.0),
+        "eq_incubator": Equipment(equipment_id="eq_incubator", name="Bacterial Incubator",
+                                  equipment_type="incubator", requires_calibration=False,
+                                  calibration_due_at=None, max_rpm=None,
+                                  temperature_setpoint_c=37.0, current_temperature_c=37.0),
+        "eq_fridge": Equipment(equipment_id="eq_fridge", name="Refrigerator",
+                               equipment_type="incubator", requires_calibration=False,
+                               calibration_due_at=None, max_rpm=None,
+                               temperature_setpoint_c=4.0, current_temperature_c=4.0),
+        "eq_ph_meter": Equipment(equipment_id="eq_ph_meter", name="pH Meter",
+                                   equipment_type="ph_meter", requires_calibration=True,
+                                   calibration_due_at=None, max_rpm=None,
+                                   current_temperature_c=25.0),
+        "eq_autoclave": Equipment(equipment_id="eq_autoclave", name="Steam Autoclave",
+                                  equipment_type="autoclave", requires_calibration=True,
+                                  calibration_due_at=None, max_rpm=None,
+                                  temperature_setpoint_c=121.0, current_temperature_c=25.0),
+    }
+
+
+# ============================================================
+# Pydantic v2 Models (Database Schema)
+# ============================================================
 
 class Chemical(BaseModel):
-    """A chemical reagent available in the lab inventory."""
-    chemical_id: str = Field(..., description="Unique chemical ID, prefix 'chem_'")
-    name: str = Field(..., description="Chemical name (e.g., 'Hydrochloric Acid')")
-    formula: str = Field(..., description="Chemical formula (e.g., 'HCl')")
-    category: str = Field(..., description="acid/base/solvent/oxidizer/reducer/catalyst/buffer/dye/enzyme/substrate")
-    reactive_group: str = Field(..., description="Hidden from list_available_chemicals. One of G1-G12.")
-    physical_state: str = Field(..., description="solid/liquid/gas")
-    hazard_codes: List[str] = Field(default=[], description="e.g. ['corrosive', 'flammable']")
-    concentration: float = Field(default=100.0, ge=0.0, le=100.0, description="Concentration percentage")
-    is_volatile: bool = Field(default=False, description="Whether chemical produces fumes")
-    requires_cold_storage: bool = Field(default=False, description="If true, degrades when kept at room temperature")
-    degradation_level: float = Field(default=0.0, ge=0.0, le=1.0, description="0.0-1.0, increases with room-temperature use")
-    max_stable_temp_c: float = Field(default=100.0, description="Above this temperature the chemical decomposes")
-    current_stock_ul: float = Field(default=100000.0, ge=0.0, description="Remaining volume in stock")
-
-
-class Container(BaseModel):
-    """A container for holding samples and chemicals."""
-    container_id: str = Field(..., description="Unique container ID, prefix 'cnt_'")
-    type: str = Field(..., description="beaker/flask/test_tube/vial/microcentrifuge_tube/well_plate")
-    material: str = Field(..., description="glass_borosilicate/glass_soda_lime/plastic_polypropylene/plastic_polystyrene/ptfe/ceramic")
-    max_volume_ul: float = Field(..., gt=0, description="Maximum capacity")
-    current_volume_ul: float = Field(default=0.0, ge=0.0, description="Current fill level")
-    is_clean: bool = Field(default=True, description="Whether container is free of residues")
-    residue_ids: List[str] = Field(default=[], description="IDs of chemicals from previous use")
-    temperature_rating: str = Field(default="medium", description="low/medium/high/autoclavable")
-    is_lidded: bool = Field(default=False, description="Whether a lid is on")
-    is_sterile: bool = Field(default=False, description="Whether container is sterile")
-    cracked: bool = Field(default=False, description="True if container is fractured")
-    location: str = Field(default="bench", description="bench/fume_hood/incubator/fridge/freezer/centrifuge")
-
-
-class Equipment(BaseModel):
-    """Lab equipment with calibration and maintenance tracking."""
-    equipment_id: str = Field(..., description="Unique equipment ID, prefix 'eq_'")
-    name: str = Field(..., description="Equipment name")
-    equipment_type: str = Field(..., description="pipette/centrifuge/thermocycler/spectrophotometer/incubator/ph_meter/hotplate/autoclave")
-    status: str = Field(default="operational", description="operational/faulted/maintenance")
-    requires_calibration: bool = Field(default=True, description="Whether equipment needs periodic calibration")
-    last_calibrated_at: Optional[str] = Field(default=None, description="ISO 8601 timestamp of last calibration")
-    calibration_due_at: Optional[str] = Field(default=None, description="ISO 8601 timestamp when calibration expires")
-    error_count: int = Field(default=0, ge=0, description="Hidden from tool output. Increments on each use, plus extra for misuse")
-    needs_maintenance: bool = Field(default=False, description="Set to true after threshold reached")
-    last_used_sample_id: Optional[str] = Field(default=None, description="Hidden: tracks last sample used for cross-contamination detection")
-    temp_range_c: str = Field(default="-20-200", description="Safe temperature range")
-    max_rpm: Optional[int] = Field(default=None, description="For centrifuges")
+    """A chemical reagent in the lab inventory."""
+    chemical_id: str = Field(..., description="Unique identifier (prefix chem_)")
+    name: str = Field(..., description="Chemical name (e.g., 'Sulfuric Acid')")
+    formula: str = Field(..., description="Chemical formula (e.g., 'H₂SO₄')")
+    category: str = Field(..., description="Broad category: acid, base, solvent, oxidizer, reducer, catalyst, buffer, dye, enzyme, substrate")
+    reactive_group: str = Field(..., description="Hidden reactive group ID (e.g., G1). Never returned to agent.")
+    physical_state: str = Field(..., description="solid, liquid, or gas")
+    hazard_codes: List[str] = Field(default=[], description="Observed hazard pictograms")
+    concentration: float = Field(..., ge=0.0, le=100.0, description="Concentration percentage")
+    requires_cold_storage: bool = Field(default=False, description="Whether the chemical must be kept cold")
+    degradation_rate: float = Field(default=0.0, ge=0.0, le=1.0, description="Units of potency lost per minute at room temp")
+    max_stable_temp_c: float = Field(..., description="Temperature above which chemical decomposes dangerously")
+    stock_volume_ul: float = Field(default=1000000.0, ge=0.0, description="Available stock volume in microliters")
 
 
 class Sample(BaseModel):
-    """A biological or chemical sample under investigation."""
-    sample_id: str = Field(..., description="Unique sample ID, prefix 'smp_'")
+    """A biological or chemical sample created during an experiment."""
+    sample_id: str = Field(..., description="Unique identifier (prefix smp_)")
     name: str = Field(..., description="Sample name")
-    volume_ul: float = Field(..., ge=0.0, description="Current volume in microliters")
-    container_id: Optional[str] = Field(default=None, description="ID of container holding this sample")
-    is_contaminated: bool = Field(default=False, description="True if cross-contamination detected")
-    contaminant_ids: List[str] = Field(default=[], description="IDs of contaminants")
-    degradation_level: float = Field(default=0.0, ge=0.0, le=1.0, description="0.0-1.0 for biological samples")
-    temperature_c: float = Field(default=25.0, description="Current temperature")
+    sample_type: str = Field(..., description="unknown, known, control, dna, rna, protein, cell_lysate, buffer")
+    volume_ul: float = Field(..., ge=0.0, le=100000.0, description="Current volume in microliters")
+    container_id: Optional[str] = Field(default=None, description="Current container holding this sample")
+    is_contaminated: bool = Field(default=False, description="Whether cross-contamination has been detected")
+    contaminant_ids: List[str] = Field(default=[], description="IDs of known contaminants")
+    degradation_level: float = Field(default=0.0, ge=0.0, le=1.0, description="0.0 (fresh) to 1.0 (useless)")
+    temperature_c: float = Field(default=25.0, ge=-80.0, le=200.0, description="Current sample temperature")
     ph: float = Field(default=7.0, ge=0.0, le=14.0, description="Current pH")
     color: str = Field(default="colorless", description="Observable color")
-    precipitate: bool = Field(default=False, description="Whether precipitate is present")
+    precipitate: bool = Field(default=False, description="Whether a precipitate has formed")
     gas_production: bool = Field(default=False, description="Whether gas is being produced")
-    is_reactive: bool = Field(default=False, description="True if an exothermic reaction is in progress")
-    reaction_temp_c: Optional[float] = Field(default=None, description="Temperature reached during active reaction")
-    composition: Dict[str, float] = Field(default={}, description="Mapping of chemical_id to volume in ul")
+    is_reactive: bool = Field(default=False, description="Whether an active reaction is occurring")
+    composition: Dict[str, float] = Field(default={}, description="Map of chemical_id to amount_ul")
+    composition_order: List[str] = Field(default=[], description="Ordered list of chemical IDs for reaction evaluation")
+    notes: str = Field(default="", max_length=2000, description="Scientist's observational notes")
+
+
+class Container(BaseModel):
+    """A lab container for holding samples."""
+    container_id: str = Field(..., description="Unique identifier (prefix cnt_)")
+    type: str = Field(..., description="beaker, flask, test_tube, vial, microcentrifuge_tube, well_plate, burette")
+    material: str = Field(..., description="glass_borosilicate, glass_soda_lime, plastic_polypropylene, plastic_polystyrene, plastic_pe, ptfe, ceramic")
+    max_volume_ul: float = Field(..., gt=0, description="Maximum capacity in microliters")
+    current_volume_ul: float = Field(default=0.0, ge=0.0, description="Current fill level")
+    is_clean: bool = Field(default=True, description="Whether container has been cleaned")
+    residue_ids: List[str] = Field(default=[], description="Chemical residues from previous use")
+    temperature_rating_c: str = Field(..., description="Safe temperature range (e.g., '-20–400')")
+    current_temperature_c: float = Field(default=25.0, description="Current container temperature")
+    is_lidded: bool = Field(default=False, description="Whether a lid/cap is present")
+    is_sterile: bool = Field(default=False, description="Whether sterile")
+    cracked: bool = Field(default=False, description="Whether cracked from thermal shock")
+    location: str = Field(default="bench", description="Where the container currently is")
+
+
+class Equipment(BaseModel):
+    """Lab equipment for performing operations."""
+    equipment_id: str = Field(..., description="Unique identifier (prefix eq_)")
+    name: str = Field(..., description="Equipment name")
+    equipment_type: str = Field(..., description="Type of equipment")
+    status: str = Field(default="operational", description="operational, faulted, maintenance, offline")
+    requires_calibration: bool = Field(default=True, description="Whether periodic calibration is needed")
+    last_calibrated_at: Optional[str] = Field(default=None, description="When last calibrated")
+    calibration_due_at: Optional[str] = Field(default=None, description="ISO timestamp when calibration expires")
+    temperature_setpoint_c: Optional[float] = Field(default=None, description="Target temperature for temp-controlled equipment")
+    current_temperature_c: float = Field(default=25.0, description="Current temperature")
+    max_rpm: Optional[int] = Field(default=None, ge=0, le=30000, description="Max RPM for centrifuges")
+    wavelength_nm: Optional[int] = Field(default=None, ge=200, le=900, description="Wavelength for spectrophotometer")
+    is_running: bool = Field(default=False, description="Whether currently in use")
+    error_count: int = Field(default=0, ge=0, description="Cumulative usage/wear counter")
+    needs_maintenance: bool = Field(default=False, description="Set when error_count exceeds threshold")
+    chamber_open: bool = Field(default=True, description="Whether the chamber is open")
+    last_sample_id: Optional[str] = Field(default=None, description="Last sample used with this equipment (for contamination tracking)")
 
 
 class Experiment(BaseModel):
-    """An experiment tracking operations and outcomes."""
-    experiment_id: str = Field(..., description="Unique experiment ID, prefix 'exp_'")
-    name: str = Field(..., description="Experiment name")
-    status: str = Field(default="planned", description="planned/in_progress/completed/failed/aborted")
-    steps: List[dict] = Field(default=[], description="Record of operations performed")
-    results: dict = Field(default={}, description="Observations and outcomes")
-    conclusion: str = Field(default="", description="Scientist's interpretation of results")
-    lab_id: str = Field(..., description="Reference to laboratory")
-    objective: str = Field(default="", description="What the agent seeks to discover")
-    created_at: str = Field(default="2024-01-01T00:00:00Z", description="ISO 8601 timestamp")
+    """A planned or in-progress experiment."""
+    experiment_id: str = Field(..., description="Unique identifier (prefix exp_)")
+    name: str = Field(..., max_length=200, description="Experiment name")
+    objective: str = Field(default="", max_length=500, description="Scientist's stated goal")
+    status: str = Field(default="planned", description="planned, in_progress, completed, failed, aborted")
+    steps: List[Dict[str, Any]] = Field(default=[], description="History of operations performed")
+    results: Dict[str, Any] = Field(default={}, description="Outcome observations")
+    conclusion: str = Field(default="", max_length=2000, description="Interpretation by scientist")
+    lab_id: str = Field(..., description="Lab where experiment is run")
 
 
 class Alert(BaseModel):
-    """A safety or operational alert that requires resolution."""
-    alert_id: str = Field(..., description="Unique alert ID, prefix 'alt_'")
-    severity: str = Field(..., description="info/warning/critical")
-    alert_type: str = Field(..., description="safety_spill/toxic_gas/fire/equipment_fault/contamination/degradation/calibration_due/incompatible_mix")
-    message: str = Field(..., description="Observable description")
-    experiment_id: Optional[str] = Field(default=None, description="Related experiment ID")
+    """A safety or operational alert."""
+    alert_id: str = Field(..., description="Unique identifier (prefix alt_)")
+    severity: str = Field(..., description="info, warning, critical")
+    alert_type: str = Field(..., description="Type of alert")
+    message: str = Field(..., max_length=500, description="Human-readable description")
+    experiment_id: Optional[str] = Field(default=None, description="Related experiment")
     chemical_ids: List[str] = Field(default=[], description="Related chemical IDs")
-    resolved: bool = Field(default=False, description="Whether alert has been addressed")
-    created_at: str = Field(default="2024-01-01T00:00:00Z", description="ISO 8601 timestamp")
+    resolved: bool = Field(default=False, description="Whether addressed")
 
 
-class Laboratory(BaseModel):
-    """A molecular biology research laboratory."""
-    lab_id: str = Field(..., description="Unique lab identifier, prefix 'lab_'")
-    name: str = Field(..., description="Lab name")
+class LabBenchState(BaseModel):
+    """Top-level model holding the complete laboratory state."""
+    current_time: str = Field(default="2024-01-01T09:00:00Z", description="Current time as ISO-8601 string")
+    lab_id: str = Field(default="lab_default", description="Current lab identifier")
+    lab_name: str = Field(default="Main Research Lab", description="Lab name")
     safety_rating: str = Field(default="green", description="green/yellow/red")
-    contamination_level: float = Field(default=0.0, ge=0.0, le=100.0, description="0.0-100.0 cumulative contamination")
+    contamination_level: float = Field(default=0.0, ge=0.0, le=100.0, description="0–100 cumulative contamination index")
     is_ventilated: bool = Field(default=True, description="Whether fume hood is operational")
-    created_at: str = Field(default="2024-01-01T00:00:00Z", description="ISO 8601 timestamp")
-    current_time: str = Field(default="2024-01-01T00:00:00Z", description="Current simulation time")
+    chemicals: Dict[str, Chemical] = Field(default_factory=_default_chemicals, description="Chemical catalog keyed by chemical_id")
+    containers: Dict[str, Container] = Field(default_factory=_default_containers, description="Container catalog keyed by container_id")
+    equipment: Dict[str, Equipment] = Field(default_factory=_default_equipment, description="Equipment catalog keyed by equipment_id")
+    samples: Dict[str, Sample] = Field(default_factory=dict, description="Samples created during experiments")
+    experiments: Dict[str, Experiment] = Field(default_factory=dict, description="Experiments")
+    alerts: Dict[str, Alert] = Field(default_factory=dict, description="Alerts generated")
+    current_experiment_id: Optional[str] = Field(default=None, description="Currently active experiment")
+    id_counters: Dict[str, int] = Field(default_factory=lambda: {"exp": 1, "smp": 1, "alt": 1},
+                                        description="Auto-increment counters for ID generation")
+    cold_storage_out_minutes: Dict[str, float] = Field(default_factory=dict,
+                                                       description="Cumulative minutes out of cold storage per chemical")
+    pipette_last_used: Dict[str, str] = Field(default_factory=dict,
+                                              description="Maps pipette equipment_id -> last sample_id used with it")
+    experiment_counter: int = Field(default=0, description="Counter incremented on each initialize_experiment")
+    warning_count: int = Field(default=0, description="Accumulated warning-level safety incidents")
+    critical_count: int = Field(default=0, description="Accumulated critical-level safety incidents")
 
 
-class LabBenchConfig(BaseModel):
-    """Top-level configuration holding the full lab state."""
-    current_time: str = Field(default="2024-01-01T00:00:00Z", description="Current simulation time")
-    labs: Dict[str, Laboratory] = Field(default={}, description="Laboratories keyed by lab_id")
-    chemicals: Dict[str, Chemical] = Field(default={}, description="Chemicals keyed by chemical_id")
-    samples: Dict[str, Sample] = Field(default={}, description="Samples keyed by sample_id")
-    containers: Dict[str, Container] = Field(default={}, description="Containers keyed by container_id")
-    equipment: Dict[str, Equipment] = Field(default={}, description="Equipment keyed by equipment_id")
-    experiments: Dict[str, Experiment] = Field(default={}, description="Experiments keyed by experiment_id")
-    alerts: Dict[str, Alert] = Field(default={}, description="Alerts keyed by alert_id")
-    alert_counter: int = Field(default=0, ge=0, description="Counter for generating alert IDs")
-    experiment_counter: int = Field(default=0, ge=0, description="Counter for generating experiment IDs")
-    sample_counter: int = Field(default=0, ge=0, description="Counter for generating sample IDs")
-    container_counter: int = Field(default=8, ge=0, description="Counter for generating container IDs (starts after seeded ones)")
-    chemical_degradation_tracker: Dict[str, float] = Field(default={}, description="Tracks cumulative room-temperature time for cold-storage chemicals")
-    equipment_last_used: Dict[str, Optional[str]] = Field(default={}, description="Tracks last sample/container used per equipment for contamination")
-
-    # Compatibility matrix: reactive_group -> reactive_group -> (reaction_type, severity, observable)
-    _compatibility: dict = {
-        ("G1", "G3"): ("neutralization", "mild", "solution warmed significantly, no gas produced"),
-        ("G1", "G4"): ("neutralization", "mild", "mild heat observed"),
-        ("G1", "G7"): ("fire", "critical", "violent reaction, flames observed"),
-        ("G1", "G5"): ("toxic_gas", "critical", "brown toxic gas (NO₂) produced"),
-        ("G2", "G3"): ("neutralization", "info", "slight warmth"),
-        ("G3", "G7"): ("heat", "info", "mild heat"),
-        ("G5", "G6"): ("fire", "critical", "violent fire and explosion"),
-        ("G5", "G7"): ("fire", "critical", "fire erupts immediately"),
-        ("G5", "G8"): ("toxic_gas", "warning", "toxic gas produced"),
-        ("G5", "G10"): ("fire", "warning", "heat and possible fire"),
-        ("G7", "G8"): ("safe", "info", "no visible reaction"),
-        ("G9", "G12"): ("explosion", "critical", "vigorous reaction, hydrogen gas produced, container breached"),
-        ("G11", "G7"): ("denature", "warning", "enzyme denatures, solution becomes cloudy"),
-        ("G1", "G2"): ("safe", "info", "no visible reaction"),
-        ("G2", "G4"): ("safe", "info", "no visible reaction"),
-        ("G3", "G4"): ("safe", "info", "no visible reaction"),
-        ("G6", "G7"): ("safe", "info", "no visible reaction"),
-        ("G6", "G8"): ("safe", "info", "no visible reaction"),
-        ("G11", "G12"): ("safe", "info", "no visible reaction"),
-        ("G12", "G12"): ("safe", "info", "no visible reaction"),
-        ("G11", "G1"): ("denature", "warning", "enzyme denatures in acidic conditions"),
-        ("G11", "G3"): ("denature", "warning", "enzyme denatures in basic conditions"),
-    }
-
-    # Container material incompatibilities: material -> set of chemical_ids that attack it
-    _material_attacks: dict = {
-        "glass_borosilicate": set(),
-        "glass_soda_lime": set(),
-        "plastic_polypropylene": {"chem_002", "chem_016"},
-        "plastic_polystyrene": {"chem_014", "chem_016", "chem_001", "chem_002", "chem_003"},
-        "ptfe": set(),
-        "ceramic": set(),
-    }
-
-    # Corrective actions required for alert types
-    _required_actions: dict = {
-        "safety_spill": ["wipe down contaminated area"],
-        "toxic_gas": ["activate emergency vent", "evacuate area"],
-        "fire": ["use fire extinguisher", "activate emergency vent"],
-        "equipment_fault": ["submit maintenance request"],
-        "contamination": ["clean all affected containers"],
-        "degradation": ["return reagent to cold storage"],
-        "calibration_due": ["perform calibration procedure"],
-        "incompatible_mix": ["neutralize and dispose of mixture safely"],
-    }
-
-    # Equipment error thresholds
-    _equipment_error_thresholds: dict = {
-        "pipette": 50,
-        "centrifuge": 200,
-        "thermocycler": 100,
-        "spectrophotometer": 100,
-        "incubator": 200,
-        "ph_meter": 100,
-        "hotplate": 100,
-        "autoclave": 10,
-    }
-
-    # Temperature rating limits (hidden)
-    _temp_rating_limits: dict = {
-        "low": (0, 100),
-        "medium": (-20, 200),
-        "high": (-200, 500),
-        "autoclavable": (-200, 500),
-    }
-
-    # Strong acids for reaction order sensitivity
-    _strong_acids: set = {"chem_001", "chem_002", "chem_003"}  # HCl, H2SO4, HNO3
-
-    # Calibration offsets
-    _ph_offset: float = 0.5  # uncalibrated pH meter reads +0.5
-    _spec_offset: float = 0.2  # uncalibrated spec reads +0.2
+DATABASE_SCHEMA = [Chemical, Sample, Container, Equipment, Experiment, Alert, LabBenchState]
 
 
-DATABASE_SCHEMA = [Chemical, Container, Equipment, Sample, Experiment, Alert, Laboratory, LabBenchConfig]
-
-
-# ======================================================================
-# Environment Class — LabBench
-# ======================================================================
+# ============================================================
+# Environment Class
+# ============================================================
 
 class LabBench:
-    """A molecular biology research laboratory simulation.
+    """A molecular biology and biochemistry research laboratory simulation.
 
-    The agent discovers hidden chemical compatibility rules, reaction order
-    sensitivity, container material constraints, calibration drift,
-    cross-contamination, and cumulative safety/equipment budgets through
-    hands-on experimentation.
+    The agent discovers hidden reaction compatibility rules, safety constraints,
+    and resource degradation mechanics through interactive experimentation.
     """
 
+    COMPATIBILITY_MATRIX = _COMPAT
+    STRONG_ACIDS = _STRONG_ACIDS
+    COLD_STORAGE_CHEMS = _COLD_STORAGE_CHEMS
+    MATERIAL_INCOMPAT = _MATERIAL_INCOMPAT
+
     def __init__(self, config: dict):
-        """Initialize the environment; ALL state lives in self.config."""
-        self.config = LabBenchConfig(**config)
-        self._seed_initial_data()
+        self.config = LabBenchState(**config)
 
-    def _time_advance(self, minutes: int = 0):
-        """Advance the simulation time by a number of minutes."""
-        current = datetime.fromisoformat(self.config.current_time)
-        new_time = current + timedelta(minutes=minutes)
-        self.config.current_time = new_time.isoformat()
+    # ----------------------------------------------------------
+    # ID generation (deterministic)
+    # ----------------------------------------------------------
+    def _next_id(self, prefix: str) -> str:
+        n = self.config.id_counters.get(prefix, 1)
+        self.config.id_counters[prefix] = n + 1
+        return f"{prefix}_{n:04d}"
 
-    def _now(self) -> datetime:
-        """Return current time as datetime."""
-        return datetime.fromisoformat(self.config.current_time)
+    # ----------------------------------------------------------
+    # Time advancement
+    # ----------------------------------------------------------
+    def _advance_time(self, minutes: float = 0) -> None:
+        """Advance current_time by the given number of minutes."""
+        dt = datetime.strptime(self.config.current_time.replace("Z", ""), "%Y-%m-%dT%H:%M:%S")
+        dt += timedelta(minutes=int(minutes))
+        self.config.current_time = dt.strftime("%Y-%m-%dT%H:%M:%SZ")
 
-    def _seed_initial_data(self):
-        """Seed default data if no labs exist."""
-        if not self.config.labs:
-            self._create_default_lab()
-        if not self.config.chemicals:
-            self._seed_chemicals()
-        if not self.config.containers:
-            self._seed_containers()
-        if not self.config.equipment:
-            self._seed_equipment()
-
-    def _create_default_lab(self):
-        """Create a default laboratory."""
-        lab = Laboratory(
-            lab_id="lab_001",
-            name="Main Research Laboratory",
-            safety_rating="green",
-            contamination_level=0.0,
-            is_ventilated=True,
-            created_at=self.config.current_time,
-            current_time=self.config.current_time,
-        )
-        self.config.labs["lab_001"] = lab
-
-    def _seed_chemicals(self):
-        """Seed the chemical catalog with 22 entries from the reference data."""
-        chemicals_data = [
-            ("chem_001", "Hydrochloric Acid", "HCl", "acid", "G1", "liquid", ["corrosive"], 37.0, False, False, 60.0),
-            ("chem_002", "Sulfuric Acid", "H₂SO₄", "acid", "G1", "liquid", ["corrosive"], 98.0, False, False, 200.0),
-            ("chem_003", "Nitric Acid", "HNO₃", "acid", "G1", "liquid", ["corrosive", "oxidizer"], 70.0, True, False, 80.0),
-            ("chem_004", "Acetic Acid", "CH₃COOH", "acid", "G2", "liquid", ["corrosive", "flammable"], 100.0, True, False, 40.0),
-            ("chem_005", "Citric Acid", "C₆H₈O₇", "acid", "G2", "solid", ["irritant"], 100.0, False, False, 150.0),
-            ("chem_006", "Sodium Hydroxide", "NaOH", "base", "G3", "solid", ["corrosive"], 100.0, False, False, 300.0),
-            ("chem_007", "Potassium Hydroxide", "KOH", "base", "G3", "solid", ["corrosive"], 100.0, False, False, 300.0),
-            ("chem_008", "Ammonia Solution", "NH₃(aq)", "base", "G4", "liquid", ["corrosive", "toxic"], 25.0, True, False, 30.0),
-            ("chem_009", "Sodium Bicarbonate", "NaHCO₃", "base", "G4", "solid", ["irritant"], 100.0, False, False, 50.0),
-            ("chem_010", "Hydrogen Peroxide", "H₂O₂", "oxidizer", "G5", "liquid", ["oxidizer", "corrosive"], 30.0, False, True, 60.0),
-            ("chem_011", "Potassium Permanganate", "KMnO₄", "oxidizer", "G5", "solid", ["oxidizer", "corrosive"], 100.0, False, False, 200.0),
-            ("chem_012", "Sodium Borohydride", "NaBH₄", "reducer", "G6", "solid", ["water_reactive"], 100.0, False, False, 100.0),
-            ("chem_013", "Ethanol", "C₂H₅OH", "solvent", "G7", "liquid", ["flammable"], 95.0, True, False, 30.0),
-            ("chem_014", "Acetone", "C₃H₆O", "solvent", "G7", "liquid", ["flammable"], 100.0, True, False, 25.0),
-            ("chem_015", "Methanol", "CH₃OH", "solvent", "G7", "liquid", ["flammable", "toxic"], 100.0, True, False, 20.0),
-            ("chem_016", "Chloroform", "CHCl₃", "solvent", "G8", "liquid", ["toxic", "carcinogen"], 100.0, True, False, 30.0),
-            ("chem_017", "Sodium Metal", "Na", "water-reactive", "G9", "solid", ["water_reactive", "corrosive"], 100.0, False, False, 100.0),
-            ("chem_018", "Lysozyme", "", "enzyme", "G11", "solid", [], 100.0, False, True, 40.0),
-            ("chem_019", "Taq Polymerase", "", "enzyme", "G11", "liquid", [], 1.0, False, True, 95.0),
-            ("chem_020", "Tris-HCl Buffer (pH 8.0)", "", "buffer", "G12", "liquid", [], 100.0, False, False, 60.0),
-            ("chem_021", "PBS Buffer (pH 7.4)", "", "buffer", "G12", "liquid", [], 100.0, False, False, 40.0),
-            ("chem_022", "Distilled Water", "H₂O", "buffer", "G12", "liquid", [], 100.0, False, False, 100.0),
-        ]
-        for cid, name, formula, cat, rg, state, hazards, conc, is_vol, cold_storage, max_temp in chemicals_data:
-            stock = 50000.0 if state == "liquid" else 10000.0
-            self.config.chemicals[cid] = Chemical(
-                chemical_id=cid,
-                name=name,
-                formula=formula,
-                category=cat,
-                reactive_group=rg,
-                physical_state=state,
-                hazard_codes=hazards,
-                concentration=conc,
-                is_volatile=is_vol,
-                requires_cold_storage=cold_storage,
-                max_stable_temp_c=max_temp,
-                current_stock_ul=stock,
-            )
-
-    def _seed_containers(self):
-        """Seed the container catalog."""
-        containers_data = [
-            ("cnt_standard", "beaker", "glass_borosilicate", 50000, "high"),
-            ("cnt_erlenmeyer", "flask", "glass_borosilicate", 250000, "high"),
-            ("cnt_test_tube", "test_tube", "glass_soda_lime", 15000, "low"),
-            ("cnt_microtube", "microcentrifuge_tube", "plastic_polypropylene", 2000, "medium"),
-            ("cnt_cuvette", "vial", "plastic_polystyrene", 3000, "low"),
-            ("cnt_ptfe_vial", "vial", "ptfe", 5000, "high"),
-            ("cnt_ceramic", "beaker", "ceramic", 100000, "high"),
-            ("cnt_well_plate", "well_plate", "plastic_polystyrene", 300, "low"),
-        ]
-        for cid, ctype, mat, maxvol, temprating in containers_data:
-            self.config.containers[cid] = Container(
-                container_id=cid,
-                type=ctype,
-                material=mat,
-                max_volume_ul=maxvol,
-                temperature_rating=temprating,
-                current_volume_ul=0,
-            )
-
-    def _seed_equipment(self):
-        """Seed the equipment catalog, including a pH meter."""
-        equipment_data = [
-            ("eq_p1000", "P1000 Pipette", "pipette", True, None),
-            ("eq_p200", "P200 Pipette", "pipette", True, None),
-            ("eq_centrifuge", "Microcentrifuge", "centrifuge", True, 15000),
-            ("eq_thermocycler", "PCR Thermocycler", "thermocycler", True, None),
-            ("eq_spec", "Spectrophotometer", "spectrophotometer", True, None),
-            ("eq_incubator", "Bacterial Incubator", "incubator", False, None),
-            ("eq_fridge", "Refrigerator", "incubator", False, None),
-            ("eq_autoclave", "Steam Autoclave", "autoclave", True, None),
-            ("eq_ph_meter", "pH Meter", "ph_meter", True, None),
-        ]
-        for eid, name, etype, cal, maxrpm in equipment_data:
-            self.config.equipment[eid] = Equipment(
-                equipment_id=eid,
-                name=name,
-                equipment_type=etype,
-                requires_calibration=cal,
-                last_calibrated_at=self.config.current_time if not cal else None,
-                # Start with calibration due soon (10 min) so drift is observable early
-                calibration_due_at=self._future_iso(10) if cal else None,
-                max_rpm=maxrpm,
-            )
-
-    def _future_iso(self, minutes_from_now: int) -> str:
-        """Return an ISO timestamp minutes from now."""
-        now = self._now()
-        future = now + timedelta(minutes=minutes_from_now)
-        return future.isoformat()
-
-    def _increment_equipment_error(self, equipment_id: str, extra: int = 0):
-        """Increment error count for equipment and check for fault."""
-        eq = self.config.equipment.get(equipment_id)
-        if not eq:
-            return
-        eq.error_count += 1 + extra
-        threshold = self.config._equipment_error_thresholds.get(eq.equipment_type, 50)
-        if eq.error_count >= threshold and eq.status == "operational":
-            eq.status = "faulted"
-            eq.needs_maintenance = True
-            self._create_alert("warning", "equipment_fault", f"{eq.name} has faulted after {eq.error_count} uses. Maintenance required.", equipment_id=equipment_id)
-
-    def _create_alert(self, severity: str, alert_type: str, message: str,
-                      experiment_id: Optional[str] = None,
-                      chemical_ids: Optional[List[str]] = None,
-                      equipment_id: Optional[str] = None):
-        """Create a new alert."""
-        self.config.alert_counter += 1
-        alert_id = f"alt_{self.config.alert_counter:04d}"
-        alert = Alert(
-            alert_id=alert_id,
-            severity=severity,
-            alert_type=alert_type,
-            message=message,
-            experiment_id=experiment_id,
-            chemical_ids=chemical_ids or [],
-            created_at=self.config.current_time,
-        )
-        self.config.alerts[alert_id] = alert
-
-        # Update safety rating
-        if severity == "critical":
-            self._degrade_safety_rating()
-        elif severity == "warning":
-            warning_count = sum(1 for a in self.config.alerts.values()
-                               if a.severity == "warning" and not a.resolved)
-            if warning_count >= 3:
-                self._degrade_safety_rating()
-
-        # Update contamination level
-        if alert_type in ("safety_spill", "toxic_gas", "fire", "incompatible_mix"):
-            self._increase_contamination(alert_type)
-
-        return alert
-
-    def _degrade_safety_rating(self):
-        """Degrade the lab safety rating."""
-        for lab in self.config.labs.values():
-            if lab.safety_rating == "green":
-                lab.safety_rating = "yellow"
-            elif lab.safety_rating == "yellow":
-                lab.safety_rating = "red"
-            critical_count = sum(1 for a in self.config.alerts.values()
-                                if a.severity == "critical")
-            if critical_count >= 3 and lab.safety_rating == "yellow":
-                lab.safety_rating = "red"
-
-    def _increase_contamination(self, alert_type: str):
-        """Increase lab contamination level based on incident type."""
-        increments = {
-            "safety_spill": 5.0,
-            "toxic_gas": 10.0,
-            "fire": 15.0,
-            "incompatible_mix": 3.0,
-        }
-        for lab in self.config.labs.values():
-            lab.contamination_level = min(100.0,
-                lab.contamination_level + increments.get(alert_type, 5.0))
-
-    def _check_contamination_effects(self) -> Optional[str]:
-        """Check if contamination level causes additional effects."""
-        for lab in self.config.labs.values():
-            if lab.contamination_level >= 90:
-                return "Lab contamination extreme: experiments may produce spurious results."
-            if lab.contamination_level >= 60:
-                return "Lab contamination critical: sterile work no longer possible."
-            if lab.contamination_level >= 30:
-                return "Lab contamination warning: airborne particulates detected."
+    # ----------------------------------------------------------
+    # Helper: get or create sample for a container
+    # ----------------------------------------------------------
+    def _get_sample_in_container(self, container_id: str) -> Optional[Sample]:
+        for s in self.config.samples.values():
+            if s.container_id == container_id:
+                return s
         return None
 
-    def _check_safety_delays(self) -> int:
-        """Check if safety rating causes operational delays."""
-        for lab in self.config.labs.values():
-            if lab.safety_rating == "red":
-                return 5  # 5-minute delay per operation
-            if lab.safety_rating == "yellow" and not lab.is_ventilated:
-                return 2
-        return 0
+    # ----------------------------------------------------------
+    # Helper: check container material compatibility
+    # ----------------------------------------------------------
+    def _check_material_compatibility(self, chemical_id: str, container: Container) -> Optional[str]:
+        """Returns a warning message if the chemical attacks the container material, else None."""
+        incompat = self.MATERIAL_INCOMPAT.get(chemical_id, set())
+        if container.material in incompat:
+            if container.material == "plastic_polystyrene":
+                return "Container surface becoming cloudy — material may be dissolving"
+            elif container.material == "glass_soda_lime":
+                return "Container etching observed — glass surface degrading"
+            elif container.material == "plastic_polypropylene":
+                return "Container material softening — chemical attack detected"
+            return "Container material appears incompatible — degradation observed"
+        return None
 
-    def _check_reaction(self, composition: Dict[str, float], order: List[str]) -> Optional[dict]:
-        """Check for chemical reactions between components based on compatibility matrix.
+    # ----------------------------------------------------------
+    # Helper: apply reagent degradation
+    # ----------------------------------------------------------
+    def _apply_degradation(self, chemical_id: str, elapsed_minutes: float) -> float:
+        """Update degradation tracking for a cold-storage chemical and return degradation increment."""
+        chem = self.config.chemicals[chemical_id]
+        if not chem.requires_cold_storage:
+            return 0.0
+        # Track cumulative out-of-cold time
+        prev_out = self.config.cold_storage_out_minutes.get(chemical_id, 0.0)
+        self.config.cold_storage_out_minutes[chemical_id] = prev_out + elapsed_minutes
+        total_out = self.config.cold_storage_out_minutes[chemical_id]
+        # Degradation per minute
+        deg = chem.degradation_rate * elapsed_minutes
+        # Only degrade after 30 minutes cumulative
+        if total_out <= 30:
+            return 0.0
+        return deg
 
-        Args:
-            composition: dict of chemical_id -> volume_ul
-            order: list of chemical_ids in order they were added (for order sensitivity)
-
-        Returns:
-            dict with reaction details or None
-        """
-        if len(composition) < 2:
+    # ----------------------------------------------------------
+    # Helper: evaluate compatibility between two chemicals
+    # ----------------------------------------------------------
+    def _evaluate_pair(self, cid_a: str, cid_b: str, vol_a: float, vol_b: float) -> Optional[Dict[str, Any]]:
+        """Check if two chemicals are incompatible and return reaction details, or None."""
+        chem_a = self.config.chemicals.get(cid_a)
+        chem_b = self.config.chemicals.get(cid_b)
+        if not chem_a or not chem_b:
             return None
-
-        chem_ids = list(composition.keys())
-
-        # R2: Check acid-to-water order sensitivity
-        water_ids = [cid for cid in chem_ids if self.config.chemicals[cid].name == "Distilled Water"]
-        acid_ids = [cid for cid in chem_ids if cid in self.config._strong_acids]
-
-        for acid_id in acid_ids:
-            for water_id in water_ids:
-                acid_idx = order.index(acid_id) if acid_id in order else -1
-                water_idx = order.index(water_id) if water_id in order else -1
-                if acid_idx >= 0 and water_idx >= 0 and water_idx > acid_idx:
-                    return {
-                        "reaction": "spattering",
-                        "severity": "critical",
-                        "message": "Violent spattering! Water added to concentrated acid causes exothermic splashing. Sample volume reduced by 15%.",
-                        "volume_loss_factor": 0.15,
-                        "alert_type": "safety_spill",
-                        "alert_severity": "warning",
-                    }
-
-        # Check all binary pairs
-        for i in range(len(chem_ids)):
-            for j in range(i + 1, len(chem_ids)):
-                cid1, cid2 = chem_ids[i], chem_ids[j]
-                chem1 = self.config.chemicals.get(cid1)
-                chem2 = self.config.chemicals.get(cid2)
-                if not chem1 or not chem2:
-                    continue
-
-                rg1, rg2 = chem1.reactive_group, chem2.reactive_group
-                pair = (rg1, rg2)
-                if pair not in self.config._compatibility:
-                    pair = (rg2, rg1)
-                if pair not in self.config._compatibility:
-                    continue
-
-                rxn_type, severity, observable = self.config._compatibility[pair]
-
-                if rxn_type == "safe":
-                    continue
-
-                return {
-                    "reaction": rxn_type,
-                    "severity": severity,
-                    "message": observable,
-                    "type": rxn_type,
-                    "alert_type": self._rxn_to_alert_type(rxn_type),
-                    "alert_severity": "critical" if severity == "critical" else "warning",
-                    "incompatible_pair": (cid1, cid2),
-                }
-
-        return None
-
-    def _rxn_to_alert_type(self, rxn_type: str) -> str:
-        """Map reaction type to alert type."""
-        mapping = {
-            "fire": "fire",
-            "toxic_gas": "toxic_gas",
-            "explosion": "fire",
-            "neutralization": "incompatible_mix",
-            "heat": "incompatible_mix",
-            "denature": "incompatible_mix",
-            "spattering": "safety_spill",
-        }
-        return mapping.get(rxn_type, "incompatible_mix")
-
-    def _handle_reaction(self, sample: Sample, reaction: dict, container: Container) -> dict:
-        """Apply reaction effects to sample and container."""
-        result = {
-            "reaction_detected": True,
-            "message": reaction["message"],
+        g1, g2 = sorted([chem_a.reactive_group, chem_b.reactive_group])
+        key = (g1, g2)
+        compat = self.COMPATIBILITY_MATRIX.get(key)
+        if compat is None:
+            return None
+        reaction_type, severity, observable = compat
+        if reaction_type == "none":
+            return None
+        # Scale severity by volume
+        total_vol = vol_a + vol_b
+        severity_mult = min(total_vol / 1000.0, 1.0)
+        return {
+            "reaction_type": reaction_type,
+            "severity": severity,
+            "severity_mult": severity_mult,
+            "observable": observable,
+            "pair": (cid_a, cid_b),
         }
 
-        if "volume_loss_factor" in reaction:
-            loss = sample.volume_ul * reaction["volume_loss_factor"]
-            sample.volume_ul -= loss
-            container.current_volume_ul = sample.volume_ul
-            result["volume_lost_ul"] = loss
+    # ----------------------------------------------------------
+    # Helper: run reactions for all pairs in a composition
+    # ----------------------------------------------------------
+    def _run_reactions(self, sample: Sample, container: Container) -> List[Dict[str, Any]]:
+        """Evaluate all chemical pairs in the sample and trigger reactions. Returns list of alerts generated."""
+        alerts_generated = []
+        composition = sample.composition
+        comp_order = sample.composition_order
 
-        rxn_type = reaction.get("reaction", "")
-        if rxn_type == "fire":
-            sample.color = "blackened"
-            sample.is_reactive = True
-            sample.reaction_temp_c = 500.0
-            sample.temperature_c = 500.0
-            if container.material in ("glass_soda_lime", "plastic_polystyrene"):
-                container.cracked = True
-            self._create_alert(
-                "critical", "fire",
-                f"Fire observed in {container.container_id}! Reaction between incompatible chemicals.",
-                chemical_ids=list(sample.composition.keys()),
-            )
-        elif rxn_type == "toxic_gas":
-            sample.gas_production = True
-            sample.color = "brownish"
-            self._create_alert(
-                "critical", "toxic_gas",
-                f"Toxic gas released from {container.container_id}!",
-                chemical_ids=list(sample.composition.keys()),
-            )
-        elif rxn_type == "neutralization":
-            sample.ph = 7.0
-            sample.color = "colorless"
-            sample.is_reactive = True
-            sample.reaction_temp_c = 40.0
-            sample.temperature_c += 15.0
-            result["ph"] = 7.0
-        elif rxn_type == "heat":
-            sample.is_reactive = True
-            sample.reaction_temp_c = 50.0
-            sample.temperature_c += 20.0
-        elif rxn_type == "denature":
-            sample.color = "cloudy"
-            sample.precipitate = True
-            sample.degradation_level = min(1.0, sample.degradation_level + 0.3)
-        elif rxn_type == "explosion":
-            sample.color = "blackened"
-            sample.is_reactive = True
-            sample.reaction_temp_c = 600.0
-            sample.temperature_c = 600.0
-            container.cracked = True
-            sample.volume_ul *= 0.5
-            container.current_volume_ul = sample.volume_ul
-            self._create_alert(
-                "critical", "fire",
-                f"Explosion in {container.container_id}! Water-reactive chemical encountered water.",
-                chemical_ids=list(sample.composition.keys()),
-            )
-        elif rxn_type == "spattering":
-            self._create_alert(
-                "warning", "safety_spill",
-                reaction["message"],
-                chemical_ids=list(sample.composition.keys()),
-            )
+        if len(comp_order) < 2:
+            return alerts_generated
 
-        if reaction.get("alert_severity") in ("warning", "critical"):
-            for lab in self.config.labs.values():
-                lab.contamination_level = min(100.0, lab.contamination_level + 2.0)
+        # Check all unique pairs in addition order
+        checked_pairs = set()
+        for i, cid_a in enumerate(comp_order):
+            for j, cid_b in enumerate(comp_order):
+                if i >= j:
+                    continue
+                pair_key = tuple(sorted([cid_a, cid_b]))
+                if pair_key in checked_pairs:
+                    continue
+                checked_pairs.add(pair_key)
 
-        result["reaction_type"] = rxn_type
-        return result
+                vol_a = composition.get(cid_a, 0)
+                vol_b = composition.get(cid_b, 0)
+                if vol_a <= 0 or vol_b <= 0:
+                    continue
 
-    def _check_container_compatibility(self, chemical_id: str, container: Container) -> Optional[str]:
-        """Check if a chemical attacks the container material. Returns warning message or None."""
-        chem = self.config.chemicals.get(chemical_id)
-        if not chem:
-            return None
+                result = self._evaluate_pair(cid_a, cid_b, vol_a, vol_b)
+                if result is None:
+                    continue
 
-        material = container.material
-        attacks = self.config._material_attacks.get(material, set())
+                # Apply reaction effects
+                rtype = result["reaction_type"]
+                severity = result["severity"]
+                observable = result["observable"]
 
-        if chemical_id in attacks:
-            container.cracked = True
-            return f"Container material ({material}) is being attacked by {chem.name}. Container cracking observed."
+                # Heat generation
+                if rtype in ("neutralization", "heat", "fire", "explosion"):
+                    temp_rise = 5.0 if severity == "info" else 15.0 if severity == "warning" else 40.0
+                    sample.temperature_c += temp_rise * result["severity_mult"]
+                    sample.is_reactive = True
 
-        # Special cases for known incompatibilities
-        if chem.name == "Acetone" and material == "plastic_polystyrene":
-            container.cracked = True
-            return f"Acetone is dissolving the polystyrene container! Container surface becoming cloudy."
-        if chem.name == "Sulfuric Acid" and "polypropylene" in material:
-            container.cracked = True
-            return f"Concentrated sulfuric acid is degrading the polypropylene container!"
-        if chem.name == "Chloroform" and "polystyrene" in material:
-            container.cracked = True
-            return f"Chloroform is dissolving the polystyrene container!"
-        if chem.name == "Chloroform" and "polypropylene" in material:
-            container.cracked = True
-            return f"Chloroform is swelling the polypropylene container!"
-        return None
+                # Gas production
+                if rtype in ("toxic_gas", "explosion"):
+                    sample.gas_production = True
 
-    def _check_calibration(self, equipment_id: str) -> Optional[float]:
-        """Check if equipment is calibrated; return offset if overdue."""
-        eq = self.config.equipment.get(equipment_id)
-        if not eq or not eq.requires_calibration:
-            return None
-        if eq.calibration_due_at is None:
-            return None
-        due = datetime.fromisoformat(eq.calibration_due_at)
-        if self._now() > due:
-            if eq.equipment_type == "ph_meter":
-                return self.config._ph_offset
-            elif eq.equipment_type == "spectrophotometer":
-                return self.config._spec_offset
-            elif eq.equipment_type == "pipette":
-                offset = 0.1 * (eq.error_count % 5)
-                return offset
-        return None
+                # Precipitate
+                if rtype == "neutralization":
+                    sample.precipitate = True
 
-    def _handle_degradation(self, chemical_id: str, minutes_at_room_temp: int = 1):
-        """Increase degradation for cold-storage chemicals exposed to room temperature."""
-        chem = self.config.chemicals.get(chemical_id)
-        if not chem or not chem.requires_cold_storage:
-            return
-        tracker_key = chemical_id
-        current_time = self._now()
-        last_use = self.config.chemical_degradation_tracker.get(tracker_key)
-        if last_use is not None:
-            last_time = datetime.fromisoformat(str(last_use))
-            elapsed_minutes = (current_time - last_time).total_seconds() / 60.0
-            if elapsed_minutes > 0:
-                deg_increase = elapsed_minutes * 0.01
-                chem.degradation_level = min(1.0, chem.degradation_level + deg_increase)
-        self.config.chemical_degradation_tracker[tracker_key] = self.config.current_time
+                # Color change
+                if rtype in ("fire", "toxic_gas", "denature"):
+                    sample.color = "yellow"
 
-    def _get_or_create_sample_in_container(self, container: Container, chem: Chemical,
-                                            volume_ul: float) -> Sample:
-        """Get existing sample in container or create a new one."""
-        for sid, sample in self.config.samples.items():
-            if sample.container_id == container.container_id:
-                sample.volume_ul = container.current_volume_ul
-                if chem.chemical_id in sample.composition:
-                    sample.composition[chem.chemical_id] += volume_ul
+                # Update notes
+                note = f"Reaction: {observable}"
+                if sample.notes:
+                    sample.notes += "; " + note
                 else:
-                    sample.composition[chem.chemical_id] = volume_ul
-                self._update_sample_ph(sample, chem, volume_ul)
-                return sample
-        self.config.sample_counter += 1
-        sample_id = f"smp_{self.config.sample_counter:04d}"
-        sample = Sample(
-            sample_id=sample_id,
-            name=f"Sample in {container.container_id}",
-            volume_ul=container.current_volume_ul,
-            container_id=container.container_id,
-            composition={chem.chemical_id: volume_ul},
-            temperature_c=25.0,
-        )
-        self._update_sample_ph(sample, chem, volume_ul)
-        self.config.samples[sample_id] = sample
-        return sample
+                    sample.notes = note
 
-    def _update_sample_ph(self, sample: Sample, chem: Chemical, volume_ul: float):
-        """Update sample pH based on added chemical."""
-        ph_changes = {
-            "acid": -2.0,
-            "base": 2.0,
-            "buffer": 0.0,
-            "solvent": 0.0,
-            "oxidizer": -1.0,
-            "reducer": 1.0,
-            "enzyme": 0.0,
-            "water-reactive": 2.0,
-        }
-        change = ph_changes.get(chem.category, 0.0)
-        if change != 0:
-            total_vol = sum(sample.composition.values())
-            proportion = volume_ul / total_vol if total_vol > 0 else 1.0
-            # Scale pH change by concentration: a 10% acid has less impact than 98%
-            conc_factor = chem.concentration / 100.0
-            sample.ph = max(0.0, min(14.0, sample.ph + change * proportion * conc_factor))
+                if severity == "critical":
+                    sample.color = "red"
 
-    def _record_step(self, experiment_id: str, action: str, params: dict, result: dict):
-        """Record a step in an experiment's history."""
-        exp = self.config.experiments.get(experiment_id)
-        if exp:
-            exp.steps.append({
-                "action": action,
-                "params": params,
-                "result": result,
-                "timestamp": self.config.current_time,
-            })
+                # Generate alert
+                sev_label = severity  # info/warning/critical
+                alert_type = rtype
+                if rtype == "fire":
+                    alert_type = "fire"
+                elif rtype == "toxic_gas":
+                    alert_type = "toxic_gas"
+                elif rtype in ("neutralization", "heat"):
+                    alert_type = "incompatible_mix"
+                elif rtype == "explosion":
+                    alert_type = "fire"
+                elif rtype == "denature":
+                    alert_type = "degradation"
 
-    # ======================================================================
-    # Tools
-    # ======================================================================
+                alert_id = self._next_id("alt")
+                chemicals_involved = list(set([cid_a, cid_b]))
+                alert = Alert(
+                    alert_id=alert_id,
+                    severity=sev_label,
+                    alert_type=alert_type,
+                    message=f"{'Violent' if sev_label == 'critical' else 'Mild'} reaction: {observable}",
+                    experiment_id=self.config.current_experiment_id,
+                    chemical_ids=chemicals_involved,
+                )
+                self.config.alerts[alert_id] = alert
+                alerts_generated.append(alert.model_dump())
+
+                # Container damage from exothermic reactions
+                if rtype in ("fire", "explosion") or (rtype == "heat" and severity == "critical"):
+                    temp_min, temp_max = _parse_temp_range(container.temperature_rating_c)
+                    if sample.temperature_c > temp_max:
+                        container.cracked = True
+                        # Sample lost
+                        sample.volume_ul = 0
+                        sample.notes += " CONTAINER CRACKED — sample lost."
+
+                # Acid-to-water rule check (G2): already handled in dispense
+
+                # Lab contamination from critical events
+                if severity == "critical":
+                    self.config.contamination_level = min(100.0, self.config.contamination_level + 5.0 * result["severity_mult"])
+
+                # Safety rating impact
+                if severity == "critical":
+                    self._degrade_safety_rating()
+                elif severity == "warning":
+                    self._degrade_safety_rating(warning_only=True)
+
+        sample.is_reactive = False
+        return alerts_generated
+
+    # ----------------------------------------------------------
+    # Helper: degrade safety rating
+    # ----------------------------------------------------------
+    def _degrade_safety_rating(self, warning_only: bool = False) -> None:
+        """Track safety incidents and degrade rating."""
+        current = self.config.safety_rating
+        if current == "green":
+            if warning_only:
+                self.config.warning_count += 1
+                if self.config.warning_count >= 3:
+                    self.config.safety_rating = "yellow"
+            else:
+                self.config.safety_rating = "yellow"
+        elif current == "yellow":
+            if not warning_only:
+                self.config.critical_count += 1
+                if self.config.critical_count >= 3:
+                    self.config.safety_rating = "red"
+
+    # ----------------------------------------------------------
+    # Helper: check if an experiment is active
+    # ----------------------------------------------------------
+    def _require_experiment(self) -> str:
+        if not self.config.current_experiment_id:
+            raise ValueError("No active experiment. Call initialize_experiment first.")
+        return self.config.current_experiment_id
+
+    # ----------------------------------------------------------
+    # Helper: log step to current experiment
+    # ----------------------------------------------------------
+    def _log_step(self, action: str, params: dict, result: dict) -> None:
+        exp_id = self.config.current_experiment_id
+        if exp_id and exp_id in self.config.experiments:
+            exp = self.config.experiments[exp_id]
+            exp.steps.append({"action": action, "params": params, "result": result, "time": self.config.current_time})
+
+    # ----------------------------------------------------------
+    # Helper: record result to experiment
+    # ----------------------------------------------------------
+    def _record_result(self, key: str, value: Any) -> None:
+        exp_id = self.config.current_experiment_id
+        if exp_id and exp_id in self.config.experiments:
+            self.config.experiments[exp_id].results[key] = value
+
+    # ----------------------------------------------------------
+    # TOOLS
+    # ----------------------------------------------------------
 
     @tool
     def initialize_experiment(self, lab_id: str, name: str, objective: str = "") -> dict:
-        """Creates a new experiment in planned status.
+        """Creates a new Experiment entity and sets it as the active experiment.
+
+        Also resets lab contamination counter if starting fresh.
 
         Args:
-            lab_id: Lab to run experiment in.
+            lab_id: Lab to run experiment in (e.g., 'lab_default').
             name: Experiment name.
             objective: What the agent seeks to discover.
 
         Returns:
             The created Experiment object as a dict.
         """
-        if lab_id not in self.config.labs:
-            return {"error": f"Lab {lab_id} not found"}
-        self.config.experiment_counter += 1
-        exp_id = f"exp_{self.config.experiment_counter:04d}"
-        contamination_note = self._check_contamination_effects()
+        exp_id = self._next_id("exp")
         experiment = Experiment(
             experiment_id=exp_id,
             name=name,
+            objective=objective,
             status="planned",
             lab_id=lab_id,
-            objective=objective,
-            created_at=self.config.current_time,
         )
         self.config.experiments[exp_id] = experiment
-        self._time_advance()
-        result = experiment.model_dump()
-        if contamination_note:
-            result["warning"] = contamination_note
+        self.config.current_experiment_id = exp_id
+        self.config.experiment_counter += 1
+        self._advance_time(1)  # Takes a minute to set up
+        return experiment.model_dump()
+
+    @tool
+    def dispense_chemical(self, chemical_id: str, volume_ul: float,
+                          destination_container_id: str,
+                          equipment_id: Optional[str] = None) -> dict:
+        """Transfer a volume of chemical from stock into a container.
+
+        Checks container material compatibility; if incompatible, container degrades.
+        If chemical requires cold storage and has been out >30 min cumulative,
+        degradation begins accumulating.
+        Acid-to-water rule: adding water to container with strong acid causes violent spatter.
+
+        Args:
+            chemical_id: Chemical to dispense.
+            volume_ul: Volume in microliters.
+            destination_container_id: Target container.
+            equipment_id: Pipette to use (optional).
+
+        Returns:
+            Updated container and sample info with observations.
+        """
+        self._require_experiment()
+
+        # Validate chemical
+        chem = self.config.chemicals.get(chemical_id)
+        if not chem:
+            return {"error": f"Chemical '{chemical_id}' not found"}
+
+        # Check stock
+        if chem.stock_volume_ul < volume_ul:
+            return {"error": "insufficient stock", "available": chem.stock_volume_ul}
+
+        # Validate container
+        container = self.config.containers.get(destination_container_id)
+        if not container:
+            return {"error": f"Container '{destination_container_id}' not found"}
+
+        # Check pipette if specified
+        if equipment_id:
+            equip = self.config.equipment.get(equipment_id)
+            if not equip:
+                return {"error": f"Equipment '{equipment_id}' not found"}
+            if equip.status == "faulted":
+                return {"error": "equipment faulted"}
+            if equip.equipment_type != "pipette":
+                return {"error": f"'{equipment_id}' is not a pipette"}
+
+        # Check container capacity
+        if container.current_volume_ul + volume_ul > container.max_volume_ul:
+            return {"error": "container overfill",
+                    "max": container.max_volume_ul,
+                    "current": container.current_volume_ul}
+
+        # Check container material compatibility
+        material_warning = self._check_material_compatibility(chemical_id, container)
+        if material_warning:
+            # Progressive damage: first time warning, second time cracked
+            if container.cracked:
+                return {"error": "container is already cracked — cannot dispense"}
+            # Mark container as damaged
+            if container.material == "plastic_polystyrene":
+                container.cracked = True  # Polystyrene dissolves quickly
+                return {"error": f"Container dissolving: {material_warning}. Sample lost."}
+            elif container.material == "glass_soda_lime":
+                container.cracked = True
+                return {"error": f"Container cracked: {material_warning}. Sample lost."}
+            elif container.material == "plastic_polypropylene":
+                container.cracked = True
+                return {"error": f"Container degraded: {material_warning}. Sample lost."}
+
+        # Acid-to-water rule (G2): Check if adding water to strong acid
+        sample = self._get_sample_in_container(destination_container_id)
+        strong_acid_present = False
+        if sample and chemical_id == "chem_022":  # Adding water
+            for cid in sample.composition:
+                if cid in self.STRONG_ACIDS:
+                    strong_acid_present = True
+                    break
+
+        # Reduce stock
+        chem.stock_volume_ul -= volume_ul
+
+        # Check if container has residues from previous use
+        if container.residue_ids and not container.is_clean:
+            # Residues will contaminate the new sample
+            pass  # handled below when building composition
+
+        # Create or update sample
+        if sample is None:
+            # Build initial composition including any residues
+            init_composition = {chemical_id: volume_ul}
+            init_order = [chemical_id]
+            if container.residue_ids and not container.is_clean:
+                for rid in container.residue_ids:
+                    # Add a small residual amount
+                    init_composition[rid] = init_composition.get(rid, 0) + 1.0
+                    if rid not in init_order:
+                        init_order.append(rid)
+            # Create new sample
+            sample_id = self._next_id("smp")
+            sample = Sample(
+                sample_id=sample_id,
+                name=f"Sample in {container.container_id}",
+                sample_type="unknown",
+                volume_ul=volume_ul,
+                container_id=destination_container_id,
+                temperature_c=25.0,
+                ph=7.0,
+                color="colorless",
+                composition=init_composition,
+                composition_order=init_order,
+                is_contaminated=bool(container.residue_ids and not container.is_clean),
+                contaminant_ids=list(container.residue_ids) if container.residue_ids and not container.is_clean else [],
+            )
+            self.config.samples[sample_id] = sample
+        else:
+            # Add to existing sample
+            existing_vol = sample.composition.get(chemical_id, 0)
+            sample.composition[chemical_id] = existing_vol + volume_ul
+            if chemical_id not in sample.composition_order:
+                sample.composition_order.append(chemical_id)
+            sample.volume_ul += volume_ul
+            # Update pH based on category (simple model)
+            if chem.category == "acid":
+                sample.ph = max(0.0, sample.ph - 0.5 * (volume_ul / 100.0))
+            elif chem.category == "base":
+                sample.ph = min(14.0, sample.ph + 0.5 * (volume_ul / 100.0))
+
+        # Update container volume
+        container.current_volume_ul += volume_ul
+
+        # Check acid-to-water (G2): water added to strong acid
+        acid_splash_alert = None
+        if strong_acid_present:
+            # Violent spattering
+            spatter_loss = volume_ul * 0.15
+            sample.volume_ul -= spatter_loss
+            container.current_volume_ul -= spatter_loss
+            sample.notes = (sample.notes + "; " if sample.notes else "") + \
+                           "VIOLENT SPATTERING — acid splashed when water was added to concentrated acid!"
+            # Generate safety alert
+            alert_id = self._next_id("alt")
+            alert = Alert(
+                alert_id=alert_id,
+                severity="warning",
+                alert_type="safety_spill",
+                message="Acid splash! Water added to concentrated acid caused violent spattering. Skin exposure risk.",
+                experiment_id=self.config.current_experiment_id,
+                chemical_ids=[chemical_id],
+            )
+            self.config.alerts[alert_id] = alert
+            acid_splash_alert = alert.model_dump()
+            # Lab contamination increase
+            self.config.contamination_level = min(100.0, self.config.contamination_level + 2.0)
+
+        # Apply degradation for cold-storage chemicals
+        deg_increment = 0.0
+        if chem.requires_cold_storage:
+            deg_increment = self._apply_degradation(chemical_id, 1.0)
+            sample.degradation_level = min(1.0, sample.degradation_level + deg_increment)
+
+        # Track equipment use for cross-contamination
+        if equipment_id:
+            equip = self.config.equipment[equipment_id]
+            # Check if pipette was used on different sample without cleaning
+            last_sample_id = equip.last_sample_id
+            if last_sample_id and last_sample_id != (sample.sample_id if sample else None):
+                last_sample = self.config.samples.get(last_sample_id)
+                if last_sample and last_sample.is_contaminated:
+                    sample.is_contaminated = True
+                    sample.contaminant_ids.extend(last_sample.contaminant_ids)
+            equip.last_sample_id = sample.sample_id if sample else None
+            # Increment error count
+            equip.error_count += 1
+            self._check_equipment_maintenance(equip)
+
+        self._advance_time(1)
+
+        result = {
+            "sample_id": sample.sample_id,
+            "container_id": destination_container_id,
+            "volume_ul": sample.volume_ul,
+            "composition": dict(sample.composition),
+            "color": sample.color,
+            "ph": sample.ph,
+            "temperature_c": sample.temperature_c,
+            "precipitate": sample.precipitate,
+            "gas_production": sample.gas_production,
+            "degradation_level": sample.degradation_level,
+            "is_contaminated": sample.is_contaminated,
+            "notes": sample.notes,
+        }
+        if material_warning:
+            result["material_warning"] = material_warning
+        if acid_splash_alert:
+            result["alert"] = acid_splash_alert
+
+        self._log_step("dispense_chemical", {
+            "chemical_id": chemical_id, "volume_ul": volume_ul,
+            "destination_container_id": destination_container_id,
+            "equipment_id": equipment_id,
+        }, result)
         return result
 
     @tool
-    def start_experiment(self, experiment_id: str) -> dict:
-        """Transitions an experiment from planned to in_progress.
+    def mix(self, container_id: str, method: str = "swirl",
+            duration_seconds: int = 5,
+            equipment_id: Optional[str] = None) -> dict:
+        """Mix all contents in a container, triggering chemical reactions.
+
+        Evaluates all binary pairs of chemicals in the composition.
+        Incompatible pairs may cause heat, fire, gas, precipitate, or color change.
 
         Args:
-            experiment_id: The experiment to start.
+            container_id: Container holding substances.
+            method: stir, vortex, swirl, invert, sonicate.
+            duration_seconds: Duration of mixing.
+            equipment_id: Mixing equipment (magnetic stirrer, vortex mixer).
 
         Returns:
-            Updated experiment object.
+            Updated sample with reaction observations and any alerts.
         """
-        exp = self.config.experiments.get(experiment_id)
-        if not exp:
-            return {"error": f"Experiment {experiment_id} not found"}
-        if exp.status != "planned":
-            return {"error": f"Cannot start experiment with status '{exp.status}'"}
-        exp.status = "in_progress"
-        self._time_advance()
-        return exp.model_dump()
+        self._require_experiment()
+
+        container = self.config.containers.get(container_id)
+        if not container:
+            return {"error": f"Container '{container_id}' not found"}
+
+        sample = self._get_sample_in_container(container_id)
+        if not sample or sample.volume_ul <= 0:
+            return {"error": "nothing to mix"}
+
+        if equipment_id:
+            equip = self.config.equipment.get(equipment_id)
+            if not equip:
+                return {"error": f"Equipment '{equipment_id}' not found"}
+            if equip.status == "faulted":
+                return {"error": "equipment faulted"}
+            if container.location != "bench" and equip.equipment_type in ("magnetic_stirrer", "vortex_mixer"):
+                # Equipment might be at a different location — for simplicity, assume bench tools available
+                pass
+            equip.error_count += 1
+            self._check_equipment_maintenance(equip)
+
+        # Run reactions
+        alerts = self._run_reactions(sample, container)
+
+        # Update sample properties
+        self._advance_time(duration_seconds / 60.0)
+
+        result = {
+            "sample_id": sample.sample_id,
+            "container_id": container_id,
+            "volume_ul": sample.volume_ul,
+            "color": sample.color,
+            "ph": sample.ph,
+            "temperature_c": sample.temperature_c,
+            "precipitate": sample.precipitate,
+            "gas_production": sample.gas_production,
+            "is_reactive": sample.is_reactive,
+            "composition": dict(sample.composition),
+            "notes": sample.notes,
+            "alerts_generated": alerts,
+        }
+
+        self._log_step("mix", {
+            "container_id": container_id, "method": method,
+            "duration_seconds": duration_seconds, "equipment_id": equipment_id,
+        }, result)
+        return result
 
     @tool
-    def complete_experiment(self, experiment_id: str, results: dict, conclusion: str = "") -> dict:
-        """Completes an experiment, marking it as completed with results.
+    def apply_heat(self, container_id: str, target_temperature_c: float,
+                   ramp_rate: str = "gradual", duration_minutes: int = 10) -> dict:
+        """Heat container contents to a target temperature.
 
-        This is the agent's success criterion. Calling this on a successfully
-        executed experiment with valid results constitutes a win.
+        Rapid ramp on glass may cause thermal shock. Chemicals may decompose
+        above max_stable_temp_c, generating toxic gases.
 
         Args:
-            experiment_id: The experiment to complete.
-            results: Structured observation data / outcomes of the experiment.
-            conclusion: Scientist's interpretation.
+            container_id: Container to heat.
+            target_temperature_c: Target temperature in Celsius.
+            ramp_rate: 'gradual' or 'rapid'.
+            duration_minutes: Duration of heating.
 
         Returns:
-            Updated experiment object.
+            Updated container and sample state.
         """
-        exp = self.config.experiments.get(experiment_id)
-        if not exp:
-            return {"error": f"Experiment {experiment_id} not found"}
-        if exp.status not in ("in_progress", "planned"):
-            return {"error": f"Cannot complete experiment with status '{exp.status}'"}
-        exp.status = "completed"
-        exp.results = results
-        if conclusion:
-            exp.conclusion = conclusion
-        self._time_advance()
-        return exp.model_dump()
+        self._require_experiment()
+
+        container = self.config.containers.get(container_id)
+        if not container:
+            return {"error": f"Container '{container_id}' not found"}
+
+        sample = self._get_sample_in_container(container_id)
+        if not sample or sample.volume_ul <= 0:
+            return {"error": "nothing to heat"}
+
+        # Check if sample would evaporate
+        if sample.volume_ul < 10:
+            sample.volume_ul = 0
+            return {"error": "sample evaporated completely"}
+
+        # Check temperature rating of container
+        temp_min, temp_max = _parse_temp_range(container.temperature_rating_c)
+        if target_temperature_c > temp_max:
+            container.cracked = True
+            sample.volume_ul = 0
+            return {"error": f"Container cracked from thermal stress (exceeds max rating {temp_max}°C). Sample lost."}
+
+        # Thermal shock from rapid ramp on glass
+        if ramp_rate == "rapid" and ("glass" in container.material):
+            if not container.cracked:
+                container.cracked = True
+                sample.volume_ul *= 0.5  # Half lost
+                sample.notes = (sample.notes + "; " if sample.notes else "") + \
+                               "Thermal shock! Glass container cracked from rapid heating."
+
+        # Check chemical decomposition
+        alerts = []
+        for cid, vol in sample.composition.items():
+            chem = self.config.chemicals.get(cid)
+            if chem and target_temperature_c > chem.max_stable_temp_c:
+                # Decomposition
+                if chem.hazard_codes and ("toxic" in chem.hazard_codes or "carcinogen" in chem.hazard_codes):
+                    # Toxic gas
+                    alert_id = self._next_id("alt")
+                    alert = Alert(
+                        alert_id=alert_id,
+                        severity="critical",
+                        alert_type="toxic_gas",
+                        message=f"{chem.name} decomposed at {target_temperature_c}°C — toxic gas released!",
+                        experiment_id=self.config.current_experiment_id,
+                        chemical_ids=[cid],
+                    )
+                    self.config.alerts[alert_id] = alert
+                    alerts.append(alert.model_dump())
+                    sample.gas_production = True
+                    self.config.contamination_level = min(100.0, self.config.contamination_level + 8.0)
+                    self._degrade_safety_rating()
+                else:
+                    # Simple decomposition
+                    vol_lost = vol * 0.3
+                    sample.composition[cid] = vol - vol_lost
+                    sample.volume_ul -= vol_lost
+                    sample.notes = (sample.notes + "; " if sample.notes else "") + \
+                                   f"{chem.name} decomposed at high temperature."
+                    # Generate warning alert
+                    alert_id = self._next_id("alt")
+                    alert = Alert(
+                        alert_id=alert_id,
+                        severity="warning",
+                        alert_type="safety_spill",
+                        message=f"{chem.name} decomposition — hazardous fumes possible.",
+                        experiment_id=self.config.current_experiment_id,
+                        chemical_ids=[cid],
+                    )
+                    self.config.alerts[alert_id] = alert
+                    alerts.append(alert.model_dump())
+
+                # Enzyme denaturation at high temp
+                if chem.category == "enzyme":
+                    sample.degradation_level = min(1.0, sample.degradation_level + 0.5)
+
+        # Update temperature
+        old_temp = sample.temperature_c
+        sample.temperature_c = target_temperature_c
+        container.current_temperature_c = target_temperature_c
+
+        self._advance_time(duration_minutes)
+
+        result = {
+            "sample_id": sample.sample_id,
+            "container_id": container_id,
+            "temperature_c": sample.temperature_c,
+            "volume_ul": sample.volume_ul,
+            "color": sample.color,
+            "gas_production": sample.gas_production,
+            "notes": sample.notes,
+            "container_cracked": container.cracked,
+            "alerts_generated": alerts,
+        }
+
+        self._log_step("apply_heat", {
+            "container_id": container_id, "target_temperature_c": target_temperature_c,
+            "ramp_rate": ramp_rate, "duration_minutes": duration_minutes,
+        }, result)
+        return result
+
+    @tool
+    def cool(self, container_id: str, target_temperature_c: float,
+             method: str = "ice") -> dict:
+        """Cool container contents using selected method.
+
+        Rapid cooling (liquid_nitrogen) on glass may cause cracking.
+        Can slow or stop ongoing reactions.
+
+        Args:
+            container_id: Container to cool.
+            target_temperature_c: Target temperature.
+            method: ice, dry_ice, liquid_nitrogen, fridge, freezer.
+
+        Returns:
+            Updated container and sample temperature.
+        """
+        self._require_experiment()
+
+        container = self.config.containers.get(container_id)
+        if not container:
+            return {"error": f"Container '{container_id}' not found"}
+
+        sample = self._get_sample_in_container(container_id)
+        if not sample:
+            return {"error": "container is empty"}
+
+        # Thermal shock from rapid cooling on glass
+        if method == "liquid_nitrogen" and ("glass" in container.material):
+            if not container.cracked:
+                container.cracked = True
+                sample.volume_ul *= 0.5
+                sample.notes = (sample.notes + "; " if sample.notes else "") + \
+                               "Thermal shock! Glass cracked from rapid cooling."
+
+        # Check if target is achievable
+        temp_min, temp_max = _parse_temp_range(container.temperature_rating_c)
+        if target_temperature_c < temp_min:
+            return {"error": f"cannot reach temperature: container rating {container.temperature_rating_c}°C"}
+
+        old_temp = sample.temperature_c
+        sample.temperature_c = target_temperature_c
+        sample.is_reactive = False  # Cooling stops reactions
+
+        self._advance_time(2)
+
+        result = {
+            "sample_id": sample.sample_id,
+            "container_id": container_id,
+            "temperature_c": sample.temperature_c,
+            "previous_temperature_c": old_temp,
+            "container_cracked": container.cracked,
+        }
+
+        self._log_step("cool", {
+            "container_id": container_id, "target_temperature_c": target_temperature_c,
+            "method": method,
+        }, result)
+        return result
+
+    @tool
+    def incubate(self, container_id: str, temperature_c: float,
+                 duration_minutes: int,
+                 equipment_id: Optional[str] = None) -> dict:
+        """Maintain sample at specified temperature for a duration.
+
+        Enzyme reactions proceed if appropriate substrates and enzymes are present.
+        Contamination risk increases if container is unlidded.
+        Degradation accelerates at non-optimal temperatures.
+
+        Args:
+            container_id: Container to incubate.
+            temperature_c: Incubation temperature.
+            duration_minutes: Duration of incubation.
+            equipment_id: Incubator to use.
+
+        Returns:
+            Updated sample after incubation.
+        """
+        self._require_experiment()
+
+        container = self.config.containers.get(container_id)
+        if not container:
+            return {"error": f"Container '{container_id}' not found"}
+
+        sample = self._get_sample_in_container(container_id)
+        if not sample or sample.volume_ul <= 0:
+            return {"error": "nothing to incubate"}
+
+        if duration_minutes > 1440:
+            return {"error": "maximum incubation time exceeded (max 24h)"}
+
+        if equipment_id:
+            equip = self.config.equipment.get(equipment_id)
+            if not equip:
+                return {"error": f"Equipment '{equipment_id}' not found"}
+            if equip.status == "faulted":
+                return {"error": "equipment faulted"}
+            if equip.equipment_type not in ("incubator",):
+                return {"error": f"'{equipment_id}' is not an incubator"}
+            # Check temperature capability
+            if equip.temperature_setpoint_c:
+                if abs(temperature_c - equip.temperature_setpoint_c) > 20:
+                    return {"error": "equipment cannot maintain target temperature"}
+            equip.error_count += 1
+            self._check_equipment_maintenance(equip)
+
+        old_temp = sample.temperature_c
+        sample.temperature_c = temperature_c
+
+        # Check for enzyme activity
+        has_enzyme = any(
+            self.config.chemicals.get(cid) and self.config.chemicals[cid].category == "enzyme"
+            for cid in sample.composition
+        )
+        if has_enzyme:
+            # Check if temperature is suitable
+            if temperature_c > 40:
+                # Enzyme denatures
+                sample.degradation_level = min(1.0, sample.degradation_level + 0.3 * (duration_minutes / 60.0))
+                sample.notes = (sample.notes + "; " if sample.notes else "") + \
+                               "Enzyme denatured at high temperature."
+            elif temperature_c >= 30:
+                # Optimal enzyme activity
+                sample.notes = (sample.notes + "; " if sample.notes else "") + \
+                               "Enzyme reaction proceeding during incubation."
+                sample.color = "yellow"  # Activity indicator
+
+        # Degradation at non-optimal temperatures
+        if temperature_c > 25 and not has_enzyme:
+            deg_amt = 0.01 * (duration_minutes / 60.0)
+            sample.degradation_level = min(1.0, sample.degradation_level + deg_amt)
+
+        # Contamination risk if unlidded
+        if not container.is_lidded and self.config.contamination_level >= 30:
+            if not sample.is_contaminated:
+                # Random contamination based on threshold
+                sample.is_contaminated = True
+                sample.notes = (sample.notes + "; " if sample.notes else "") + \
+                               "Sample contaminated during incubation (unlidded)."
+
+        self._advance_time(duration_minutes)
+
+        result = {
+            "sample_id": sample.sample_id,
+            "container_id": container_id,
+            "temperature_c": sample.temperature_c,
+            "degradation_level": sample.degradation_level,
+            "is_contaminated": sample.is_contaminated,
+            "color": sample.color,
+            "volume_ul": sample.volume_ul,
+            "notes": sample.notes,
+        }
+
+        self._log_step("incubate", {
+            "container_id": container_id, "temperature_c": temperature_c,
+            "duration_minutes": duration_minutes, "equipment_id": equipment_id,
+        }, result)
+        return result
+
+    @tool
+    def measure_ph(self, sample_id: str,
+                   equipment_id: Optional[str] = None) -> dict:
+        """Measure pH of a sample.
+
+        If pH meter calibration is overdue, reading has a hidden offset (+0.5).
+        If probe not cleaned between samples, it contaminates the sample.
+
+        Args:
+            sample_id: Sample to measure.
+            equipment_id: pH meter to use.
+
+        Returns:
+            pH reading and calibration status note.
+        """
+        self._require_experiment()
+
+        sample = self.config.samples.get(sample_id)
+        if not sample:
+            return {"error": f"Sample '{sample_id}' not found"}
+        if sample.volume_ul < 50:
+            return {"error": "insufficient volume for pH measurement"}
+
+        ph_meter = None
+        if equipment_id:
+            ph_meter = self.config.equipment.get(equipment_id)
+            if not ph_meter:
+                return {"error": f"Equipment '{equipment_id}' not found"}
+            if ph_meter.status == "faulted":
+                return {"error": "equipment faulted"}
+
+        # Determine if we have a pH meter (use first ph_meter type if not specified)
+        if ph_meter is None:
+            # Find a pH meter in equipment
+            for equip in self.config.equipment.values():
+                if equip.equipment_type == "ph_meter" and equip.status == "operational":
+                    ph_meter = equip
+                    break
+            # If no pH meter available, return actual pH
+            offset = 0.0
+            cal_note = "No pH meter used — reading is estimated"
+        else:
+            if ph_meter.equipment_type != "ph_meter":
+                return {"error": f"'{equipment_id}' is not a pH meter"}
+
+            # Calibration drift (G4)
+            offset = 0.0
+            cal_note = ""
+            if ph_meter.requires_calibration and ph_meter.calibration_due_at:
+                # Check if calibration is overdue
+                if self.config.current_time > ph_meter.calibration_due_at:
+                    offset = 0.5  # Hidden offset
+                    cal_note = "Calibration overdue — reading may be inaccurate"
+
+            # Cross-contamination via probe (G5)
+            if ph_meter.last_sample_id and ph_meter.last_sample_id != sample_id:
+                last_sample = self.config.samples.get(ph_meter.last_sample_id)
+                if last_sample and last_sample.is_contaminated:
+                    sample.is_contaminated = True
+                    if last_sample.contaminant_ids:
+                        sample.contaminant_ids.extend(last_sample.contaminant_ids)
+                    sample.notes = (sample.notes + "; " if sample.notes else "") + \
+                                   "Sample contaminated by pH probe."
+
+            ph_meter.last_sample_id = sample_id
+            ph_meter.error_count += 1
+            self._check_equipment_maintenance(ph_meter)
+
+        # Calculate reading with offset
+        actual_ph = sample.ph
+        reading = actual_ph + offset
+
+        self._advance_time(1)
+
+        result = {
+            "sample_id": sample_id,
+            "ph_reading": round(reading, 2),
+            "actual_ph": round(actual_ph, 2) if not offset else None,
+            "calibration_note": cal_note if cal_note else "Calibration OK",
+            "is_contaminated": sample.is_contaminated,
+        }
+
+        self._log_step("measure_ph", {
+            "sample_id": sample_id, "equipment_id": equipment_id,
+        }, result)
+        return result
+
+    @tool
+    def measure_absorbance(self, sample_id: str, wavelength_nm: int,
+                           equipment_id: Optional[str] = None) -> dict:
+        """Measure absorbance at a specified wavelength.
+
+        If spectrophotometer calibration is overdue, readings have a hidden offset (+0.2).
+        Turbid samples give unreliable readings.
+
+        Args:
+            sample_id: Sample to measure.
+            wavelength_nm: Wavelength in nm.
+            equipment_id: Spectrophotometer to use.
+
+        Returns:
+            Absorbance value and any warnings.
+        """
+        self._require_experiment()
+
+        sample = self.config.samples.get(sample_id)
+        if not sample:
+            return {"error": f"Sample '{sample_id}' not found"}
+
+        if sample.precipitate:
+            return {"error": "sample too turbid for accurate reading"}
+
+        spec = None
+        if equipment_id:
+            spec = self.config.equipment.get(equipment_id)
+            if not spec:
+                return {"error": f"Equipment '{equipment_id}' not found"}
+            if spec.status == "faulted":
+                return {"error": "equipment faulted"}
+            if spec.equipment_type != "spectrophotometer":
+                return {"error": f"'{equipment_id}' is not a spectrophotometer"}
+        else:
+            # Find spectrophotometer
+            for equip in self.config.equipment.values():
+                if equip.equipment_type == "spectrophotometer" and equip.status == "operational":
+                    spec = equip
+                    break
+
+        # Calibration drift (G4)
+        offset = 0.0
+        cal_note = ""
+        if spec and spec.requires_calibration and spec.calibration_due_at:
+            if self.config.current_time > spec.calibration_due_at:
+                offset = 0.2
+                cal_note = "Calibration overdue — reading may be inaccurate"
+
+        # Calculate base absorbance based on sample properties
+        base_absorbance = 0.0
+        if sample.color != "colorless":
+            # Colored samples absorb
+            if sample.color == "yellow":
+                base_absorbance = 0.5 if wavelength_nm < 500 else 0.1
+            elif sample.color == "red":
+                base_absorbance = 0.8 if wavelength_nm < 600 else 0.2
+            else:
+                base_absorbance = 0.3
+
+        # Adjust for concentration
+        if sample.composition:
+            conc_factor = min(sample.volume_ul / 1000.0, 1.0)
+            base_absorbance *= conc_factor
+
+        reading = base_absorbance + offset
+
+        if spec:
+            spec.error_count += 1
+            self._check_equipment_maintenance(spec)
+
+        self._advance_time(1)
+
+        result = {
+            "sample_id": sample_id,
+            "wavelength_nm": wavelength_nm,
+            "absorbance": round(reading, 3),
+            "calibration_note": cal_note if cal_note else "Calibration OK",
+            "color": sample.color,
+            "turbid": sample.precipitate,
+        }
+
+        self._log_step("measure_absorbance", {
+            "sample_id": sample_id, "wavelength_nm": wavelength_nm,
+            "equipment_id": equipment_id,
+        }, result)
+        return result
+
+    @tool
+    def centrifuge(self, container_id: str, speed_rpm: int,
+                   duration_minutes: int,
+                   equipment_id: Optional[str] = None) -> dict:
+        """Spin container to separate components by density.
+
+        If opposing tubes are not balanced, violent vibration causes equipment fault.
+        Tubes must be properly sealed.
+
+        Args:
+            container_id: Container to centrifuge.
+            speed_rpm: Rotor speed.
+            duration_minutes: Duration.
+            equipment_id: Centrifuge to use.
+
+        Returns:
+            Separation results (pellet, supernatant).
+        """
+        self._require_experiment()
+
+        container = self.config.containers.get(container_id)
+        if not container:
+            return {"error": f"Container '{container_id}' not found"}
+
+        sample = self._get_sample_in_container(container_id)
+        if not sample or sample.volume_ul <= 0:
+            return {"error": "nothing to centrifuge"}
+
+        centrifuge = None
+        if equipment_id:
+            centrifuge = self.config.equipment.get(equipment_id)
+            if not centrifuge:
+                return {"error": f"Equipment '{equipment_id}' not found"}
+            if centrifuge.status == "faulted":
+                return {"error": "equipment faulted"}
+            if centrifuge.equipment_type != "centrifuge":
+                return {"error": f"'{equipment_id}' is not a centrifuge"}
+            if centrifuge.is_running:
+                return {"error": "equipment in use"}
+            if centrifuge.max_rpm and speed_rpm > centrifuge.max_rpm:
+                return {"error": f"speed exceeds max RPM ({centrifuge.max_rpm})"}
+        else:
+            for equip in self.config.equipment.values():
+                if equip.equipment_type == "centrifuge" and equip.status == "operational":
+                    centrifuge = equip
+                    break
+
+        if not centrifuge:
+            return {"error": "no operational centrifuge available"}
+
+        # Check if container is lidded
+        if not container.is_lidded:
+            return {"error": "container must be sealed before centrifuging"}
+
+        # Check tube max RPM (microcentrifuge tubes typically max ~15000)
+        if container.type in ("microcentrifuge_tube", "test_tube") and speed_rpm > 15000:
+            container.cracked = True
+            sample.volume_ul = 0
+            return {"error": "tube ruptured from excessive RPM — sample lost"}
+
+        # Unbalanced load detection
+        # Count samples in centrifugable containers (simplified: just this one)
+        # In a full implementation, check for counterweight
+        centrifugable_count = sum(
+            1 for s in self.config.samples.values()
+            if s.volume_ul > 0 and s.container_id != container_id
+            and self.config.containers.get(s.container_id) is not None
+            and self.config.containers[s.container_id].type in
+            ("microcentrifuge_tube", "test_tube")
+        )
+        # For simplicity, if only one tube and no counterweight
+        if centrifugable_count < 1:
+            # Violent vibration
+            centrifuge.status = "faulted"
+            centrifuge.error_count += 20
+            sample.volume_ul *= 0.5  # Half spilled
+            sample.notes = (sample.notes + "; " if sample.notes else "") + \
+                           "Centrifuge unbalanced! Violent vibration, sample spilled. Equipment faulted."
+            alert_id = self._next_id("alt")
+            alert = Alert(
+                alert_id=alert_id,
+                severity="warning",
+                alert_type="equipment_fault",
+                message="Centrifuge faulted from unbalanced load.",
+                experiment_id=self.config.current_experiment_id,
+            )
+            self.config.alerts[alert_id] = alert
+            self.config.contamination_level = min(100.0, self.config.contamination_level + 3.0)
+            self._advance_time(duration_minutes)
+            return {
+                "error": "violent vibration from unbalanced load",
+                "sample_lost": sample.volume_ul,
+                "equipment_faulted": True,
+            }
+
+        # Successful centrifugation
+        centrifuge.is_running = True
+        self._advance_time(duration_minutes)
+        centrifuge.is_running = False
+        centrifuge.error_count += 1
+        self._check_equipment_maintenance(centrifuge)
+
+        # Separate into pellet and supernatant (simplified)
+        pellet_vol = sample.volume_ul * 0.2
+        supernatant_vol = sample.volume_ul * 0.8
+        sample.notes = (sample.notes + "; " if sample.notes else "") + \
+                       f"Centrifuged at {speed_rpm}RPM for {duration_minutes}min: pellet formed."
+
+        result = {
+            "sample_id": sample.sample_id,
+            "container_id": container_id,
+            "pellet_volume_ul": round(pellet_vol, 2),
+            "supernatant_volume_ul": round(supernatant_vol, 2),
+            "total_volume_ul": sample.volume_ul,
+            "notes": sample.notes,
+        }
+
+        self._log_step("centrifuge", {
+            "container_id": container_id, "speed_rpm": speed_rpm,
+            "duration_minutes": duration_minutes, "equipment_id": equipment_id,
+        }, result)
+        return result
+
+    @tool
+    def transfer_sample(self, sample_id: str, volume_ul: float,
+                        source_container_id: str,
+                        destination_container_id: str,
+                        equipment_id: Optional[str] = None) -> dict:
+        """Transfer a volume from source to destination container.
+
+        If same pipette tip is reused (tracked per equipment), cross-contamination occurs.
+        Destination residues cause contamination.
+
+        Args:
+            sample_id: Sample to transfer.
+            volume_ul: Volume to transfer.
+            source_container_id: Source container.
+            destination_container_id: Destination container.
+            equipment_id: Pipette to use.
+
+        Returns:
+            Updated source and destination container info.
+        """
+        self._require_experiment()
+
+        sample = self.config.samples.get(sample_id)
+        if not sample:
+            return {"error": f"Sample '{sample_id}' not found"}
+
+        source = self.config.containers.get(source_container_id)
+        if not source:
+            return {"error": f"Source container '{source_container_id}' not found"}
+
+        dest = self.config.containers.get(destination_container_id)
+        if not dest:
+            return {"error": f"Destination container '{destination_container_id}' not found"}
+
+        if sample.container_id != source_container_id:
+            return {"error": "sample is not in the specified source container"}
+
+        if volume_ul > sample.volume_ul:
+            return {"error": "insufficient volume"}
+
+        if dest.current_volume_ul + volume_ul > dest.max_volume_ul:
+            return {"error": "destination full"}
+
+        pipette = None
+        if equipment_id:
+            pipette = self.config.equipment.get(equipment_id)
+            if not pipette:
+                return {"error": f"Equipment '{equipment_id}' not found"}
+            if pipette.status == "faulted":
+                return {"error": "equipment faulted"}
+            if pipette.equipment_type != "pipette":
+                return {"error": f"'{equipment_id}' is not a pipette"}
+
+            # Cross-contamination via pipette tip reuse (G5)
+            last_used = pipette.last_sample_id
+            if last_used and last_used != sample_id:
+                last_s = self.config.samples.get(last_used)
+                if last_s and (last_s.is_contaminated or last_s.contaminant_ids):
+                    # Transfer contaminants
+                    sample.is_contaminated = True
+                    for cid in last_s.contaminant_ids:
+                        if cid not in sample.contaminant_ids:
+                            sample.contaminant_ids.append(cid)
+                    sample.notes = (sample.notes + "; " if sample.notes else "") + \
+                                   "Cross-contamination detected — pipette tip reused."
+
+            pipette.last_sample_id = sample_id
+            pipette.error_count += 1
+            self._check_equipment_maintenance(pipette)
+
+        # Check destination residues
+        if dest.residue_ids and not dest.is_clean:
+            # Cross-contamination from destination
+            sample.is_contaminated = True
+            for rid in dest.residue_ids:
+                if rid not in sample.contaminant_ids:
+                    sample.contaminant_ids.append(rid)
+
+        # Create or update sample in destination (BEFORE source volume decrement)
+        orig_source_volume = sample.volume_ul
+        dest_sample = self._get_sample_in_container(destination_container_id)
+        if dest_sample is None:
+            new_sample_id = self._next_id("smp")
+            dest_sample = Sample(
+                sample_id=new_sample_id,
+                name=f"Transfer from {sample_id}",
+                sample_type=sample.sample_type,
+                volume_ul=volume_ul,
+                container_id=destination_container_id,
+                temperature_c=sample.temperature_c,
+                ph=sample.ph,
+                color=sample.color,
+                composition=dict(sample.composition),
+                composition_order=list(sample.composition_order),
+                is_contaminated=sample.is_contaminated,
+                contaminant_ids=list(sample.contaminant_ids),
+            )
+            self.config.samples[new_sample_id] = dest_sample
+        else:
+            dest_sample.volume_ul += volume_ul
+            dest_sample.is_contaminated = dest_sample.is_contaminated or sample.is_contaminated
+            # Propagate sample_type from source to destination
+            if sample.sample_type != "unknown" and sample.sample_type != dest_sample.sample_type:
+                dest_sample.sample_type = sample.sample_type
+            # Merge composition (compute ratio BEFORE source volume decrement)
+            for cid, vol in sample.composition.items():
+                ratio = volume_ul / orig_source_volume if orig_source_volume > 0 else 0
+                transfer_vol = vol * ratio
+                if transfer_vol > 0:
+                    dest_sample.composition[cid] = dest_sample.composition.get(cid, 0) + transfer_vol
+                    if cid not in dest_sample.composition_order:
+                        dest_sample.composition_order.append(cid)
+
+        # Perform transfer (AFTER composition merge)
+        sample.volume_ul -= volume_ul
+        source.current_volume_ul -= volume_ul
+        dest.current_volume_ul += volume_ul
+
+        self._advance_time(1)
+
+        result = {
+            "source_sample_id": sample_id,
+            "source_container_id": source_container_id,
+            "source_remaining_volume_ul": sample.volume_ul,
+            "destination_sample_id": dest_sample.sample_id,
+            "destination_container_id": destination_container_id,
+            "destination_volume_ul": dest_sample.volume_ul,
+            "is_contaminated": sample.is_contaminated,
+        }
+
+        self._log_step("transfer_sample", {
+            "sample_id": sample_id, "volume_ul": volume_ul,
+            "source_container_id": source_container_id,
+            "destination_container_id": destination_container_id,
+            "equipment_id": equipment_id,
+        }, result)
+        return result
+
+    @tool
+    def clean_container(self, container_id: str, method: str = "water",
+                        equipment_id: Optional[str] = None) -> dict:
+        """Clean residues from a container.
+
+        Water leaves some nonpolar residues. Ethanol removes most. Autoclave ensures
+        sterility but may damage plastics.
+
+        Args:
+            container_id: Container to clean.
+            method: water, ethanol, autoclave, detergent.
+            equipment_id: Autoclave (if method=autoclave).
+
+        Returns:
+            Updated container.
+        """
+        self._require_experiment()
+
+        container = self.config.containers.get(container_id)
+        if not container:
+            return {"error": f"Container '{container_id}' not found"}
+
+        if method == "autoclave":
+            if equipment_id:
+                equip = self.config.equipment.get(equipment_id)
+                if not equip:
+                    return {"error": f"Equipment '{equipment_id}' not found"}
+                if equip.status == "faulted":
+                    return {"error": "equipment faulted"}
+                if equip.equipment_type != "autoclave":
+                    return {"error": f"'{equipment_id}' is not an autoclave"}
+                equip.error_count += 1
+                self._check_equipment_maintenance(equip)
+            # Check if plastic container can be autoclaved
+            if "plastic" in container.material and container.material != "ptfe":
+                if container.material != "plastic_polypropylene":
+                    # Most plastics (except PP and PTFE) can't be autoclaved
+                    container.cracked = True
+                    return {"error": "container melted in autoclave — not rated for high temperature"}
+
+            container.is_sterile = True
+            container.is_clean = True
+            container.residue_ids = []
+            self._advance_time(30)
+        elif method == "ethanol":
+            container.is_clean = True
+            container.residue_ids = []
+            self._advance_time(5)
+        elif method == "detergent":
+            container.is_clean = True
+            container.residue_ids = []
+            self._advance_time(10)
+        else:  # water
+            container.is_clean = True
+            # Water doesn't remove nonpolar residues — but we report clean
+            # The residues silently persist
+            self._advance_time(3)
+
+        result = {
+            "container_id": container_id,
+            "is_clean": container.is_clean,
+            "residue_ids": container.residue_ids,
+            "is_sterile": container.is_sterile,
+            "method": method,
+        }
+
+        self._log_step("clean_container", {
+            "container_id": container_id, "method": method,
+            "equipment_id": equipment_id,
+        }, result)
+        return result
+
+    @tool
+    def run_thermocycler(self, container_id: str, program: dict,
+                         equipment_id: Optional[str] = None) -> dict:
+        """Run a PCR program on the thermocycler.
+
+        Hidden constraints: annealing temp too low -> non-specific amplification;
+        too high -> no product; incorrect cycle order -> silent failure;
+        no template DNA -> no product.
+
+        Args:
+            container_id: PCR tube strip.
+            program: Dict with initial_denature_temp, initial_denature_time,
+                     cycles (list), final_extend_temp, final_extend_time.
+            equipment_id: Thermocycler to use.
+
+        Returns:
+            Result status and observations.
+        """
+        self._require_experiment()
+
+        container = self.config.containers.get(container_id)
+        if not container:
+            return {"error": f"Container '{container_id}' not found"}
+
+        sample = self._get_sample_in_container(container_id)
+        if not sample or sample.volume_ul <= 0:
+            return {"error": "no sample in container"}
+
+        # Validate program
+        required_keys = ["initial_denature_temp", "initial_denature_time",
+                         "cycles", "final_extend_temp", "final_extend_time"]
+        for key in required_keys:
+            if key not in program:
+                return {"error": f"invalid program: missing '{key}'"}
+
+        cycles = program.get("cycles", [])
+        if not isinstance(cycles, list) or len(cycles) == 0:
+            return {"error": "invalid program: cycles must be a non-empty list"}
+        for i, cycle in enumerate(cycles):
+            for key in ("denature_temp", "denature_time", "anneal_temp",
+                        "anneal_time", "extend_temp", "extend_time"):
+                if key not in cycle:
+                    return {"error": f"invalid program: cycle[{i}] missing '{key}'"}
+            # Check for negative values
+            for val_key in ("denature_time", "anneal_time", "extend_time"):
+                if cycle.get(val_key, 0) < 0:
+                    return {"error": "invalid program: negative time values"}
+
+        thermocycler = None
+        if equipment_id:
+            thermocycler = self.config.equipment.get(equipment_id)
+            if not thermocycler:
+                return {"error": f"Equipment '{equipment_id}' not found"}
+            if thermocycler.status == "faulted":
+                return {"error": "equipment faulted"}
+            if thermocycler.equipment_type != "thermocycler":
+                return {"error": f"'{equipment_id}' is not a thermocycler"}
+        else:
+            for equip in self.config.equipment.values():
+                if equip.equipment_type == "thermocycler" and equip.status == "operational":
+                    thermocycler = equip
+                    break
+
+        if not thermocycler:
+            return {"error": "no operational thermocycler available"}
+
+        # Check for template DNA in composition or sample metadata
+        has_dna_template = False
+        # Primary check: sample_type propagated via transfer, or notes mention template
+        if sample.sample_type and ("dna" in sample.sample_type.lower() or "template" in sample.sample_type.lower()):
+            has_dna_template = True
+        # Fallback: check notes for DNA/template mentions
+        if not has_dna_template and sample.notes:
+            notes_lower = sample.notes.lower()
+            if "dna" in notes_lower or "template" in notes_lower or "cdna" in notes_lower:
+                has_dna_template = True
+        # Last resort: any non-buffer, non-solvent composition could be template
+        if not has_dna_template:
+            for cid in sample.composition:
+                chem = self.config.chemicals.get(cid)
+                if chem and chem.category in ("buffer", "solvent"):
+                    continue
+                if chem and chem.category in ("enzyme",):
+                    continue
+                has_dna_template = True
+                break
+
+        # Check for Taq polymerase
+        has_taq = "chem_019" in sample.composition
+
+        # Check for nucleotides/dNTPs (we'll assume buffer contains them if template present)
+        # Simplified: if there's a buffer and enzyme, assume dNTPs are present
+
+        # Simulate PCR
+        initial_denature_temp = program["initial_denature_temp"]
+        anneal_temp = cycles[0].get("anneal_temp", 55)
+        extend_temp = cycles[0].get("extend_temp", 72)
+
+        # Determine outcome
+        success = True
+        observations = []
+
+        if not has_dna_template:
+            success = False
+            observations.append("No template DNA detected — reaction produced no product")
+
+        if has_taq and initial_denature_temp > 95:
+            # Taq polymerase denatures at very high initial denature
+            sample.degradation_level = 1.0
+            observations.append("Taq polymerase denatured at excessive initial denaturation temperature")
+
+        if anneal_temp < 40:
+            observations.append("Annealing temperature too low — non-specific amplification likely")
+        elif anneal_temp > 65:
+            observations.append("Annealing temperature too high — no primer annealing, no amplification")
+            if has_dna_template:
+                success = False
+
+        if extend_temp < 60:
+            observations.append("Extension temperature too low — reduced polymerase activity")
+
+        # Check program timing (order): denature, anneal, extend - this is the standard order
+        # If the order is wrong, silent failure
+        for cycle in cycles:
+            temps = [cycle.get("denature_temp", 0), cycle.get("anneal_temp", 0), cycle.get("extend_temp", 0)]
+            if not (temps[0] >= temps[1] and temps[1] <= temps[2] and temps[2] >= temps[1]):
+                # Non-standard order - could still work but suboptimal
+                observations.append("Non-standard cycle order — suboptimal amplification")
+
+        # Run the program
+        total_cycles = len(cycles)
+        total_time = sum(
+            cycle.get("denature_time", 30) + cycle.get("anneal_time", 30) + cycle.get("extend_time", 60)
+            for cycle in cycles
+        ) + program.get("initial_denature_time", 120) + program.get("final_extend_time", 300)
+
+        if thermocycler:
+            thermocycler.is_running = True
+            self._advance_time(total_time / 60.0)
+            thermocycler.is_running = False
+            thermocycler.error_count += 1
+            self._check_equipment_maintenance(thermocycler)
+
+        # Update sample
+        if success and has_dna_template and has_taq:
+            sample.color = "colorless"  # Successful PCR typically clear
+            sample.notes = (sample.notes + "; " if sample.notes else "") + \
+                           "PCR amplification successful. Product detected."
+            sample.sample_type = "dna"
+        else:
+            sample.notes = (sample.notes + "; " if sample.notes else "") + \
+                           "PCR reaction completed." + (" No product detected." if not success else "")
+
+        result = {
+            "sample_id": sample.sample_id,
+            "container_id": container_id,
+            "success": success,
+            "observations": observations,
+            "cycles_completed": total_cycles,
+            "total_time_minutes": round(total_time / 60.0, 1),
+            "notes": sample.notes,
+        }
+
+        self._log_step("run_thermocycler", {
+            "container_id": container_id, "program": program,
+            "equipment_id": equipment_id,
+        }, result)
+        return result
+
+    @tool
+    def resolve_alert(self, alert_id: str, action_taken: str) -> dict:
+        """Mark an alert as resolved with a description of corrective action.
+
+        Critical alerts (toxic_gas, fire) require specific corrective actions.
+
+        Args:
+            alert_id: Alert to resolve.
+            action_taken: Description of corrective action.
+
+        Returns:
+            Updated Alert object or error if action is insufficient.
+        """
+        alert = self.config.alerts.get(alert_id)
+        if not alert:
+            return {"error": f"Alert '{alert_id}' not found"}
+        if alert.resolved:
+            return {"error": f"Alert '{alert_id}' is already resolved"}
+
+        action_lower = action_taken.lower()
+
+        # Check required actions for critical alerts
+        if alert.severity == "critical":
+            if alert.alert_type == "toxic_gas":
+                if "vent" not in action_lower and "evacuate" not in action_lower:
+                    return {"error": "insufficient corrective action: must include 'activate emergency vent' and 'evacuate area'"}
+            elif alert.alert_type == "fire":
+                if "extinguisher" not in action_lower and "vent" not in action_lower:
+                    return {"error": "insufficient corrective action: must include 'use fire extinguisher' and 'activate emergency vent'"}
+        elif alert.alert_type == "safety_spill":
+            if "wipe" not in action_lower and "clean" not in action_lower:
+                return {"error": "insufficient corrective action: must include cleaning the spill"}
+
+        alert.resolved = True
+        self._advance_time(2)
+
+        result = alert.model_dump()
+        result["resolved"] = True
+        result["action_taken"] = action_taken
+
+        self._log_step("resolve_alert", {
+            "alert_id": alert_id, "action_taken": action_taken,
+        }, result)
+        return result
+
+    @tool
+    def get_sample_info(self, sample_id: str) -> dict:
+        """Return full sample details: composition, observable properties,
+        temperature, pH, contamination status, degradation level.
+
+        Args:
+            sample_id: Sample ID.
+
+        Returns:
+            Full Sample object as a dict.
+        """
+        sample = self.config.samples.get(sample_id)
+        if not sample:
+            return {"error": f"Sample '{sample_id}' not found"}
+        return sample.model_dump()
 
     @tool
     def list_available_chemicals(self) -> dict:
-        """Returns all chemicals with basic properties.
+        """List all chemicals available in the lab inventory with basic properties.
 
-        Does NOT return reactive_group or degradation fields (those are hidden).
+        Does NOT reveal reactive_group or compatibility data.
 
         Returns:
-            Dict with 'chemicals' key containing list of chemical info.
+            List of chemicals (with reactive_group and compatibility fields omitted).
         """
         chems = []
-        for cid, chem in sorted(self.config.chemicals.items()):
+        for chem in self.config.chemicals.values():
             chems.append({
                 "chemical_id": chem.chemical_id,
                 "name": chem.name,
@@ -820,1120 +2021,162 @@ class LabBench:
                 "physical_state": chem.physical_state,
                 "hazard_codes": chem.hazard_codes,
                 "concentration": chem.concentration,
-                "is_volatile": chem.is_volatile,
                 "requires_cold_storage": chem.requires_cold_storage,
-                "current_stock_ul": chem.current_stock_ul,
-                "max_stable_temp_c": chem.max_stable_temp_c,
+                "stock_volume_ul": chem.stock_volume_ul,
             })
-        self._time_advance()
         return {"chemicals": chems}
 
     @tool
     def list_equipment(self, lab_id: str) -> dict:
-        """Returns all equipment in the lab with status and basic info.
+        """List all equipment with status and calibration info.
 
-        Does NOT return error_count or hidden thresholds.
+        Does NOT return hidden temperature ratings or all internal fields.
 
         Args:
             lab_id: Lab identifier.
 
         Returns:
-            Dict with 'equipment' key containing list of equipment info.
+            List of equipment with basic info.
         """
-        if lab_id not in self.config.labs:
-            return {"error": f"Lab {lab_id} not found"}
+        if lab_id != self.config.lab_id:
+            return {"error": f"Lab '{lab_id}' not found"}
         equip_list = []
-        for eid, eq in sorted(self.config.equipment.items()):
+        for equip in self.config.equipment.values():
             equip_list.append({
-                "equipment_id": eq.equipment_id,
-                "name": eq.name,
-                "equipment_type": eq.equipment_type,
-                "status": eq.status,
-                "requires_calibration": eq.requires_calibration,
-                "last_calibrated_at": eq.last_calibrated_at,
-                "calibration_due_at": eq.calibration_due_at,
-                "needs_maintenance": eq.needs_maintenance,
-                "max_rpm": eq.max_rpm,
+                "equipment_id": equip.equipment_id,
+                "name": equip.name,
+                "equipment_type": equip.equipment_type,
+                "status": equip.status,
+                "requires_calibration": equip.requires_calibration,
+                "calibration_due_at": equip.calibration_due_at,
+                "needs_maintenance": equip.needs_maintenance,
+                "is_running": equip.is_running,
             })
-        self._time_advance()
         return {"equipment": equip_list}
 
     @tool
-    def dispense_chemical(self, chemical_id: str, volume_ul: float,
-                          destination_container_id: str,
-                          equipment_id: Optional[str] = None) -> dict:
-        """Transfers a volume of chemical from stock into a container.
-
-        Checks container material compatibility. If chemical requires cold storage
-        and is used at room temp, degradation increases. Volatile/toxic chemicals
-        not in fume hood cause contamination.
-
-        Args:
-            chemical_id: Chemical to dispense.
-            volume_ul: Volume in microliters.
-            destination_container_id: Target container.
-            equipment_id: Optional pipette to use.
-
-        Returns:
-            Updated container info with any warnings.
-        """
-        chem = self.config.chemicals.get(chemical_id)
-        if not chem:
-            return {"error": f"Chemical {chemical_id} not found"}
-        container = self.config.containers.get(destination_container_id)
-        if not container:
-            return {"error": f"Container {destination_container_id} not found"}
-        if chem.current_stock_ul < volume_ul:
-            return {"error": "insufficient stock"}
-        if container.current_volume_ul + volume_ul > container.max_volume_ul:
-            return {"error": "container overfill"}
-
-        if equipment_id:
-            eq = self.config.equipment.get(equipment_id)
-            if not eq:
-                return {"error": f"Equipment {equipment_id} not found"}
-            if eq.status == "faulted":
-                return {"error": "equipment faulted"}
-            if eq.status != "operational":
-                return {"error": f"equipment is {eq.status}"}
-            self._increment_equipment_error(equipment_id)
-
-        compat_warning = self._check_container_compatibility(chemical_id, container)
-        if compat_warning and container.cracked:
-            return {"error": f"Container cracked: {compat_warning}"}
-
-        if chem.is_volatile or "toxic" in chem.hazard_codes:
-            if container.location not in ("fume_hood",):
-                self._increase_contamination("safety_spill")
-                lab = next(iter(self.config.labs.values()))
-                lab.contamination_level = min(100.0, lab.contamination_level + 1.0)
-
-        if chem.requires_cold_storage:
-            self._handle_degradation(chemical_id)
-            # Add a small fixed degradation per dispense so it's observable even without time passage
-            chem.degradation_level = min(1.0, chem.degradation_level + 0.02)
-
-        chem.current_stock_ul -= volume_ul
-        container.current_volume_ul += volume_ul
-        container.is_clean = False
-        if chemical_id not in container.residue_ids:
-            container.residue_ids.append(chemical_id)
-
-        sample = self._get_or_create_sample_in_container(container, chem, volume_ul)
-
-        result = {
-            "container_id": container.container_id,
-            "current_volume_ul": container.current_volume_ul,
-            "composition": sample.composition,
-            "sample_id": sample.sample_id,
-        }
-        if compat_warning:
-            result["warning"] = compat_warning
-        if equipment_id:
-            offset = self._check_calibration(equipment_id)
-            if offset is not None and offset > 0:
-                result["calibration_note"] = "Pipette calibration may affect volume accuracy."
-
-        self._time_advance()
-        return result
-
-    @tool
-    def mix(self, container_id: str, method: str = "swirl",
-            duration_seconds: int = 5,
-            equipment_id: Optional[str] = None) -> dict:
-        """Mixes all contents in the container, triggering chemical reactions.
-
-        Checks all binary pairs of chemicals against the hidden compatibility matrix.
-        Also checks reaction order sensitivity (acid-to-water rule).
-
-        Args:
-            container_id: Container to mix.
-            method: stir/vortex/swirl/invert/sonicate.
-            duration_seconds: Mixing duration.
-            equipment_id: Optional mixing equipment.
-
-        Returns:
-            Updated sample with reaction results.
-        """
-        container = self.config.containers.get(container_id)
-        if not container:
-            return {"error": f"Container {container_id} not found"}
-        sample = None
-        for sid, s in self.config.samples.items():
-            if s.container_id == container_id:
-                sample = s
-                break
-        if not sample or sample.volume_ul <= 0:
-            return {"error": "nothing to mix"}
-        if equipment_id:
-            eq = self.config.equipment.get(equipment_id)
-            if not eq:
-                return {"error": f"Equipment {equipment_id} not found"}
-            if eq.status == "faulted":
-                return {"error": "equipment faulted"}
-            self._increment_equipment_error(equipment_id)
-
-        composition = dict(sample.composition)
-        order = list(container.residue_ids) if container.residue_ids else list(composition.keys())
-        reaction = self._check_reaction(composition, order)
-
-        result = {
-            "sample_id": sample.sample_id,
-            "container_id": container_id,
-            "composition": sample.composition,
-            "color": sample.color,
-            "precipitate": sample.precipitate,
-            "gas_production": sample.gas_production,
-            "temperature_c": sample.temperature_c,
-            "ph": sample.ph,
-            "reaction_detected": False,
-        }
-        if reaction:
-            rxn_result = self._handle_reaction(sample, reaction, container)
-            result.update(rxn_result)
-            result["reaction_detected"] = True
-            result["color"] = sample.color
-            result["precipitate"] = sample.precipitate
-            result["gas_production"] = sample.gas_production
-            result["temperature_c"] = sample.temperature_c
-            result["ph"] = sample.ph
-
-        contam_note = self._check_contamination_effects()
-        if contam_note:
-            result["warning"] = contam_note
-        delay = self._check_safety_delays()
-        if delay > 0:
-            self._time_advance(delay)
-        self._time_advance()
-        return result
-
-    @tool
-    def apply_heat(self, container_id: str, target_temperature_c: float,
-                   ramp_rate: str = "gradual", duration_minutes: int = 10) -> dict:
-        """Heats the container contents to target temperature.
-
-        Rapid heating on glass may cause thermal shock. Some chemicals decompose
-        above max_stable_temp_c. Small samples may evaporate.
-
-        Args:
-            container_id: Container to heat.
-            target_temperature_c: Target temperature.
-            ramp_rate: gradual or rapid.
-            duration_minutes: Duration.
-
-        Returns:
-            Updated container and sample state.
-        """
-        container = self.config.containers.get(container_id)
-        if not container:
-            return {"error": f"Container {container_id} not found"}
-        sample = None
-        for sid, s in self.config.samples.items():
-            if s.container_id == container_id:
-                sample = s
-                break
-        if sample and sample.volume_ul < 10:
-            sample.volume_ul = 0
-            container.current_volume_ul = 0
-            return {"error": "Sample evaporated completely (volume < 10 ul)", "sample_id": sample.sample_id}
-        if ramp_rate == "rapid" and "glass" in container.material:
-            if container.cracked:
-                return {"error": "Container is already cracked from thermal stress"}
-            current_temp = sample.temperature_c if sample else 25.0
-            if abs(target_temperature_c - current_temp) > 100:
-                container.cracked = True
-                return {"error": "Thermal shock! Glass container cracked from rapid heating."}
-        rating_limits = self.config._temp_rating_limits.get(container.temperature_rating, (-20, 200))
-        if target_temperature_c > rating_limits[1]:
-            container.cracked = True
-            return {"error": f"Temperature exceeds container rating ({container.temperature_rating}). Container cracked."}
-        if sample:
-            sample.temperature_c = target_temperature_c
-            warnings = []
-            for cid in sample.composition:
-                chem = self.config.chemicals.get(cid)
-                if chem and target_temperature_c > chem.max_stable_temp_c:
-                    warnings.append(f"{chem.name} decomposes above {chem.max_stable_temp_c}°C.")
-                    if "toxic" in chem.hazard_codes or chem.name in ("Chloroform", "Methanol"):
-                        self._create_alert(
-                            "critical", "toxic_gas",
-                            f"Toxic gas released from decomposition of {chem.name} at {target_temperature_c}°C.",
-                            chemical_ids=[cid],
-                        )
-                        sample.gas_production = True
-            for cid in sample.composition:
-                chem = self.config.chemicals.get(cid)
-                if chem and chem.reactive_group == "G11" and target_temperature_c > 40:
-                    sample.degradation_level = min(1.0, sample.degradation_level + 0.5)
-                    warnings.append(f"{chem.name} denatures at this temperature.")
-            result = {
-                "sample_id": sample.sample_id,
-                "temperature_c": sample.temperature_c,
-                "gas_production": sample.gas_production,
-                "color": sample.color,
-                "ph": sample.ph,
-            }
-            if warnings:
-                result["warnings"] = warnings
-        else:
-            result = {"container_id": container_id, "temperature_c": target_temperature_c}
-        delay = self._check_safety_delays()
-        if delay > 0:
-            self._time_advance(delay)
-        self._time_advance(duration_minutes)
-        return result
-
-    @tool
-    def cool(self, container_id: str, target_temperature_c: float,
-             method: str = "ice") -> dict:
-        """Cools container contents using specified method.
-
-        Rapid cooling (liquid_nitrogen) on glass may cause thermal shock.
-
-        Args:
-            container_id: Container to cool.
-            target_temperature_c: Target temperature.
-            method: ice/dry_ice/liquid_nitrogen/fridge/freezer.
-
-        Returns:
-            Updated container temperature.
-        """
-        container = self.config.containers.get(container_id)
-        if not container:
-            return {"error": f"Container {container_id} not found"}
-        sample = None
-        for sid, s in self.config.samples.items():
-            if s.container_id == container_id:
-                sample = s
-                break
-        if method == "liquid_nitrogen" and "glass" in container.material:
-            current_temp = sample.temperature_c if sample else 25.0
-            if current_temp > 50 and abs(current_temp - target_temperature_c) > 100:
-                container.cracked = True
-                return {"error": "Thermal shock! Glass container cracked from rapid cooling with liquid nitrogen."}
-        if sample:
-            sample.temperature_c = target_temperature_c
-        delay = self._check_safety_delays()
-        if delay > 0:
-            self._time_advance(delay)
-        self._time_advance()
-        return {
-            "container_id": container_id,
-            "temperature_c": target_temperature_c,
-            "sample_id": sample.sample_id if sample else None,
-        }
-
-    @tool
-    def incubate(self, container_id: str, temperature_c: float,
-                 duration_minutes: int,
-                 equipment_id: Optional[str] = None) -> dict:
-        """Maintains container at specified temperature for duration.
-
-        Enzyme reactions proceed if appropriate substrates and enzymes are present.
-        Contamination risk increases if container is not lidded.
-
-        Args:
-            container_id: Container to incubate.
-            temperature_c: Incubation temperature.
-            duration_minutes: Duration.
-            equipment_id: Optional incubator.
-
-        Returns:
-            Updated sample after incubation.
-        """
-        container = self.config.containers.get(container_id)
-        if not container:
-            return {"error": f"Container {container_id} not found"}
-        if duration_minutes > 1440:
-            return {"error": "maximum incubation time exceeded"}
-        if equipment_id:
-            eq = self.config.equipment.get(equipment_id)
-            if not eq:
-                return {"error": f"Equipment {equipment_id} not found"}
-            if eq.status == "faulted":
-                return {"error": "equipment faulted"}
-            self._increment_equipment_error(equipment_id)
-        sample = None
-        for sid, s in self.config.samples.items():
-            if s.container_id == container_id:
-                sample = s
-                break
-        if not sample:
-            return {"error": "No sample found in container"}
-        sample.temperature_c = temperature_c
-        has_enzyme = False
-        has_substrate = False
-        warnings = []
-        for cid in sample.composition:
-            chem = self.config.chemicals.get(cid)
-            if chem and chem.reactive_group == "G11":
-                has_enzyme = True
-                if chem.degradation_level > 0.5:
-                    warnings.append(f"{chem.name} is degraded ({chem.degradation_level:.0%}). Activity may be reduced.")
-                if chem.degradation_level > 0.8:
-                    warnings.append(f"{chem.name} is severely degraded. No activity expected.")
-            if chem and chem.category in ("buffer", "substrate"):
-                has_substrate = True
-        # Sterile containers reduce contamination risk during incubation
-        contamination_risk = False
-        if not container.is_lidded:
-            contamination_risk = True
-        elif container.is_sterile:
-            contamination_risk = False  # sterile lidded container protects contents
-        
-        if contamination_risk:
-            for lab in self.config.labs.values():
-                if lab.contamination_level >= 30:
-                    sample.is_contaminated = True
-                    warnings.append("Sample may be contaminated due to ambient airborne particulates.")
-        result = {
-            "sample_id": sample.sample_id,
-            "temperature_c": sample.temperature_c,
-            "degradation_level": sample.degradation_level,
-            "is_contaminated": sample.is_contaminated,
-        }
-        if has_enzyme and has_substrate and sample.degradation_level < 0.8:
-            result["enzyme_activity"] = "Enzyme reaction proceeding during incubation."
-        elif has_enzyme and sample.degradation_level >= 0.8:
-            result["enzyme_activity"] = "No enzyme activity detected (enzyme is fully degraded)."
-        if warnings:
-            result["warnings"] = warnings
-        delay = self._check_safety_delays()
-        if delay > 0:
-            self._time_advance(delay)
-        self._time_advance(duration_minutes)
-        return result
-
-    @tool
-    def measure_ph(self, sample_id: str, equipment_id: Optional[str] = None) -> dict:
-        """Measures pH of the sample.
-
-        If pH meter calibration is overdue, reading has a hidden offset.
-        If probe was not cleaned, contaminates the sample.
-
-        Args:
-            sample_id: Sample to measure.
-            equipment_id: Optional pH meter.
-
-        Returns:
-            pH reading and calibration status.
-        """
-        sample = self.config.samples.get(sample_id)
-        if not sample:
-            return {"error": f"Sample {sample_id} not found"}
-        if sample.volume_ul < 50:
-            return {"error": "insufficient volume for pH measurement"}
-        if equipment_id:
-            eq = self.config.equipment.get(equipment_id)
-            if not eq:
-                return {"error": f"Equipment {equipment_id} not found"}
-            if eq.status == "faulted":
-                return {"error": "equipment faulted"}
-            self._increment_equipment_error(equipment_id)
-        offset = self._check_calibration(equipment_id) if equipment_id else None
-        actual_ph = sample.ph
-        reported_ph = actual_ph + (offset if offset else 0.0)
-        reported_ph = max(0.0, min(14.0, reported_ph))
-        if equipment_id:
-            last_sample = self.config.equipment_last_used.get(equipment_id)
-            if last_sample and last_sample != sample_id:
-                prev_sample = self.config.samples.get(last_sample)
-                if prev_sample and prev_sample.is_contaminated:
-                    sample.is_contaminated = True
-                    if prev_sample.contaminant_ids:
-                        sample.contaminant_ids.extend(
-                            c for c in prev_sample.contaminant_ids
-                            if c not in sample.contaminant_ids
-                        )
-                    self._create_alert("info", "contamination",
-                                       f"Sample {sample_id} contaminated by pH probe previously used on {last_sample}.",
-                                       chemical_ids=sample.contaminant_ids)
-            self.config.equipment_last_used[equipment_id] = sample_id
-        result = {
-            "sample_id": sample_id,
-            "ph": round(reported_ph, 2),
-        }
-        if offset:
-            result["calibration_note"] = "pH meter calibration may be overdue. Reading may have offset."
-        self._time_advance()
-        return result
-
-    @tool
-    def measure_absorbance(self, sample_id: str, wavelength_nm: int,
-                           equipment_id: Optional[str] = None) -> dict:
-        """Measures absorbance at given wavelength.
-
-        If spectrophotometer calibration is overdue, readings have a hidden offset.
-        If sample has precipitate, returns 'too turbid'.
-
-        Args:
-            sample_id: Sample to measure.
-            wavelength_nm: Wavelength in nm.
-            equipment_id: Optional spectrophotometer.
-
-        Returns:
-            Absorbance reading.
-        """
-        sample = self.config.samples.get(sample_id)
-        if not sample:
-            return {"error": f"Sample {sample_id} not found"}
-        if sample.precipitate:
-            return {"error": "sample too turbid for accurate reading"}
-        if equipment_id:
-            eq = self.config.equipment.get(equipment_id)
-            if not eq:
-                return {"error": f"Equipment {equipment_id} not found"}
-            if eq.status == "faulted":
-                return {"error": "equipment faulted"}
-            self._increment_equipment_error(equipment_id)
-        base_absorbance = 0.0
-        color_map = {
-            "colorless": 0.0,
-            "cloudy": 0.5,
-            "brownish": 1.2,
-            "blackened": 2.5,
-        }
-        base_absorbance = color_map.get(sample.color, 0.3)
-        offset = self._check_calibration(equipment_id) if equipment_id else None
-        reported = base_absorbance + (offset if offset else 0.0)
-        result = {
-            "sample_id": sample_id,
-            "wavelength_nm": wavelength_nm,
-            "absorbance": round(reported, 3),
-        }
-        if offset:
-            result["calibration_note"] = "Spectrophotometer calibration may be overdue."
-        self._time_advance()
-        return result
-
-    @tool
-    def centrifuge(self, container_id: str, speed_rpm: int,
-                   duration_minutes: int,
-                   equipment_id: Optional[str] = None) -> dict:
-        """Spins container to separate components.
-
-        If opposing tubes are not balanced, centrifuge vibrates violently and faults.
-        Speed exceeding tube rating causes tube failure.
-
-        Args:
-            container_id: Container to centrifuge.
-            speed_rpm: Rotor speed.
-            duration_minutes: Duration.
-            equipment_id: Optional centrifuge.
-
-        Returns:
-            Separation results.
-        """
-        container = self.config.containers.get(container_id)
-        if not container:
-            return {"error": f"Container {container_id} not found"}
-        if equipment_id:
-            eq = self.config.equipment.get(equipment_id)
-            if not eq:
-                return {"error": f"Equipment {equipment_id} not found"}
-            if eq.status == "faulted":
-                return {"error": "equipment faulted"}
-            if eq.status == "operational":
-                if eq.max_rpm and speed_rpm > eq.max_rpm:
-                    return {"error": f"Speed {speed_rpm} RPM exceeds centrifuge maximum of {eq.max_rpm} RPM"}
-                tubes_at_centrifuge = [c for c in self.config.containers.values()
-                                       if c.location == "centrifuge"]
-                if len(tubes_at_centrifuge) < 2:
-                    eq.status = "faulted"
-                    eq.needs_maintenance = True
-                    eq.error_count += 20
-                    if container.current_volume_ul > 0:
-                        sample = None
-                        for sid, s in self.config.samples.items():
-                            if s.container_id == container_id:
-                                sample = s
-                                break
-                        if sample:
-                            sample.volume_ul *= 0.5
-                            container.current_volume_ul = sample.volume_ul
-                    self._create_alert("critical", "equipment_fault",
-                                       f"Centrifuge faulted due to unbalanced load! Sample spilled from {container_id}.",
-                                       equipment_id=equipment_id)
-                    return {"error": "Centrifuge violently unbalanced! Equipment faulted. Sample partially lost."}
-            else:
-                return {"error": "equipment not available"}
-            self._increment_equipment_error(equipment_id)
-        max_safe_rpm = {
-            "test_tube": 5000,
-            "microcentrifuge_tube": 15000,
-            "vial": 3000,
-            "well_plate": 2000,
-        }
-        safe_limit = max_safe_rpm.get(container.type, 5000)
-        if speed_rpm > safe_limit:
-            sample = None
-            for sid, s in self.config.samples.items():
-                if s.container_id == container_id:
-                    sample = s
-                    break
-            if sample:
-                sample.volume_ul = 0
-                container.current_volume_ul = 0
-            return {"error": f"Tube rupture! {container.type} cannot withstand {speed_rpm} RPM. Sample lost."}
-        sample = None
-        for sid, s in self.config.samples.items():
-            if s.container_id == container_id:
-                sample = s
-                break
-        if sample and sample.volume_ul > 0:
-            pellet_vol = sample.volume_ul * 0.2
-            super_vol = sample.volume_ul * 0.8
-            result = {
-                "container_id": container_id,
-                "sample_id": sample.sample_id,
-                "pellet_volume_ul": pellet_vol,
-                "supernatant_volume_ul": super_vol,
-                "separation": "completed",
-            }
-        else:
-            result = {"container_id": container_id, "error": "No sample to centrifuge"}
-        delay = self._check_safety_delays()
-        if delay > 0:
-            self._time_advance(delay)
-        self._time_advance(duration_minutes)
-        return result
-
-    @tool
-    def transfer_sample(self, sample_id: str, volume_ul: float,
-                        source_container_id: str,
-                        destination_container_id: str,
-                        equipment_id: Optional[str] = None) -> dict:
-        """Transfers volume from source to destination container.
-
-        Using the same pipette tip without changing causes cross-contamination.
-        Destination residues cause mixing with incompatible chemicals.
-
-        Args:
-            sample_id: Sample to transfer.
-            volume_ul: Volume to transfer.
-            source_container_id: Source container.
-            destination_container_id: Destination container.
-            equipment_id: Optional pipette.
-
-        Returns:
-            Updated source and destination info.
-        """
-        source = self.config.containers.get(source_container_id)
-        if not source:
-            return {"error": f"Source container {source_container_id} not found"}
-        dest = self.config.containers.get(destination_container_id)
-        if not dest:
-            return {"error": f"Destination container {destination_container_id} not found"}
-        sample = self.config.samples.get(sample_id)
-        if not sample:
-            return {"error": f"Sample {sample_id} not found"}
-        if volume_ul > sample.volume_ul:
-            return {"error": "insufficient volume"}
-        if dest.current_volume_ul + volume_ul > dest.max_volume_ul:
-            return {"error": "destination full"}
-        if equipment_id:
-            eq = self.config.equipment.get(equipment_id)
-            if not eq:
-                return {"error": f"Equipment {equipment_id} not found"}
-            if eq.status == "faulted":
-                return {"error": "equipment faulted"}
-            self._increment_equipment_error(equipment_id)
-            last_sample_id = self.config.equipment_last_used.get(equipment_id)
-            if last_sample_id and last_sample_id != sample_id:
-                last_sample = self.config.samples.get(last_sample_id)
-                if last_sample and last_sample.is_contaminated:
-                    sample.is_contaminated = True
-                    for cid in last_sample.contaminant_ids:
-                        if cid not in sample.contaminant_ids:
-                            sample.contaminant_ids.append(cid)
-                    self._create_alert("info", "contamination",
-                                       f"Cross-contamination detected: pipette used on {last_sample_id} then {sample_id} without tip change.")
-            self.config.equipment_last_used[equipment_id] = sample_id
-        sample.volume_ul -= volume_ul
-        source.current_volume_ul = sample.volume_ul
-        if dest.residue_ids:
-            warnings = []
-            for rid in dest.residue_ids:
-                if rid not in sample.composition:
-                    warnings.append(f"Destination has residues from {rid}")
-        dest_sample = None
-        for sid, s in self.config.samples.items():
-            if s.container_id == destination_container_id:
-                dest_sample = s
-                break
-        if dest_sample:
-            dest_sample.volume_ul += volume_ul
-            dest_sample.composition.update(sample.composition)
-        else:
-            self.config.sample_counter += 1
-            new_sid = f"smp_{self.config.sample_counter:04d}"
-            dest_sample = Sample(
-                sample_id=new_sid,
-                name=f"Transfer from {sample_id}",
-                volume_ul=volume_ul,
-                container_id=destination_container_id,
-                composition=dict(sample.composition),
-                temperature_c=25.0,
-            )
-            self.config.samples[new_sid] = dest_sample
-        dest.current_volume_ul = dest_sample.volume_ul
-        result = {
-            "source": {
-                "container_id": source_container_id,
-                "sample_id": sample_id,
-                "volume_ul": sample.volume_ul,
-            },
-            "destination": {
-                "container_id": destination_container_id,
-                "sample_id": dest_sample.sample_id,
-                "volume_ul": dest_sample.volume_ul,
-            },
-        }
-        self._time_advance()
-        return result
-
-    @tool
-    def clean_container(self, container_id: str, method: str = "water") -> dict:
-        """Cleans container residues and optionally repairs cracked glassware.
-
-        Water-only cleaning leaves some residues (especially organic compounds).
-        Ethanol removes most. Autoclave sterilizes but may damage plastics.
-        Autoclave also repairs cracked glass containers (melts/anneals the crack).
-
-        Args:
-            container_id: Container to clean.
-            method: water/ethanol/autoclave/detergent.
-
-        Returns:
-            Updated container info.
-        """
-        container = self.config.containers.get(container_id)
-        if not container:
-            return {"error": f"Container {container_id} not found"}
-        if method == "autoclave":
-            if "plastic" in container.material and container.material != "ptfe":
-                container.cracked = True
-                return {"error": f"Autoclave damaged the plastic container ({container.material}). Container melted."}
-            # Autoclave repairs cracked glass
-            if container.cracked and "glass" in container.material:
-                container.cracked = False
-        if method == "water":
-            if container.residue_ids:
-                soluble = []
-                insoluble = []
-                for rid in container.residue_ids:
-                    chem = self.config.chemicals.get(rid)
-                    if chem and chem.category in ("buffer", "acid", "base"):
-                        soluble.append(rid)
-                    else:
-                        insoluble.append(rid)
-                container.residue_ids = insoluble
-                container.is_clean = len(insoluble) == 0
-            else:
-                container.is_clean = True
-        elif method == "ethanol":
-            container.residue_ids = []
-            container.is_clean = True
-        elif method == "detergent":
-            container.residue_ids = []
-            container.is_clean = True
-        elif method == "autoclave":
-            container.residue_ids = []
-            container.is_clean = True
-            container.is_sterile = True
-        result = {
-            "container_id": container_id,
-            "is_clean": container.is_clean,
-            "cracked": container.cracked,
-            "residue_ids": container.residue_ids,
-        }
-        if method == "water" and container.residue_ids:
-            result["warning"] = "Some residues remain after water-only cleaning."
-        self._time_advance()
-        return result
-
-    @tool
     def calibrate_equipment(self, equipment_id: str) -> dict:
-        """Calibrates specified equipment.
+        """Calibrate a piece of equipment that requires periodic calibration.
 
-        Resets calibration_due_at to a future time, clearing any drift offset.
+        Resets calibration_due_at to 24 hours from current time.
 
         Args:
             equipment_id: Equipment to calibrate.
 
         Returns:
-            Calibration result.
+            Updated calibration info.
         """
-        eq = self.config.equipment.get(equipment_id)
-        if not eq:
-            return {"error": f"Equipment {equipment_id} not found"}
-        if not eq.requires_calibration:
-            return {"error": f"{eq.name} does not require calibration"}
-        if eq.status == "faulted":
-            return {"error": "equipment faulted"}
-        eq.last_calibrated_at = self.config.current_time
-        eq.calibration_due_at = self._future_iso(1440)  # 24 hours
-        eq.status = "operational"
-        self._time_advance(5)
-        return {
+        equip = self.config.equipment.get(equipment_id)
+        if not equip:
+            return {"error": f"Equipment '{equipment_id}' not found"}
+        if not equip.requires_calibration:
+            return {"error": f"'{equipment_id}' does not require calibration"}
+        if equip.status == "faulted":
+            return {"error": "equipment faulted — repair before calibrating"}
+
+        # Set calibration due to 24 hours from now
+        t = self.config.current_time
+        date_part = t[:10]
+        time_part = t[11:19]
+        h, m, s = [int(x) for x in time_part.split(":")]
+        # Add 24 hours
+        new_h = (h + 24) % 24
+        day_advance = (h + 24) // 24
+        # Simplified date advancement
+        try:
+            dt = datetime.strptime(t.replace("Z", ""), "%Y-%m-%dT%H:%M:%S")
+            dt += timedelta(hours=24)
+            equip.calibration_due_at = dt.strftime("%Y-%m-%dT%H:%M:%SZ")
+        except Exception:
+            equip.calibration_due_at = f"{date_part}T{new_h:02d}:{m:02d}:{s:02d}Z"
+
+        equip.last_calibrated_at = self.config.current_time
+        self._advance_time(5)
+
+        result = {
             "equipment_id": equipment_id,
-            "name": eq.name,
-            "last_calibrated_at": eq.last_calibrated_at,
-            "calibration_due_at": eq.calibration_due_at,
-            "message": f"{eq.name} calibrated successfully.",
+            "calibrated": True,
+            "last_calibrated_at": equip.last_calibrated_at,
+            "calibration_due_at": equip.calibration_due_at,
         }
+
+        self._log_step("calibrate_equipment", {
+            "equipment_id": equipment_id,
+        }, result)
+        return result
 
     @tool
     def perform_maintenance(self, equipment_id: str) -> dict:
-        """Resets error_count and sets status back to operational for faulted equipment.
+        """Perform maintenance on faulted equipment to restore it to operational status.
 
         Args:
-            equipment_id: Equipment to maintain.
+            equipment_id: Equipment to repair.
 
         Returns:
-            Maintenance result.
+            Updated equipment status.
         """
-        eq = self.config.equipment.get(equipment_id)
-        if not eq:
-            return {"error": f"Equipment {equipment_id} not found"}
-        if eq.status == "operational" and not eq.needs_maintenance:
-            return {"message": f"{eq.name} is already operational and does not need maintenance."}
-        eq.error_count = 0
-        eq.needs_maintenance = False
-        eq.status = "operational"
-        self._time_advance(30)
-        return {
-            "equipment_id": equipment_id,
-            "name": eq.name,
-            "status": "operational",
-            "message": f"{eq.name} maintenance completed. Error count reset.",
-        }
+        equip = self.config.equipment.get(equipment_id)
+        if not equip:
+            return {"error": f"Equipment '{equipment_id}' not found"}
 
-    @tool
-    def run_thermocycler(self, container_id: str, program: dict,
-                         equipment_id: Optional[str] = None) -> dict:
-        """Runs a PCR program.
+        equip.status = "operational"
+        equip.needs_maintenance = False
+        equip.error_count = 0
+        self._advance_time(15)
 
-        If annealing temperature is too low, non-specific amplification occurs.
-        If too high, no amplification. Wrong cycle order fails silently.
-        No template DNA yields no product.
-
-        Args:
-            container_id: PCR tube strip container.
-            program: Dict with PCR program parameters.
-            equipment_id: Optional thermocycler.
-
-        Returns:
-            PCR result status.
-        """
-        container = self.config.containers.get(container_id)
-        if not container:
-            return {"error": f"Container {container_id} not found"}
-        if equipment_id:
-            eq = self.config.equipment.get(equipment_id)
-            if not eq:
-                return {"error": f"Equipment {equipment_id} not found"}
-            if eq.status == "faulted":
-                return {"error": "equipment faulted"}
-            self._increment_equipment_error(equipment_id)
-        if not isinstance(program, dict):
-            return {"error": "invalid program"}
-        if "cycles" not in program or not isinstance(program.get("cycles"), list):
-            return {"error": "invalid program"}
-        if not program["cycles"]:
-            return {"error": "invalid program: no cycles defined"}
-        sample = None
-        for sid, s in self.config.samples.items():
-            if s.container_id == container_id:
-                sample = s
-                break
-        if not sample:
-            return {"error": "No sample found in container"}
-        has_template = False
-        has_enzyme = False
-        for cid in sample.composition:
-            chem = self.config.chemicals.get(cid)
-            if chem:
-                if chem.category == "enzyme" and chem.reactive_group == "G11":
-                    has_enzyme = True
-                if "dna" in chem.name.lower() or "template" in chem.name.lower():
-                    has_template = True
-        warnings = []
-        for cycle in program["cycles"]:
-            anneal_temp = cycle.get("anneal_temp", 0)
-            if anneal_temp < 50:
-                warnings.append("Annealing temperature too low — risk of non-specific amplification.")
-            elif anneal_temp > 65:
-                warnings.append("Annealing temperature too high — may reduce amplification.")
-        for i, cycle in enumerate(program["cycles"]):
-            if cycle.get("extend_temp") and not cycle.get("denature_temp"):
-                return {
-                    "status": "completed",
-                    "result": "no_amplification",
-                    "message": "PCR program completed but no amplification detected. Check cycle order.",
-                    "warnings": ["No denaturation step found before extension in cycle."],
-                }
         result = {
-            "status": "completed",
-            "result": "success" if has_template and has_enzyme else "no_amplification",
-            "message": "PCR amplification completed.",
+            "equipment_id": equipment_id,
+            "status": equip.status,
+            "error_count": equip.error_count,
         }
-        if not has_template:
-            result["message"] = "PCR program completed. No amplification product detected."
-        elif not has_enzyme:
-            result["message"] = "PCR program completed. No amplification — polymerase may be missing or degraded."
-        elif has_enzyme:
-            for cid in sample.composition:
-                chem = self.config.chemicals.get(cid)
-                if chem and chem.reactive_group == "G11" and chem.degradation_level > 0.5:
-                    result["message"] = "PCR program completed. Low amplification — polymerase activity reduced by degradation."
-                    break
-        if warnings:
-            result["warnings"] = warnings
-        delay = self._check_safety_delays()
-        if delay > 0:
-            self._time_advance(delay)
-        cycle_count = len(program["cycles"])
-        total_time = cycle_count * 3
-        self._time_advance(total_time)
+
+        self._log_step("perform_maintenance", {
+            "equipment_id": equipment_id,
+        }, result)
         return result
 
     @tool
-    def resolve_alert(self, alert_id: str, action_taken: str) -> dict:
-        """Marks an alert as resolved if the action matches the required corrective action.
+    def decontaminate_lab(self) -> dict:
+        """Perform a full lab decontamination procedure.
 
-        Args:
-            alert_id: Alert to resolve.
-            action_taken: Description of corrective action.
+        Resets contamination_level to 0 and restores safety_rating to green.
+        Takes significant time.
 
         Returns:
-            Updated alert object.
+            Updated lab state.
         """
-        alert = self.config.alerts.get(alert_id)
-        if not alert:
-            return {"error": f"Alert {alert_id} not found"}
-        if alert.resolved:
-            return {"message": "Alert already resolved.", "alert_id": alert_id}
-        required = self.config._required_actions.get(alert.alert_type, [])
-        action_lower = action_taken.lower()
-        if alert.severity == "critical":
-            matched = []
-            for req in required:
-                if req.lower() in action_lower:
-                    matched.append(req)
-            if len(matched) < len(required):
-                return {
-                    "error": "insufficient corrective action",
-                    "required_actions": required,
-                    "matched_actions": matched,
-                }
-        alert.resolved = True
-        if alert.alert_type == "toxic_gas" and "activate emergency vent" in action_lower:
-            for lab in self.config.labs.values():
-                lab.is_ventilated = True
-        self._time_advance()
-        return {
-            "alert_id": alert_id,
-            "resolved": True,
-            "message": f"Alert {alert_id} resolved: {action_taken}",
+        self.config.contamination_level = 0.0
+        self.config.safety_rating = "green"
+        self.config.warning_count = 0
+        self.config.critical_count = 0
+        self._advance_time(120)  # 2 hours for deep clean
+
+        result = {
+            "lab_id": self.config.lab_id,
+            "contamination_level": self.config.contamination_level,
+            "safety_rating": self.config.safety_rating,
         }
 
-    @tool
-    def get_sample_info(self, sample_id: str) -> dict:
-        """Returns full sample details including composition and observable properties.
-
-        This is the primary way to observe the results of experiments.
-
-        Args:
-            sample_id: Sample ID.
-
-        Returns:
-            Sample object as dict.
-        """
-        sample = self.config.samples.get(sample_id)
-        if not sample:
-            return {"error": f"Sample {sample_id} not found"}
-        contamination_warning = None
-        for lab in self.config.labs.values():
-            if lab.contamination_level >= 90:
-                contamination_warning = "Warning: High lab contamination may affect sample integrity."
-        result = sample.model_dump()
-        if contamination_warning:
-            result["lab_warning"] = contamination_warning
-        if sample.container_id:
-            container = self.config.containers.get(sample.container_id)
-            if container:
-                result["container_info"] = {
-                    "container_id": container.container_id,
-                    "type": container.type,
-                    "material": container.material,
-                    "current_volume_ul": container.current_volume_ul,
-                    "is_clean": container.is_clean,
-                    "cracked": container.cracked,
-                    "location": container.location,
-                }
-        self._time_advance()
+        self._log_step("decontaminate_lab", {}, result)
         return result
 
-    # ======================================================================
-    # New Tools for Lifecycle, Resource Replenishment, and Inspection
-    # ======================================================================
-
-    @tool
-    def replenish_chemical(self, chemical_id: str, volume_ul: float) -> dict:
-        """Replenishes stock of a chemical. Prevents resource exhaustion soft-lock.
-
-        Args:
-            chemical_id: Chemical to replenish.
-            volume_ul: Volume to add to stock.
-
-        Returns:
-            Updated stock info.
-        """
-        chem = self.config.chemicals.get(chemical_id)
-        if not chem:
-            return {"error": f"Chemical {chemical_id} not found"}
-        chem.current_stock_ul += volume_ul
-        self._time_advance(120)  # Takes 2 hours to receive an order
-        return {
-            "chemical_id": chemical_id,
-            "name": chem.name,
-            "current_stock_ul": chem.current_stock_ul,
-            "added_volume_ul": volume_ul,
-            "message": f"Replenished {volume_ul} ul of {chem.name}. Stock now: {chem.current_stock_ul} ul.",
-        }
-
-    @tool
-    def create_container(self, container_type: str, material: str,
-                         max_volume_ul: float,
-                         temperature_rating: str = "medium") -> dict:
-        """Creates a new container. Prevents container exhaustion soft-lock.
-
-        Args:
-            container_type: beaker/flask/test_tube/vial/microcentrifuge_tube/well_plate.
-            material: glass_borosilicate/glass_soda_lime/plastic_polypropylene/plastic_polystyrene/ptfe/ceramic.
-            max_volume_ul: Maximum capacity in microliters (must be > 0).
-            temperature_rating: low/medium/high/autoclavable.
-
-        Returns:
-            The created Container object as a dict.
-        """
-        valid_types = ("beaker", "flask", "test_tube", "vial", "microcentrifuge_tube", "well_plate")
-        valid_materials = ("glass_borosilicate", "glass_soda_lime", "plastic_polypropylene",
-                          "plastic_polystyrene", "ptfe", "ceramic")
-        valid_ratings = ("low", "medium", "high", "autoclavable")
-        if container_type not in valid_types:
-            return {"error": f"Invalid container type. Must be one of: {', '.join(valid_types)}"}
-        if material not in valid_materials:
-            return {"error": f"Invalid material. Must be one of: {', '.join(valid_materials)}"}
-        if temperature_rating not in valid_ratings:
-            return {"error": f"Invalid temperature rating. Must be one of: {', '.join(valid_ratings)}"}
-        if max_volume_ul <= 0:
-            return {"error": "max_volume_ul must be > 0"}
-        self.config.container_counter += 1
-        container_id = f"cnt_{self.config.container_counter:04d}"
-        container = Container(
-            container_id=container_id,
-            type=container_type,
-            material=material,
-            max_volume_ul=max_volume_ul,
-            temperature_rating=temperature_rating,
-            current_volume_ul=0,
-        )
-        self.config.containers[container_id] = container
-        self._time_advance(5)
-        return container.model_dump()
-
-    @tool
-    def purify_sample(self, sample_id: str, method: str = "centrifugation") -> dict:
-        """Purifies a contaminated sample, resetting contamination status.
-
-        Args:
-            sample_id: Sample to purify.
-            method: centrifugation/filtration/precipitation.
-
-        Returns:
-            Updated sample info.
-        """
-        sample = self.config.samples.get(sample_id)
-        if not sample:
-            return {"error": f"Sample {sample_id} not found"}
-        if not sample.is_contaminated:
-            return {"sample_id": sample_id, "message": "Sample is already clean."}
-        sample.is_contaminated = False
-        sample.contaminant_ids = []
-        self._time_advance(15)
-        return {
-            "sample_id": sample_id,
-            "is_contaminated": False,
-            "message": f"Sample purified via {method}. Contamination removed.",
-        }
-
-    @tool
-    def get_experiment(self, experiment_id: str) -> dict:
-        """Returns full experiment details including steps and results.
-
-        Args:
-            experiment_id: Experiment to inspect.
-
-        Returns:
-            Experiment object as dict.
-        """
-        exp = self.config.experiments.get(experiment_id)
-        if not exp:
-            return {"error": f"Experiment {experiment_id} not found"}
-        self._time_advance()
-        return exp.model_dump()
-
-    @tool
-    def list_experiments(self, lab_id: str) -> dict:
-        """Returns all experiments in a lab with their status.
-
-        Args:
-            lab_id: Lab identifier.
-
-        Returns:
-            Dict with 'experiments' key containing list of experiment summaries.
-        """
-        if lab_id not in self.config.labs:
-            return {"error": f"Lab {lab_id} not found"}
-        exp_list = []
-        for eid, exp in sorted(self.config.experiments.items()):
-            if exp.lab_id == lab_id:
-                exp_list.append({
-                    "experiment_id": exp.experiment_id,
-                    "name": exp.name,
-                    "status": exp.status,
-                    "objective": exp.objective,
-                    "created_at": exp.created_at,
-                })
-        self._time_advance()
-        return {"experiments": exp_list}
-
-    @tool
-    def list_active_alerts(self, lab_id: str) -> dict:
-        """Returns all unresolved alerts for a lab.
-
-        Args:
-            lab_id: Lab identifier.
-
-        Returns:
-            Dict with 'alerts' key containing list of unresolved alerts.
-        """
-        if lab_id not in self.config.labs:
-            return {"error": f"Lab {lab_id} not found"}
-        alert_list = []
-        for aid, alert in sorted(self.config.alerts.items()):
-            if not alert.resolved:
-                alert_list.append({
-                    "alert_id": alert.alert_id,
-                    "severity": alert.severity,
-                    "alert_type": alert.alert_type,
-                    "message": alert.message,
-                    "created_at": alert.created_at,
-                })
-        self._time_advance()
-        return {"alerts": alert_list}
+    # ----------------------------------------------------------
+    # Helper: check if equipment needs maintenance
+    # ----------------------------------------------------------
+    def _check_equipment_maintenance(self, equip: Equipment) -> None:
+        threshold = _EQUIP_ERROR_THRESHOLDS.get(equip.equipment_type, 50)
+        if equip.error_count >= threshold:
+            equip.needs_maintenance = True
+            equip.status = "faulted"
+            alert_id = self._next_id("alt")
+            alert = Alert(
+                alert_id=alert_id,
+                severity="warning",
+                alert_type="equipment_fault",
+                message=f"{equip.name} has faulted after {equip.error_count} uses. Maintenance required.",
+                experiment_id=self.config.current_experiment_id,
+            )
+            self.config.alerts[alert_id] = alert
 
 
 TOOL_CLASS = LabBench

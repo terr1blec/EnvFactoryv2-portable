@@ -1,6 +1,6 @@
 {
   "name": "ChokePoint",
-  "description": "A serial production line simulation where the agent must discover and elevate the bottleneck station through repeated cycles of running shifts, reading WIP data, running diagnoses, and elevating only the diagnosed station, while managing a limited budget and avoiding spoilage from excessive WIP.",
+  "description": "A five-station serial production line simulation where the agent must discover and elevate the system bottleneck through the Theory of Constraints improvement cycle, while managing WIP to avoid spoilage and budget consumption.",
   "domain": "business",
   "entities": [
     {
@@ -9,62 +9,67 @@
         {
           "name": "cycle",
           "type": "integer",
-          "description": "Number of completed shifts (incremented by run_shift)."
+          "description": "Number of completed shifts, starts at 0, incremented by run_shift."
         },
         {
           "name": "shift_throughput",
           "type": "integer",
-          "description": "Finished units that cleared QA in the most recent shift."
+          "description": "Finished units from QA in the most recent shift, resets each shift."
         },
         {
           "name": "cumulative_throughput",
           "type": "integer",
-          "description": "Total finished units across all shifts."
+          "description": "Total finished units across all completed shifts."
         },
         {
           "name": "total_wip",
           "type": "integer",
-          "description": "Sum of all units currently in inter-station buffers."
+          "description": "Sum of all units in all inter-station buffers. Observable via read_wip and get_financials."
+        },
+        {
+          "name": "wip_cap",
+          "type": "integer",
+          "description": "Hidden fixed cap of 500. Never returned by any tool. When total_wip exceeds this during a shift, spoilage accrues."
         },
         {
           "name": "spoilage_cost",
           "type": "integer",
-          "description": "Cumulative spoilage cost incurred from exceeding a hidden WIP cap."
+          "description": "Cumulative spoilage cost incurred so far from exceeding wip_cap."
         },
         {
           "name": "budget",
           "type": "integer",
-          "description": "Remaining capital budget for elevation and spoilage. If it reaches 0 before target is met, the episode fails."
+          "description": "Remaining capital budget for elevation and spoilage, starts at 120."
         },
         {
           "name": "release_rate",
           "type": "integer",
-          "description": "Units released into Cutting per shift (settable via set_release_rate)."
+          "description": "Units released into Cutting per shift, settable 10–200."
         },
         {
           "name": "target_throughput",
           "type": "integer",
-          "description": "The sustained daily throughput target that must be met over 3 consecutive shifts."
+          "description": "Hidden per-episode target, must be sustained over 3 consecutive shifts. Never returned by any tool."
         },
         {
           "name": "target_met",
           "type": "boolean",
-          "description": "True when running average over last 3 shifts >= target_throughput."
+          "description": "True when running average of shift_throughput over the most recent 3 shifts ≥ target_throughput."
         },
         {
           "name": "consecutive_met",
           "type": "integer",
-          "description": "Count of consecutive shifts meeting target (3 to win)."
+          "description": "Count of consecutive shifts where shift_throughput ≥ target_throughput, 0–3."
         },
         {
           "name": "last_diagnosis_shift",
           "type": "integer",
-          "description": "Cycle number when run_diagnosis was last called."
+          "description": "Cycle number of the most recent run_diagnosis call, -1 if none."
         },
         {
           "name": "last_diagnosis_result",
           "type": "string",
-          "description": "Station flagged by most recent diagnosis, or null."
+          "description": "Station flagged by most recent diagnosis, or null if no diagnosis has been run this cycle."
         }
       ]
     },
@@ -74,67 +79,52 @@
         {
           "name": "station_id",
           "type": "string",
-          "description": "One of: cutting, welding, painting, assembly, qa."
+          "description": "One of 'cutting', 'welding', 'painting', 'assembly', 'qa'."
+        },
+        {
+          "name": "capacity",
+          "type": "integer",
+          "description": "Hidden units per shift this station can process; never returned by any tool. Initially set to a random profile value 35–150, increased by elevation."
+        },
+        {
+          "name": "base_capacity",
+          "type": "integer",
+          "description": "Hidden original capacity before any elevations; used internally for elevation calculations."
         },
         {
           "name": "elevation_count",
           "type": "integer",
-          "description": "How many times this station has been elevated (max 3)."
+          "description": "How many times this station has been elevated, 0–3."
         },
         {
           "name": "queue_in",
           "type": "integer",
-          "description": "Units waiting in the buffer immediately upstream of this station."
+          "description": "Units waiting in upstream buffer; observable via read_wip."
         },
         {
           "name": "queue_out",
           "type": "integer",
-          "description": "Units waiting in the buffer immediately downstream."
+          "description": "Units waiting in downstream buffer; observable via read_wip (same as next station's queue_in)."
         },
         {
           "name": "idle_time",
           "type": "float",
-          "description": "Fraction of the most recent shift this station spent idle (no input)."
+          "description": "Fraction of the most recent shift spent idle (starved of input); 0.0–1.0, observable via read_wip."
         },
         {
           "name": "starve_time",
           "type": "float",
-          "description": "Fraction of shift spent starved (downstream buffer full)."
+          "description": "Fraction of the most recent shift spent starved (blocked because downstream buffer full); 0.0–1.0, observable via read_wip."
         },
         {
           "name": "units_processed",
           "type": "integer",
-          "description": "Units processed in the most recent shift."
-        }
-      ]
-    },
-    {
-      "name": "DiagnosisRecord",
-      "fields": [
-        {
-          "name": "diagnosis_id",
-          "type": "integer",
-          "description": "Auto-increment ID."
+          "description": "Units processed in the most recent shift; observable via read_wip."
         },
         {
-          "name": "shift",
-          "type": "integer",
-          "description": "The cycle at which this diagnosis was made."
-        },
-        {
-          "name": "flagged_station",
-          "type": "string",
-          "description": "Station identified as likely bottleneck."
-        },
-        {
-          "name": "confidence",
-          "type": "string",
-          "description": "One of low, medium, high."
-        },
-        {
-          "name": "bottleneck_signature",
-          "type": "dict",
-          "description": "WIP and idle-time patterns that triggered the flag."
+          "name": "processing_pattern",
+          "type": "list[integer]",
+          "description": "Rolling history of units_processed over last 5 shifts; used internally by run_diagnosis, not directly observable."
         }
       ]
     }
@@ -142,58 +132,58 @@
   "tools": [
     {
       "name": "run_shift",
-      "description": "Advances the production line by count shifts (1-5). Each shift simulates material flow: release_rate units enter Cutting, each station processes up to its capacity, shift_throughput equals QA's output. If total_wip exceeds a hidden cap, spoilage cost accrues and reduces budget. Returns summary of cycle, throughputs, WIP, spoilage, and target progress. Fails if count out of range or budget exhausted.",
+      "description": "Advances the production line by 1 to 5 shifts (count parameter). Each shift simulates material flow: release_rate units enter Cutting, each station processes up to its capacity, and finished units exit QA. Updates all station metrics and throughput fields. If total_wip exceeds 500 during a shift, spoilage_cost accrues at 2*(excess) per shift and reduces budget. Returns cycle number, shifts run, shift_throughput, cumulative_throughput, total_wip, spoilage_cost, budget_remaining, consecutive_target_shifts, target_met. If count out of range (1–5) returns error unchanged. If budget exhausted returns error and episode ends.",
       "parameters": [
         {
           "name": "count",
           "type": "integer",
-          "description": "Number of shifts to run (1-5).",
+          "description": "Number of shifts to run consecutively (1–5). Default 1.",
           "default": 1
         }
       ]
     },
     {
       "name": "read_wip",
-      "description": "Returns per-station snapshot of queue depths, idle/starve times, and units_processed from the most recently completed shift. No side effects.",
+      "description": "Returns a per-station snapshot from the most recently completed shift: queue_in, queue_out, idle_time, starve_time, units_processed for each station, plus total_wip and shift_throughput. No parameters. Always succeeds.",
       "parameters": []
     },
     {
       "name": "run_diagnosis",
-      "description": "Analyses production data from recent shifts to flag the most likely bottleneck station. Requires at least one shift run; with 2+ shifts confidence improves, with 3+ shifts confidence is high. Returns flagged station, confidence, and bottleneck signature. If no shift yet, returns error. If no new shift since last diagnosis, returns stale result.",
+      "description": "Analyzes production data from the last several shifts to identify the bottleneck station using queue growth, idle time, and starve time patterns. Requires at least 1 shift to have been run (cycle >= 1). Returns flagged_station, confidence (low/medium/high based on data quantity: 1 shift low, 2 medium, 3+ high), bottleneck_signature dict, and cycle. If no diagnosis has been run this cycle and data is available, updates last_diagnosis_shift and last_diagnosis_result in ProductionLine. If no shift run yet, returns error.",
       "parameters": []
     },
     {
       "name": "elevate_station",
-      "description": "Spends 30 budget to increase the hidden capacity of the specified station by 25 units/shift. Preconditions: the station must have been flagged by the most recent run_diagnosis at the current cycle (stale diagnosis refused); it cannot already be elevated 3 times. Returns station, elevation count, budget remaining. Fails if preconditions not met or budget insufficient.",
+      "description": "Spends 30 budget to increase a station's hidden capacity by +25 units/shift. Precondition: the station must equal the most recent diagnosis result (last_diagnosis_result) and no additional shifts may have been run since that diagnosis (last_diagnosis_shift == current cycle). Also requires station_id is valid, budget >= 30, and station elevation_count < 3. Returns station, elevation_count, budget_remaining, and a message. Refusals: errors if no diagnosis run, wrong station, stale data, insufficient budget, or max elevatinos reached.",
       "parameters": [
         {
           "name": "station_id",
           "type": "string",
-          "description": "One of cutting, welding, painting, assembly, qa.",
+          "description": "Station to elevate: 'cutting', 'welding', 'painting', 'assembly', or 'qa'.",
           "default": null
         }
       ]
     },
     {
       "name": "set_release_rate",
-      "description": "Sets the release_rate for future shifts (10-200). No state changes until next run_shift. Returns new rate.",
+      "description": "Sets the release_rate for future shifts. Accepts integer 10–200. Returns new rate and confirmation. Invalid range returns error.",
       "parameters": [
         {
           "name": "rate",
           "type": "integer",
-          "description": "Units to release into Cutting per shift.",
+          "description": "Units to release into Cutting per shift (10–200).",
           "default": null
         }
       ]
     },
     {
       "name": "get_financials",
-      "description": "Returns budget, spoilage costs, throughput summary, and target progress. No side effects.",
+      "description": "Returns current budget, spoilage cost, budget spent on elevations, cumulative throughput, total shifts, average throughput, target throughput, and consecutive_target_shifts. No side effects. Always succeeds.",
       "parameters": []
     },
     {
       "name": "reset",
-      "description": "Resets the environment to initial state with fresh random station capacities and a new target. Returns confirmation with new target and initial budget.",
+      "description": "Resets environment to initial state with new random capacities and target. Returns status, new target_throughput, and initial budget. No parameters. Used between episodes.",
       "parameters": []
     }
   ]

@@ -36,8 +36,8 @@ def get_draft_agent_instructions(context: RunContextWrapper, agent: Agent) -> st
         raise ValueError(f"Unknown mode: {mode}")
 
 
-def get_validate_agent_instructions(context: RunContextWrapper, agent: Agent) -> str:
-    """Dynamic instructions for ValidateAgent."""
+def get_test_agent_instructions(context: RunContextWrapper, agent: Agent) -> str:
+    """Dynamic instructions for TestAgent (judge_backend="test")."""
     ctx = context.context
     mode = ctx.config.mode.value
     if mode == "real":
@@ -46,3 +46,8 @@ def get_validate_agent_instructions(context: RunContextWrapper, agent: Agent) ->
         return VALIDATE_AGENT_PROMPT_COMPLEX
     else:
         raise ValueError(f"Unknown mode: {mode}")
+
+
+def get_agent_judge_instructions(context: RunContextWrapper, agent: Agent) -> str:
+    """Dynamic instructions for JudgeAgent (judge_backend="agent_as_judge")."""
+    return context.context.judge_prompt

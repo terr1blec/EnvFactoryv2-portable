@@ -1,0 +1,435 @@
+{
+  "name": "AetherExchange",
+  "description": "A hybrid lit/dark financial exchange with four fictional stocks. The assistant manages a $100,000 portfolio over 25 trading intervals, aiming to grow it to ≥$150,000 while uncovering hidden order book depth, market impact decay, dark pool access conditions, volume-based fee tiers, iceberg orders, circuit breaker thresholds, and position/margin constraints.",
+  "domain": "finance",
+  "entities": [
+    {
+      "name": "Exchange",
+      "fields": [
+        {
+          "name": "exchange_id",
+          "type": "string",
+          "description": "Fixed identifier: 'Aether Exchange'."
+        },
+        {
+          "name": "current_interval",
+          "type": "integer",
+          "description": "Current trading interval (1–25). Advances via advance_interval()."
+        },
+        {
+          "name": "market_phase",
+          "type": "string",
+          "description": "One of: 'pre_open', 'continuous', 'circuit_breaker', 'closed'. Gates which tools are available."
+        },
+        {
+          "name": "index_price",
+          "type": "float",
+          "description": "Equal-weighted composite of the four stocks' current prices."
+        },
+        {
+          "name": "index_open_price",
+          "type": "float",
+          "description": "Index price at start of interval 1."
+        },
+        {
+          "name": "circuit_breaker_level",
+          "type": "integer",
+          "description": "0 = none, 1 = Level 1 triggered, 2 = Level 2, 3 = Level 3. Set when index drops below hidden thresholds (7%, 13%, 20% from open)."
+        },
+        {
+          "name": "circuit_breaker_remaining",
+          "type": "integer",
+          "description": "Intervals remaining in circuit-breaker halt; decremented each advance_interval()."
+        },
+        {
+          "name": "total_market_volume",
+          "type": "integer",
+          "description": "Cumulative shares traded across all participants (including the assistant)."
+        },
+        {
+          "name": "is_open",
+          "type": "boolean",
+          "description": "False when market_phase is 'circuit_breaker' or 'closed'."
+        },
+        {
+          "name": "fee_tier",
+          "type": "integer",
+          "description": "Hidden integer (0–3) driving commission rates; only a qualitative label is returned."
+        }
+      ]
+    },
+    {
+      "name": "Portfolio",
+      "fields": [
+        {
+          "name": "cash",
+          "type": "float",
+          "description": "Available cash in USD. Deducted on order fills and probe_depth fees."
+        },
+        {
+          "name": "positions",
+          "type": "dict",
+          "description": "Maps ticker (string) to shares held (integer). Positive = long, negative = short."
+        },
+        {
+          "name": "total_value",
+          "type": "float",
+          "description": "Cash + sum(shares × current_price) for all positions."
+        },
+        {
+          "name": "buying_power",
+          "type": "float",
+          "description": "Maximum USD value of new long positions under the hidden 2:1 leverage cap. Qualitative label returned."
+        },
+        {
+          "name": "cumulative_traded_volume",
+          "type": "integer",
+          "description": "Total shares bought + sold across all trades; drives fee tier and dark pool tier progression."
+        },
+        {
+          "name": "max_position_per_stock",
+          "type": "integer",
+          "description": "Hidden maximum absolute shares per stock (5000). Discovered when a would-be exceed order is refused."
+        },
+        {
+          "name": "max_leverage",
+          "type": "float",
+          "description": "Hidden leverage cap (2.0). Discerned from buying_power limits."
+        },
+        {
+          "name": "margin_used",
+          "type": "float",
+          "description": "USD borrowed to maintain leveraged positions."
+        },
+        {
+          "name": "margin_call_triggered",
+          "type": "boolean",
+          "description": "Hidden; set true when total_value < 1.5× margin_used, triggering forced liquidation."
+        }
+      ]
+    },
+    {
+      "name": "Stock",
+      "fields": [
+        {
+          "name": "ticker",
+          "type": "string",
+          "description": "One of: 'ALPHA', 'BETA', 'GAMMA', 'DELTA'."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Full name (e.g., 'Alpha Technologies')."
+        },
+        {
+          "name": "sector",
+          "type": "string",
+          "description": "'Technology', 'Energy', 'Healthcare', 'Finance'. Visible."
+        },
+        {
+          "name": "base_price",
+          "type": "float",
+          "description": "Hidden fundamental value that current_price reverts toward."
+        },
+        {
+          "name": "current_price",
+          "type": "float",
+          "description": "Current trading price. Visible."
+        },
+        {
+          "name": "day_open_price",
+          "type": "float",
+          "description": "Price at start of interval 1. Visible."
+        },
+        {
+          "name": "bid",
+          "type": "float",
+          "description": "Best bid price. Visible."
+        },
+        {
+          "name": "ask",
+          "type": "float",
+          "description": "Best ask price. Visible."
+        },
+        {
+          "name": "bid_size",
+          "type": "integer",
+          "description": "Shares at best bid. Visible."
+        },
+        {
+          "name": "ask_size",
+          "type": "integer",
+          "description": "Shares at best ask. Visible."
+        },
+        {
+          "name": "volatility",
+          "type": "float",
+          "description": "Hidden factor (0.005–0.025) affecting random walk step size."
+        },
+        {
+          "name": "spread",
+          "type": "float",
+          "description": "ask - bid. Visible."
+        },
+        {
+          "name": "hidden_bid_levels",
+          "type": "list",
+          "description": "Hidden list of (price, size) for deeper bid levels. Only first level visible initially."
+        },
+        {
+          "name": "hidden_ask_levels",
+          "type": "list",
+          "description": "Hidden list of (price, size) for deeper ask levels. Only first level visible initially."
+        },
+        {
+          "name": "has_iceberg",
+          "type": "boolean",
+          "description": "Hidden; true if this stock carries an iceberg order."
+        },
+        {
+          "name": "iceberg_side",
+          "type": "string",
+          "description": "Hidden; 'bid' or 'ask'."
+        },
+        {
+          "name": "iceberg_total",
+          "type": "integer",
+          "description": "Hidden; total shares in the iceberg order (5000–15000)."
+        },
+        {
+          "name": "iceberg_visible",
+          "type": "integer",
+          "description": "Hidden; currently visible tip size (100–400)."
+        },
+        {
+          "name": "iceberg_price",
+          "type": "float",
+          "description": "Hidden; price level of the iceberg."
+        },
+        {
+          "name": "impact_decay_rate",
+          "type": "float",
+          "description": "Hidden fraction of price impact that decays per interval (0.3–0.7)."
+        }
+      ]
+    },
+    {
+      "name": "DarkPool",
+      "fields": [
+        {
+          "name": "pool_name",
+          "type": "string",
+          "description": "'Aether Dark Pool'."
+        },
+        {
+          "name": "is_accessible",
+          "type": "boolean",
+          "description": "Hidden; becomes true when cumulative_traded_volume >= 5000."
+        },
+        {
+          "name": "liquidity_pool",
+          "type": "dict",
+          "description": "Hidden; maps ticker to available shares at midpoint price."
+        },
+        {
+          "name": "access_tier",
+          "type": "integer",
+          "description": "Hidden; 0 (locked) to 3 (full). Unlocked by cumulative volume thresholds: 5000, 15000, 30000."
+        },
+        {
+          "name": "max_order_per_stock",
+          "type": "integer",
+          "description": "Max shares per dark order at current tier (0, 500, 2000, 10000)."
+        }
+      ]
+    },
+    {
+      "name": "Order",
+      "fields": [
+        {
+          "name": "order_id",
+          "type": "string",
+          "description": "Auto-generated unique ID (e.g., 'ORD-001')."
+        },
+        {
+          "name": "ticker",
+          "type": "string",
+          "description": "Stock ticker."
+        },
+        {
+          "name": "side",
+          "type": "string",
+          "description": "'buy' or 'sell'."
+        },
+        {
+          "name": "order_type",
+          "type": "string",
+          "description": "'market', 'limit', or 'dark'."
+        },
+        {
+          "name": "quantity",
+          "type": "integer",
+          "description": "Requested order size."
+        },
+        {
+          "name": "limit_price",
+          "type": "float",
+          "description": "For limit orders only."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "'pending', 'filled', 'partial', 'cancelled', 'expired'."
+        },
+        {
+          "name": "filled_quantity",
+          "type": "integer",
+          "description": "Shares actually filled."
+        },
+        {
+          "name": "average_fill_price",
+          "type": "float",
+          "description": "Volume-weighted average fill price."
+        },
+        {
+          "name": "interval_created",
+          "type": "integer",
+          "description": "Interval when the order was placed."
+        },
+        {
+          "name": "fees_paid",
+          "type": "float",
+          "description": "Total commission deducted from cash."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "get_market_status",
+      "description": "Returns exchange-level state including current_interval, market_phase, index_price, index_change_pct (from open), circuit_breaker_level/remaining, is_open, total_market_volume, and a qualitative fee_tier_label. Also returns per-ticker: current_price, day_open_price, bid, ask, bid_size, ask_size, spread. No side effects. Always succeeds. Costs 0 operations.",
+      "parameters": []
+    },
+    {
+      "name": "inspect_stock",
+      "description": "Returns visible fields for a given ticker: ticker, name, sector, current_price, day_open_price, bid, ask, bid_size, ask_size, spread, and a qualitative price_trend label. Does NOT return base_price, volatility, hidden depth levels, impact_decay_rate, or iceberg fields. Failure: unknown ticker returns 'Unknown ticker.'",
+      "parameters": [
+        {
+          "name": "ticker",
+          "type": "string",
+          "description": "Stock ticker (ALPHA, BETA, GAMMA, DELTA).",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "get_portfolio",
+      "description": "Returns portfolio summary: cash, total_value, buying_power (qualitative label: 'ample', 'limited', 'none'), unrealized_pnl, realized_pnl, positions list (ticker, shares, avg_cost, current_price, market_value, pnl), cumulative_traded_volume, margin_used, and margin_call_triggered (boolean). Does NOT return max_position_per_stock or max_leverage. No side effects. Always succeeds. Costs 0 operations.",
+      "parameters": []
+    },
+    {
+      "name": "place_order",
+      "description": "Places a trading order (market, limit, or dark). Preconditions: market_phase must be 'continuous' else returns refusal; dark orders require cumulative_traded_volume >= 5000; order must not exceed position limit of 5000 shares per stock; must have sufficient buying_power under the 2:1 leverage cap; short selling (side='sell' when position=0) only allowed after interval 10; limit orders must be within 20% of current price. Market orders walk the book level by level, generate price impact (0.05% per 500 shares past the first 200), which decays each interval at the stock's hidden impact_decay_rate. Limit orders may rest on the book (expire after 3 intervals) or fill immediately if crossing the spread. Dark orders match at midpoint, no impact, up to max_order_per_stock. Returns order_id, status, filled_quantity, average_fill_price, fees_paid, remaining_quantity, and a narrative including price impact warnings.",
+      "parameters": [
+        {
+          "name": "ticker",
+          "type": "string",
+          "description": "Stock ticker.",
+          "default": null
+        },
+        {
+          "name": "side",
+          "type": "string",
+          "description": "'buy' or 'sell'.",
+          "default": null
+        },
+        {
+          "name": "order_type",
+          "type": "string",
+          "description": "'market', 'limit', or 'dark'.",
+          "default": null
+        },
+        {
+          "name": "quantity",
+          "type": "integer",
+          "description": "Number of shares (1–10000).",
+          "default": null
+        },
+        {
+          "name": "limit_price",
+          "type": "float",
+          "description": "Required if order_type='limit', else ignored.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "cancel_order",
+      "description": "Cancels a pending limit order. If the order has already been filled, cancelled, or expired, returns 'Order [id] cannot be cancelled — current status: [status].' Otherwise sets status to 'cancelled' and returns confirmation.",
+      "parameters": [
+        {
+          "name": "order_id",
+          "type": "string",
+          "description": "Order ID to cancel.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "get_order_status",
+      "description": "Returns full state of a previously placed order: order_id, ticker, side, order_type, quantity, limit_price, status, filled_quantity, average_fill_price, fees_paid, interval_created, and a fill_breakdown list of {price, shares, venue ('lit' or 'dark')}. Failure: unknown order_id returns 'Order not found.'",
+      "parameters": [
+        {
+          "name": "order_id",
+          "type": "string",
+          "description": "Order ID to query.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "probe_depth",
+      "description": "Reveals one additional hidden order-book level beyond what is currently visible for a given stock (both bid and ask sides). Each call costs $5 deducted from cash. Returns {ticker, revealed_levels: [{side, price, size}, ...], total_visible_bid_levels, total_visible_ask_levels}. If market_phase is not 'continuous', returns 'Depth data not available outside of continuous trading.' Unknown ticker returns 'Unknown ticker.'",
+      "parameters": [
+        {
+          "name": "ticker",
+          "type": "string",
+          "description": "Stock ticker.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "get_trade_history",
+      "description": "Returns all orders placed by the assistant, sorted by interval_created. Each entry: order_id, interval, ticker, side, order_type, quantity, filled_quantity, average_fill_price, fees_paid, status. No side effects. Always succeeds. Costs 0 operations.",
+      "parameters": []
+    },
+    {
+      "name": "get_dark_pool_report",
+      "description": "Returns qualitative dark pool status. If not accessible: 'Dark pool status: NOT ACCESSIBLE. Continue trading to build your eligibility.' If accessible: returns access tier name, max_order_per_stock, and per-ticker liquidity assessment ('abundant', 'moderate', 'thin', 'none'). Does NOT return exact share counts. Costs 0 operations.",
+      "parameters": []
+    },
+    {
+      "name": "advance_interval",
+      "description": "Advances current_interval by 1. Performs: circuit breaker countdown, price impact decay per stock (decay rate hidden), random walk (mean-reverting to base_price), iceberg refresh, limit order fills/expiry, circuit breaker check (7/13/20% index drop triggers halt), margin call check (forces liquidation if total_value < 1.5× margin_used), portfolio update. Returns narrative summary. Cannot be called if market_phase is 'closed' (returns session concluded) or during circuit_breaker without open orders/positions (returns message about waiting). Costs 0 operations budget but consumes an interval.",
+      "parameters": []
+    },
+    {
+      "name": "get_market_analysis",
+      "description": "Returns per-stock qualitative analysis: {ticker, volatility_rating ('low'/'moderate'/'high'), liquidity_rating ('deep'/'adequate'/'thin'), spread_category ('tight'/'normal'/'wide'), recent_impact_sensitivity ('low'/'moderate'/'high')}. Based on observed trades; if fewer than 3 trades on a stock returns 'Insufficient data — trade [ticker] to generate analysis.' Costs 0 operations.",
+      "parameters": []
+    },
+    {
+      "name": "record_note",
+      "description": "Appends a free-text note to an internal notes list. Never interpreted. Always returns 'Note recorded.'",
+      "parameters": [
+        {
+          "name": "note",
+          "type": "string",
+          "description": "Text to store.",
+          "default": null
+        }
+      ]
+    }
+  ]
+}

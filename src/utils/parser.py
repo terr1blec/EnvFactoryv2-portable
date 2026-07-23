@@ -3,6 +3,31 @@
 import json
 import re
 
+# A whole string that is one Markdown code fence: ```lang\n ... \n``` (closing fence optional)
+_FENCE_BLOCK_RE = re.compile(r"^```[a-zA-Z0-9_+.-]*[^\S\n]*\n(.*?)\n?```$", re.DOTALL)
+_FENCE_OPEN_RE = re.compile(r"^```[a-zA-Z0-9_+.-]*[^\S\n]*\n?")
+
+
+def strip_code_fences(text: str) -> str:
+    """Unwrap a value that is wholly enclosed in a Markdown code fence.
+
+    Handles ```` ```json\n{...}\n``` ````, ```` ```python\ncode\n``` ````, and the
+    bare ```` ```\n...\n``` ```` form, tolerating a missing closing fence. Only a fence
+    that wraps the ENTIRE (stripped) string is removed — content that merely mentions a
+    fence somewhere inside is returned unchanged, so prose is never mangled.
+    """
+    if not isinstance(text, str):
+        return text
+    stripped = text.strip()
+    match = _FENCE_BLOCK_RE.match(stripped)
+    if match:
+        return match.group(1).strip()
+    # Opening fence only (closing forgotten): drop the opening fence line and any stray trailing fence.
+    if stripped.startswith("```"):
+        body = _FENCE_OPEN_RE.sub("", stripped)
+        return re.sub(r"\n?```$", "", body).strip()
+    return text
+
 
 def to_bool(text) -> bool:
     if isinstance(text, bool):
@@ -73,7 +98,7 @@ def parse_structured_output(text: str) -> dict:
     # Extract every properly closed <tag>...</tag> pair
     pattern = r'(?s)<([a-zA-Z_][a-zA-Z0-9_-]*)>(.*?)</\1>'
     for tag, content in re.findall(pattern, text):
-        content = content.strip()
+        content = strip_code_fences(content.strip())
         try:
             parsed_content = json.loads(content)
         except json.JSONDecodeError:

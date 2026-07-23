@@ -1,6 +1,6 @@
 {
   "name": "BucketManager",
-  "description": "BucketManager simulates the core AWS S3 object storage API. Users manage Buckets (containers) and S3Objects (data) with features including versioning, multipart uploads, lifecycle policies, bucket policies, static website hosting, CORS, encryption, Object Lock, and tagging. The environment enforces real-world constraints such as global bucket name uniqueness, storage class transition waterfalls, versioning irreversibility, and object lock compliance.",
+  "description": "Simulates AWS S3 object storage: buckets, objects, versioning, multipart uploads, lifecycle rules, bucket policies, encryption, object lock, static website hosting, CORS, tagging, and block public access.",
   "domain": "resource",
   "entities": [
     {
@@ -9,72 +9,72 @@
         {
           "name": "bucket_id",
           "type": "string",
-          "description": "Auto-generated unique identifier with prefix 'bucket-'."
+          "description": "Auto-generated unique identifier (prefix 'bucket-')"
         },
         {
           "name": "name",
           "type": "string",
-          "description": "Globally unique DNS-compliant bucket name, 3-63 lowercase chars, alphanumeric/hyphen/period."
+          "description": "Globally unique bucket name, 3-63 chars, lowercase alphanumeric/hyphen/period, immutable after creation"
         },
         {
           "name": "region",
           "type": "string",
-          "description": "AWS region code, e.g., us-east-1, eu-west-1."
+          "description": "AWS region code (e.g. us-east-1), default 'us-east-1'"
         },
         {
           "name": "created_at",
           "type": "string",
-          "description": "ISO 8601 creation timestamp."
+          "description": "ISO 8601 creation timestamp"
         },
         {
           "name": "arn",
           "type": "string",
-          "description": "Amazon Resource Name, e.g., arn:aws:s3:::name."
+          "description": "Amazon Resource Name, auto-generated arn:aws:s3:::name"
         },
         {
           "name": "object_lock_enabled",
           "type": "boolean",
-          "description": "Immutable flag set at creation; enables Object Lock and forces versioning."
+          "description": "Whether Object Lock is enabled; immutable after creation"
         },
         {
           "name": "owner_id",
           "type": "string",
-          "description": "Account identifier that owns the bucket."
+          "description": "Account ID that owns the bucket"
         },
         {
           "name": "versioning_status",
           "type": "string",
-          "description": "Current versioning state: Unversioned, Enabled, or Suspended."
+          "description": "'Unversioned', 'Enabled', or 'Suspended'; once Enabled cannot return to Unversioned"
         },
         {
           "name": "mfa_delete_enabled",
           "type": "boolean",
-          "description": "MFA delete protection, only meaningful when versioning is Enabled."
+          "description": "MFA delete protection; only meaningful if versioning=Enabled"
         },
         {
           "name": "block_public_acls",
           "type": "boolean",
-          "description": "Block public ACLs setting."
+          "description": "Block public ACLs setting"
         },
         {
           "name": "block_public_policy",
           "type": "boolean",
-          "description": "Block public bucket policies setting."
+          "description": "Block public bucket policies setting"
         },
         {
           "name": "ignore_public_acls",
           "type": "boolean",
-          "description": "Ignore public ACLs setting."
+          "description": "Ignore public ACLs setting"
         },
         {
           "name": "restrict_public_buckets",
           "type": "boolean",
-          "description": "Restrict public buckets setting."
+          "description": "Restrict public buckets setting"
         },
         {
           "name": "tags",
           "type": "dict",
-          "description": "Key-value tags for cost allocation, max 10 pairs."
+          "description": "Key-value tags, max 10 pairs"
         }
       ]
     },
@@ -84,92 +84,92 @@
         {
           "name": "object_id",
           "type": "string",
-          "description": "Auto-generated unique identifier."
+          "description": "Auto-generated unique identifier"
         },
         {
           "name": "bucket_id",
           "type": "string",
-          "description": "Foreign key to parent Bucket."
+          "description": "Foreign key to Bucket"
         },
         {
           "name": "key",
           "type": "string",
-          "description": "Object key (filename/path), 1-1024 bytes UTF-8, case-sensitive."
+          "description": "Object key, 1-1024 bytes UTF-8, case-sensitive"
         },
         {
           "name": "size_bytes",
           "type": "integer",
-          "description": "Object size in bytes, min 0, max 50 TB."
+          "description": "Object size in bytes, max 5 GB for single PUT or 50 TB for multipart"
         },
         {
           "name": "etag",
           "type": "string",
-          "description": "Auto-generated MD5 hash for concurrency control."
+          "description": "MD5 hash hex string"
         },
         {
           "name": "storage_class",
           "type": "string",
-          "description": "Storage class: STANDARD, INTELLIGENT_TIERING, STANDARD_IA, ONEZONE_IA, GLACIER, or DEEP_ARCHIVE."
+          "description": "One of STANDARD, STANDARD_IA, ONEZONE_IA, INTELLIGENT_TIERING, GLACIER, DEEP_ARCHIVE"
         },
         {
           "name": "content_type",
           "type": "string",
-          "description": "MIME type, default 'binary/octet-stream'."
+          "description": "MIME type, default 'binary/octet-stream'"
         },
         {
           "name": "content_encoding",
           "type": "string",
-          "description": "Standard HTTP Content-Encoding."
+          "description": "HTTP Content-Encoding"
         },
         {
           "name": "content_disposition",
           "type": "string",
-          "description": "Standard HTTP Content-Disposition."
+          "description": "HTTP Content-Disposition"
         },
         {
           "name": "cache_control",
           "type": "string",
-          "description": "Standard HTTP Cache-Control."
+          "description": "HTTP Cache-Control"
         },
         {
           "name": "expires",
           "type": "string",
-          "description": "ISO 8601 Expires header."
+          "description": "ISO 8601 HTTP Expires"
         },
         {
           "name": "server_side_encryption",
           "type": "string",
-          "description": "SSE algorithm: AES256, aws:kms, or null."
+          "description": "'AES256' or 'aws:kms' or null"
         },
         {
           "name": "ssekms_key_id",
           "type": "string",
-          "description": "KMS key ARN, required if encryption is aws:kms."
+          "description": "KMS key ARN, required if encryption=aws:kms"
         },
         {
           "name": "sse_customer_algorithm",
           "type": "string",
-          "description": "SSE-C algorithm, e.g., AES256."
+          "description": "'AES256' for SSE-C"
         },
         {
           "name": "metadata",
           "type": "dict",
-          "description": "User-defined key-value metadata, max 2000 bytes total."
+          "description": "User-defined metadata, max 2000 bytes total, keys prefixed with x-amz-meta-"
         },
         {
           "name": "is_encrypted",
           "type": "boolean",
-          "description": "Auto-derived flag indicating if the object is encrypted."
+          "description": "Auto-derived from server_side_encryption"
         },
         {
           "name": "last_modified",
           "type": "string",
-          "description": "ISO 8601 timestamp of last modification."
+          "description": "ISO 8601 last modification timestamp"
         },
         {
           "name": "created_at",
           "type": "string",
-          "description": "ISO 8601 creation timestamp."
+          "description": "ISO 8601 creation timestamp"
         }
       ]
     },
@@ -179,67 +179,67 @@
         {
           "name": "version_id",
           "type": "string",
-          "description": "UUID for this version, or 'null' for suspended buckets."
+          "description": "Version UUID, or 'null' for suspended bucket writes"
         },
         {
           "name": "object_id",
           "type": "string",
-          "description": "Foreign key to parent S3Object."
+          "description": "Foreign key to S3Object"
         },
         {
           "name": "bucket_id",
           "type": "string",
-          "description": "Foreign key to parent Bucket."
+          "description": "Foreign key to Bucket"
         },
         {
           "name": "key",
           "type": "string",
-          "description": "Object key."
+          "description": "Object key"
         },
         {
           "name": "size_bytes",
           "type": "integer",
-          "description": "Size of this specific version."
+          "description": "Size of this version"
         },
         {
           "name": "etag",
           "type": "string",
-          "description": "MD5 hash of this version."
+          "description": "MD5 hash of this version"
         },
         {
           "name": "storage_class",
           "type": "string",
-          "description": "Storage class of this version."
+          "description": "Storage class of this version"
         },
         {
           "name": "is_latest",
           "type": "boolean",
-          "description": "Whether this is the current version."
+          "description": "Whether this is the current version"
         },
         {
           "name": "is_delete_marker",
           "type": "boolean",
-          "description": "Whether this version is a delete marker."
+          "description": "Whether this version is a delete marker"
         },
         {
           "name": "last_modified",
           "type": "string",
-          "description": "ISO 8601 timestamp when this version was created."
+          "description": "ISO 8601 timestamp when version was created"
         },
         {
           "name": "legal_hold_status",
           "type": "string",
-          "description": "Legal hold status: ON or OFF."
+          "description": "'ON' or 'OFF'"
         },
         {
           "name": "retention_mode",
           "type": "string",
-          "description": "Retention mode: GOVERNANCE or COMPLIANCE."
+          "description": "'GOVERNANCE' or 'COMPLIANCE' or null"
         },
         {
           "name": "retain_until_date",
           "type": "string",
-          "description": "ISO 8601 date when retention expires."
+          "description": "ISO 8601 retention expiration, required if retention_mode set"
         }
       ]
     },
@@ -249,42 +249,42 @@
         {
           "name": "upload_id",
           "type": "string",
-          "description": "UUID for this upload session."
+          "description": "UUID identifying the upload session"
         },
         {
           "name": "bucket_id",
           "type": "string",
-          "description": "Foreign key to target Bucket."
+          "description": "Target bucket"
         },
         {
           "name": "key",
           "type": "string",
-          "description": "Object key being uploaded."
+          "description": "Object key being uploaded, 1-1024 bytes"
         },
         {
           "name": "initiated_at",
           "type": "string",
-          "description": "ISO 8601 creation timestamp."
+          "description": "ISO 8601 initiation timestamp"
         },
         {
           "name": "storage_class",
           "type": "string",
-          "description": "Target storage class."
+          "description": "Storage class for the final object, default STANDARD"
         },
         {
           "name": "initiated_by",
           "type": "string",
-          "description": "Account identifier."
+          "description": "Account ID that initiated"
         },
         {
           "name": "is_aborted",
           "type": "boolean",
-          "description": "Whether the upload was aborted."
+          "description": "Whether upload was aborted"
         },
         {
           "name": "is_completed",
           "type": "boolean",
-          "description": "Whether the upload was completed."
+          "description": "Whether upload was completed"
         }
       ]
     },
@@ -294,27 +294,27 @@
         {
           "name": "upload_id",
           "type": "string",
-          "description": "Foreign key to parent MultipartUpload."
+          "description": "Parent upload session ID"
         },
         {
           "name": "part_number",
           "type": "integer",
-          "description": "Part number, 1-indexed (1 to 10000)."
+          "description": "Part number 1-10000"
         },
         {
           "name": "size_bytes",
           "type": "integer",
-          "description": "Part size in bytes."
+          "description": "Part size; must be >=5MB except last part"
         },
         {
           "name": "etag",
           "type": "string",
-          "description": "Auto-generated MD5 ETag."
+          "description": "MD5 hash of the part"
         },
         {
           "name": "last_modified",
           "type": "string",
-          "description": "ISO 8601 upload timestamp."
+          "description": "ISO 8601 upload timestamp"
         }
       ]
     },
@@ -324,87 +324,87 @@
         {
           "name": "rule_id",
           "type": "string",
-          "description": "Unique rule identifier (1-255 chars) per bucket."
+          "description": "Rule identifier, unique per bucket, 1-255 chars"
         },
         {
           "name": "bucket_id",
           "type": "string",
-          "description": "Foreign key to parent Bucket."
+          "description": "Parent bucket ID"
         },
         {
           "name": "status",
           "type": "string",
-          "description": "Rule status: Enabled or Disabled."
+          "description": "'Enabled' or 'Disabled'"
         },
         {
           "name": "filter_prefix",
           "type": "string",
-          "description": "Object key prefix filter, max 1024 chars."
+          "description": "Object key prefix filter; empty string matches all"
         },
         {
           "name": "filter_tags",
-          "type": "list[dict]",
-          "description": "Tag-based filter, max 10 {Key, Value} pairs."
+          "type": "list",
+          "description": "List of {Key, Value} dicts, max 10"
         },
         {
           "name": "filter_object_size_greater_than",
           "type": "integer",
-          "description": "Minimum object size filter in bytes."
+          "description": "Minimum object size in bytes"
         },
         {
           "name": "filter_object_size_less_than",
           "type": "integer",
-          "description": "Maximum object size filter in bytes."
+          "description": "Maximum object size in bytes"
         },
         {
           "name": "transition_days",
           "type": "integer",
-          "description": "Days from creation to transition."
+          "description": "Days from creation to transition to transition_storage_class"
         },
         {
           "name": "transition_storage_class",
           "type": "string",
-          "description": "Target storage class for transition."
+          "description": "Target storage class for transition"
         },
         {
           "name": "expiration_days",
           "type": "integer",
-          "description": "Days from creation to delete."
+          "description": "Days from creation to expire the object"
         },
         {
           "name": "expiration_date",
           "type": "string",
-          "description": "ISO 8601 specific date to expire objects."
+          "description": "Specific ISO 8601 date to expire"
         },
         {
           "name": "expired_object_delete_marker",
           "type": "boolean",
-          "description": "Auto-expire delete markers in versioned buckets."
+          "description": "Whether to expire delete markers (versioned buckets)"
         },
         {
           "name": "noncurrent_transition_days",
           "type": "integer",
-          "description": "Days noncurrent to transition."
+          "description": "Days noncurrent to transition to noncurrent_transition_storage_class"
         },
         {
           "name": "noncurrent_transition_storage_class",
           "type": "string",
-          "description": "Target storage class for noncurrent versions."
+          "description": "Target for noncurrent version transitions"
         },
         {
           "name": "noncurrent_expiration_days",
           "type": "integer",
-          "description": "Days noncurrent to delete."
+          "description": "Days noncurrent to delete"
         },
         {
           "name": "newer_noncurrent_versions",
           "type": "integer",
-          "description": "Number of latest noncurrent versions to retain."
+          "description": "Keep N latest noncurrent versions, >=1"
         },
         {
           "name": "abort_incomplete_upload_days",
           "type": "integer",
-          "description": "Days after initiation to abort incomplete multipart uploads."
+          "description": "Days after initiation to abort incomplete multipart uploads, >=1"
         }
       ]
     },
@@ -414,17 +414,17 @@
         {
           "name": "bucket_id",
           "type": "string",
-          "description": "Foreign key to parent Bucket (one-to-one)."
+          "description": "Bucket ID (1:1 relationship)"
         },
         {
           "name": "policy_document",
           "type": "string",
-          "description": "JSON IAM policy document string, max 20 KB."
+          "description": "JSON string of IAM policy, max 20KB"
         },
         {
           "name": "version",
           "type": "string",
-          "description": "Policy language version, default '2012-10-17'."
+          "description": "Policy language version, always '2012-10-17'"
         }
       ]
     },
@@ -434,32 +434,32 @@
         {
           "name": "bucket_id",
           "type": "string",
-          "description": "Foreign key to parent Bucket (one-to-one)."
+          "description": "Bucket ID (1:1 relationship)"
         },
         {
           "name": "index_document",
           "type": "string",
-          "description": "Index document filename, e.g., 'index.html'."
+          "description": "Index document filename (e.g. index.html), required if no redirect_all"
         },
         {
           "name": "error_document",
           "type": "string",
-          "description": "Custom error document filename."
+          "description": "Custom error document"
         },
         {
           "name": "redirect_all_requests_to_hostname",
           "type": "string",
-          "description": "Hostname to redirect all requests."
+          "description": "Hostname for redirecting all requests"
         },
         {
           "name": "redirect_all_requests_to_protocol",
           "type": "string",
-          "description": "Protocol for redirect: http or https."
+          "description": "'http' or 'https'"
         },
         {
           "name": "routing_rules",
-          "type": "list[dict]",
-          "description": "Advanced redirect rules, max 50."
+          "type": "list",
+          "description": "List of routing rule dicts, max 50"
         }
       ]
     },
@@ -469,12 +469,12 @@
         {
           "name": "bucket_id",
           "type": "string",
-          "description": "Foreign key to parent Bucket (one-to-one)."
+          "description": "Bucket ID (1:1 relationship)"
         },
         {
           "name": "cors_rules",
-          "type": "list[dict]",
-          "description": "Array of CORS rule objects, max 100."
+          "type": "list",
+          "description": "List of CORS rule dicts, max 100"
         }
       ]
     },
@@ -484,17 +484,92 @@
         {
           "name": "bucket_id",
           "type": "string",
-          "description": "Foreign key to parent Bucket (must have object_lock_enabled=true)."
+          "description": "Bucket ID (1:1), requires object_lock_enabled=true at creation"
         },
         {
           "name": "default_retention_mode",
           "type": "string",
-          "description": "Default retention mode: GOVERNANCE or COMPLIANCE."
+          "description": "'GOVERNANCE' or 'COMPLIANCE'"
         },
         {
           "name": "default_retention_days",
           "type": "integer",
-          "description": "Default retention period in days (1-36500)."
+          "description": "Default retention period in days, 1-36500"
+        }
+      ]
+    },
+    {
+      "name": "BucketTag",
+      "fields": [
+        {
+          "name": "bucket_id",
+          "type": "string",
+          "description": "Parent bucket ID"
+        },
+        {
+          "name": "key",
+          "type": "string",
+          "description": "Tag key, max 128 chars"
+        },
+        {
+          "name": "value",
+          "type": "string",
+          "description": "Tag value, max 256 chars"
+        }
+      ]
+    },
+    {
+      "name": "ObjectTag",
+      "fields": [
+        {
+          "name": "object_id",
+          "type": "string",
+          "description": "Parent object ID (or version ID if versioned)"
+        },
+        {
+          "name": "key",
+          "type": "string",
+          "description": "Tag key, max 128 chars"
+        },
+        {
+          "name": "value",
+          "type": "string",
+          "description": "Tag value, max 256 chars"
+        }
+      ]
+    },
+    {
+      "name": "RestoreRequest",
+      "fields": [
+        {
+          "name": "object_version_id",
+          "type": "string",
+          "description": "The version ID of the archived object being restored"
+        },
+        {
+          "name": "days",
+          "type": "integer",
+          "description": "Duration the restored copy is available, 1-365"
+        },
+        {
+          "name": "tier",
+          "type": "string",
+          "description": "'Expedited', 'Standard', or 'Bulk', default 'Standard'"
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "'in_progress' or 'completed'"
+        },
+        {
+          "name": "expiry_date",
+          "type": "string",
+          "description": "ISO 8601 when the temporary copy expires"
+        },
+        {
+          "name": "requested_at",
+          "type": "string",
+          "description": "ISO 8601 initiation timestamp"
         }
       ]
     }
@@ -502,1109 +577,1259 @@
   "tools": [
     {
       "name": "create_bucket",
-      "description": "Creates a new bucket with globally unique name. Validates naming rules, account quota, and region. If object_lock_enabled is true, versioning is automatically enabled and cannot be suspended. Returns the created Bucket object. Errors: BucketAlreadyExists, TooManyBuckets, InvalidBucketName.",
+      "description": "Creates a new bucket. Validates global name uniqueness, naming rules, and account bucket quota (max 100). Default region us-east-1. If object_lock_enabled=true, versioning is automatically enabled and cannot be suspended. Default Block Public Access settings are all true. Returns created Bucket. Errors: BucketAlreadyExists (name taken), BucketAlreadyOwnedByYou (same account if name exists in another region?), TooManyBuckets (>100), InvalidBucketName.",
       "parameters": [
         {
           "name": "name",
           "type": "string",
-          "description": "Globally unique bucket name, 3-63 lowercase alphanumeric/hyphen/period.",
+          "description": "Globally unique bucket name, 3-63 chars, lowercase letters, numbers, hyphens, periods",
           "default": null
         },
         {
           "name": "region",
           "type": "string",
-          "description": "AWS region, e.g., us-east-1.",
+          "description": "AWS region code",
           "default": "us-east-1"
         },
         {
           "name": "object_lock_enabled",
           "type": "boolean",
-          "description": "Enable Object Lock (immutable after creation).",
+          "description": "Whether to enable Object Lock (immutable after creation)",
           "default": false
         },
         {
           "name": "tags",
           "type": "dict",
-          "description": "Key-value tags, max 10 pairs.",
+          "description": "Initial tags key-value pairs, max 10",
           "default": {}
         }
       ]
     },
     {
       "name": "list_buckets",
-      "description": "Returns all buckets owned by the current account.",
+      "description": "Returns all buckets owned by the account. No preconditions. Returns array of Bucket objects.",
       "parameters": []
     },
     {
       "name": "get_bucket",
-      "description": "Fetches bucket details by name. Errors: NoSuchBucket.",
+      "description": "Fetches a bucket by name. Returns Bucket object. Errors: NoSuchBucket (404) if bucket does not exist.",
       "parameters": [
         {
           "name": "bucket_name",
           "type": "string",
-          "description": "Name of the bucket to retrieve.",
+          "description": "Name of the bucket",
           "default": null
         }
       ]
     },
     {
       "name": "delete_bucket",
-      "description": "Deletes a bucket only if it is completely empty (no objects, no incomplete multipart uploads). Errors: NoSuchBucket, BucketNotEmpty.",
+      "description": "Deletes an empty bucket (no objects or incomplete multipart uploads). Errors: NoSuchBucket, BucketNotEmpty.",
       "parameters": [
         {
           "name": "bucket_name",
           "type": "string",
-          "description": "Name of the bucket to delete.",
+          "description": "Name of bucket to delete",
           "default": null
         }
       ]
     },
     {
       "name": "put_bucket_versioning",
-      "description": "Sets the versioning state for a bucket. Once Enabled, can only move to Suspended, not back to Unversioned. Simulates a 15-minute propagation delay on first enable. Cannot suspend if object_lock_enabled is true. Errors: NoSuchBucket, InvalidVersioningState.",
+      "description": "Sets versioning state: 'Enabled' or 'Suspended'. Once Enabled, cannot return to 'Unversioned'; only toggle between Enabled/Suspended. If bucket has object_lock_enabled=true, versioning is already enabled and cannot be changed. Simulates 15-minute propagation delay on first enable. Errors: NoSuchBucket.",
       "parameters": [
         {
           "name": "bucket_name",
           "type": "string",
-          "description": "Name of the bucket.",
+          "description": "Bucket name",
           "default": null
         },
         {
           "name": "status",
           "type": "string",
-          "description": "Versioning status: Enabled or Suspended.",
+          "description": "'Enabled' or 'Suspended'",
           "default": null
         }
       ]
     },
     {
       "name": "get_bucket_versioning",
-      "description": "Returns the versioning status and MFA delete status for a bucket.",
+      "description": "Returns versioning status and MFA delete status. Errors: NoSuchBucket.",
       "parameters": [
         {
           "name": "bucket_name",
           "type": "string",
-          "description": "Name of the bucket.",
+          "description": "Bucket name",
           "default": null
         }
       ]
     },
     {
       "name": "put_bucket_policy",
-      "description": "Attaches or replaces a JSON policy document on a bucket. Validates JSON syntax. If the policy would revoke owner access, confirm_remove_self_bucket_access must be true. Max 20 KB. Errors: NoSuchBucket, MalformedPolicy.",
+      "description": "Attaches a JSON policy document to the bucket. Validates JSON syntax and IAM policy structure. If policy would remove owner access, requires confirm_remove_self_bucket_access=true. Errors: NoSuchBucket, MalformedPolicy, InvalidPolicyDocument.",
       "parameters": [
         {
           "name": "bucket_name",
           "type": "string",
-          "description": "Name of the bucket.",
+          "description": "Bucket name",
           "default": null
         },
         {
           "name": "policy_document",
           "type": "string",
-          "description": "JSON string of the IAM policy document.",
+          "description": "IAM policy in JSON format, max 20KB",
           "default": null
         },
         {
           "name": "confirm_remove_self_bucket_access",
           "type": "boolean",
-          "description": "Acknowledge potential removal of owner access.",
+          "description": "Confirm if policy might remove owner access",
           "default": false
         }
       ]
     },
     {
       "name": "get_bucket_policy",
-      "description": "Retrieves the bucket policy document. Errors: NoSuchBucket, NoSuchBucketPolicy.",
+      "description": "Returns the BucketPolicy attached to the bucket. Errors: NoSuchBucket, NoSuchBucketPolicy (404).",
       "parameters": [
         {
           "name": "bucket_name",
           "type": "string",
-          "description": "Name of the bucket.",
+          "description": "Bucket name",
           "default": null
         }
       ]
     },
     {
       "name": "delete_bucket_policy",
-      "description": "Removes the policy from the specified bucket.",
+      "description": "Removes the policy from the bucket. Idempotent (no error if no policy). Errors: NoSuchBucket.",
       "parameters": [
         {
           "name": "bucket_name",
           "type": "string",
-          "description": "Name of the bucket.",
+          "description": "Bucket name",
           "default": null
         }
       ]
     },
     {
       "name": "put_bucket_lifecycle_configuration",
-      "description": "Replaces all existing lifecycle rules with a new set (max 1000). Validates minimum storage class transition durations, rule ID uniqueness, and filter requirements. Errors: NoSuchBucket, InvalidLifecycleConfiguration.",
+      "description": "Replaces all lifecycle rules on a bucket with the given set of rules. Validates: max 1000 rules, ID uniqueness per bucket, transition ordering (waterfall), minimum days between transitions (e.g., STANDARD->STANDARD_IA >=30 days, STANDARD->GLACIER >=90 days). Errors: NoSuchBucket, InvalidLifecycleConfiguration, MalformedXML.",
       "parameters": [
         {
           "name": "bucket_name",
           "type": "string",
-          "description": "Name of the bucket.",
+          "description": "Bucket name",
           "default": null
         },
         {
           "name": "rules",
-          "type": "list[dict]",
-          "description": "Array of lifecycle rule definition objects.",
+          "type": "list",
+          "description": "Array of LifecycleRule objects",
           "default": null
         }
       ]
     },
     {
       "name": "get_bucket_lifecycle_configuration",
-      "description": "Returns all lifecycle rules for a bucket. Errors: NoSuchBucket, NoSuchLifecycleConfiguration.",
+      "description": "Returns the lifecycle rules as an array. Errors: NoSuchBucket, NoSuchLifecycleConfiguration.",
       "parameters": [
         {
           "name": "bucket_name",
           "type": "string",
-          "description": "Name of the bucket.",
+          "description": "Bucket name",
           "default": null
         }
       ]
     },
     {
       "name": "delete_bucket_lifecycle",
-      "description": "Removes all lifecycle rules from the bucket.",
+      "description": "Removes all lifecycle rules. Idempotent. Errors: NoSuchBucket.",
       "parameters": [
         {
           "name": "bucket_name",
           "type": "string",
-          "description": "Name of the bucket.",
+          "description": "Bucket name",
           "default": null
         }
       ]
     },
     {
       "name": "put_bucket_website",
-      "description": "Configures static website hosting for a bucket. Requires index_document if not using redirect_all. Max 50 routing rules.",
+      "description": "Configures static website hosting. Requires index_document or redirect_all_requests_to. Generates website endpoint. Errors: NoSuchBucket, MalformedXML.",
       "parameters": [
         {
           "name": "bucket_name",
           "type": "string",
-          "description": "Name of the bucket.",
+          "description": "Bucket name",
           "default": null
         },
         {
           "name": "index_document",
           "type": "string",
-          "description": "Index document filename.",
+          "description": "Index document filename",
           "default": null
         },
         {
           "name": "error_document",
           "type": "string",
-          "description": "Error document filename.",
+          "description": "Error document filename",
           "default": null
         },
         {
-          "name": "redirect_all_requests_to",
-          "type": "dict",
-          "description": "Hostname and protocol for global redirect: {host_name, protocol}.",
+          "name": "redirect_all_requests_to_hostname",
+          "type": "string",
+          "description": "Hostname for redirecting all requests",
+          "default": null
+        },
+        {
+          "name": "redirect_all_requests_to_protocol",
+          "type": "string",
+          "description": "'http' or 'https'",
           "default": null
         },
         {
           "name": "routing_rules",
-          "type": "list[dict]",
-          "description": "Advanced routing rules.",
+          "type": "list",
+          "description": "List of routing rule dicts (max 50)",
           "default": []
         }
       ]
     },
     {
       "name": "get_bucket_website",
-      "description": "Retrieves the website hosting configuration. Errors: NotFound if not configured.",
+      "description": "Returns WebsiteConfig. Errors: NoSuchBucket, NoSuchWebsiteConfiguration.",
       "parameters": [
         {
           "name": "bucket_name",
           "type": "string",
-          "description": "Name of the bucket.",
+          "description": "Bucket name",
           "default": null
         }
       ]
     },
     {
       "name": "delete_bucket_website",
-      "description": "Removes the website hosting configuration.",
+      "description": "Removes website configuration. Idempotent. Errors: NoSuchBucket.",
       "parameters": [
         {
           "name": "bucket_name",
           "type": "string",
-          "description": "Name of the bucket.",
+          "description": "Bucket name",
           "default": null
         }
       ]
     },
     {
       "name": "put_bucket_cors",
-      "description": "Sets the Cross-Origin Resource Sharing configuration, max 100 rules.",
+      "description": "Sets CORS configuration with up to 100 rules. Replaces existing rules. Errors: NoSuchBucket.",
       "parameters": [
         {
           "name": "bucket_name",
           "type": "string",
-          "description": "Name of the bucket.",
+          "description": "Bucket name",
           "default": null
         },
         {
           "name": "cors_rules",
-          "type": "list[dict]",
-          "description": "Array of CORS rule objects.",
+          "type": "list",
+          "description": "Array of CORS rule objects (max 100)",
           "default": null
         }
       ]
     },
     {
       "name": "get_bucket_cors",
-      "description": "Retrieves the CORS configuration. Errors: NotFound if not configured.",
+      "description": "Returns CORS rules. Errors: NoSuchBucke, NoSuchCorsConfiguration with error code? Actually NoSuchCorsConfiguration.",
       "parameters": [
         {
           "name": "bucket_name",
           "type": "string",
-          "description": "Name of the bucket.",
+          "description": "Bucket name",
           "default": null
         }
       ]
     },
     {
       "name": "delete_bucket_cors",
-      "description": "Removes the CORS configuration.",
+      "description": "Removes CORS configuration. Idempotent. Errors: NoSuchBucket.",
       "parameters": [
         {
           "name": "bucket_name",
           "type": "string",
-          "description": "Name of the bucket.",
+          "description": "Bucket name",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "put_bucket_encryption",
+      "description": "Sets default encryption on the bucket. Takes encryption_rule dict with 'ApplyServerSideEncryptionByDefault' containing 'SSEAlgorithm' and optional 'KMSMasterKeyID'. Errors: NoSuchBucket.",
+      "parameters": [
+        {
+          "name": "bucket_name",
+          "type": "string",
+          "description": "Bucket name",
+          "default": null
+        },
+        {
+          "name": "encryption_rule",
+          "type": "dict",
+          "description": "Encryption rule dict",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "get_bucket_encryption",
+      "description": "Returns the default encryption configuration. Errors: NoSuchBucket, NoSuchEncryptionConfiguration.",
+      "parameters": [
+        {
+          "name": "bucket_name",
+          "type": "string",
+          "description": "Bucket name",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "delete_bucket_encryption",
+      "description": "Removes default encryption. Idempotent. Errors: NoSuchBucket.",
+      "parameters": [
+        {
+          "name": "bucket_name",
+          "type": "string",
+          "description": "Bucket name",
           "default": null
         }
       ]
     },
     {
       "name": "put_public_access_block",
-      "description": "Sets the Block Public Access settings at the bucket level.",
+      "description": "Sets Block Public Access settings at bucket level. All four boolean parameters. Errors: NoSuchBucket.",
       "parameters": [
         {
           "name": "bucket_name",
           "type": "string",
-          "description": "Name of the bucket.",
+          "description": "Bucket name",
           "default": null
         },
         {
           "name": "block_public_acls",
           "type": "boolean",
-          "description": "Block public ACLs.",
+          "description": "Block public ACLs",
           "default": true
         },
         {
           "name": "block_public_policy",
           "type": "boolean",
-          "description": "Block public bucket policies.",
+          "description": "Block public bucket policies",
           "default": true
         },
         {
           "name": "ignore_public_acls",
           "type": "boolean",
-          "description": "Ignore public ACLs.",
+          "description": "Ignore public ACLs",
           "default": true
         },
         {
           "name": "restrict_public_buckets",
           "type": "boolean",
-          "description": "Restrict public buckets.",
+          "description": "Restrict public buckets",
           "default": true
         }
       ]
     },
     {
       "name": "get_public_access_block",
-      "description": "Retrieves the Block Public Access configuration for the bucket.",
+      "description": "Returns the Block Public Access settings for the bucket. Errors: NoSuchBucket, NoSuchPublicAccessBlockConfiguration.",
       "parameters": [
         {
           "name": "bucket_name",
           "type": "string",
-          "description": "Name of the bucket.",
-          "default": null
-        }
-      ]
-    },
-    {
-      "name": "put_object",
-      "description": "Stores an object in a bucket. Fails if size > 5 GB (use multipart upload instead). Handles versioning logic: creates a new version or delete marker based on bucket state. If if_none_match is true, fails if the key already exists (412 PreconditionFailed). Errors: NoSuchBucket, EntityTooLarge, InvalidStorageClass, InvalidEncryption, PreconditionFailed.",
-      "parameters": [
-        {
-          "name": "bucket_name",
-          "type": "string",
-          "description": "Target bucket name.",
-          "default": null
-        },
-        {
-          "name": "key",
-          "type": "string",
-          "description": "Object key (1-1024 bytes UTF-8).",
-          "default": null
-        },
-        {
-          "name": "size_bytes",
-          "type": "integer",
-          "description": "Simulated object body size in bytes.",
-          "default": null
-        },
-        {
-          "name": "content_type",
-          "type": "string",
-          "description": "MIME type.",
-          "default": "binary/octet-stream"
-        },
-        {
-          "name": "metadata",
-          "type": "dict",
-          "description": "User-defined metadata key-value pairs.",
-          "default": {}
-        },
-        {
-          "name": "storage_class",
-          "type": "string",
-          "description": "Storage class for the object.",
-          "default": "STANDARD"
-        },
-        {
-          "name": "server_side_encryption",
-          "type": "string",
-          "description": "SSE algorithm: AES256 or aws:kms.",
-          "default": null
-        },
-        {
-          "name": "ssekms_key_id",
-          "type": "string",
-          "description": "Required KMS key ARN if encryption is aws:kms.",
-          "default": null
-        },
-        {
-          "name": "tagging",
-          "type": "dict",
-          "description": "Object tags, max 10 pairs.",
-          "default": {}
-        },
-        {
-          "name": "object_lock_mode",
-          "type": "string",
-          "description": "Lock mode: GOVERNANCE or COMPLIANCE.",
-          "default": null
-        },
-        {
-          "name": "object_lock_retain_until_date",
-          "type": "string",
-          "description": "ISO 8601 retention expiry date.",
-          "default": null
-        },
-        {
-          "name": "object_lock_legal_hold_status",
-          "type": "string",
-          "description": "Legal hold: ON or OFF.",
-          "default": null
-        },
-        {
-          "name": "if_none_match",
-          "type": "boolean",
-          "description": "Fail if the object already exists at the key.",
-          "default": false
-        }
-      ]
-    },
-    {
-      "name": "get_object",
-      "description": "Retrieves object metadata. Fails if the object is archived (GLACIER/DEEP_ARCHIVE) and has not been restored (InvalidObjectState). Supports conditional read headers. Errors: NoSuchKey, InvalidObjectState, PreconditionFailed, NotModified.",
-      "parameters": [
-        {
-          "name": "bucket_name",
-          "type": "string",
-          "description": "Name of the bucket.",
-          "default": null
-        },
-        {
-          "name": "key",
-          "type": "string",
-          "description": "Object key.",
-          "default": null
-        },
-        {
-          "name": "version_id",
-          "type": "string",
-          "description": "Specific version ID to retrieve.",
-          "default": null
-        },
-        {
-          "name": "if_match",
-          "type": "string",
-          "description": "Conditional ETag match.",
-          "default": null
-        },
-        {
-          "name": "if_none_match",
-          "type": "string",
-          "description": "Conditional ETag non-match.",
-          "default": null
-        },
-        {
-          "name": "if_modified_since",
-          "type": "string",
-          "description": "ISO 8601 date.",
-          "default": null
-        },
-        {
-          "name": "if_unmodified_since",
-          "type": "string",
-          "description": "ISO 8601 date.",
-          "default": null
-        }
-      ]
-    },
-    {
-      "name": "head_object",
-      "description": "Returns object metadata without the body. Same error behavior as get_object.",
-      "parameters": [
-        {
-          "name": "bucket_name",
-          "type": "string",
-          "description": "Name of the bucket.",
-          "default": null
-        },
-        {
-          "name": "key",
-          "type": "string",
-          "description": "Object key.",
-          "default": null
-        },
-        {
-          "name": "version_id",
-          "type": "string",
-          "description": "Specific version ID.",
-          "default": null
-        }
-      ]
-    },
-    {
-      "name": "delete_object",
-      "description": "Deletes an object. In versioned buckets, creates a delete marker (or permanently deletes if a specific version_id is given). Enforces Object Lock: COMPLIANCE mode fully blocks deletion; GOVERNANCE mode requires bypass flag. Errors: NoSuchKey, AccessDenied.",
-      "parameters": [
-        {
-          "name": "bucket_name",
-          "type": "string",
-          "description": "Name of the bucket.",
-          "default": null
-        },
-        {
-          "name": "key",
-          "type": "string",
-          "description": "Object key.",
-          "default": null
-        },
-        {
-          "name": "version_id",
-          "type": "string",
-          "description": "Specific version ID to permanently delete.",
-          "default": null
-        },
-        {
-          "name": "bypass_governance_retention",
-          "type": "boolean",
-          "description": "Override GOVERNANCE mode retention lock.",
-          "default": false
-        }
-      ]
-    },
-    {
-      "name": "delete_objects",
-      "description": "Deletes up to 1000 objects in a batch. Respects Object Lock on a per-object basis. Returns errors for individual objects if any fail.",
-      "parameters": [
-        {
-          "name": "bucket_name",
-          "type": "string",
-          "description": "Name of the bucket.",
-          "default": null
-        },
-        {
-          "name": "objects",
-          "type": "list[dict]",
-          "description": "List of {Key, VersionId?} objects to delete.",
-          "default": null
-        },
-        {
-          "name": "quiet",
-          "type": "boolean",
-          "description": "Return only errors if true.",
-          "default": false
-        },
-        {
-          "name": "bypass_governance_retention",
-          "type": "boolean",
-          "description": "Override GOVERNANCE mode retention lock.",
-          "default": false
-        }
-      ]
-    },
-    {
-      "name": "copy_object",
-      "description": "Copies an object up to 5 GB to a new location atomically. Source must exist and not be archived (unless restored). By default copies metadata/tags; use directives to replace. Errors: NoSuchKey, EntityTooLarge, InvalidObjectState.",
-      "parameters": [
-        {
-          "name": "source_bucket",
-          "type": "string",
-          "description": "Source bucket name.",
-          "default": null
-        },
-        {
-          "name": "source_key",
-          "type": "string",
-          "description": "Source object key.",
-          "default": null
-        },
-        {
-          "name": "destination_bucket",
-          "type": "string",
-          "description": "Target bucket name.",
-          "default": null
-        },
-        {
-          "name": "destination_key",
-          "type": "string",
-          "description": "Target object key.",
-          "default": null
-        },
-        {
-          "name": "source_version_id",
-          "type": "string",
-          "description": "Source object version ID.",
-          "default": null
-        },
-        {
-          "name": "metadata_directive",
-          "type": "string",
-          "description": "COPY or REPLACE source metadata.",
-          "default": "COPY"
-        },
-        {
-          "name": "storage_class",
-          "type": "string",
-          "description": "Storage class for the copy.",
-          "default": null
-        },
-        {
-          "name": "server_side_encryption",
-          "type": "string",
-          "description": "SSE algorithm.",
-          "default": null
-        },
-        {
-          "name": "tagging_directive",
-          "type": "string",
-          "description": "COPY or REPLACE source tags.",
-          "default": "COPY"
-        },
-        {
-          "name": "metadata",
-          "type": "dict",
-          "description": "New metadata if directive is REPLACE.",
-          "default": {}
-        },
-        {
-          "name": "tagging",
-          "type": "dict",
-          "description": "New tags if directive is REPLACE.",
-          "default": {}
-        }
-      ]
-    },
-    {
-      "name": "create_multipart_upload",
-      "description": "Initiates a multipart upload session for objects >5 GB. Returns an upload_id. Max 1000 concurrent uploads per bucket. Errors: NoSuchBucket, TooManyMultipartUploads.",
-      "parameters": [
-        {
-          "name": "bucket_name",
-          "type": "string",
-          "description": "Target bucket.",
-          "default": null
-        },
-        {
-          "name": "key",
-          "type": "string",
-          "description": "Object key.",
-          "default": null
-        },
-        {
-          "name": "storage_class",
-          "type": "string",
-          "description": "Target storage class.",
-          "default": "STANDARD"
-        },
-        {
-          "name": "server_side_encryption",
-          "type": "string",
-          "description": "SSE algorithm.",
-          "default": null
-        },
-        {
-          "name": "metadata",
-          "type": "dict",
-          "description": "User-defined metadata.",
-          "default": {}
-        }
-      ]
-    },
-    {
-      "name": "upload_part",
-      "description": "Uploads a part for the given multipart upload session. Each part must be >= 5 MB (except the last). Max 10000 parts. Errors: NoSuchUpload, EntityTooSmall.",
-      "parameters": [
-        {
-          "name": "bucket_name",
-          "type": "string",
-          "description": "Target bucket.",
-          "default": null
-        },
-        {
-          "name": "key",
-          "type": "string",
-          "description": "Object key.",
-          "default": null
-        },
-        {
-          "name": "upload_id",
-          "type": "string",
-          "description": "Unique upload session ID.",
-          "default": null
-        },
-        {
-          "name": "part_number",
-          "type": "integer",
-          "description": "Part number (1 to 10000).",
-          "default": null
-        },
-        {
-          "name": "content_length",
-          "type": "integer",
-          "description": "Size of this part in bytes.",
-          "default": null
-        }
-      ]
-    },
-    {
-      "name": "complete_multipart_upload",
-      "description": "Assembles all uploaded parts into the final object. Requires a contiguous list of all parts (1 to N). Checks for gaps or mismatched ETags. Creates the finalized object and marks the upload as complete. Errors: NoSuchUpload, InvalidPart, InvalidPartOrder.",
-      "parameters": [
-        {
-          "name": "bucket_name",
-          "type": "string",
-          "description": "Target bucket.",
-          "default": null
-        },
-        {
-          "name": "key",
-          "type": "string",
-          "description": "Object key.",
-          "default": null
-        },
-        {
-          "name": "upload_id",
-          "type": "string",
-          "description": "Unique upload session ID.",
-          "default": null
-        },
-        {
-          "name": "parts",
-          "type": "list[dict]",
-          "description": "List of {PartNumber, ETag} objects to assemble.",
-          "default": null
-        }
-      ]
-    },
-    {
-      "name": "abort_multipart_upload",
-      "description": "Cancels an in-progress multipart upload and cleans up all uploaded parts. Cannot be undone. Errors: NoSuchUpload.",
-      "parameters": [
-        {
-          "name": "bucket_name",
-          "type": "string",
-          "description": "Target bucket.",
-          "default": null
-        },
-        {
-          "name": "key",
-          "type": "string",
-          "description": "Object key.",
-          "default": null
-        },
-        {
-          "name": "upload_id",
-          "type": "string",
-          "description": "Upload session ID.",
-          "default": null
-        }
-      ]
-    },
-    {
-      "name": "list_multipart_uploads",
-      "description": "Lists in-progress multipart uploads in a bucket. Supports pagination. Errors: NoSuchBucket.",
-      "parameters": [
-        {
-          "name": "bucket_name",
-          "type": "string",
-          "description": "Bucket name.",
-          "default": null
-        },
-        {
-          "name": "max_uploads",
-          "type": "integer",
-          "description": "Maximum number of uploads to return (1-1000).",
-          "default": 1000
-        }
-      ]
-    },
-    {
-      "name": "list_parts",
-      "description": "Lists uploaded parts for a specific multipart upload. Errors: NoSuchUpload.",
-      "parameters": [
-        {
-          "name": "bucket_name",
-          "type": "string",
-          "description": "Bucket name.",
-          "default": null
-        },
-        {
-          "name": "key",
-          "type": "string",
-          "description": "Object key.",
-          "default": null
-        },
-        {
-          "name": "upload_id",
-          "type": "string",
-          "description": "Upload session ID.",
-          "default": null
-        }
-      ]
-    },
-    {
-      "name": "put_object_tagging",
-      "description": "Replaces all tags on an object or specific version. Max 10 key-value pairs.",
-      "parameters": [
-        {
-          "name": "bucket_name",
-          "type": "string",
-          "description": "Bucket name.",
-          "default": null
-        },
-        {
-          "name": "key",
-          "type": "string",
-          "description": "Object key.",
-          "default": null
-        },
-        {
-          "name": "version_id",
-          "type": "string",
-          "description": "Specific version ID.",
-          "default": null
-        },
-        {
-          "name": "tagging",
-          "type": "dict",
-          "description": "Tags to set.",
-          "default": null
-        }
-      ]
-    },
-    {
-      "name": "get_object_tagging",
-      "description": "Retrieves tags for an object or version. Errors: NoSuchKey.",
-      "parameters": [
-        {
-          "name": "bucket_name",
-          "type": "string",
-          "description": "Bucket name.",
-          "default": null
-        },
-        {
-          "name": "key",
-          "type": "string",
-          "description": "Object key.",
-          "default": null
-        },
-        {
-          "name": "version_id",
-          "type": "string",
-          "description": "Specific version ID.",
-          "default": null
-        }
-      ]
-    },
-    {
-      "name": "delete_object_tagging",
-      "description": "Removes all tags from an object or version.",
-      "parameters": [
-        {
-          "name": "bucket_name",
-          "type": "string",
-          "description": "Bucket name.",
-          "default": null
-        },
-        {
-          "name": "key",
-          "type": "string",
-          "description": "Object key.",
-          "default": null
-        },
-        {
-          "name": "version_id",
-          "type": "string",
-          "description": "Specific version ID.",
-          "default": null
-        }
-      ]
-    },
-    {
-      "name": "put_object_legal_hold",
-      "description": "Sets or removes a legal hold on an object version. Requires bucket created with object_lock_enabled. Errors: InvalidRequest if bucket doesn't support Object Lock.",
-      "parameters": [
-        {
-          "name": "bucket_name",
-          "type": "string",
-          "description": "Bucket name.",
-          "default": null
-        },
-        {
-          "name": "key",
-          "type": "string",
-          "description": "Object key.",
-          "default": null
-        },
-        {
-          "name": "version_id",
-          "type": "string",
-          "description": "Specific version ID.",
-          "default": null
-        },
-        {
-          "name": "status",
-          "type": "string",
-          "description": "Legal hold status: ON or OFF.",
-          "default": null
-        }
-      ]
-    },
-    {
-      "name": "put_object_retention",
-      "description": "Sets a retention period on an object version. GOVERNANCE mode can be bypassed with the bypass flag; COMPLIANCE mode is absolute. Requires Object Lock enabled on bucket.",
-      "parameters": [
-        {
-          "name": "bucket_name",
-          "type": "string",
-          "description": "Bucket name.",
-          "default": null
-        },
-        {
-          "name": "key",
-          "type": "string",
-          "description": "Object key.",
-          "default": null
-        },
-        {
-          "name": "version_id",
-          "type": "string",
-          "description": "Specific version ID.",
-          "default": null
-        },
-        {
-          "name": "retention_mode",
-          "type": "string",
-          "description": "Retention mode: GOVERNANCE or COMPLIANCE.",
-          "default": null
-        },
-        {
-          "name": "retain_until_date",
-          "type": "string",
-          "description": "ISO 8601 retention expiry date.",
-          "default": null
-        },
-        {
-          "name": "bypass_governance_retention",
-          "type": "boolean",
-          "description": "Required to override GOVERNANCE mode later.",
-          "default": false
-        }
-      ]
-    },
-    {
-      "name": "restore_object",
-      "description": "Initiates restoration of an archived (GLACIER/DEEP_ARCHIVE) object for a specified number of days. Expedited tier only available for GLACIER. Only one active restore per object version. Errors: InvalidObjectState, RestoreAlreadyInProgress.",
-      "parameters": [
-        {
-          "name": "bucket_name",
-          "type": "string",
-          "description": "Bucket name.",
-          "default": null
-        },
-        {
-          "name": "key",
-          "type": "string",
-          "description": "Object key.",
-          "default": null
-        },
-        {
-          "name": "version_id",
-          "type": "string",
-          "description": "Specific version ID.",
-          "default": null
-        },
-        {
-          "name": "days",
-          "type": "integer",
-          "description": "Number of days the restored copy is available (1-365).",
-          "default": null
-        },
-        {
-          "name": "tier",
-          "type": "string",
-          "description": "Retrieval tier: Expedited, Standard, or Bulk.",
-          "default": "Standard"
-        }
-      ]
-    },
-    {
-      "name": "list_objects",
-      "description": "Lists objects in a bucket with support for prefix, delimiter (simulates folder hierarchy), and pagination (max 1000 keys per response). Returns is_truncated and next_marker for continuation. Errors: NoSuchBucket.",
-      "parameters": [
-        {
-          "name": "bucket_name",
-          "type": "string",
-          "description": "Bucket name.",
-          "default": null
-        },
-        {
-          "name": "prefix",
-          "type": "string",
-          "description": "Key prefix filter.",
-          "default": null
-        },
-        {
-          "name": "delimiter",
-          "type": "string",
-          "description": "Character to use for grouping keys (e.g., '/').",
-          "default": null
-        },
-        {
-          "name": "max_keys",
-          "type": "integer",
-          "description": "Maximum keys to return (1-1000).",
-          "default": 1000
-        },
-        {
-          "name": "start_after",
-          "type": "string",
-          "description": "Key to start listing after (for pagination).",
-          "default": null
-        }
-      ]
-    },
-    {
-      "name": "list_object_versions",
-      "description": "Lists all versions of all objects in a bucket. Supports prefix, delimiter, and pagination via key_marker and version_id_marker. Returns delete markers as well. Errors: NoSuchBucket.",
-      "parameters": [
-        {
-          "name": "bucket_name",
-          "type": "string",
-          "description": "Bucket name.",
-          "default": null
-        },
-        {
-          "name": "prefix",
-          "type": "string",
-          "description": "Key prefix filter.",
-          "default": null
-        },
-        {
-          "name": "delimiter",
-          "type": "string",
-          "description": "Delimiter for grouping.",
-          "default": null
-        },
-        {
-          "name": "max_keys",
-          "type": "integer",
-          "description": "Maximum keys to return (1-1000).",
-          "default": 1000
-        },
-        {
-          "name": "key_marker",
-          "type": "string",
-          "description": "Pagination key marker.",
-          "default": null
-        },
-        {
-          "name": "version_id_marker",
-          "type": "string",
-          "description": "Pagination version ID marker.",
-          "default": null
-        }
-      ]
-    },
-    {
-      "name": "simulate_lifecycle",
-      "description": "Simulates the asynchronous lifecycle engine by evaluating all enabled rules against all objects/versions in a bucket at a given current_time. Reports a list of actions that would be taken (transitions, expirations, abort uploads). This is a simulation tool only; it does not actually modify the state.",
-      "parameters": [
-        {
-          "name": "bucket_name",
-          "type": "string",
-          "description": "Bucket to evaluate lifecycle rules for.",
-          "default": null
-        },
-        {
-          "name": "current_time",
-          "type": "string",
-          "description": "ISO 8601 timestamp to evaluate rules as of.",
+          "description": "Bucket name",
           "default": null
         }
       ]
     },
     {
       "name": "put_bucket_tagging",
-      "description": "Replaces all tags on a bucket (max 10 key-value pairs).",
+      "description": "Replaces all existing tags on the bucket with the given dict (max 10). Errors: NoSuchBucket.",
       "parameters": [
         {
           "name": "bucket_name",
           "type": "string",
-          "description": "Bucket name.",
+          "description": "Bucket name",
           "default": null
         },
         {
           "name": "tags",
           "type": "dict",
-          "description": "Tags to set.",
+          "description": "Tags key-value pairs, max 10",
           "default": null
         }
       ]
     },
     {
       "name": "get_bucket_tagging",
-      "description": "Retrieves all tags on a bucket.",
+      "description": "Returns the tag set for the bucket. Errors: NoSuchBucket, NoSuchTagSet.",
       "parameters": [
         {
           "name": "bucket_name",
           "type": "string",
-          "description": "Bucket name.",
+          "description": "Bucket name",
           "default": null
         }
       ]
     },
     {
       "name": "delete_bucket_tagging",
-      "description": "Removes all tags from a bucket.",
+      "description": "Deletes all tags from the bucket. Idempotent. Errors: NoSuchBucket.",
       "parameters": [
         {
           "name": "bucket_name",
           "type": "string",
-          "description": "Bucket name.",
+          "description": "Bucket name",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "put_object",
+      "description": "Stores an object. If bucket versioning Enabled, creates new ObjectVersion. If Suspended, overwrites with 'null' versionId. If unversioned, overwrites permanently. Max 5 GB; if size_bytes > 5,368,709,120 returns EntityTooLarge. if_none_match=true and key exists returns PreconditionFailed (412). Storage class validation. Encryption consistency checks (if sse=aws:kms, ssekms_key_id required). Object lock parameters require object_lock_enabled bucket. Tags max 10. Returns object metadata.",
+      "parameters": [
+        {
+          "name": "bucket_name",
+          "type": "string",
+          "description": "Bucket name",
+          "default": null
+        },
+        {
+          "name": "key",
+          "type": "string",
+          "description": "Object key, 1-1024 bytes",
+          "default": null
+        },
+        {
+          "name": "body",
+          "type": "integer",
+          "description": "Simulated body size in bytes (0 to 5GB for single PUT)",
+          "default": null
+        },
+        {
+          "name": "content_type",
+          "type": "string",
+          "description": "MIME type",
+          "default": "binary/octet-stream"
+        },
+        {
+          "name": "content_encoding",
+          "type": "string",
+          "description": "Content-Encoding",
+          "default": null
+        },
+        {
+          "name": "content_disposition",
+          "type": "string",
+          "description": "Content-Disposition",
+          "default": null
+        },
+        {
+          "name": "cache_control",
+          "type": "string",
+          "description": "Cache-Control",
+          "default": null
+        },
+        {
+          "name": "expires",
+          "type": "string",
+          "description": "ISO 8601 Expires",
+          "default": null
+        },
+        {
+          "name": "metadata",
+          "type": "dict",
+          "description": "User-defined metadata (keys prefixed x-amz-meta-)",
+          "default": {}
+        },
+        {
+          "name": "storage_class",
+          "type": "string",
+          "description": "Storage class for the object",
+          "default": "STANDARD"
+        },
+        {
+          "name": "server_side_encryption",
+          "type": "string",
+          "description": "'AES256', 'aws:kms', or null",
+          "default": null
+        },
+        {
+          "name": "ssekms_key_id",
+          "type": "string",
+          "description": "KMS key ARN, required if server_side_encryption='aws:kms'",
+          "default": null
+        },
+        {
+          "name": "sse_customer_algorithm",
+          "type": "string",
+          "description": "'AES256' for SSE-C",
+          "default": null
+        },
+        {
+          "name": "tagging",
+          "type": "dict",
+          "description": "Object tags, max 10 pairs",
+          "default": {}
+        },
+        {
+          "name": "object_lock_mode",
+          "type": "string",
+          "description": "'GOVERNANCE' or 'COMPLIANCE'",
+          "default": null
+        },
+        {
+          "name": "object_lock_retain_until_date",
+          "type": "string",
+          "description": "ISO 8601 date",
+          "default": null
+        },
+        {
+          "name": "object_lock_legal_hold_status",
+          "type": "string",
+          "description": "'ON' or 'OFF'",
+          "default": null
+        },
+        {
+          "name": "if_none_match",
+          "type": "boolean",
+          "description": "If true and key exists, fail with 412",
+          "default": false
+        }
+      ]
+    },
+    {
+      "name": "get_object",
+      "description": "Retrieves object metadata. If version_id omitted, returns latest. If object is GLACIER/DEEP_ARCHIVE and not restored, returns InvalidObjectState. Supports conditional headers (if_match, if_none_match, if_modified_since, if_unmodified_since) returning 412 or 304. Errors: NoSuchBucket, NoSuchKey (404), InvalidObjectState, PreconditionFailed, NotModified.",
+      "parameters": [
+        {
+          "name": "bucket_name",
+          "type": "string",
+          "description": "Bucket name",
+          "default": null
+        },
+        {
+          "name": "key",
+          "type": "string",
+          "description": "Object key",
+          "default": null
+        },
+        {
+          "name": "version_id",
+          "type": "string",
+          "description": "Specific version ID",
+          "default": null
+        },
+        {
+          "name": "if_match",
+          "type": "string",
+          "description": "ETag to match",
+          "default": null
+        },
+        {
+          "name": "if_none_match",
+          "type": "string",
+          "description": "ETag to not match",
+          "default": null
+        },
+        {
+          "name": "if_modified_since",
+          "type": "string",
+          "description": "ISO 8601 date",
+          "default": null
+        },
+        {
+          "name": "if_unmodified_since",
+          "type": "string",
+          "description": "ISO 8601 date",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "delete_object",
+      "description": "Deletes an object. Versioning behavior: if Enabled, creates delete marker (unless version_id specified -> permanent delete). If Suspended, marks 'null' version as delete marker or permanent delete. If unversioned, permanent delete. Fails if Object Lock retention active (COMPLIANCE always; GOVERNANCE requires bypass_governance_retention=true). Errors: NoSuchBucket, NoSuchKey, AccessDenied.",
+      "parameters": [
+        {
+          "name": "bucket_name",
+          "type": "string",
+          "description": "Bucket name",
+          "default": null
+        },
+        {
+          "name": "key",
+          "type": "string",
+          "description": "Object key",
+          "default": null
+        },
+        {
+          "name": "version_id",
+          "type": "string",
+          "description": "Specific version to delete",
+          "default": null
+        },
+        {
+          "name": "bypass_governance_retention",
+          "type": "boolean",
+          "description": "Bypass GOVERNANCE retention (not COMPLIANCE)",
+          "default": false
+        }
+      ]
+    },
+    {
+      "name": "delete_objects",
+      "description": "Batch delete up to 1000 keys. Returns list of DeleteResult (deleted/error). If quiet=true, returns only errors. Each object can have versionId. Locked objects in COMPLIANCE fail individually. Errors: NoSuchBucket.",
+      "parameters": [
+        {
+          "name": "bucket_name",
+          "type": "string",
+          "description": "Bucket name",
+          "default": null
+        },
+        {
+          "name": "objects",
+          "type": "list",
+          "description": "List of {Key, VersionId?} dicts, max 1000",
+          "default": null
+        },
+        {
+          "name": "quiet",
+          "type": "boolean",
+          "description": "If true, only return errors in response",
+          "default": false
+        },
+        {
+          "name": "bypass_governance_retention",
+          "type": "boolean",
+          "description": "Bypass GOVERNANCE retention for all objects",
+          "default": false
+        }
+      ]
+    },
+    {
+      "name": "copy_object",
+      "description": "Copies object up to 5GB. Metadata and tags are copied from source unless metadata_directive='REPLACE' or tagging_directive='REPLACE'. Errors if source >5GB (EntityTooLarge) or source in GLACIER/DEEP_ARCHIVE not restored (InvalidObjectState). Errors: NoSuchBucket, NoSuchKey, EntityTooLarge, InvalidRequest.",
+      "parameters": [
+        {
+          "name": "source_bucket",
+          "type": "string",
+          "description": "Source bucket",
+          "default": null
+        },
+        {
+          "name": "source_key",
+          "type": "string",
+          "description": "Source object key",
+          "default": null
+        },
+        {
+          "name": "destination_bucket",
+          "type": "string",
+          "description": "Destination bucket",
+          "default": null
+        },
+        {
+          "name": "destination_key",
+          "type": "string",
+          "description": "Destination object key",
+          "default": null
+        },
+        {
+          "name": "source_version_id",
+          "type": "string",
+          "description": "Optional source version",
+          "default": null
+        },
+        {
+          "name": "metadata_directive",
+          "type": "string",
+          "description": "'COPY' or 'REPLACE'",
+          "default": "COPY"
+        },
+        {
+          "name": "storage_class",
+          "type": "string",
+          "description": "Storage class for destination",
+          "default": null
+        },
+        {
+          "name": "server_side_encryption",
+          "type": "string",
+          "description": "Encryption for destination",
+          "default": null
+        },
+        {
+          "name": "tagging_directive",
+          "type": "string",
+          "description": "'COPY' or 'REPLACE'",
+          "default": "COPY"
+        },
+        {
+          "name": "metadata",
+          "type": "dict",
+          "description": "New metadata if REPLACE",
+          "default": null
+        },
+        {
+          "name": "tagging",
+          "type": "dict",
+          "description": "New tags if REPLACE",
+          "default": null
+        },
+        {
+          "name": "object_lock_mode",
+          "type": "string",
+          "description": "Lock mode for destination",
+          "default": null
+        },
+        {
+          "name": "object_lock_retain_until_date",
+          "type": "string",
+          "description": "Retention date",
+          "default": null
+        },
+        {
+          "name": "object_lock_legal_hold_status",
+          "type": "string",
+          "description": "Legal hold status",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "head_object",
+      "description": "Returns object metadata without body. Same errors as get_object but no body. Errors: NoSuchKey (or 403/404).",
+      "parameters": [
+        {
+          "name": "bucket_name",
+          "type": "string",
+          "description": "Bucket name",
+          "default": null
+        },
+        {
+          "name": "key",
+          "type": "string",
+          "description": "Object key",
+          "default": null
+        },
+        {
+          "name": "version_id",
+          "type": "string",
+          "description": "Version ID",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "put_object_tagging",
+      "description": "Replaces all tags on an object/version. Max 10 tags. Errors: NoSuchBucket, NoSuchKey.",
+      "parameters": [
+        {
+          "name": "bucket_name",
+          "type": "string",
+          "description": "Bucket name",
+          "default": null
+        },
+        {
+          "name": "key",
+          "type": "string",
+          "description": "Object key",
+          "default": null
+        },
+        {
+          "name": "version_id",
+          "type": "string",
+          "description": "Version ID",
+          "default": null
+        },
+        {
+          "name": "tagging",
+          "type": "dict",
+          "description": "Tags key-value pairs, max 10",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "get_object_tagging",
+      "description": "Returns tags on an object/version. Errors: NoSuchBucket, NoSuchKey.",
+      "parameters": [
+        {
+          "name": "bucket_name",
+          "type": "string",
+          "description": "Bucket name",
+          "default": null
+        },
+        {
+          "name": "key",
+          "type": "string",
+          "description": "Object key",
+          "default": null
+        },
+        {
+          "name": "version_id",
+          "type": "string",
+          "description": "Version ID",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "delete_object_tagging",
+      "description": "Removes all tags from an object/version. Idempotent. Errors: NoSuchBucket, NoSuchKey.",
+      "parameters": [
+        {
+          "name": "bucket_name",
+          "type": "string",
+          "description": "Bucket name",
+          "default": null
+        },
+        {
+          "name": "key",
+          "type": "string",
+          "description": "Object key",
+          "default": null
+        },
+        {
+          "name": "version_id",
+          "type": "string",
+          "description": "Version ID",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "put_object_legal_hold",
+      "description": "Sets or removes legal hold on an object version. Requires bucket with object_lock_enabled=true. Errors: NoSuchBucket, NoSuchKey, AccessDenied, InvalidRequest (if Object Lock not enabled).",
+      "parameters": [
+        {
+          "name": "bucket_name",
+          "type": "string",
+          "description": "Bucket name",
+          "default": null
+        },
+        {
+          "name": "key",
+          "type": "string",
+          "description": "Object key",
+          "default": null
+        },
+        {
+          "name": "version_id",
+          "type": "string",
+          "description": "Version ID",
+          "default": null
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "'ON' or 'OFF'",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "put_object_retention",
+      "description": "Sets retention period on an object version. Requires Object Lock enabled bucket. GOVERNANCE mode can be bypassed with bypass_governance_retention=true; COMPLIANCE cannot. Errors: NoSuchBucket, NoSuchKey, AccessDenied.",
+      "parameters": [
+        {
+          "name": "bucket_name",
+          "type": "string",
+          "description": "Bucket name",
+          "default": null
+        },
+        {
+          "name": "key",
+          "type": "string",
+          "description": "Object key",
+          "default": null
+        },
+        {
+          "name": "version_id",
+          "type": "string",
+          "description": "Version ID",
+          "default": null
+        },
+        {
+          "name": "retention_mode",
+          "type": "string",
+          "description": "'GOVERNANCE' or 'COMPLIANCE'",
+          "default": null
+        },
+        {
+          "name": "retain_until_date",
+          "type": "string",
+          "description": "ISO 8601 retention expiration",
+          "default": null
+        },
+        {
+          "name": "bypass_governance_retention",
+          "type": "boolean",
+          "description": "Bypass for GOVERNANCE",
+          "default": false
+        }
+      ]
+    },
+    {
+      "name": "restore_object",
+      "description": "Initiates restoration of an archived (GLACIER/DEEP_ARCHIVE) object. Creates RestoreRequest with status 'in_progress'. Tier 'Expedited' only for GLACIER, not DEEP_ARCHIVE. Only one active restore per object version. Errors: NoSuchBucket, NoSuchKey, InvalidObjectState (if not archived), RestoreAlreadyInProgress.",
+      "parameters": [
+        {
+          "name": "bucket_name",
+          "type": "string",
+          "description": "Bucket name",
+          "default": null
+        },
+        {
+          "name": "key",
+          "type": "string",
+          "description": "Object key",
+          "default": null
+        },
+        {
+          "name": "version_id",
+          "type": "string",
+          "description": "Version ID",
+          "default": null
+        },
+        {
+          "name": "days",
+          "type": "integer",
+          "description": "Duration in days the restored copy is available, 1-365",
+          "default": null
+        },
+        {
+          "name": "tier",
+          "type": "string",
+          "description": "'Expedited', 'Standard', or 'Bulk'",
+          "default": "Standard"
+        }
+      ]
+    },
+    {
+      "name": "create_multipart_upload",
+      "description": "Initiates a multipart upload session. Returns upload_id. Max 1000 concurrent uploads per bucket. Errors: NoSuchBucket, TooManyMultipartUploads.",
+      "parameters": [
+        {
+          "name": "bucket_name",
+          "type": "string",
+          "description": "Bucket name",
+          "default": null
+        },
+        {
+          "name": "key",
+          "type": "string",
+          "description": "Object key",
+          "default": null
+        },
+        {
+          "name": "storage_class",
+          "type": "string",
+          "description": "Storage class for final object",
+          "default": "STANDARD"
+        },
+        {
+          "name": "server_side_encryption",
+          "type": "string",
+          "description": "Encryption algorithm",
+          "default": null
+        },
+        {
+          "name": "metadata",
+          "type": "dict",
+          "description": "User-defined metadata",
+          "default": {}
+        },
+        {
+          "name": "tagging",
+          "type": "dict",
+          "description": "Object tags",
+          "default": {}
+        },
+        {
+          "name": "object_lock_mode",
+          "type": "string",
+          "description": "Lock mode",
+          "default": null
+        },
+        {
+          "name": "object_lock_retain_until_date",
+          "type": "string",
+          "description": "Retention date",
+          "default": null
+        },
+        {
+          "name": "object_lock_legal_hold_status",
+          "type": "string",
+          "description": "Legal hold status",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "upload_part",
+      "description": "Uploads a part for a multipart upload. part_number 1-10000. Each part must be >=5 MB (5,242,880 bytes) except the last part. Tracks ETag. Errors: NoSuchUpload (404), EntityTooSmall (if <5MB and not last), InvalidPart.",
+      "parameters": [
+        {
+          "name": "bucket_name",
+          "type": "string",
+          "description": "Bucket name",
+          "default": null
+        },
+        {
+          "name": "key",
+          "type": "string",
+          "description": "Object key",
+          "default": null
+        },
+        {
+          "name": "upload_id",
+          "type": "string",
+          "description": "Upload session ID from create_multipart_upload",
+          "default": null
+        },
+        {
+          "name": "part_number",
+          "type": "integer",
+          "description": "Part number 1-10000",
+          "default": null
+        },
+        {
+          "name": "content_length",
+          "type": "integer",
+          "description": "Size of this part in bytes",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "complete_multipart_upload",
+      "description": "Completes a multipart upload, assembling parts into final object. parts list must include every part number from 1 to N with ETags. Parts must be contiguous (no gaps). Creates the final Object/Version. Errors: NoSuchUpload, InvalidPart (if parts list has gaps or mismatched ETags).",
+      "parameters": [
+        {
+          "name": "bucket_name",
+          "type": "string",
+          "description": "Bucket name",
+          "default": null
+        },
+        {
+          "name": "key",
+          "type": "string",
+          "description": "Object key",
+          "default": null
+        },
+        {
+          "name": "upload_id",
+          "type": "string",
+          "description": "Upload session ID",
+          "default": null
+        },
+        {
+          "name": "parts",
+          "type": "list",
+          "description": "List of {PartNumber, ETag} dicts in order",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "abort_multipart_upload",
+      "description": "Cancels the upload and removes all uploaded parts. Cannot be undone. Errors: NoSuchUpload.",
+      "parameters": [
+        {
+          "name": "bucket_name",
+          "type": "string",
+          "description": "Bucket name",
+          "default": null
+        },
+        {
+          "name": "key",
+          "type": "string",
+          "description": "Object key",
+          "default": null
+        },
+        {
+          "name": "upload_id",
+          "type": "string",
+          "description": "Upload session ID",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "list_parts",
+      "description": "Lists uploaded parts for a multipart upload. Supports pagination with part_number_marker. max_parts 1-1000. Errors: NoSuchUpload.",
+      "parameters": [
+        {
+          "name": "bucket_name",
+          "type": "string",
+          "description": "Bucket name",
+          "default": null
+        },
+        {
+          "name": "key",
+          "type": "string",
+          "description": "Object key",
+          "default": null
+        },
+        {
+          "name": "upload_id",
+          "type": "string",
+          "description": "Upload session ID",
+          "default": null
+        },
+        {
+          "name": "max_parts",
+          "type": "integer",
+          "description": "Max parts to return, 1-1000",
+          "default": 1000
+        },
+        {
+          "name": "part_number_marker",
+          "type": "integer",
+          "description": "Start listing after this part number",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "list_multipart_uploads",
+      "description": "Lists in-progress multipart uploads in a bucket. Supports prefix filter and pagination. Errors: NoSuchBucket.",
+      "parameters": [
+        {
+          "name": "bucket_name",
+          "type": "string",
+          "description": "Bucket name",
+          "default": null
+        },
+        {
+          "name": "prefix",
+          "type": "string",
+          "description": "Filter by key prefix",
+          "default": null
+        },
+        {
+          "name": "max_uploads",
+          "type": "integer",
+          "description": "Max uploads to return, 1-1000",
+          "default": 1000
+        },
+        {
+          "name": "key_marker",
+          "type": "string",
+          "description": "Key marker for pagination",
+          "default": null
+        },
+        {
+          "name": "upload_id_marker",
+          "type": "string",
+          "description": "Upload ID marker for pagination",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "list_objects",
+      "description": "Lists objects in a bucket. Supports prefix and delimiter (e.g., '/' for folder grouping). Returns up to max_keys (1-1000). Provides is_truncated and next_marker pagination. Errors: NoSuchBucket.",
+      "parameters": [
+        {
+          "name": "bucket_name",
+          "type": "string",
+          "description": "Bucket name",
+          "default": null
+        },
+        {
+          "name": "prefix",
+          "type": "string",
+          "description": "Prefix filter",
+          "default": null
+        },
+        {
+          "name": "delimiter",
+          "type": "string",
+          "description": "Delimiter character (e.g., '/')",
+          "default": null
+        },
+        {
+          "name": "max_keys",
+          "type": "integer",
+          "description": "Max keys to return, 1-1000",
+          "default": 1000
+        },
+        {
+          "name": "start_after",
+          "type": "string",
+          "description": "Start listing after this key",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "list_object_versions",
+      "description": "Lists all versions (including delete markers) for objects in a bucket. Supports prefix, delimiter, and version-aware pagination (key_marker, version_id_marker). Errors: NoSuchBucket.",
+      "parameters": [
+        {
+          "name": "bucket_name",
+          "type": "string",
+          "description": "Bucket name",
+          "default": null
+        },
+        {
+          "name": "prefix",
+          "type": "string",
+          "description": "Prefix filter",
+          "default": null
+        },
+        {
+          "name": "delimiter",
+          "type": "string",
+          "description": "Delimiter character",
+          "default": null
+        },
+        {
+          "name": "max_keys",
+          "type": "integer",
+          "description": "Max keys to return, 1-1000",
+          "default": 1000
+        },
+        {
+          "name": "key_marker",
+          "type": "string",
+          "description": "Key marker for pagination",
+          "default": null
+        },
+        {
+          "name": "version_id_marker",
+          "type": "string",
+          "description": "Version ID marker for pagination",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "simulate_lifecycle",
+      "description": "Simulation tool that evaluates all enabled lifecycle rules against all objects in the bucket at the given current_time. Reports what transitions and expirations would occur. Does not actually modify objects. Errors: NoSuchBucket.",
+      "parameters": [
+        {
+          "name": "bucket_name",
+          "type": "string",
+          "description": "Bucket name",
+          "default": null
+        },
+        {
+          "name": "current_time",
+          "type": "string",
+          "description": "ISO 8601 timestamp for simulation",
           "default": null
         }
       ]

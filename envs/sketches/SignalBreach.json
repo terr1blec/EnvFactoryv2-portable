@@ -1,0 +1,422 @@
+{
+  "name": "SignalBreach",
+  "description": "A Security Operations Center simulation where the assistant acts as a Tier-1 analyst protecting Nexus Corp. The assistant must triage alerts, investigate hosts, and respond to a hidden multi-stage cyberattack (kill chain) while managing a limited shift-time budget. The attacker progresses through phases only if indicators go undetected, and the assistant must uncover the phase, classify alerts correctly, and contain the threat to prevent data exfiltration.",
+  "domain": "security",
+  "entities": [
+    {
+      "name": "SOC",
+      "fields": [
+        {
+          "name": "soc_id",
+          "type": "string",
+          "description": "Fixed environment identifier: 'NexusCorp-SOC'."
+        },
+        {
+          "name": "shift_time",
+          "type": "integer",
+          "description": "Remaining shift time budget, 0–100. Decremented by investigation/response actions. When 0, only end_shift is allowed."
+        },
+        {
+          "name": "current_period",
+          "type": "string",
+          "description": "Period label: 'early_shift' (default), advances to 'mid_shift' when 50 shift_time spent, then 'late_shift' when 75+ spent. Affects attacker progression speed."
+        },
+        {
+          "name": "attacker_phase",
+          "type": "string",
+          "description": "Hidden current attack phase: 'reconnaissance', 'initial_access', 'persistence', 'lateral_movement', or 'exfiltration'. Never returned directly."
+        },
+        {
+          "name": "attacker_stalled",
+          "type": "boolean",
+          "description": "Hidden. Whether the attacker's current-phase action has been detected and contained. When True for 2 consecutive advance_time cycles, the attacker moves to next phase anyway (attempts different technique)."
+        },
+        {
+          "name": "data_exfiltrated",
+          "type": "boolean",
+          "description": "Hidden. Set True when attacker reaches exfiltration phase and is not contained within 3 advance_time steps. Determines win/loss."
+        },
+        {
+          "name": "hosts_quarantined",
+          "type": "integer",
+          "description": "Number of hosts currently quarantined (0–5). Used for business-disruption scoring."
+        },
+        {
+          "name": "alerts_total",
+          "type": "integer",
+          "description": "Total alerts generated this shift."
+        },
+        {
+          "name": "alerts_classified",
+          "type": "integer",
+          "description": "Alerts that the assistant has classified via classify_alert."
+        },
+        {
+          "name": "escalation_used",
+          "type": "boolean",
+          "description": "Whether end_shift was called (escalation to Tier 2)."
+        },
+        {
+          "name": "total_operations",
+          "type": "integer",
+          "description": "Count of all shift_time-consuming operations performed."
+        }
+      ]
+    },
+    {
+      "name": "Host",
+      "fields": [
+        {
+          "name": "host_id",
+          "type": "string",
+          "description": "Unique identifier: 'web-01', 'mail-01', 'workstation-01', 'finance-db', or 'ad-01'."
+        },
+        {
+          "name": "zone",
+          "type": "string",
+          "description": "Network zone: 'dmz', 'corp_lan', or 'restricted'."
+        },
+        {
+          "name": "ip",
+          "type": "string",
+          "description": "Valid IPv4 address (10.0.x.x range). See report for mapping."
+        },
+        {
+          "name": "os",
+          "type": "string",
+          "description": "Operating system, e.g., 'Linux Ubuntu 22.04', 'Windows 11', 'Windows Server 2022'."
+        },
+        {
+          "name": "services",
+          "type": "list[string]",
+          "description": "List of running services visible on initial inspect (e.g., ['nginx/1.24', 'ssh'])."
+        },
+        {
+          "name": "compromise_state",
+          "type": "string",
+          "description": "Hidden. One of 'clean', 'scanned', 'accessed', 'foothold', 'pivot_ready', 'data_staged'. Updated by attacker progression engine."
+        },
+        {
+          "name": "has_scheduled_task",
+          "type": "boolean",
+          "description": "Hidden. Set to True when attacker establishes persistence on this host. Revealable by deep log review."
+        },
+        {
+          "name": "suspicious_process",
+          "type": "string",
+          "description": "Hidden. Name of suspicious process (e.g., 'powershell.exe -enc ...', 'mimikatz.exe'). Revealable by check_process."
+        },
+        {
+          "name": "is_quarantined",
+          "type": "boolean",
+          "description": "Whether the host is network-isolated. Prevents inter-host communication. Set by quarantine_host."
+        },
+        {
+          "name": "outgoing_connections",
+          "type": "list",
+          "description": "Hidden. List of {dest_ip, port, count} observed in recent outbound connections. Revealed by scan_connections."
+        },
+        {
+          "name": "recent_logins",
+          "type": "list",
+          "description": "Hidden. List of {timestamp, user, source_ip, event_type} for recent authentication events. Revealed by review_logs."
+        }
+      ]
+    },
+    {
+      "name": "Alert",
+      "fields": [
+        {
+          "name": "alert_id",
+          "type": "string",
+          "description": "Auto-generated unique ID: 'ALT-001', 'ALT-002', etc."
+        },
+        {
+          "name": "timestamp",
+          "type": "integer",
+          "description": "Sequence number (1-based) when this alert was generated."
+        },
+        {
+          "name": "severity",
+          "type": "string",
+          "description": "One of 'low', 'medium', 'high', 'critical'."
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "description": "Short alert name, e.g., 'Multiple Failed Logins', 'LSASS Access Detected'."
+        },
+        {
+          "name": "source_host",
+          "type": "string",
+          "description": "Host ID that triggered the alert."
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "Human-readable description, may contain intentionally ambiguous details."
+        },
+        {
+          "name": "rule_name",
+          "type": "string",
+          "description": "SIEM rule that fired, e.g., 'BRUTE_FORCE_LOGIN', 'SCHEDULED_TASK_CREATION'."
+        },
+        {
+          "name": "is_real",
+          "type": "boolean",
+          "description": "Hidden. Whether the alert corresponds to actual attacker activity (~40% are True)."
+        },
+        {
+          "name": "attacker_phase_relevant",
+          "type": "string",
+          "description": "Hidden. Which attack phase this alert belongs to if real, or null for false positives."
+        },
+        {
+          "name": "classification",
+          "type": "string",
+          "description": "Null (unclassified), 'tp' (true positive), or 'fp' (false positive)."
+        },
+        {
+          "name": "investigation_depth",
+          "type": "integer",
+          "description": "0–3; how many investigation actions applied to this alert's source host. Some details only emerge at depth ≥2."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "get_soc_status",
+      "description": "Returns current SOC state: shift_time remaining, current_period, list of all hosts with zone/ip/os/services/is_quarantined, qualitative alert queue summary, total_operations, and hosts_quarantined count. Does not reveal attacker phase or alert correctness.",
+      "parameters": [],
+      "returns": "Structured status report as described.",
+      "cost": 0
+    },
+    {
+      "name": "list_alerts",
+      "description": "Returns the alert queue: all unclassified alerts (or only those matching a severity filter). Each entry includes alert_id, severity, title, source_host, and one-line description. Optionally include_classified=true to include classified alerts.",
+      "parameters": [
+        {
+          "name": "severity_filter",
+          "type": "string",
+          "description": "Optional. One of 'low','medium','high','critical' or null.",
+          "default": null
+        },
+        {
+          "name": "include_classified",
+          "type": "boolean",
+          "description": "If true, includes already-classified alerts in the list.",
+          "default": false
+        }
+      ],
+      "returns": "List of alert summaries.",
+      "cost": 0
+    },
+    {
+      "name": "inspect_alert",
+      "description": "Returns full details of the specified alert: full description, rule_name, source_host, timestamp. Does not return is_real or attacker_phase_relevant.",
+      "parameters": [
+        {
+          "name": "alert_id",
+          "type": "string",
+          "description": "ID of the alert to inspect.",
+          "default": null
+        }
+      ],
+      "returns": "Full alert details as a structured dict. If not found: 'Alert [alert_id] not found.'",
+      "cost": 0
+    },
+    {
+      "name": "review_logs",
+      "description": "Returns recent log entries from the specified host. Basic depth returns ~10 log entries (authentication events, process creation). Deep depth returns additional detail: process tree context, registry modifications, file system changes, and reveals hidden fields: suspicious_process, has_scheduled_task, and full recent_logins with source IPs. If host is quarantined, returns stale logs from before isolation.",
+      "parameters": [
+        {
+          "name": "host_id",
+          "type": "string",
+          "description": "Host to review logs from.",
+          "default": null
+        },
+        {
+          "name": "depth",
+          "type": "string",
+          "description": "'basic' or 'deep'. Default 'basic'.",
+          "default": "basic"
+        }
+      ],
+      "returns": "Structured list of log entries. Failure: 'Unknown host [host_id].' or 'Host is quarantined. Logs may be stale...'",
+      "cost": "basic=3, deep=6"
+    },
+    {
+      "name": "check_process",
+      "description": "Lists running processes on the specified host. Returns process names, PIDs, parent PIDs. If a suspicious_process is present, that entry is flagged with a note (unusual parent, unsigned binary, high memory usage). Also returns CPU/memory health indicator: 'normal', 'elevated', 'anomalous'.",
+      "parameters": [
+        {
+          "name": "host_id",
+          "type": "string",
+          "description": "Host to check processes on.",
+          "default": null
+        }
+      ],
+      "returns": "List of running processes with health indicator. Failure: 'Unknown host [host_id]' or 'Cannot connect to host — it is quarantined.'",
+      "cost": 4
+    },
+    {
+      "name": "scan_connections",
+      "description": "Scans active and recent network connections from the host. Returns list of {destination_ip, port, count, direction}. Highlights connections to unusual external IPs. If exfiltration-indicative connections found (many outbound external on non-standard ports), appends a warning.",
+      "parameters": [
+        {
+          "name": "host_id",
+          "type": "string",
+          "description": "Host to scan connections on.",
+          "default": null
+        }
+      ],
+      "returns": "List of connections and summary line. Failure: 'Unknown host [host_id]' or 'Network isolation active — no current connections.'",
+      "cost": 5
+    },
+    {
+      "name": "classify_alert",
+      "description": "Classifies an alert as True Positive (tp) or False Positive (fp). Hidden effects: if real alert misclassified as fp, attacker's stealth increases and phase progress accelerates. If correctly classified tp, attacker's phase progress pauses. No direct feedback on correctness is given.",
+      "parameters": [
+        {
+          "name": "alert_id",
+          "type": "string",
+          "description": "Alert to classify.",
+          "default": null
+        },
+        {
+          "name": "classification",
+          "type": "string",
+          "description": "'tp' or 'fp'.",
+          "default": null
+        }
+      ],
+      "returns": "Confirmation string. Failure if already classified or not found.",
+      "cost": 2
+    },
+    {
+      "name": "reclassify_alert",
+      "description": "Changes classification of an already-classified alert. Costs double shift_time. Same hidden effects as classify_alert applied based on new classification.",
+      "parameters": [
+        {
+          "name": "alert_id",
+          "type": "string",
+          "description": "Alert to reclassify.",
+          "default": null
+        },
+        {
+          "name": "new_classification",
+          "type": "string",
+          "description": "'tp' or 'fp'.",
+          "default": null
+        }
+      ],
+      "returns": "Confirmation with old/new classification. Failure if not yet classified or not found.",
+      "cost": 4
+    },
+    {
+      "name": "correlate_alerts",
+      "description": "Attempts to find correlations between 2–4 alerts. Checks if alerts share a common attacker_phase_relevant value or if their source_hosts have common connection patterns. If correlation found, returns description and a qualitative phase hint like 'The pattern suggests [phase] activity.' If no correlation, returns 'No clear connection.'",
+      "parameters": [
+        {
+          "name": "alert_ids",
+          "type": "list[string]",
+          "description": "List of 2–4 alert IDs.",
+          "default": null
+        }
+      ],
+      "returns": "Correlation description string. Failure if fewer than 2 or invalid ID.",
+      "cost": 3
+    },
+    {
+      "name": "quarantine_host",
+      "description": "Isolates the specified host from all network communication. Sets is_quarantined=True, increments hosts_quarantined. Prevents attacker from using this host for lateral movement/exfiltration. Business disruption varies by host (narrative hint returned). If host already quarantined or invalid, returns error.",
+      "parameters": [
+        {
+          "name": "host_id",
+          "type": "string",
+          "description": "Host to quarantine.",
+          "default": null
+        }
+      ],
+      "returns": "Confirmation string with business impact notice if applicable. Failure if already quarantined or unknown.",
+      "cost": 8
+    },
+    {
+      "name": "release_host",
+      "description": "Reverses quarantine. Sets is_quarantined=False, decrements hosts_quarantined. If attacker was stalled by the quarantine, may resume progress.",
+      "parameters": [
+        {
+          "name": "host_id",
+          "type": "string",
+          "description": "Host to release.",
+          "default": null
+        }
+      ],
+      "returns": "Confirmation string. Failure if not currently quarantined.",
+      "cost": 3
+    },
+    {
+      "name": "block_ip",
+      "description": "Adds IP to firewall blocklist. If IP is used by attacker for C2/exfiltration, attacker loses channel and takes extra time to re-establish. If IP is legitimate external service, causes business disruption (narrative hint). If IP does not appear in any host's outgoing_connections, block has no effect.",
+      "parameters": [
+        {
+          "name": "ip_address",
+          "type": "string",
+          "description": "IPv4 address to block.",
+          "default": null
+        },
+        {
+          "name": "reason",
+          "type": "string",
+          "description": "Optional reason for blocking.",
+          "default": "suspicious activity"
+        }
+      ],
+      "returns": "Confirmation string with possible business disruption note. Failure if already blocked or invalid format.",
+      "cost": 4
+    },
+    {
+      "name": "disable_account",
+      "description": "Disables the specified user account across the domain. If account is compromised by attacker, cuts off access. If legitimate, causes business disruption. Valid usernames: 'jsmith', 'agarcia', 'backup_svc', 'admin', 'svc_monitor'.",
+      "parameters": [
+        {
+          "name": "username",
+          "type": "string",
+          "description": "Username to disable.",
+          "default": null
+        }
+      ],
+      "returns": "Confirmation string with possible disruption warning. Failure if not recognized or already disabled.",
+      "cost": 5
+    },
+    {
+      "name": "advance_time",
+      "description": "Advances the simulation by one time step. Attacker phase progress increases (faster in late_shift). If phase_progress ≥ 1.0, attacker checks detection: if current phase key indicator correctly detected (at least one real alert classified as tp), attacker stalls; otherwise advances to next phase. New alerts generated when advancing to new phase. Exfiltration phase starts a 3-step countdown to data_exfiltrated=True.",
+      "parameters": [],
+      "returns": "Narrative summary: time advancement, attacker flavor text, new alert count, notable events. Failure if shift_time ≤ 0.",
+      "cost": 0
+    },
+    {
+      "name": "end_shift",
+      "description": "Ends the SOC shift, computes final score, and reveals all hidden information (attacker phases observed, classification accuracy). Scoring based on data exfiltration, alert triage accuracy, business disruption, and escalation usage.",
+      "parameters": [],
+      "returns": "Final report with score and grade (Threat Neutralized/Incident Contained/Partial Success/Breach).",
+      "cost": 0
+    },
+    {
+      "name": "record_note",
+      "description": "Appends a free-text note to an internal notes list. Not interpreted by the environment. For assistant's record-keeping.",
+      "parameters": [
+        {
+          "name": "note_text",
+          "type": "string",
+          "description": "Note content.",
+          "default": null
+        }
+      ],
+      "returns": "'Note recorded.'",
+      "cost": 0
+    }
+  ]
+}

@@ -1,6 +1,6 @@
 {
   "name": "TheFlyRoom",
-  "description": "A Drosophila genetics breeding puzzle where the agent infers hidden genotypes at three loci (eye color X-linked, wing shape and body color autosomal linked) by running crosses, observing progeny phenotypes, and managing vial resources. The objective is to report the founder vial's unknown genotype or breed a specified true-breeding stock.",
+  "description": "Simulates a Drosophila melanogaster genetics lab where the agent must infer hidden genotypes (three loci: X-linked eye color, autosomal linked wing shape and body color) through breeding experiments, using tools to cross, advance time, observe phenotypes, select flies, flip vials, and report genotypes. Parental genotypes are never exposed; all information comes from progeny phenotype counts.",
   "domain": "academic",
   "entities": [
     {
@@ -9,37 +9,37 @@
         {
           "name": "day",
           "type": "integer",
-          "description": "Current simulated day. Starts at 0, advanced by advance_time tool."
+          "description": "Current simulated day, incremented by advance_time."
         },
         {
           "name": "is_active",
           "type": "boolean",
-          "description": "Whether the episode is still in progress. Set false on winning or after 200 total tool calls."
+          "description": "Whether the episode is still in progress. Set false on win or after 200 total tool calls."
         },
         {
           "name": "win_condition",
           "type": "string",
-          "description": "Either 'report_genotypes' (report founder alleles) or 'true_breeding_stock' (breed a specified homozygous stock)."
+          "description": "Either 'report_genotypes' or 'true_breeding_stock'."
         },
         {
           "name": "target_phenotype",
           "type": "string",
-          "description": "If win_condition is 'true_breeding_stock', the required adult phenotype string (e.g. 'Red, Normal, Gray'); null otherwise."
+          "description": "Required phenotype string if win_condition is 'true_breeding_stock'; null otherwise."
         },
         {
           "name": "total_calls",
           "type": "integer",
-          "description": "Total number of tool calls made so far in the episode."
+          "description": "Total tool calls made so far."
         },
         {
           "name": "call_limit",
           "type": "integer",
-          "description": "Maximum tool calls before loss (200)."
+          "description": "Maximum calls before timeout loss (200)."
         },
         {
           "name": "temperature",
           "type": "float",
-          "description": "Incubation temperature in degrees Celsius; fixed at 25.0 for the episode."
+          "description": "Incubation temperature in °C (fixed at 25.0)."
         }
       ]
     },
@@ -49,22 +49,27 @@
         {
           "name": "vial_id",
           "type": "string",
-          "description": "Unique identifier for the founder vial (e.g. 'founder_01')."
+          "description": "Unique identifier assigned at environment init."
         },
         {
           "name": "males_available",
           "type": "integer",
-          "description": "Number of adult male flies currently present in the vial. Decreases when selected for crosses."
+          "description": "Number of male flies currently in this vial (starts at 15)."
         },
         {
           "name": "females_available",
           "type": "integer",
-          "description": "Number of adult female flies currently present in the vial. Decreases when selected for crosses."
+          "description": "Number of female flies currently in this vial (starts at 15)."
         },
         {
           "name": "is_founder",
           "type": "boolean",
-          "description": "Always true for founder vials; distinguishes them from derived vials."
+          "description": "True for the initial unknown-genotype vials."
+        },
+        {
+          "name": "true_genotype",
+          "type": "dict",
+          "description": "Internal hidden representation of the founder's alleles at each locus for both sexes; never returned to the agent."
         }
       ]
     },
@@ -74,57 +79,62 @@
         {
           "name": "vial_id",
           "type": "string",
-          "description": "Unique identifier assigned when the vial is created (auto-generated)."
+          "description": "Unique identifier, auto-generated."
         },
         {
           "name": "parent_vial_ids",
-          "type": "list",
-          "description": "List of source vial IDs from which parent flies were taken (empty for founder vials)."
+          "type": "list[string]",
+          "description": "Which vials the parent flies were selected from."
         },
         {
           "name": "day_created",
           "type": "integer",
-          "description": "The current day when this vial was created (by cross or flip_vial)."
+          "description": "The day on which this vial was created."
         },
         {
           "name": "days_elapsed",
           "type": "integer",
-          "description": "Number of days of development completed so far. Incremented by advance_time."
+          "description": "Days of development completed so far."
         },
         {
           "name": "stage",
           "type": "string",
-          "description": "Current developmental stage: 'eggs', 'larvae', 'pupae', or 'adults'. Transitions at age thresholds (1,5,9 days at 25°C)."
+          "description": "Current developmental stage: 'eggs', 'larvae', 'pupae', or 'adults'."
         },
         {
           "name": "food_remaining",
           "type": "float",
-          "description": "Fraction of food remaining (1.0 = full). Decreases daily based on occupant counts; when ≤0, all larvae and pupae die."
+          "description": "Fraction of food remaining (1.0 = full). Depletes with population."
+        },
+        {
+          "name": "total_eggs",
+          "type": "integer",
+          "description": "Total fertilized eggs laid by female parents in this vial."
         },
         {
           "name": "total_adults",
           "type": "integer",
-          "description": "Number of adult flies currently alive in the vial. Populated when stage reaches 'adults'."
+          "description": "Number of adult flies currently alive in the vial."
         },
         {
           "name": "adult_males",
           "type": "integer",
-          "description": "Count of adult male flies in the vial."
+          "description": "Count of adult males."
         },
         {
           "name": "adult_females",
           "type": "integer",
-          "description": "Count of adult female flies in the vial."
+          "description": "Count of adult females."
         },
         {
           "name": "phenotype_counts",
           "type": "dict",
-          "description": "Maps phenotype+sex keys (e.g. 'Red_Normal_Gray_female') to counts. Only observable via the observe tool when stage is 'adults'."
+          "description": "Keyed by phenotype+sex strings (e.g. 'Red_Normal_Gray_female'); populated only when stage is 'adults'."
         },
         {
           "name": "is_exhausted",
           "type": "boolean",
-          "description": "True when food has run out or all flies have been selected out; no further operations allowed on this vial."
+          "description": "True when food_remaining ≤ 0 or all flies have been selected out."
         }
       ]
     }
@@ -132,109 +142,109 @@
   "tools": [
     {
       "name": "cross",
-      "description": "Selects adult flies from a source vial (founder or derived) to create a new cross vial. Removes the specified number of females and males from the source vial, creates a new Vial with stage='eggs' and day set to current day. Computes the offspring genotype distribution deterministically from hidden parental genotypes, brood_size, hidden recombination frequency for chromosome 2 loci, and X-linkage for eye color. Fails if the source vial is not at stage 'adults', is exhausted, or has insufficient males/females. Returns the new vial_id and info.",
+      "description": "Creates a new vial by crossing selected parents from the source vial. Removes female_count females and male_count males from the source. Computes offspring genotype distribution deterministically using hidden parental genotypes, recombination frequency, and brood_size. New vial starts at 'eggs' with day_created = current day. Failure if vial not found/exhausted, stage not 'adults', insufficient flies, or brood_size out of range [4,120]. Returns new vial_id, parent vial, stage, day_created, brood_size.",
       "parameters": [
         {
           "name": "vial_id",
           "type": "string",
-          "description": "Identifier of the source vial containing adult flies to use as parents.",
+          "description": "Source vial containing adult flies to use as parents.",
           "default": null
         },
         {
           "name": "female_count",
           "type": "integer",
-          "description": "Number of female flies to take from the source vial. Must be ≤ available females in the vial.",
+          "description": "Number of female flies to take (must be ≤ available females).",
           "default": null
         },
         {
           "name": "male_count",
           "type": "integer",
-          "description": "Number of male flies to take from the source vial. Must be ≤ available males in the vial.",
+          "description": "Number of male flies to take (must be ≤ available males).",
           "default": null
         },
         {
           "name": "brood_size",
           "type": "integer",
-          "description": "Target number of adult progeny. Must be between 4 and 120. Larger broods provide better statistical data but consume food faster.",
+          "description": "Target adult progeny count (4–120). Default 40.",
           "default": 40
         }
       ]
     },
     {
       "name": "advance_time",
-      "description": "Increments the global day counter and each vial's days_elapsed by the given number of days (1–30). For each vial, checks stage transitions (eggs→larvae at ≥1 day, larvae→pupae at ≥5 days, pupae→adults at ≥9 days). When a vial transitions to 'adults', the pre-computed phenotype counts become observable. Also decrements food_remaining each day based on population; if food runs out, all larvae and pupae die. Returns updated day and a list of vials that changed stage or hit food exhaustion.",
+      "description": "Increments global day counter by given days. Updates each vial's days_elapsed, checks stage transitions (eggs→larvae at 1d, larvae→pupae at 5d, pupae→adults at 9d). On transition to adults, pre-computed phenotype counts become observable. Each day reduces food_remaining based on current population; if food hits 0, all larvae and pupae die. Returns new day and updates for each vial that changed stage or hit food exhaustion. Fails if days not in [1,30].",
       "parameters": [
         {
           "name": "days",
           "type": "integer",
-          "description": "Number of days to advance. Must be between 1 and 30.",
+          "description": "Number of days to advance (1–30). Default 1.",
           "default": 1
         }
       ]
     },
     {
       "name": "observe",
-      "description": "Returns the current observable state of a vial. If stage is 'adults', includes the full phenotype×sex count dictionary and adult totals. If pre-adult, returns stage info without phenotype counts. No side effects. Fails if vial not found.",
+      "description": "Returns the current observable state of the vial. If stage is 'adults', includes phenotype_counts, adult_males, adult_females, food_remaining. Otherwise returns stage and message that phenotypes are not yet visible. No side effects. Fails if vial not found.",
       "parameters": [
         {
           "name": "vial_id",
           "type": "string",
-          "description": "Identifier of the vial to observe.",
+          "description": "The vial to observe.",
           "default": null
         }
       ]
     },
     {
       "name": "select",
-      "description": "Removes specified numbers of adult flies matching given phenotype+sex keys from a vial. The keys must exactly match those in the vial's current phenotype_counts. Selected flies are placed in a temporary holding pool associated with the source vial, available for the next cross call using that same vial_id. Reduces the corresponding counts in the vial's phenotype_counts and adult totals. Fails if vial is not at adult stage, exhausted, or keys/counts don't match.",
+      "description": "Removes specified flies matching each phenotype+sex key from the source vial and places them into a holding pool for subsequent crosses. Reduces the vial's adult counts and phenotype_counts. Fails if vial not found, not adult stage, exhausted, phenotype+sex key missing, or requested count exceeds available. Returns selected counts and remaining in vial.",
       "parameters": [
         {
           "name": "vial_id",
           "type": "string",
-          "description": "Identifier of the source vial containing adult flies.",
+          "description": "Source vial.",
           "default": null
         },
         {
           "name": "phenotype_sex_counts",
           "type": "dict",
-          "description": "Dictionary mapping combined phenotype+sex keys (e.g. 'Red_Normal_Gray_female') to counts of flies to select. At least one entry required. Keys must exist in the vial's phenotype_counts.",
+          "description": "Maps combined phenotype+sex keys (e.g. 'Red_Normal_Gray_female') to counts to select.",
           "default": null
         }
       ]
     },
     {
       "name": "flip_vial",
-      "description": "Transfers all living adults from a vial to a new vial with fresh food (food_remaining=1.0). The new vial has the same stage ('adults'), day_created, days_elapsed, adult counts and phenotype_counts. The old vial is marked exhausted. Fails if vial has no adults or is exhausted.",
+      "description": "Transfers all living adults from the source vial to a new vial with fresh food (1.0). The new vial gets same day_created and days_elapsed, stage 'adults', same adult counts and phenotype_counts. Old vial marked exhausted. Returns old and new vial IDs and number of adults transferred. Fails if vial not found/exhausted, or has no adults.",
       "parameters": [
         {
           "name": "vial_id",
           "type": "string",
-          "description": "Identifier of the vial to flip.",
+          "description": "The vial to flip.",
           "default": null
         }
       ]
     },
     {
       "name": "report_genotypes",
-      "description": "Submits the agent's guessed genotype for a founder vial. The genotype_dict must specify alleles for all three loci (w, vg, b) for both sexes (or per sex if only one sex in the founder vial). If the guess matches the hidden true genotype exactly, the episode is won and is_active set false. Otherwise, returns failure with no details about which loci were wrong. Fails if the vial is not a founder, the episode is already inactive, or the format is invalid.",
+      "description": "Compares the guessed genotype against the hidden true genotype of the founder vial. If all alleles at all three loci are correct for both sexes (or the sex present), the episode is won. Returns success message and sets is_active false. Otherwise returns failure with no details. Fails if vial not a founder, format invalid, or episode already ended.",
       "parameters": [
         {
           "name": "founder_vial_id",
           "type": "string",
-          "description": "Identifier of the founder vial whose genotype is being reported.",
+          "description": "The founder vial whose genotype is being reported.",
           "default": null
         },
         {
           "name": "genotype_dict",
           "type": "dict",
-          "description": "Dictionary representing the guessed genotype, e.g. {\"w\": [\"w+\", \"w\"], \"vg\": [\"vg+\", \"vg+\"], \"b\": [\"b\", \"b\"]}. For X-linked w, males have one allele in a singleton list.",
+          "description": "Guessed genotype mapping locus symbols to allele lists (e.g. 'w': ['w+','w']). For X-linked w, males have one allele, females two.",
           "default": null
         }
       ]
     },
     {
       "name": "status",
-      "description": "Returns a snapshot of the overall environment state: current day, is_active, total_calls, call_limit, list of all vials with their stages and adult counts, list of founder vials with available males/females, win_condition, and target_phenotype if applicable. No side effects.",
+      "description": "Returns a snapshot of the overall environment state: day, is_active, total_calls, call_limit, a list of all active vials (id, stage, days_elapsed, adult_count), founder vials (id, males, females), and win condition/target. No side effects.",
       "parameters": []
     }
   ]

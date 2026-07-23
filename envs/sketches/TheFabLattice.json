@@ -1,0 +1,365 @@
+{
+  "name": "TheFabLattice",
+  "description": "Semiconductor wafer fabrication management environment simulating re-entrant flow through four work centers (Photolithography, Etch, Deposition, Furnace) plus a shared Metrology station. Hidden mechanics include photo tool dedication, queue time limits, furnace batch processing, machine degradation with failure risk, defect propagation, and a limited metrology budget. The assistant must schedule lots, dispatch to machines, perform preventive maintenance, and run inspections to maximize final yield.",
+  "domain": "general",
+  "entities": [
+    {
+      "name": "Fab",
+      "fields": [
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Fixed identifier 'TheFabLattice'."
+        },
+        {
+          "name": "current_step",
+          "type": "integer",
+          "description": "Cumulative time steps advanced, max 60."
+        },
+        {
+          "name": "work_centers",
+          "type": "list",
+          "description": "List of four WorkCenter objects plus one MetrologyStation."
+        },
+        {
+          "name": "lots",
+          "type": "list",
+          "description": "List of active Lot objects in the fab."
+        },
+        {
+          "name": "total_good_die",
+          "type": "integer",
+          "description": "Cumulative good die output across all completed lots. Visible via get_fab_status."
+        },
+        {
+          "name": "total_yield_loss",
+          "type": "integer",
+          "description": "Cumulative wafers scrapped (from queue time violations, fatal defects)."
+        },
+        {
+          "name": "metrology_budget",
+          "type": "integer",
+          "description": "Remaining inspection operations (initial 20). Consumed by run_inspection; at 0, run_inspection is refused."
+        }
+      ]
+    },
+    {
+      "name": "WorkCenter",
+      "fields": [
+        {
+          "name": "name",
+          "type": "string",
+          "description": "One of: Photolithography, Etch, Deposition, Furnace."
+        },
+        {
+          "name": "machine_count",
+          "type": "integer",
+          "description": "Number of machines: Photo=3, Etch=2, Dep=2, Furnace=2."
+        },
+        {
+          "name": "machines",
+          "type": "list",
+          "description": "List of Machine identifiers (e.g., 'Photo-1') that belong to this work center."
+        },
+        {
+          "name": "input_queue",
+          "type": "list",
+          "description": "List of lot IDs waiting at this work center. Counts only visible via inspect_workcenter."
+        },
+        {
+          "name": "step_index",
+          "type": "integer",
+          "description": "Step number in the layer flow (0=Photo,1=Etch,2=Dep,3=Furnace)."
+        }
+      ]
+    },
+    {
+      "name": "Machine",
+      "fields": [
+        {
+          "name": "machine_id",
+          "type": "string",
+          "description": "Unique ID like 'Photo-1'."
+        },
+        {
+          "name": "workcenter",
+          "type": "string",
+          "description": "Parent work center name."
+        },
+        {
+          "name": "state",
+          "type": "string",
+          "description": "One of: idle, busy, pm, failed. Visible via inspect_machine."
+        },
+        {
+          "name": "current_lot",
+          "type": "string",
+          "description": "Lot ID currently being processed, or null."
+        },
+        {
+          "name": "remaining_time",
+          "type": "integer",
+          "description": "Steps until current lot finishes processing."
+        },
+        {
+          "name": "wafer_count_since_pm",
+          "type": "integer",
+          "description": "Hidden. Cumulative wafers processed since last PM. Mapped to condition label (like_new, normal, used, due_for_pm, overdue) via inspect_machine."
+        },
+        {
+          "name": "pm_interval",
+          "type": "integer",
+          "description": "Hidden. Max wafer count before PM is due: Photo=300, Etch=400, Dep=350, Furn=200. Never revealed."
+        },
+        {
+          "name": "is_pm_overdue",
+          "type": "boolean",
+          "description": "Hidden. True when wafer_count_since_pm > pm_interval. At 1.2x interval, 30% failure chance per step."
+        },
+        {
+          "name": "degradation_level",
+          "type": "float",
+          "description": "Hidden. 0.0–1.0, increases per processed lot. At thresholds adds defect rates. Mapped to wear label (negligible, slight, noticeable, significant, severe) via inspect_machine."
+        },
+        {
+          "name": "dedicated_lots",
+          "type": "list",
+          "description": "Hidden. For Photo machines only: lot IDs that have used this machine for layer 1. Used for dedication enforcement."
+        },
+        {
+          "name": "dedication_violation_count",
+          "type": "integer",
+          "description": "Hidden. Count of violations (wrong photo machine attempted). Adds 2% defect rate to violating lot."
+        }
+      ]
+    },
+    {
+      "name": "Lot",
+      "fields": [
+        {
+          "name": "lot_id",
+          "type": "string",
+          "description": "Unique ID like 'LOT-001'."
+        },
+        {
+          "name": "current_layer",
+          "type": "integer",
+          "description": "Current layer (1–4)."
+        },
+        {
+          "name": "current_step_in_layer",
+          "type": "integer",
+          "description": "Step within current layer (0=Photo,1=Etch,2=Dep,3=Furnace)."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "One of: active, queued, processing, completed, scrapped."
+        },
+        {
+          "name": "good_die",
+          "type": "integer",
+          "description": "Remaining good die count (initial 2500). Reduced by defects. Visible as qualitative band (excellent/good/fair/poor/critical) via inspect_lot."
+        },
+        {
+          "name": "defect_map",
+          "type": "dict",
+          "description": "Hidden. Maps layer_number -> list of defect records: {source_machine, defect_type, severity, detected_layer}. Not returned directly."
+        },
+        {
+          "name": "cumulative_defect_rate",
+          "type": "float",
+          "description": "Hidden. Running defect probability per wafer, increases additively from machine degradation."
+        },
+        {
+          "name": "queue_time_counter",
+          "type": "integer",
+          "description": "Hidden. Steps elapsed since finishing Etch. If >3, lot is scrapped. Only matters between Etch→Deposition."
+        },
+        {
+          "name": "photo_machine_id",
+          "type": "string",
+          "description": "Hidden. The Photo machine that processed this lot on layer 1. Used for dedication check on subsequent layers."
+        },
+        {
+          "name": "queue_time_violation",
+          "type": "boolean",
+          "description": "Hidden. True if queue_time_counter exceeded limit. Lot scrapped at next advance_step."
+        },
+        {
+          "name": "yield_at_completion",
+          "type": "float",
+          "description": "Hidden. Final yield percentage (good_die/2500) set when lot completes layer 4."
+        }
+      ]
+    },
+    {
+      "name": "MetrologyStation",
+      "fields": [
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Fixed 'Metrology'."
+        },
+        {
+          "name": "state",
+          "type": "string",
+          "description": "One of: idle, busy."
+        },
+        {
+          "name": "remaining_time",
+          "type": "integer",
+          "description": "Steps until inspection completes."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "get_fab_status",
+      "description": "Returns fab name, current_step, total_good_die, total_yield_loss, metrology_budget, work center summaries (name, queue length, machine states), and a list of all lots with lot_id, current_layer, status, and qualitative good_die band. No side effects. Costs 0 budget.",
+      "parameters": []
+    },
+    {
+      "name": "inspect_workcenter",
+      "description": "Returns workcenter name, machine_count, list of machines (machine_id, state, current_lot or null, remaining_time), input_queue length (count only), and a congestion label (low/moderate/high/critical). Fails if workcenter name is invalid. Costs 0 budget.",
+      "parameters": [
+        {
+          "name": "workcenter_name",
+          "type": "string",
+          "description": "Name of the work center (e.g., 'Photolithography', 'Etch').",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "inspect_machine",
+      "description": "Returns machine_id, workcenter, state, current_lot, remaining_time, and two qualitative health labels: condition (like_new/normal/used/due_for_pm/overdue) and wear (negligible/slight/noticeable/significant/severe). Does NOT reveal numeric values, pm_interval, or dedication info. Fails if machine_id unknown. Costs 0 budget.",
+      "parameters": [
+        {
+          "name": "machine_id",
+          "type": "string",
+          "description": "Machine identifier (e.g., 'Photo-1').",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "inspect_lot",
+      "description": "Returns lot_id, current_layer, current_step_in_layer, status, qualitative good_die band, and a queue_time_warning flag (if lot is waiting after Etch, shows 'Warning: Lot has been waiting N steps since etch.'). Does not reveal defect map or cumulative defect rate. Fails if lot_id unknown. Costs 0 budget.",
+      "parameters": [
+        {
+          "name": "lot_id",
+          "type": "string",
+          "description": "Lot identifier (e.g., 'LOT-001').",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "dispatch_lot",
+      "description": "Moves one lot from its current work center's input queue to an idle machine of the correct type. Preconditions: machine is idle, lot is in that input queue, machine type matches lot's current_step_in_layer, lot is active (not scrapped/completed). If the lot has a prior photo dedication (layer ≥2), the machine must match that dedicated photo machine; otherwise dispatch is refused with a dedication warning and a violation count is incremented. For Furnace machines, if fewer than 3 lots are assigned, the lot is queued and machine stays idle until batch is full; when batch reaches 3, machine becomes busy with remaining_time=3. For non-Furnace machines, machine becomes busy with process time (Photo=2, Etch=1, Dep=2). Sets lot status to 'processing', removes from input queue. Fails if machine busy, lot not in queue, lot already scrapped/completed, or wrong work center type. Returns confirmation message.",
+      "parameters": [
+        {
+          "name": "lot_id",
+          "type": "string",
+          "description": "Lot to dispatch.",
+          "default": null
+        },
+        {
+          "name": "machine_id",
+          "type": "string",
+          "description": "Target machine.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "release_lot",
+      "description": "Releases a new lot into the fab at the Photolithography input queue. Creates a new Lot with auto-incremented lot_id (e.g., 'LOT-005'), current_layer=1, current_step_in_layer=0, status='active', good_die=2500. Only allowed if fewer than 6 lots currently active (not completed/scrapped). Returns the new lot_id. Costs 0 metrology budget.",
+      "parameters": []
+    },
+    {
+      "name": "advance_step",
+      "description": "Advances the fab by one time step. Per-step actions: decrement processing timers, complete lots (calculate defect addition from machine degradation and dedication violations, update good_die, move to next work center queue or mark completed), check queue time violations (lots after Etch waiting >3 steps are scrapped), perform PM completions, roll for machine failures (overdue machines have 30% chance per step of failing, ejecting current lot with contamination). Increments current_step. Returns a narrative summary listing machines that completed, lots moved, lots completed, lots scrapped, machine failures, and any PM triggers.",
+      "parameters": []
+    },
+    {
+      "name": "perform_pm",
+      "description": "Initiates preventive maintenance on a machine. Sets machine state to 'pm', remaining_time=2 (or 3 if machine was in 'failed' state). Machine goes offline for that many steps; after completion, returns to 'idle', wafer_count_since_pm=0, degradation_level halved (not below 0), is_pm_overdue=false. Fails if machine is currently 'busy' or already in 'pm' state. Returns confirmation with estimated downtime.",
+      "parameters": [
+        {
+          "name": "machine_id",
+          "type": "string",
+          "description": "Machine to perform PM on.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "run_inspection",
+      "description": "Runs a full metrology inspection on a specified lot. Decrements metrology_budget by 1 (if budget ≤0, returns refusal). Sets MetrologyStation to 'busy', remaining_time=1. On next advance_step, inspection completes: examines the lot's defect_map for defects from all processed layers, with detection probability depending on layer depth (higher for recent layers). Returns an InspectionResult with detected_defects count, defect_layers list, estimated_yield percentage, and scrap recommendation if yield <30%. Fails if lot_id unknown or lot already scrapped/completed. Returns confirmation and the InspectionResult.",
+      "parameters": [
+        {
+          "name": "lot_id",
+          "type": "string",
+          "description": "Lot to inspect.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "sample_lot",
+      "description": "A lighter, cheaper inspection. Costs 0 metrology budget. Returns a simplified report: 'Spot check: Estimated yield [band], visible defects: [count_or_none]'. Has lower detection probability than run_inspection (approximately 40% per layer vs 70%). No side effects, no metrology budget consumed. Fails if lot_id unknown.",
+      "parameters": [
+        {
+          "name": "lot_id",
+          "type": "string",
+          "description": "Lot to sample.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "hold_lot",
+      "description": "Holds a lot at its current position, preventing dispatch by any future dispatch_lot call until released. Sets a hidden is_held flag. If the lot is in queue time counting state (after Etch), the hold does NOT pause the queue_time_counter (time keeps ticking). Fails if lot already held or not active. Returns confirmation.",
+      "parameters": [
+        {
+          "name": "lot_id",
+          "type": "string",
+          "description": "Lot to hold.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "release_hold",
+      "description": "Reverses a hold. Clears the is_held flag. Fails if lot not currently held. Returns confirmation.",
+      "parameters": [
+        {
+          "name": "lot_id",
+          "type": "string",
+          "description": "Lot to release.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "get_quality_report",
+      "description": "Returns a summary of all lots' quality status: for each lot, a qualitative assessment (e.g., 'On track', 'Yield degradation detected', 'Critical — consider inspection'), plus a histogram of known defect sources by machine (if any inspections have been performed). No side effects. Costs 0 budget.",
+      "parameters": []
+    },
+    {
+      "name": "record_note",
+      "description": "Appends a free-text note to the simulation log. Has no effect on state. Returns 'Note recorded.'.",
+      "parameters": [
+        {
+          "name": "note",
+          "type": "string",
+          "description": "Text to record.",
+          "default": null
+        }
+      ]
+    }
+  ]
+}

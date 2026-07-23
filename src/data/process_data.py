@@ -22,19 +22,27 @@ def _trajectory_to_messages(trajectory: list) -> list:
             messages.append({"role": "user", "content": content})
         elif role == "assistant":
             text = content if isinstance(content, str) else json.dumps(content, ensure_ascii=False)
-            messages.append({"role": "assistant", "content": text})
-        elif role == "tool_call":
-            tool_calls = []
-            for call in content or []:
-                args = call.get("arguments", "")
-                if not isinstance(args, str):
-                    args = json.dumps(args, ensure_ascii=False)
-                tool_calls.append({"type": "function", "function": {"name": call.get("name", ""), "arguments": args}})
-            messages.append({"role": "assistant", "content": "", "tool_calls": tool_calls})
-        elif role == "tool_response":
-            for resp in content if isinstance(content, list) else [content]:
-                text = resp if isinstance(resp, str) else json.dumps(resp, ensure_ascii=False)
-                messages.append({"role": "tool", "content": text})
+            message = {"role": "assistant", "content": text}
+            calls = step.get("tools")
+            if calls:
+                tool_calls = []
+                for call in calls:
+                    args = call.get("arguments", "")
+                    if not isinstance(args, str):
+                        args = json.dumps(args, ensure_ascii=False)
+                    tool_calls.append({"type": "function", "function": {"name": call.get("name", ""), "arguments": args}})
+                message["tool_calls"] = tool_calls
+            messages.append(message)
+        elif role == "tool":
+            # New shape: content is a free-text note, tools holds the results; old shape: content is the list
+            responses = list((step.get("tools") if isinstance(content, str) else content) or [])
+            if isinstance(content, str) and content:
+                responses.append({"name": "", "result": content})
+            for resp in responses:
+                message = {"role": "tool", "content": resp.get("result", "")}
+                if resp.get("name"):
+                    message["name"] = resp["name"]
+                messages.append(message)
     return messages
 
 
@@ -42,9 +50,9 @@ def _gold_tool_calls(trajectory: list) -> list:
     """Flatten a trajectory's tool calls into gold ``[{name, arguments}]`` targets."""
     calls = []
     for step in trajectory:
-        if step.get("role") != "tool_call":
+        if step.get("role") != "assistant":
             continue
-        for call in step.get("content") or []:
+        for call in step.get("tools") or []:
             args = to_JSON(call.get("arguments", {}))
             calls.append({"name": call.get("name", ""), "arguments": args if isinstance(args, dict) else {}})
     return calls
@@ -160,7 +168,7 @@ def _write_jsonl(path: Path, rows: list) -> None:
 
 def _count_steps(trajectory: list) -> int:
     """Count agent decision steps (tool-call rounds plus the final answer) in a trajectory."""
-    return sum(1 for step in trajectory or [] if step.get("role") in ("tool_call", "assistant"))
+    return sum(1 for step in trajectory or [] if step.get("role") == "assistant")
 
 
 def print_stats(path, samples: list, rows: list) -> None:

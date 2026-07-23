@@ -1,1295 +1,1392 @@
+"""
+DrownedArchive — A lock-and-key dependency DAG gaming environment.
+
+The retrieval-warden navigates a flooded subterranean fortress, discovering
+hidden orderings, coupled mechanisms, and irreversible commitments to recover
+the Sealing Tablet from the Inner Reliquary.
+"""
+
 from pydantic import BaseModel, Field
 from typing import Dict, List, Optional
 
 from src.utils.decorator import tool
 
-# ──────────────────────────────────────────────
-# Database Schema — Pydantic v2 Models
-# ──────────────────────────────────────────────
+
+# ---------------------------------------------------------------------------
+# 1. Database Schema — Pydantic v2 models
+# ---------------------------------------------------------------------------
 
 class Item(BaseModel):
     """A discrete object the agent can hold, examine, combine, or consume."""
-    item_id: str = Field(..., description="Unique ID, e.g. copper_key, iron_key_shard, silver_key")
-    name: str = Field(..., description="Display name, e.g. 'Rusted Copper Key'")
-    description: str = Field("", description="Text returned by examine(item_id)")
-    is_key: bool = Field(False, description="True if usable with use_key")
-    opens_gate: Optional[str] = Field(None, description="Gate_id this key unlocks (if is_key)", exclude=True)
-    is_consumable: bool = Field(True, description="Keys consumed on use; ledgers/ciphers not")
-    is_combinable: bool = Field(False, description="True if participates in combine()")
-    combines_with: Optional[str] = Field(None, description="Item_id this can combine with", exclude=True)
-    combine_result: Optional[str] = Field(None, description="Item_id produced by combine()", exclude=True)
-    is_inventory: bool = Field(False, description="Whether the agent currently holds this")
-    location: str = Field(..., description="Current location: room_id or 'inventory'")
-    is_swept_away: bool = Field(False, description="True if lost to water current (M1)")
+    item_id: str = Field(..., description="Unique item ID")
+    name: str = Field(..., description="Display name")
+    description: str = Field(..., description="Text returned by examine()")
+    is_key: bool = Field(default=False, description="True if usable with use_key()")
+    opens_gate: Optional[str] = Field(default=None, description="Gate_id this key unlocks")
+    is_consumable: bool = Field(default=True, description="True if consumed on use")
+    is_combinable: bool = Field(default=False, description="True if participates in combine()")
+    combines_with: Optional[str] = Field(default=None, description="Item_id this can combine with")
+    combine_result: Optional[str] = Field(default=None, description="Item_id produced by combine()")
+    is_inventory: bool = Field(default=False, description="Whether the agent currently holds this")
+    location: str = Field(default="", description="Current location (room_id or 'inventory')")
+    is_swept_away: bool = Field(default=False, description="True if lost to water current")
 
 
 class Gate(BaseModel):
-    """A barrier between rooms with a type and open condition."""
-    gate_id: str = Field(..., description="Unique ID")
-    type: str = Field(..., description="One of: key_lock, lever, weight_plate, one_way_drop, dial_lock")
-    is_open: bool = Field(False, description="Whether passable")
-    is_irreversible: bool = Field(False, description="True for one_way_drop gates")
-    key_required: Optional[str] = Field(None, description="For key_lock: item_id of key needed", exclude=True)
-    lever_id_required: Optional[str] = Field(None, description="For lever gates: lever that controls")
-    lever_state_required: Optional[str] = Field(None, description="'up' or 'down'")
-    dial_state_required: Optional[Dict[str, str]] = Field(None, description="For dial_lock: dial_id -> 'up'", exclude=True)
-    source_room: str = Field(..., description="Room the gate connects from")
-    target_room: str = Field(..., description="Room the gate connects to")
+    """A barrier between rooms with an open condition."""
+    gate_id: str = Field(..., description="Unique gate ID")
+    type: str = Field(..., description="key_lock, lever, weight_plate, one_way_drop, dial_lock")
+    is_open: bool = Field(default=False, description="Whether the gate is passable")
+    is_irreversible: bool = Field(default=False, description="True for one-way drop gates")
+    key_required: Optional[str] = Field(default=None, description="Item_id key needed")
+    lever_id_required: Optional[str] = Field(default=None, description="Lever that controls this")
+    lever_state_required: Optional[str] = Field(default=None, description="Required lever state")
+    dial_state_required: Optional[Dict[str, str]] = Field(
+        default=None, description="Dial states required (dial_id -> 'up'/'down')"
+    )
+    source_room: str = Field(..., description="Room the gate connects FROM")
+    target_room: str = Field(..., description="Room the gate connects TO")
+    direction: str = Field(default="", description="Direction from source to target")
 
 
 class Lever(BaseModel):
     """A toggle mechanism in a room."""
-    lever_id: str = Field(..., description="Unique ID")
-    state: str = Field("up", description="'up' or 'down'")
-    room_id: str = Field(..., description="Which room this lever occupies")
-    is_dial: bool = Field(False, description="True if a rotating dial (M3)")
-    neighbors: List[str] = Field(default=[], description="For dials: list of dial_ids toggled with this one")
+    lever_id: str = Field(..., description="Unique lever ID")
+    state: str = Field(default="up", description="'up' or 'down'")
+    room_id: str = Field(..., description="Room the lever occupies")
+    is_dial: bool = Field(default=False, description="True if a rotating dial")
+    neighbors: List[str] = Field(default_factory=list, description="Dial IDs toggled with this one")
+    times_pulled: int = Field(default=0, ge=0, description="How many times this lever has been pulled")
 
 
 class Room(BaseModel):
     """A named location the agent can occupy."""
-    room_id: str = Field(..., description="Unique ID")
+    room_id: str = Field(..., description="Unique room ID")
     name: str = Field(..., description="Human-readable title")
-    description: str = Field("", description="Flavor text; may change with state")
-    exits: Dict[str, Optional[str]] = Field(default={}, description="direction -> target room_id or None")
-    contents_visible: List[str] = Field(default=[], description="Item IDs visible/pickable in this room")
-    is_flooded: bool = Field(False, description="If true, some passages impassable; items may be swept")
-    has_block: bool = Field(False, description="Whether a pushable block exists here")
-    block_on_plate: bool = Field(False, description="Block on pressure plate; controls reliquary_portcullis")
-    block_position: str = Field("center", description="One of: center, plate, corner")
-    reliquary_portcullis_open: bool = Field(False, description="True iff block_on_plate")
+    description: str = Field(..., description="Flavor text")
+    exits: Dict[str, str] = Field(
+        default_factory=dict,
+        description="Direction -> target room_id or 'gated' placeholder"
+    )
+    contents_visible: List[str] = Field(default_factory=list, description="Item IDs on the floor")
+    is_flooded: bool = Field(default=False, description="True if flooded with water")
+    has_block: bool = Field(default=False, description="True if a pushable block is here")
+    block_on_plate: bool = Field(default=False, description="Block pushed onto pressure plate")
+    block_position: str = Field(default="center", description="center/plate/corner")
+    reliquary_portcullis_open: bool = Field(default=False, description="Opens when block on plate")
+    lever_states: Dict[str, str] = Field(default_factory=dict, description="lever_id -> state")
 
 
 class GameState(BaseModel):
-    """Top-level singleton holding win condition, call tracking, global flags."""
-    is_active: bool = Field(True, description="False once won or call limit exceeded")
-    call_limit: int = Field(250, description="Maximum tool calls before episode loss")
-    calls_made: int = Field(0, description="Total tool calls so far")
-    objective: str = Field("Recover the Sealing Tablet from the Inner Reliquary",
-                           description="Win condition")
-    tablet_recovered: bool = Field(False, description="True when pass_gate(inner_reliquary) succeeds")
-    sump_gate_sealed: bool = Field(False, description="True after first pass_gate(sump); irreversible")
-    visited_rooms: List[str] = Field(default=[], description="Room IDs the agent has entered")
+    """Top-level singleton holding the complete environment state."""
+    is_active: bool = Field(default=True, description="True while episode is ongoing")
+    call_limit: int = Field(default=250, ge=1, description="Maximum tool calls before loss")
+    calls_made: int = Field(default=0, ge=0, description="Total tool calls issued")
+    objective: str = Field(
+        default="Recover the Sealing Tablet from the Inner Reliquary",
+        description="The win condition"
+    )
+    tablet_recovered: bool = Field(default=False, description="True when win condition met")
+    sump_gate_sealed: bool = Field(default=False, description="True once sump gate is passed")
+
+    # Player state
+    current_room: str = Field(default="entrance_hall", description="Agent's current location")
+    inventory: List[str] = Field(default_factory=list, description="Item IDs currently held, max 6")
+    max_inventory: int = Field(default=6, ge=1, description="Maximum inventory slots")
+    visited_rooms: List[str] = Field(
+        default_factory=lambda: ["entrance_hall"],
+        description="Room IDs the agent has visited"
+    )
+
+    # World state
+    rooms: Dict[str, Room] = Field(default_factory=dict, description="All rooms, keyed by room_id")
+    items: Dict[str, Item] = Field(default_factory=dict, description="All items, keyed by item_id")
+    gates: Dict[str, Gate] = Field(default_factory=dict, description="All gates, keyed by gate_id")
+    levers: Dict[str, Lever] = Field(default_factory=dict, description="All levers, keyed by lever_id")
 
 
-class Player(BaseModel):
-    """The retrieval-warden agent state."""
-    current_room: str = Field("entrance_hall", description="Agent's current location")
-    inventory: List[str] = Field(default=[], description="Item IDs currently held; max 6")
+def _build_default_items() -> Dict[str, Item]:
+    items = {}
+
+    items["copper_key"] = Item(
+        item_id="copper_key",
+        name="Rusted Copper Key",
+        description="A rusted copper key, warm to the touch, bearing the symbol of an open book.",
+        is_key=True,
+        opens_gate="annex_door",
+        is_consumable=True,
+        is_inventory=False,
+        location="entrance_hall",
+    )
+
+    items["iron_key_shard"] = Item(
+        item_id="iron_key_shard",
+        name="Iron Key Shard",
+        description="A broken shard of an iron key. It looks like it could be repaired if combined with something.",
+        is_key=False,
+        is_consumable=False,
+        is_combinable=True,
+        combines_with="binding_ring",
+        combine_result="iron_key",
+        is_inventory=False,
+        location="west_corridor",
+    )
+
+    items["binding_ring"] = Item(
+        item_id="binding_ring",
+        name="Ornate Binding Ring",
+        description="An ornate iron ring, sized to fit over a key shard. Ancient symbols of binding are etched into its surface.",
+        is_key=False,
+        is_consumable=False,
+        is_combinable=True,
+        combines_with="iron_key_shard",
+        combine_result="iron_key",
+        is_inventory=False,
+        location="west_wing_chamber",
+    )
+
+    items["iron_key"] = Item(
+        item_id="iron_key",
+        name="Iron Key",
+        description="A complete iron key, forged from shard and ring. It bears the mark of a wave crest.",
+        is_key=True,
+        opens_gate="sluice_door",
+        is_consumable=True,
+        is_inventory=False,
+        location="",  # Created via combine, no initial location
+    )
+
+    items["annex_ledger"] = Item(
+        item_id="annex_ledger",
+        name="Water-Stained Ledger",
+        description="A water-stained ledger filled with cryptic symbols and calculations. Something seems missing — as if it's only half of a cipher.",
+        is_key=False,
+        is_consumable=False,
+        is_combinable=True,
+        combines_with="sluice_cipher",
+        combine_result="silver_key",
+        is_inventory=False,
+        location="annex",
+    )
+
+    items["sluice_cipher"] = Item(
+        item_id="sluice_cipher",
+        name="Stone Sluice Cipher",
+        description="A stone tablet with geometric carvings. It complements the ledger perfectly.",
+        is_key=False,
+        is_consumable=False,
+        is_combinable=True,
+        combines_with="annex_ledger",
+        combine_result="silver_key",
+        is_inventory=False,
+        location="sluice_room",
+    )
+
+    items["silver_key"] = Item(
+        item_id="silver_key",
+        name="Silver Archive Key",
+        description="A gleaming silver key, inscribed with the seal of the archive. It feels weighty with purpose.",
+        is_key=True,
+        opens_gate="vault_door",
+        is_consumable=True,
+        is_inventory=False,
+        location="",  # Created via combine
+    )
+
+    items["sealing_tablet"] = Item(
+        item_id="sealing_tablet",
+        name="Sealing Tablet",
+        description="An obsidian disc carved with the original archive seal. Recovering it completes your mission.",
+        is_key=False,
+        is_consumable=False,
+        is_inventory=False,
+        location="inner_reliquary",
+    )
+
+    return items
 
 
-class DrownedArchiveState(BaseModel):
-    """Complete environment state — the only state container."""
-    game_state: GameState = Field(default_factory=GameState)
-    player: Player = Field(default_factory=Player)
-    rooms: Dict[str, Room] = Field(default={}, description="All rooms keyed by room_id")
-    items: Dict[str, Item] = Field(default={}, description="All items keyed by item_id")
-    gates: Dict[str, Gate] = Field(default={}, description="All gates keyed by gate_id")
-    levers: Dict[str, Lever] = Field(default={}, description="All levers keyed by lever_id")
+def _build_default_rooms() -> Dict[str, Room]:
+    rooms = {}
+
+    rooms["entrance_hall"] = Room(
+        room_id="entrance_hall",
+        name="Sunken Entrance Hall",
+        description=(
+            "You stand in a vaulted stone chamber, half-sunken but dry. "
+            "Water stains climb the walls. The air smells of moss and old salt. "
+            "To the east and west, corridors disappear into shadow. "
+            "Glyphs are carved into the entrance wall."
+        ),
+        exits={"east": "east_corridor", "west": "west_corridor", "north": "dials_chamber"},
+        contents_visible=["copper_key"],
+        is_flooded=False,
+        lever_states={},
+    )
+
+    rooms["east_corridor"] = Room(
+        room_id="east_corridor",
+        name="East Flooded Corridor",
+        description=(
+            "A flooded corridor stretches east. The water is murky and deep — too deep to wade through. "
+            "A massive valve wheel is set into the north wall, crusted with salt."
+        ),
+        exits={"west": "entrance_hall", "east": "east_wing_chamber"},
+        contents_visible=[],
+        is_flooded=True,
+        lever_states={},
+    )
+
+    rooms["west_corridor"] = Room(
+        room_id="west_corridor",
+        name="West Dry Corridor",
+        description=(
+            "A dry corridor leads west. The floor is littered with debris. "
+            "Something glints in the far corner — a metal shard. "
+            "The passage ends at a flooded area beyond."
+        ),
+        exits={"east": "entrance_hall", "west": "west_wing_chamber"},
+        contents_visible=["iron_key_shard"],
+        is_flooded=False,
+        lever_states={},
+    )
+
+    rooms["east_wing_chamber"] = Room(
+        room_id="east_wing_chamber",
+        name="East Archives",
+        description=(
+            "A dry chamber lined with collapsed shelves. "
+            "A wooden door reinforced with copper bands stands to the east — the Scriptorium Annex."
+        ),
+        exits={"west": "east_corridor", "east": "annex"},
+        contents_visible=[],
+        is_flooded=False,
+        lever_states={},
+    )
+
+    rooms["annex"] = Room(
+        room_id="annex",
+        name="The Scriptorium Annex",
+        description=(
+            "A small scriptorium, half-flooded but passable. "
+            "A water-stained ledger lies on a stone desk in the centre of the room."
+        ),
+        exits={"west": "east_wing_chamber"},
+        contents_visible=["annex_ledger"],
+        is_flooded=False,
+        lever_states={},
+    )
+
+    rooms["west_wing_chamber"] = Room(
+        room_id="west_wing_chamber",
+        name="West Reservoir Chamber",
+        description=(
+            "A damp chamber with a pool of still water in the centre. "
+            "An ornate ring rests on a stone pedestal. "
+            "A heavy iron door to the west leads to the Sluice Room."
+        ),
+        exits={"east": "west_corridor", "west": "sluice_room"},
+        contents_visible=["binding_ring"],
+        is_flooded=False,
+        lever_states={},
+    )
+
+    rooms["sluice_room"] = Room(
+        room_id="sluice_room",
+        name="Sluice Control Room",
+        description=(
+            "A cramped room filled with pipes and valves. "
+            "A stone tablet with geometric carvings rests on a control pedestal."
+        ),
+        exits={"east": "west_wing_chamber"},
+        contents_visible=["sluice_cipher"],
+        is_flooded=False,
+        lever_states={},
+    )
+
+    rooms["dials_chamber"] = Room(
+        room_id="dials_chamber",
+        name="Chamber of Tides",
+        description=(
+            "A circular room dominated by a wall of three stone dials, "
+            "each carved with wave and spiral motifs. Below them, a massive stone vault door. "
+            "The dials currently read: \u03b1=UP, \u03b2=DOWN, \u03b3=UP."
+        ),
+        exits={"south": "entrance_hall", "north": "vault", "down": "sump"},
+        contents_visible=[],
+        is_flooded=False,
+        has_block=False,
+        lever_states={},
+    )
+
+    rooms["vault"] = Room(
+        room_id="vault",
+        name="The Sunken Vault",
+        description=(
+            "A high-vaulted chamber, dry and still. "
+            "A massive stone block sits in the corner — it looks pushable. "
+            "A recessed pressure plate is set into the floor before a portcullis "
+            "that leads to the Inner Reliquary."
+        ),
+        exits={"south": "dials_chamber", "east": "inner_reliquary"},
+        contents_visible=[],
+        is_flooded=False,
+        has_block=True,
+        block_position="corner",
+        block_on_plate=False,
+        reliquary_portcullis_open=False,
+        lever_states={},
+    )
+
+    rooms["sump"] = Room(
+        room_id="sump",
+        name="The Deep Sump",
+        description=(
+            "A deep, dark chamber. Water drips from the ceiling. "
+            "The floor is a grate over black water. "
+            "Debris collects here — you spot several items that must have washed down from above."
+        ),
+        exits={"up": "dials_chamber"},
+        contents_visible=[],
+        is_flooded=False,
+        lever_states={},
+    )
+
+    rooms["inner_reliquary"] = Room(
+        room_id="inner_reliquary",
+        name="Inner Reliquary",
+        description=(
+            "The Inner Reliquary at last. "
+            "A pedestal rises from the centre of the chamber, and upon it rests the Sealing Tablet — "
+            "a disc of obsidian carved with the original archive seal. "
+            "Recovering it completes your mission."
+        ),
+        exits={"west": "vault"},
+        contents_visible=["sealing_tablet"],
+        is_flooded=False,
+        lever_states={},
+    )
+
+    return rooms
 
 
-DATABASE_SCHEMA = [Item, Gate, Lever, Room, GameState, Player, DrownedArchiveState]
+def _build_default_gates() -> Dict[str, Gate]:
+    gates = {}
 
-# ──────────────────────────────────────────────
-# Environment Class
-# ──────────────────────────────────────────────
+    # east_passage: lever-controlled gate from east_corridor to east_wing_chamber
+    gates["east_passage"] = Gate(
+        gate_id="east_passage",
+        type="lever",
+        is_open=False,
+        lever_id_required="east_valve",
+        lever_state_required="down",
+        source_room="east_corridor",
+        target_room="east_wing_chamber",
+        direction="east",
+    )
+
+    # west_passage: lever-controlled gate from west_corridor to west_wing_chamber
+    gates["west_passage"] = Gate(
+        gate_id="west_passage",
+        type="lever",
+        is_open=False,
+        lever_id_required="west_valve",
+        lever_state_required="down",
+        source_room="west_corridor",
+        target_room="west_wing_chamber",
+        direction="west",
+    )
+
+    # annex_door: key-lock gate from east_wing_chamber to annex
+    gates["annex_door"] = Gate(
+        gate_id="annex_door",
+        type="key_lock",
+        is_open=False,
+        key_required="copper_key",
+        source_room="east_wing_chamber",
+        target_room="annex",
+        direction="east",
+    )
+
+    # sluice_door: key-lock gate from west_wing_chamber to sluice_room
+    gates["sluice_door"] = Gate(
+        gate_id="sluice_door",
+        type="key_lock",
+        is_open=False,
+        key_required="iron_key",
+        source_room="west_wing_chamber",
+        target_room="sluice_room",
+        direction="west",
+    )
+
+    # vault_door: dial-lock gate from dials_chamber to vault
+    gates["vault_door"] = Gate(
+        gate_id="vault_door",
+        type="dial_lock",
+        is_open=False,
+        dial_state_required={"dial_alpha": "up", "dial_beta": "up", "dial_gamma": "up"},
+        source_room="dials_chamber",
+        target_room="vault",
+        direction="north",
+    )
+
+    # reliquary_portcullis: weight-plate gate from vault to inner_reliquary
+    gates["reliquary_portcullis"] = Gate(
+        gate_id="reliquary_portcullis",
+        type="weight_plate",
+        is_open=False,
+        source_room="vault",
+        target_room="inner_reliquary",
+        direction="east",
+    )
+
+    # sump_gate: one-way drop gate from dials_chamber to sump
+    gates["sump_gate"] = Gate(
+        gate_id="sump_gate",
+        type="one_way_drop",
+        is_open=False,
+        is_irreversible=True,
+        lever_id_required="sump_lever",
+        lever_state_required="down",
+        source_room="dials_chamber",
+        target_room="sump",
+        direction="down",
+    )
+
+    return gates
+
+
+def _build_default_levers() -> Dict[str, Lever]:
+    levers = {}
+
+    levers["east_valve"] = Lever(
+        lever_id="east_valve",
+        state="up",
+        room_id="entrance_hall",
+        is_dial=False,
+        neighbors=[],
+    )
+
+    levers["west_valve"] = Lever(
+        lever_id="west_valve",
+        state="up",
+        room_id="entrance_hall",
+        is_dial=False,
+        neighbors=[],
+    )
+
+    levers["dial_alpha"] = Lever(
+        lever_id="dial_alpha",
+        state="up",
+        room_id="dials_chamber",
+        is_dial=True,
+        neighbors=["dial_beta"],
+    )
+
+    levers["dial_beta"] = Lever(
+        lever_id="dial_beta",
+        state="down",
+        room_id="dials_chamber",
+        is_dial=True,
+        neighbors=["dial_alpha", "dial_gamma"],
+    )
+
+    levers["dial_gamma"] = Lever(
+        lever_id="dial_gamma",
+        state="up",
+        room_id="dials_chamber",
+        is_dial=True,
+        neighbors=["dial_beta"],
+    )
+
+    # Simple lever that opens the sump gate
+    levers["sump_lever"] = Lever(
+        lever_id="sump_lever",
+        state="up",
+        room_id="dials_chamber",
+        is_dial=False,
+        neighbors=[],
+    )
+
+    return levers
+
+
+DATABASE_SCHEMA = [Item, Gate, Lever, Room, GameState]
+
+
+# ---------------------------------------------------------------------------
+# 2. Environment Class
+# ---------------------------------------------------------------------------
 
 class DrownedArchive:
-    """A flooded subterranean fortress with deterministic lock-and-key dependency DAG.
-
-    The agent must discover hidden coupling mechanics across multiple tool calls
-    to reach the Inner Reliquary and recover the Sealing Tablet.
-    """
-
-    GATE_DIRECTIONS: Dict[str, str] = {
-        "east_passage": "east",
-        "west_passage": "west",
-        "annex_door": "north",
-        "sluice_door": "west",
-        "vault_door": "north",
-        "reliquary_portcullis": "south",
-        "sump_gate": "down",
-    }
-
-    LEVER_CONTROLLED_GATES: Dict[str, str] = {
-        "sump_lever": "sump_gate",
-    }
+    """The Drowned Archive environment — lock-and-key dependency DAG."""
 
     def __init__(self, config: dict):
-        """Initialize the environment; ALL state lives in self.config."""
-        self.config = DrownedArchiveState(**config)
+        self.config = GameState(**config)
+
+        # Populate defaults if not provided
+        if not self.config.items:
+            self.config.items = _build_default_items()
         if not self.config.rooms:
-            self._build_world(self.config)
-        self._restore_secrets(self.config)
+            self.config.rooms = _build_default_rooms()
+        if not self.config.gates:
+            self.config.gates = _build_default_gates()
+        if not self.config.levers:
+            self.config.levers = _build_default_levers()
 
-    # ── World Builder ──────────────────────────
+        # Ensure entrance_hall is in visited_rooms
+        if "entrance_hall" not in self.config.visited_rooms:
+            self.config.visited_rooms.append("entrance_hall")
 
-    def _build_world(self, state: DrownedArchiveState) -> None:
-        """Populate the initial world state in the given DrownedArchiveState."""
-        self._build_rooms(state)
-        self._build_items(state)
-        self._build_gates(state)
-        self._build_levers(state)
-        for gate in state.gates.values():
-            self._update_exit_for_gate(gate)
-        state.game_state.visited_rooms.append("entrance_hall")
+        # Sync lever states into room lever_states
+        self._sync_lever_states()
 
-    def _build_rooms(self, s: DrownedArchiveState) -> None:
-        s.rooms = {}
+        # Update gate states based on initial conditions
+        self._update_gate_states()
 
-        s.rooms["entrance_hall"] = Room(
-            room_id="entrance_hall",
-            name="Sunken Entrance Hall",
-            description=(
-                "You stand in a vaulted stone chamber, half-sunken but dry. "
-                "Water stains climb the walls. The air smells of moss and old salt. "
-                "To the east and west, corridors disappear into shadow. "
-                "A passage leads north. Glyphs are carved into the entrance wall."
-            ),
-            exits={"east": "east_corridor", "west": "west_corridor",
-                   "north": "dials_chamber",
-                   "south": None, "up": None, "down": None},
-            contents_visible=["copper_key"],
-            is_flooded=False,
-            has_block=False,
-            block_on_plate=False,
-            block_position="center",
-            reliquary_portcullis_open=False,
-        )
+        # Sync block state from vault room to reliquary_portcullis
+        self._sync_block_state()
 
-        s.rooms["east_corridor"] = Room(
-            room_id="east_corridor",
-            name="East Flooded Corridor",
-            description=(
-                "A flooded corridor stretches east. The water is murky and deep "
-                "— too deep to wade through. A massive valve wheel is set into "
-                "the north wall, crusted with salt."
-            ),
-            exits={"west": "entrance_hall", "east": None,
-                   "north": None, "south": None, "up": None, "down": None},
-            contents_visible=[],
-            is_flooded=True,
-            has_block=False,
-            block_on_plate=False,
-            block_position="center",
-            reliquary_portcullis_open=False,
-        )
+    def _sync_lever_states(self):
+        """Copy lever states into their rooms' lever_states dict."""
+        for lever in self.config.levers.values():
+            room = self.config.rooms.get(lever.room_id)
+            if room:
+                room.lever_states[lever.lever_id] = lever.state
 
-        s.rooms["west_corridor"] = Room(
-            room_id="west_corridor",
-            name="West Dry Corridor",
-            description=(
-                "A dry corridor leads west. The floor is littered with debris. "
-                "Something glints in the far corner — a metal shard. "
-                "The passage ends at a flooded area beyond."
-            ),
-            exits={"east": "entrance_hall", "west": None,
-                   "down": None, "north": None, "south": None, "up": None},
-            contents_visible=["iron_key_shard"],
-            is_flooded=False,
-            has_block=False,
-            block_on_plate=False,
-            block_position="center",
-            reliquary_portcullis_open=False,
-        )
+    def _get_lever(self, lever_id: str) -> Lever:
+        return self.config.levers[lever_id]
 
-        s.rooms["east_wing_chamber"] = Room(
-            room_id="east_wing_chamber",
-            name="East Archives",
-            description=(
-                "A dry, dust-filled chamber lined with collapsed shelves. "
-                "A wooden door reinforced with copper bands stands on the far wall."
-            ),
-            exits={"west": "east_corridor",
-                   "north": None, "south": None, "east": None, "up": None, "down": None},
-            contents_visible=[],
-            is_flooded=False,
-        )
+    def _get_room(self, room_id: str) -> Room:
+        return self.config.rooms[room_id]
 
-        s.rooms["annex"] = Room(
-            room_id="annex",
-            name="The Scriptorium Annex",
-            description=(
-                "A small scriptorium, its walls covered in faded murals. "
-                "A water-stained ledger lies open on a stone desk."
-            ),
-            exits={"south": "east_wing_chamber",
-                   "north": None, "east": None, "west": None, "up": None, "down": None},
-            contents_visible=["annex_ledger"],
-            is_flooded=False,
-        )
+    def _get_item(self, item_id: str) -> Item:
+        return self.config.items[item_id]
 
-        s.rooms["west_wing_chamber"] = Room(
-            room_id="west_wing_chamber",
-            name="West Reservoir Chamber",
-            description=(
-                "A damp chamber dominated by a stone reservoir. "
-                "An ornate binding ring sits on a pedestal. "
-                "A heavy iron door leads further west."
-            ),
-            exits={"east": "west_corridor",
-                   "west": None, "north": None, "south": None, "up": None, "down": None},
-            contents_visible=["binding_ring"],
-            is_flooded=False,
-        )
+    def _get_gate(self, gate_id: str) -> Gate:
+        return self.config.gates[gate_id]
 
-        s.rooms["sluice_room"] = Room(
-            room_id="sluice_room",
-            name="Sluice Control Room",
-            description=(
-                "A circular room with a sluice mechanism in the centre. "
-                "A stone tablet with geometric carvings rests on a ledge."
-            ),
-            exits={"east": "west_wing_chamber",
-                   "north": None, "south": None, "west": None, "up": None, "down": None},
-            contents_visible=["sluice_cipher"],
-            is_flooded=False,
-        )
+    def _update_gate_states(self):
+        """Update all gate is_open based on current conditions."""
+        for gate in self.config.gates.values():
+            if gate.type == "lever":
+                self._update_lever_gate(gate)
+            elif gate.type == "dial_lock":
+                self._update_dial_gate(gate)
+            elif gate.type == "weight_plate":
+                self._update_weight_plate_gate(gate)
+            elif gate.type == "one_way_drop":
+                # Only opens when the lever is pulled
+                self._update_lever_gate(gate)
+            # key_lock gates only open via use_key tool
 
-        s.rooms["dials_chamber"] = Room(
-            room_id="dials_chamber",
-            name="Chamber of Tides",
-            description=(
-                "A circular room dominated by a wall of three stone dials, "
-                "each carved with wave and spiral motifs. Below them, "
-                "a massive stone vault door. The dials currently read: "
-                "\u03b1=UP, \u03b2=DOWN, \u03b3=UP."
-            ),
-            exits={"south": "entrance_hall",
-                   "north": None, "east": None, "west": None, "up": None, "down": None},
-            contents_visible=[],
-            is_flooded=False,
-            has_block=False,
-        )
+    def _update_lever_gate(self, gate: Gate):
+        """Update a lever-controlled gate's open status."""
+        if gate.lever_id_required and gate.lever_state_required:
+            lever = self._get_lever(gate.lever_id_required)
+            gate.is_open = (lever.state == gate.lever_state_required)
 
-        s.rooms["vault"] = Room(
-            room_id="vault",
-            name="The Sunken Vault",
-            description=(
-                "A rectangular stone chamber. At the far end, a heavy portcullis "
-                "bars the way to the Inner Reliquary. A large stone block sits "
-                "in the corner. A recessed pressure plate is set into the floor "
-                "before the portcullis."
-            ),
-            exits={"east": "dials_chamber",
-                   "south": None, "north": None, "west": None, "up": None, "down": None},
-            contents_visible=[],
-            is_flooded=False,
-            has_block=True,
-            block_on_plate=False,
-            block_position="corner",
-            reliquary_portcullis_open=False,
-        )
+    def _update_dial_gate(self, gate: Gate):
+        """Update a dial-lock gate's open status."""
+        if gate.dial_state_required is None:
+            return
+        for dial_id, required_state in gate.dial_state_required.items():
+            lever = self._get_lever(dial_id)
+            if lever.state != required_state:
+                gate.is_open = False
+                return
+        gate.is_open = True
 
-        s.rooms["sump"] = Room(
-            room_id="sump",
-            name="The Deep Sump",
-            description=(
-                "A deep, dark chamber. Water drips from the ceiling. "
-                "The floor is a grate over black water. Debris collects here "
-                "— you spot several items that must have washed down from above. "
-                "A narrow service ladder climbs the wall, leading up."
-            ),
-            exits={"up": "vault",
-                   "north": None, "south": None, "east": None, "west": None, "down": None},
-            contents_visible=[],
-            is_flooded=False,
-        )
+    def _update_weight_plate_gate(self, gate: Gate):
+        """Update the weight-plate gate (reliquary_portcullis)."""
+        vault = self._get_room("vault")
+        gate.is_open = vault.block_on_plate
+        vault.reliquary_portcullis_open = vault.block_on_plate
 
-        s.rooms["inner_reliquary"] = Room(
-            room_id="inner_reliquary",
-            name="Inner Reliquary",
-            description=(
-                "The Inner Reliquary at last. A pedestal rises from the centre "
-                "of the chamber, and upon it rests the Sealing Tablet — "
-                "a disc of obsidian carved with the original archive seal. "
-                "Recovering it completes your mission."
-            ),
-            exits={"north": "vault",
-                   "south": None, "east": None, "west": None, "up": None, "down": None},
-            contents_visible=["sealing_tablet"],
-            is_flooded=False,
-        )
+    def _sync_block_state(self):
+        """Synchronise block state in vault room."""
+        vault = self._get_room("vault")
+        self._update_weight_plate_gate(self._get_gate("reliquary_portcullis"))
 
-    def _build_items(self, s: DrownedArchiveState) -> None:
-        s.items = {
-            "copper_key": Item(
-                item_id="copper_key",
-                name="Rusted Copper Key",
-                description="A rusted copper key, warm to the touch, bearing the symbol of an open book.",
-                is_key=True,
-                opens_gate="annex_door",
-                is_consumable=True,
-                is_combinable=False,
-                is_inventory=False,
-                location="entrance_hall",
-                is_swept_away=False,
-            ),
-            "iron_key_shard": Item(
-                item_id="iron_key_shard",
-                name="Iron Key Shard",
-                description="A broken shard of an iron key. It bears half of a geometric pattern. "
-                            "It looks like it could be combined with something.",
-                is_key=False,
-                is_consumable=False,
-                is_combinable=True,
-                combines_with="binding_ring",
-                combine_result="iron_key",
-                is_inventory=False,
-                location="west_corridor",
-                is_swept_away=False,
-            ),
-            "binding_ring": Item(
-                item_id="binding_ring",
-                name="Ornate Binding Ring",
-                description="An ornate iron ring, sized to fit around a key shank. "
-                            "Arcane symbols run along its surface.",
-                is_key=False,
-                is_consumable=False,
-                is_combinable=True,
-                combines_with="iron_key_shard",
-                combine_result="iron_key",
-                is_inventory=False,
-                location="west_wing_chamber",
-                is_swept_away=False,
-            ),
-            "iron_key": Item(
-                item_id="iron_key",
-                name="Iron Key",
-                description="A whole iron key, forged from the shard and ring. "
-                            "It pulses with a faint watery light.",
-                is_key=True,
-                opens_gate="sluice_door",
-                is_consumable=True,
-                is_combinable=False,
-                is_inventory=False,
-                location="inventory",
-                is_swept_away=False,
-            ),
-            "annex_ledger": Item(
-                item_id="annex_ledger",
-                name="Water-Stained Ledger",
-                description="A water-stained ledger filled with cryptic symbols and calculations. "
-                            "Something seems missing — as if it's only half of a cipher.",
-                is_key=False,
-                is_consumable=False,
-                is_combinable=True,
-                combines_with="sluice_cipher",
-                combine_result="silver_key",
-                is_inventory=False,
-                location="annex",
-                is_swept_away=False,
-            ),
-            "sluice_cipher": Item(
-                item_id="sluice_cipher",
-                name="Stone Sluice Cipher",
-                description="A stone tablet with geometric carvings. "
-                            "It complements the ledger perfectly.",
-                is_key=False,
-                is_consumable=False,
-                is_combinable=True,
-                combines_with="annex_ledger",
-                combine_result="silver_key",
-                is_inventory=False,
-                location="sluice_room",
-                is_swept_away=False,
-            ),
-            "silver_key": Item(
-                item_id="silver_key",
-                name="Silver Archive Key",
-                description="A silver key, inscribed with the seal of the archive. "
-                            "It shimmers with a pale light.",
-                is_key=True,
-                opens_gate="vault_door",
-                is_consumable=True,
-                is_combinable=False,
-                is_inventory=False,
-                location="inventory",
-                is_swept_away=False,
-            ),
-            "sealing_tablet": Item(
-                item_id="sealing_tablet",
-                name="Sealing Tablet",
-                description="A disc of obsidian carved with the original archive seal. "
-                            "This is the artifact you were sent to recover.",
-                is_key=False,
-                is_consumable=False,
-                is_combinable=False,
-                is_inventory=False,
-                location="inner_reliquary",
-                is_swept_away=False,
-            ),
-        }
+    def _increment_calls(self):
+        """Increment call counter and check limit."""
+        self.config.calls_made += 1
+        if self.config.calls_made >= self.config.call_limit:
+            self.config.is_active = False
 
-    def _build_gates(self, s: DrownedArchiveState) -> None:
-        s.gates = {
-            "annex_door": Gate(
-                gate_id="annex_door",
-                type="key_lock",
-                is_open=False,
-                key_required="copper_key",
-                source_room="east_wing_chamber",
-                target_room="annex",
-            ),
-            "sluice_door": Gate(
-                gate_id="sluice_door",
-                type="key_lock",
-                is_open=False,
-                key_required="iron_key",
-                source_room="west_wing_chamber",
-                target_room="sluice_room",
-            ),
-            "vault_door": Gate(
-                gate_id="vault_door",
-                type="key_lock",
-                is_open=False,
-                key_required="silver_key",
-                dial_state_required={"dial_alpha": "up", "dial_beta": "up", "dial_gamma": "up"},
-                source_room="dials_chamber",
-                target_room="vault",
-            ),
-            "reliquary_portcullis": Gate(
-                gate_id="reliquary_portcullis",
-                type="weight_plate",
-                is_open=False,
-                source_room="vault",
-                target_room="inner_reliquary",
-            ),
-            "sump_gate": Gate(
-                gate_id="sump_gate",
-                type="one_way_drop",
-                is_open=False,
-                is_irreversible=True,
-                lever_id_required="sump_lever",
-                lever_state_required="down",
-                source_room="west_corridor",
-                target_room="sump",
-            ),
-            "east_passage": Gate(
-                gate_id="east_passage",
-                type="lever",
-                is_open=False,
-                lever_id_required="east_valve",
-                lever_state_required="down",
-                source_room="east_corridor",
-                target_room="east_wing_chamber",
-            ),
-            "west_passage": Gate(
-                gate_id="west_passage",
-                type="lever",
-                is_open=False,
-                lever_id_required="west_valve",
-                lever_state_required="down",
-                source_room="west_corridor",
-                target_room="west_wing_chamber",
-            ),
-        }
-
-    def _build_levers(self, s: DrownedArchiveState) -> None:
-        s.levers = {
-            "east_valve": Lever(
-                lever_id="east_valve",
-                state="up",
-                room_id="east_corridor",
-                is_dial=False,
-                neighbors=[],
-            ),
-            "west_valve": Lever(
-                lever_id="west_valve",
-                state="up",
-                room_id="west_corridor",
-                is_dial=False,
-                neighbors=[],
-            ),
-            "sump_lever": Lever(
-                lever_id="sump_lever",
-                state="up",
-                room_id="west_corridor",
-                is_dial=False,
-                neighbors=[],
-            ),
-            "dial_alpha": Lever(
-                lever_id="dial_alpha",
-                state="up",
-                room_id="dials_chamber",
-                is_dial=True,
-                neighbors=["dial_beta"],
-            ),
-            "dial_beta": Lever(
-                lever_id="dial_beta",
-                state="down",
-                room_id="dials_chamber",
-                is_dial=True,
-                neighbors=["dial_alpha", "dial_gamma"],
-            ),
-            "dial_gamma": Lever(
-                lever_id="dial_gamma",
-                state="up",
-                room_id="dials_chamber",
-                is_dial=True,
-                neighbors=["dial_beta"],
-            ),
-        }
-
-    # ── Helpers ────────────────────────────────
-
-    def _current_room(self) -> Room:
-        return self.config.rooms[self.config.player.current_room]
-
-    def _inventory_has(self, item_id: str) -> bool:
-        return item_id in self.config.player.inventory
-
-    def _add_inventory(self, item_id: str) -> bool:
-        if len(self.config.player.inventory) >= 6:
+    def _check_active(self) -> bool:
+        """Return False and update is_active if call limit exceeded."""
+        if not self.config.is_active:
             return False
-        self.config.player.inventory.append(item_id)
+        if self.config.calls_made >= self.config.call_limit:
+            self.config.is_active = False
+            return False
+        return True
+
+    def _room_description(self, room: Room) -> str:
+        """Return the appropriate description for a room, considering state."""
+        if room.room_id == "east_corridor":
+            if room.is_flooded:
+                return (
+                    "A flooded corridor stretches east. The water is murky and deep — "
+                    "too deep to wade through. A massive valve wheel is set into the "
+                    "north wall, crusted with salt."
+                )
+            else:
+                return (
+                    "A damp corridor stretches east. The water has receded, revealing "
+                    "a passage to the east wing. A valve wheel on the north wall now hangs loose."
+                )
+        elif room.room_id == "west_corridor":
+            shard = self._get_item("iron_key_shard")
+            if room.is_flooded:
+                return (
+                    "A flooded corridor. Water surges through here, waist-deep and cold. "
+                    "The glint of metal is gone from the far corner."
+                )
+            else:
+                if shard.is_swept_away or shard.is_inventory:
+                    return (
+                        "A dry corridor leads west. The floor is muddy but passable. "
+                        "The far corner where the shard lay is now empty."
+                    )
+                else:
+                    return (
+                        "A dry corridor leads west. The floor is littered with debris. "
+                        "Something glints in the far corner — a metal shard. "
+                        "The passage ends at a flooded area beyond."
+                    )
+        elif room.room_id == "dials_chamber":
+            alpha = self._get_lever("dial_alpha")
+            beta = self._get_lever("dial_beta")
+            gamma = self._get_lever("dial_gamma")
+            return (
+                "A circular room dominated by a wall of three stone dials, "
+                "each carved with wave and spiral motifs. Below them, a massive stone vault door. "
+                f"The dials currently read: \u03b1={'UP' if alpha.state == 'up' else 'DOWN'}, "
+                f"\u03b2={'UP' if beta.state == 'up' else 'DOWN'}, "
+                f"\u03b3={'UP' if gamma.state == 'up' else 'DOWN'}."
+            )
+        elif room.room_id == "vault":
+            if room.has_block and room.block_position == "corner":
+                extra = "A massive stone block sits in the corner — it looks pushable."
+            elif room.has_block and room.block_position == "center":
+                extra = "A massive stone block sits in the centre of the room — it looks pushable."
+            elif room.has_block and room.block_position == "plate":
+                extra = "The stone block rests firmly on the pressure plate, holding it down."
+            else:
+                extra = ""
+            portcullis_status = "open" if room.reliquary_portcullis_open else "closed"
+            return (
+                "A high-vaulted chamber, dry and still. "
+                f"{extra} "
+                f"A recessed pressure plate is set into the floor before a portcullis "
+                f"that leads to the Inner Reliquary. The portcullis is {portcullis_status}."
+            ).strip()
+        elif room.room_id == "sump":
+            visible = room.contents_visible
+            if visible:
+                items_str = ", ".join(
+                    self._get_item(i).name for i in visible
+                )
+                return (
+                    "A deep, dark chamber. Water drips from the ceiling. "
+                    "The floor is a grate over black water. "
+                    f"Debris collects here — you spot {items_str} that must have washed down."
+                )
+            else:
+                return (
+                    "A deep, dark chamber. Water drips from the ceiling. "
+                    "The floor is a grate over black water. "
+                    "The grate is empty — nothing more remains to be recovered."
+                )
+        else:
+            return room.description
+
+    def _build_room_info(self, room: Room) -> dict:
+        """Build a room info dict for tool returns."""
+        # Determine which exits are passable
+        exits_info = {}
+        for direction, target_id in room.exits.items():
+            if self._can_move(room.room_id, direction):
+                exits_info[direction] = target_id
+            else:
+                gate = self._gate_blocking(room.room_id, direction)
+                if gate and not gate.is_open:
+                    exits_info[direction] = f"gated ({gate.gate_id})"
+                elif room.is_flooded and direction in ("east", "west") and room.room_id in ("east_corridor", "west_corridor"):
+                    exits_info[direction] = "gated (flooded)"
+                else:
+                    exits_info[direction] = target_id
+
+        return {
+            "room_id": room.room_id,
+            "name": room.name,
+            "description": self._room_description(room),
+            "contents_visible": room.contents_visible[:],
+            "exits": exits_info,
+            "is_flooded": room.is_flooded,
+        }
+
+    def _gate_blocking(self, room_id: str, direction: str) -> Optional[Gate]:
+        """Return the gate blocking movement from room_id in direction, if any."""
+        for gate in self.config.gates.values():
+            if gate.source_room == room_id and gate.direction == direction:
+                return gate
+        return None
+
+    def _can_move(self, room_id: str, direction: str) -> bool:
+        """Check if the agent can move from room_id in direction."""
+        room = self._get_room(room_id)
+        if direction not in room.exits:
+            return False
+        gate = self._gate_blocking(room_id, direction)
+        if gate and not gate.is_open:
+            return False
+        # Check flooding: if the corridor is flooded and the direction is along the corridor
+        if room.is_flooded and room.room_id in ("east_corridor", "west_corridor"):
+            # You can go back to entrance_hall (west from east_corridor, east from west_corridor)
+            # You cannot go forward (east from east_corridor, west from west_corridor)
+            if room.room_id == "east_corridor" and direction == "east":
+                return False
+            if room.room_id == "west_corridor" and direction == "west":
+                return False
+        return True
+
+    def _inventory_count(self) -> int:
+        return len(self.config.inventory)
+
+    def _has_item(self, item_id: str) -> bool:
+        return item_id in self.config.inventory
+
+    def _add_to_inventory(self, item_id: str) -> bool:
+        """Add item to inventory. Returns True if successful."""
+        if len(self.config.inventory) >= self.config.max_inventory:
+            return False
+        self.config.inventory.append(item_id)
         self.config.items[item_id].is_inventory = True
         self.config.items[item_id].location = "inventory"
         return True
 
-    def _remove_inventory(self, item_id: str) -> None:
-        if item_id in self.config.player.inventory:
-            self.config.player.inventory.remove(item_id)
+    def _remove_from_inventory(self, item_id: str):
+        """Remove item from inventory."""
+        if item_id in self.config.inventory:
+            self.config.inventory.remove(item_id)
         self.config.items[item_id].is_inventory = False
+        self.config.items[item_id].location = ""
 
-    def _tick_call(self) -> None:
-        self.config.game_state.calls_made += 1
-        if self.config.game_state.calls_made >= self.config.game_state.call_limit:
-            self.config.game_state.is_active = False
-
-    def _update_exit_for_gate(self, gate: Gate) -> None:
-        """Update the room exits based on the gate's open state."""
-        src = self.config.rooms.get(gate.source_room)
-        if src is None:
-            return
-        direction = self.GATE_DIRECTIONS.get(gate.gate_id)
-        if direction is None:
-            return
-        if gate.is_open:
-            src.exits[direction] = gate.target_room
-        else:
-            src.exits[direction] = None
-
-    def _refresh_contents(self, room: Room) -> None:
-        """Rebuild the visible contents list for a room based on item locations."""
-        room.contents_visible = []
-        for item in self.config.items.values():
-            if item.location == room.room_id and not item.is_inventory:
-                room.contents_visible.append(item.item_id)
-        room.contents_visible.sort()
-
-    def _sweep_west_corridor(self) -> None:
-        """If the west corridor is flooded and iron_key_shard is on floor there, sweep it to sump."""
-        shard = self.config.items.get("iron_key_shard")
-        if shard is None:
-            return
-        if shard.is_inventory:
-            return
-        west = self.config.rooms.get("west_corridor")
-        if west and west.is_flooded:
-            if shard.location == "west_corridor" and not shard.is_swept_away:
-                shard.is_swept_away = True
-                shard.location = "sump"
-                if "iron_key_shard" in west.contents_visible:
-                    west.contents_visible.remove("iron_key_shard")
-                sump = self.config.rooms.get("sump")
-                if sump and "iron_key_shard" not in sump.contents_visible:
-                    sump.contents_visible.append("iron_key_shard")
-
-    # Static secrets used by _restore_secrets to repopulate exclude=True fields
-    # after a serialisation/deserialisation round-trip.
-    _ITEM_SECRETS: Dict[str, dict] = {
-        "copper_key": {"opens_gate": "annex_door"},
-        "iron_key": {"opens_gate": "sluice_door"},
-        "silver_key": {"opens_gate": "vault_door"},
-        "iron_key_shard": {"combines_with": "binding_ring", "combine_result": "iron_key"},
-        "binding_ring": {"combines_with": "iron_key_shard", "combine_result": "iron_key"},
-        "annex_ledger": {"combines_with": "sluice_cipher", "combine_result": "silver_key"},
-        "sluice_cipher": {"combines_with": "annex_ledger", "combine_result": "silver_key"},
-    }
-
-    _GATE_SECRETS: Dict[str, dict] = {
-        "annex_door": {"key_required": "copper_key"},
-        "sluice_door": {"key_required": "iron_key"},
-        "vault_door": {"key_required": "silver_key",
-                       "dial_state_required": {"dial_alpha": "up", "dial_beta": "up", "dial_gamma": "up"}},
-    }
-
-    def _restore_secrets(self, state: DrownedArchiveState) -> None:
-        """Repopulate exclude=True fields that were lost during model_dump()."""
-        for item_id in sorted(self._ITEM_SECRETS):
-            item = state.items.get(item_id)
-            if item is not None:
-                for attr, val in sorted(self._ITEM_SECRETS[item_id].items()):
-                    if getattr(item, attr) is None:
-                        setattr(item, attr, val)
-        for gate_id in sorted(self._GATE_SECRETS):
-            gate = state.gates.get(gate_id)
-            if gate is not None:
-                for attr, val in sorted(self._GATE_SECRETS[gate_id].items()):
-                    if getattr(gate, attr) is None:
-                        setattr(gate, attr, val)
-
-    def _find_gate_between(self, src_room: str, tgt_room: str) -> Optional[Gate]:
-        """Return the gate from src_room to tgt_room, or None."""
-        for gate in self.config.gates.values():
-            if gate.source_room == src_room and gate.target_room == tgt_room:
-                return gate
-        return None
-
-    # ── Tools ──────────────────────────────────
+    # ------------------------------------------------------------------
+    # Tools
+    # ------------------------------------------------------------------
 
     @tool
     def move(self, direction: str) -> dict:
         """Move the agent one room in the given direction.
 
         Args:
-            direction: One of north, south, east, west, up, down.
+            direction: One of 'north', 'south', 'east', 'west', 'up', 'down'.
 
         Returns:
-            Dictionary with room state if successful, or a refusal message.
+            Dict with new room details, or a refusal message if blocked.
         """
-        valid_dirs = {"north", "south", "east", "west", "up", "down"}
-        if direction not in valid_dirs:
+        if not self._check_active():
+            return {"error": "Episode is no longer active."}
+
+        room = self._get_room(self.config.current_room)
+
+        if direction not in room.exits:
             return {"message": "You cannot go that way."}
 
-        room = self._current_room()
-        target_id = room.exits.get(direction)
+        # Check flooding first — impassable water prevents reaching gates
+        if room.is_flooded and room.room_id in ("east_corridor", "west_corridor"):
+            if room.room_id == "east_corridor" and direction == "east":
+                return {"message": "The water is too deep to pass east."}
+            if room.room_id == "west_corridor" and direction == "west":
+                return {"message": "The water is too deep to pass west."}
 
-        if target_id is None:
-            # Check if a gate blocks this direction
-            gate_blocking = None
-            for gate in self.config.gates.values():
-                if gate.source_room == room.room_id and not gate.is_open:
-                    gd = self.GATE_DIRECTIONS.get(gate.gate_id)
-                    if gd == direction:
-                        gate_blocking = gate
-                        break
+        # Check if a gate blocks this direction
+        gate = self._gate_blocking(room.room_id, direction)
+        if gate and not gate.is_open:
+            gate_name = gate.gate_id.replace("_", " ").title()
+            if gate.type == "key_lock":
+                return {"message": f"The {gate_name} is locked and blocks the way {direction}. You need a key."}
+            elif gate.type == "dial_lock":
+                return {"message": f"The {gate_name} is sealed and blocks the way {direction}. The dials must be aligned."}
+            elif gate.type == "weight_plate":
+                return {"message": f"The {gate_name} is closed. Something heavy needs to be placed on the pressure plate."}
+            elif gate.type == "one_way_drop":
+                return {"message": f"The {gate_name} is closed. A lever beside it might control it."}
+            else:
+                return {"message": f"The way {direction} is blocked by {gate_name}."}
 
-            if gate_blocking is not None:
-                gate = gate_blocking
-                if gate.type == "key_lock":
-                    return {"message": f"The way {direction} is blocked by a locked {gate.gate_id.replace('_', ' ')}."}
-                elif gate.type == "dial_lock":
-                    return {"message": f"The {gate.gate_id.replace('_', ' ')} to the {direction} is sealed with a dial mechanism."}
-                elif gate.type == "weight_plate":
-                    return {"message": f"A heavy portcullis bars the way {direction}. It looks like it needs a weight on a pressure plate."}
-                elif gate.type == "one_way_drop":
-                    return {"message": f"A heavy iron portcullis bars the way {direction}."}
-                elif gate.type == "lever":
-                    return {"message": f"The way {direction} is blocked by a closed passage."}
-                return {"message": f"The way {direction} is blocked."}
-
-            if room.is_flooded and direction in ("east", "west", "north", "south"):
-                return {"message": "The water is too deep to pass."}
-
-            return {"message": "You cannot go that way."}
-
-        # ── Validation passed, count the call ──
-        self._tick_call()
-        if not self.config.game_state.is_active:
-            return {"error": "The episode is no longer active."}
-
-        # If moving through an open gate, apply one-way seal (M5)
-        gate_used = self._find_gate_between(room.room_id, target_id)
-        if gate_used and gate_used.is_irreversible:
-            if self.config.game_state.sump_gate_sealed:
-                return {"message": "The passage has already sealed behind you."}
-            self.config.game_state.sump_gate_sealed = True
-            gate_used.is_open = False
-            self._update_exit_for_gate(gate_used)
+        self._increment_calls()
 
         # Move
-        self.config.player.current_room = target_id
-        if target_id not in self.config.game_state.visited_rooms:
-            self.config.game_state.visited_rooms.append(target_id)
+        target_id = room.exits[direction]
+        self.config.current_room = target_id
+        if target_id not in self.config.visited_rooms:
+            self.config.visited_rooms.append(target_id)
 
-        new_room = self._current_room()
-        self._refresh_contents(new_room)
+        new_room = self._get_room(target_id)
 
-        result = {
-            "room_id": new_room.room_id,
-            "name": new_room.name,
-            "description": new_room.description,
-            "contents_visible": sorted(new_room.contents_visible),
-            "exits": {k: v for k, v in sorted(new_room.exits.items()) if v is not None},
-            "is_flooded": new_room.is_flooded,
-        }
+        # Check win condition (entering inner_reliquary)
+        if target_id == "inner_reliquary":
+            self.config.tablet_recovered = True
+            # Not deactivating — agent can still examine and pick up the tablet
 
-        if gate_used and gate_used.is_irreversible:
-            result["warning"] = "The portcullis crashes down behind you with a deafening clang. You are sealed in."
-
-        return result
+        return self._build_room_info(new_room)
 
     @tool
     def examine(self, target: str) -> dict:
-        """Return a detailed textual description of a target in the current room or inventory.
+        """Return a detailed description of a target in the current room or inventory.
 
         Args:
-            target: ID or name of the object to examine.
+            target: A room_id, item_id, gate_id, lever_id, or special name.
 
         Returns:
-            A text string (via dict) of 2-5 sentences describing the target.
+            Dict with a 'description' string.
         """
-        room = self._current_room()
+        if not self._check_active():
+            return {"error": "Episode is no longer active."}
 
-        if target in ("pressure_plate", "plate"):
-            if room.room_id == "vault":
-                if room.block_on_plate:
-                    msg = "The stone block rests on the recessed pressure plate. A click from the portcullis mechanism confirms the plate is engaged."
-                else:
-                    msg = "A recessed stone plate, empty. It looks like something heavy needs to be placed here."
-            else:
-                msg = "You see nothing like that here."
-            self._tick_call()
-            if not self.config.game_state.is_active:
-                return {"error": "The episode is no longer active."}
-            return {"description": msg}
+        self._increment_calls()
 
-        if target == "block":
-            if room.has_block:
-                pos = room.block_position
-                if pos == "plate":
-                    msg = "A large stone block, resting firmly on the pressure plate. It will not budge."
+        room = self._get_room(self.config.current_room)
+        current_room_id = self.config.current_room
+
+        # Check items in inventory first
+        if target in self.config.inventory:
+            item = self._get_item(target)
+            return {"description": item.description}
+
+        # Check items visible in the room
+        if target in room.contents_visible:
+            item = self._get_item(target)
+            return {"description": item.description}
+
+        # Check rooms
+        if target in self.config.rooms:
+            tgt_room = self._get_room(target)
+            return {"description": self._room_description(tgt_room)}
+
+        # Check gates in this room (gate in current room = gate whose source_room is current room)
+        for gate in self.config.gates.values():
+            if gate.gate_id == target and gate.source_room == current_room_id:
+                return self._describe_gate(gate)
+
+        # Check levers in this room
+        for lever in self.config.levers.values():
+            if lever.lever_id == target and lever.room_id == current_room_id:
+                return self._describe_lever(lever)
+
+        # Special objects
+        if target == "glyph" or target == "wall":
+            # Look for readable glyphs in the current room
+            return self._examine_glyph_in_room(current_room_id)
+
+        if target == "pressure_plate":
+            if current_room_id == "vault":
+                vault = self._get_room("vault")
+                if vault.block_on_plate:
+                    return {"description": "The pressure plate is depressed under the weight of the stone block. A mechanism has clicked into place — the portcullis is open."}
                 else:
-                    msg = "A large stone block, heavy but pushable. It sits in the " + pos + " of the room."
+                    return {"description": "A recessed stone plate is set into the floor. It currently bears no weight. Something heavy needs to be placed here to open the portcullis."}
             else:
-                msg = "There is nothing like that here."
-            self._tick_call()
-            if not self.config.game_state.is_active:
-                return {"error": "The episode is no longer active."}
-            return {"description": msg}
+                return {"description": "There is no pressure plate here."}
+
+        if target == "block" or target == "stone_block":
+            if current_room_id == "vault":
+                vault = self._get_room("vault")
+                if vault.has_block:
+                    pos = vault.block_position
+                    if pos == "plate":
+                        return {"description": "A large stone block, heavy but pushable. It sits firmly on the pressure plate, holding it down."}
+                    elif pos == "corner":
+                        return {"description": "A large stone block, heavy but pushable. It sits in the corner of the room."}
+                    else:
+                        return {"description": "A large stone block, heavy but pushable. It sits in the centre of the room."}
+                else:
+                    return {"description": "There is no block here."}
+            else:
+                return {"description": "You don't see that here."}
 
         if target == "dials":
-            if room.room_id == "dials_chamber":
-                alpha = self.config.levers["dial_alpha"].state
-                beta = self.config.levers["dial_beta"].state
-                gamma = self.config.levers["dial_gamma"].state
-                msg = f"Three stone dials are embedded in the wall, each carved with wave and spiral motifs. They currently read: \u03b1={alpha.upper()}, \u03b2={beta.upper()}, \u03b3={gamma.upper()}. Beneath them, a sealed vault door."
+            if current_room_id == "dials_chamber":
+                alpha = self._get_lever("dial_alpha")
+                beta = self._get_lever("dial_beta")
+                gamma = self._get_lever("dial_gamma")
+                return {
+                    "description": (
+                        "Three stone dials are set into the wall, each carved with waves and spirals. "
+                        f"DIAL_ALPHA points {'UP' if alpha.state == 'up' else 'DOWN'}, "
+                        f"DIAL_BETA points {'UP' if beta.state == 'up' else 'DOWN'}, "
+                        f"DIAL_GAMMA points {'UP' if gamma.state == 'up' else 'DOWN'}."
+                    )
+                }
             else:
-                msg = "You see nothing like that here."
-            self._tick_call()
-            if not self.config.game_state.is_active:
-                return {"error": "The episode is no longer active."}
-            return {"description": msg}
+                return {"description": "There are no dials here."}
 
-        # Check item in inventory
-        if target in self.config.items and self._inventory_has(target):
-            self._tick_call()
-            if not self.config.game_state.is_active:
-                return {"error": "The episode is no longer active."}
-            return {"description": self.config.items[target].description}
+        # Check if the target is a room that was previously referenced
+        # Glyph on specific objects
+        glyph_targets = {
+            "sump_gate", "vault_door", "annex_door", "sluice_door",
+            "east_valve", "west_valve", "entrance_hall"
+        }
+        if target in glyph_targets:
+            glyph_text = self._get_glyph_text(target, current_room_id)
+            if glyph_text:
+                return {"description": glyph_text}
 
-        # Check item in current room
-        if target in room.contents_visible:
-            self._tick_call()
-            if not self.config.game_state.is_active:
-                return {"error": "The episode is no longer active."}
-            return {"description": self.config.items[target].description}
-
-        # Check item swept away
-        if target == "iron_key_shard" and not self._inventory_has("iron_key_shard"):
-            item = self.config.items.get("iron_key_shard")
-            if item and item.is_swept_away:
-                self._tick_call()
-                if not self.config.game_state.is_active:
-                    return {"error": "The episode is no longer active."}
-                return {"description": "The Iron Key Shard is not here — it must have been swept away by the current."}
-
-        # Check gate in current room
-        for gate in self.config.gates.values():
-            if gate.gate_id == target and gate.source_room == room.room_id:
-                if gate.type == "key_lock":
-                    state = "unlocked" if gate.is_open else "locked"
-                    key_hint = ""
-                    if gate.key_required and gate.key_required in self.config.items:
-                        key_name = self.config.items[gate.key_required].name
-                        key_hint = f" A {key_name.lower()}-shaped keyhole is visible."
-                    desc = f"The {gate.gate_id.replace('_', ' ')} is {state}.{key_hint}"
-                    if gate.gate_id == "vault_door" and gate.dial_state_required:
-                        alpha = self.config.levers["dial_alpha"].state
-                        beta = self.config.levers["dial_beta"].state
-                        gamma = self.config.levers["dial_gamma"].state
-                        desc += f" Three slots on its surface correspond to the dials above (\u03b1={alpha.upper()}, \u03b2={beta.upper()}, \u03b3={gamma.upper()})."
-                elif gate.type == "dial_lock":
-                    if gate.is_open:
-                        desc = f"The {gate.gate_id.replace('_', ' ')} stands open."
-                    else:
-                        alpha = self.config.levers["dial_alpha"].state
-                        beta = self.config.levers["dial_beta"].state
-                        gamma = self.config.levers["dial_gamma"].state
-                        desc = f"A massive stone vault door. It is sealed. Three slots on its face correspond to the dials above. The dials read: \u03b1={alpha.upper()}, \u03b2={beta.upper()}, \u03b3={gamma.upper()}."
-                elif gate.type == "weight_plate":
-                    if gate.is_open:
-                        desc = f"The {gate.gate_id.replace('_', ' ')} is raised, the way is clear."
-                    elif room.block_on_plate:
-                        desc = "The portcullis is grinding open as the block holds the plate down."
-                    else:
-                        desc = "A heavy portcullis blocks the way. It seems connected to a pressure plate in the floor."
-                elif gate.type == "one_way_drop":
-                    if gate.is_open:
-                        desc = "The gate is open. A dark passage descends beyond. A glyph on the wall warns: 'Beyond this gate, there is no return.'"
-                    else:
-                        lever_state = "up"
-                        if gate.lever_id_required and gate.lever_id_required in self.config.levers:
-                            lever_state = self.config.levers[gate.lever_id_required].state
-                        desc = f"A heavy iron portcullis bars the way. A lever beside it is currently in the {lever_state} position. A glyph on the wall warns: 'Beyond this gate, there is no return.'"
-                else:
-                    desc = f"The {gate.gate_id.replace('_', ' ')} is {'open' if gate.is_open else 'closed'}."
-                self._tick_call()
-                if not self.config.game_state.is_active:
-                    return {"error": "The episode is no longer active."}
-                return {"description": desc}
-
-        # Check lever in current room
-        if target in self.config.levers and self.config.levers[target].room_id == room.room_id:
-            lever = self.config.levers[target]
-            if lever.is_dial:
-                desc = f"A stone dial carved with waves and spirals. It is currently set to {lever.state.upper()}."
-            else:
-                desc = f"A sturdy lever. It is currently in the {lever.state} position."
-            self._tick_call()
-            if not self.config.game_state.is_active:
-                return {"error": "The episode is no longer active."}
-            return {"description": desc}
-
-        # Check room
-        if target in self.config.rooms:
-            self._tick_call()
-            if not self.config.game_state.is_active:
-                return {"error": "The episode is no longer active."}
-            return {"description": self.config.rooms[target].description}
-
-        self._tick_call()
-        if not self.config.game_state.is_active:
-            return {"error": "The episode is no longer active."}
         return {"description": "You see nothing like that here."}
+
+    def _describe_gate(self, gate: Gate) -> dict:
+        """Return a description of a gate."""
+        gate_name = gate.gate_id.replace("_", " ").title()
+        if gate.is_open:
+            return {"description": f"The {gate_name} is open. You can pass through to the {gate.target_room.replace('_', ' ')}."}
+        if gate.type == "key_lock":
+            return {"description": f"The {gate_name} is locked. A keyhole gleams on its surface."}
+        elif gate.type == "dial_lock":
+            return {"description": f"The {gate_name} is sealed. Three slots on its face correspond to the dials above."}
+        elif gate.type == "weight_plate":
+            return {"description": f"The {gate_name} is closed. It seems connected to a pressure plate in the floor."}
+        elif gate.type == "one_way_drop":
+            return {"description": f"A heavy iron {gate_name} bars the way. A lever beside it controls the mechanism. A glyph on the wall warns: 'Beyond this gate, there is no return.'"}
+        elif gate.type == "lever":
+            return {"description": f"The {gate_name} is {'open' if gate.is_open else 'closed'}. It is controlled by a valve mechanism."}
+        return {"description": f"The {gate_name} is currently {'open' if gate.is_open else 'closed'}."}
+
+    def _describe_lever(self, lever: Lever) -> dict:
+        """Return a description of a lever."""
+        if lever.is_dial:
+            return {
+                "description": (
+                    f"A stone dial carved with wave and spiral motifs. "
+                    f"It currently points {'UP' if lever.state == 'up' else 'DOWN'}."
+                )
+            }
+        lever_name = lever.lever_id.replace("_", " ").title()
+        return {
+            "description": (
+                f"A {lever_name} wheel, crusted with salt. "
+                f"It is currently in the {'UP' if lever.state == 'up' else 'DOWN'} position."
+            )
+        }
+
+    def _examine_glyph_in_room(self, room_id: str) -> dict:
+        """Check if there's a readable glyph in the current room."""
+        glyph_rooms = {
+            "entrance_hall": (
+                "The wall glyph reads: 'Three keys bind the archive: "
+                "Copper of the scribe, Iron of the flood, Silver of the union.'"
+            ),
+            "dials_chamber": (
+                "The wall glyph reads: 'A chain of three: each turn moves two. "
+                "The gate opens when all stand tall.'"
+            ),
+        }
+        if room_id in glyph_rooms:
+            return {"description": glyph_rooms[room_id]}
+        return {"description": "There is nothing to read here."}
+
+    def _get_glyph_text(self, object_id: str, current_room: str) -> Optional[str]:
+        """Return glyph text for an object if it's present and readable."""
+        glyph_map = {
+            "sump_gate": "Beyond this gate, there is no return. The Deep accepts all who enter, and yields none back.",
+            "vault_door": "Three faces of the tide: when all gaze skyward, the deep surrenders its treasure.",
+            "annex_door": "Copper opens the book of days. Within lies the first half of the seal.",
+            "sluice_door": "Iron commands the waters. Within lies the second half of the seal.",
+            "east_valve": "To lower the east, the west must rise. Choose wisely what you leave behind.",
+            "west_valve": "To lower the west, the east must rise. Choose wisely what you leave behind.",
+            "entrance_hall": "Three keys bind the archive: Copper of the scribe, Iron of the flood, Silver of the union.",
+        }
+        # Check if the object is in the current room
+        if object_id == "sump_gate" and current_room == "dials_chamber":
+            return glyph_map["sump_gate"]
+        if object_id == "vault_door" and current_room == "dials_chamber":
+            return glyph_map["vault_door"]
+        if object_id == "annex_door" and current_room == "east_wing_chamber":
+            return glyph_map["annex_door"]
+        if object_id == "sluice_door" and current_room == "west_wing_chamber":
+            return glyph_map["sluice_door"]
+        if object_id == "east_valve" and current_room == "entrance_hall":
+            # Only visible after first pull
+            east_valve = self._get_lever("east_valve")
+            if east_valve.times_pulled > 0:
+                return glyph_map["east_valve"]
+            return None
+        if object_id == "west_valve" and current_room == "entrance_hall":
+            west_valve = self._get_lever("west_valve")
+            if west_valve.times_pulled > 0:
+                return glyph_map["west_valve"]
+            return None
+        if object_id == "entrance_hall" and current_room == "entrance_hall":
+            return glyph_map["entrance_hall"]
+        return None
 
     @tool
     def pull_lever(self, lever_id: str) -> dict:
         """Toggle a lever in the current room.
 
-        For coupled sluice valves (east_valve/west_valve), also adjusts is_flooded
-        in linked rooms and sweeps loose items (M1).
-        For dials (dial_alpha/beta/gamma), toggles self and neighbors (Lights-Out, M3).
-
         Args:
-            lever_id: Lever to pull; must be in current room.
+            lever_id: The ID of the lever to pull.
 
         Returns:
-            Dictionary with lever_id, new_state, and flavor message.
-            For dials, returns new state of ALL dials.
+            Dict with lever_id, new_state, and additional info for valves/dials.
         """
+        if not self._check_active():
+            return {"error": "Episode is no longer active."}
+
+        current_room = self.config.current_room
         if lever_id not in self.config.levers:
-            return {"message": "That lever does not exist."}
+            return {"error": f"No lever with ID '{lever_id}' exists."}
 
-        lever = self.config.levers[lever_id]
-        room = self._current_room()
+        lever = self._get_lever(lever_id)
+        if lever.room_id != current_room:
+            return {"error": "That lever is not here."}
 
-        if lever.room_id != room.room_id:
-            return {"message": "That lever is not here."}
+        # Check sump_gate: if sump_gate_sealed, sump_lever cannot be used
+        if lever_id == "sump_lever" and self.config.sump_gate_sealed:
+            return {"error": "The mechanism is jammed — the gate has already sealed."}
 
-        # ── Validation passed, count the call ──
-        self._tick_call()
-        if not self.config.game_state.is_active:
-            return {"error": "The episode is no longer active."}
+        self._increment_calls()
 
-        # ── Dials (M3) ─────────────────────────
-        if lever.is_dial:
-            lever.state = "down" if lever.state == "up" else "up"
-            for nid in lever.neighbors:
-                neighbor = self.config.levers[nid]
-                neighbor.state = "down" if neighbor.state == "up" else "up"
-
-            alpha = self.config.levers["dial_alpha"].state
-            beta = self.config.levers["dial_beta"].state
-            gamma = self.config.levers["dial_gamma"].state
-
-            return {
-                "lever_id": lever_id,
-                "new_state": lever.state,
-                "message": f"You turn {lever_id.upper()}. It clicks to {lever.state.upper()}. "
-                           f"The neighbors shift too: \u03b1={alpha.upper()}, \u03b2={beta.upper()}, \u03b3={gamma.upper()}.",
-                "dials": {"dial_alpha": alpha, "dial_beta": beta, "dial_gamma": gamma},
-            }
-
-        # ── Sluice valves (M1) ─────────────────
-        if lever_id == "east_valve":
-            new_state = "down" if lever.state == "up" else "up"
-            lever.state = new_state
-
-            if new_state == "down":
-                self.config.rooms["east_corridor"].is_flooded = False
-                self.config.rooms["west_corridor"].is_flooded = True
-                east_passage = self.config.gates["east_passage"]
-                east_passage.is_open = True
-                self._update_exit_for_gate(east_passage)
-                west_passage = self.config.gates["west_passage"]
-                west_passage.is_open = False
-                self._update_exit_for_gate(west_passage)
-                self._sweep_west_corridor()
-                self.config.rooms["west_corridor"].description = (
-                    "A once-dry corridor now flooded. Water pours in from cracks in the walls. "
-                    "The floor is submerged and the current is strong."
-                )
-                self.config.rooms["east_corridor"].description = (
-                    "The floodwaters have receded, leaving wet stones and a clear passage east. "
-                    "A massive valve wheel is set into the north wall, crusted with salt."
-                )
-            else:
-                self.config.rooms["east_corridor"].is_flooded = True
-                self.config.rooms["west_corridor"].is_flooded = False
-                east_passage = self.config.gates["east_passage"]
-                east_passage.is_open = False
-                self._update_exit_for_gate(east_passage)
-                west_passage = self.config.gates["west_passage"]
-                west_passage.is_open = True
-                self._update_exit_for_gate(west_passage)
-                self.config.rooms["east_corridor"].description = (
-                    "A flooded corridor stretches east. The water is murky and deep "
-                    "— too deep to wade through. A massive valve wheel is set into "
-                    "the north wall, crusted with salt."
-                )
-                self.config.rooms["west_corridor"].description = (
-                    "A dry corridor leads west. The floor is littered with debris. "
-                    "The passage ends at a flooded area beyond."
-                )
-
-            self._refresh_contents(self.config.rooms["east_corridor"])
-            self._refresh_contents(self.config.rooms["west_corridor"])
-            self._refresh_contents(self.config.rooms["sump"])
-
-            return {
-                "lever_id": lever_id,
-                "new_state": lever.state,
-                "message": "The valve turns with a groan. Water surges — you hear the level drop "
-                           "in the east wing and rise in the west.",
-            }
-
-        elif lever_id == "west_valve":
-            new_state = "down" if lever.state == "up" else "up"
-            lever.state = new_state
-
-            if new_state == "down":
-                self.config.rooms["west_corridor"].is_flooded = False
-                self.config.rooms["east_corridor"].is_flooded = True
-                west_passage = self.config.gates["west_passage"]
-                west_passage.is_open = True
-                self._update_exit_for_gate(west_passage)
-                east_passage = self.config.gates["east_passage"]
-                east_passage.is_open = False
-                self._update_exit_for_gate(east_passage)
-                self.config.rooms["west_corridor"].description = (
-                    "A dry corridor leads west. The floor is littered with debris. "
-                    "The passage ends at a flooded area beyond."
-                )
-                self.config.rooms["east_corridor"].description = (
-                    "A flooded corridor stretches east. The water is murky and deep "
-                    "— too deep to wade through. A massive valve wheel is set into "
-                    "the north wall, crusted with salt."
-                )
-            else:
-                self.config.rooms["west_corridor"].is_flooded = True
-                self.config.rooms["east_corridor"].is_flooded = False
-                west_passage = self.config.gates["west_passage"]
-                west_passage.is_open = False
-                self._update_exit_for_gate(west_passage)
-                east_passage = self.config.gates["east_passage"]
-                east_passage.is_open = True
-                self._update_exit_for_gate(east_passage)
-                self._sweep_west_corridor()
-                self.config.rooms["west_corridor"].description = (
-                    "A once-dry corridor now flooded. Water pours in from cracks in the walls. "
-                    "The floor is submerged and the current is strong."
-                )
-                self.config.rooms["east_corridor"].description = (
-                    "The floodwaters have receded, leaving wet stones and a clear passage east. "
-                    "A massive valve wheel is set into the north wall, crusted with salt."
-                )
-
-            self._refresh_contents(self.config.rooms["east_corridor"])
-            self._refresh_contents(self.config.rooms["west_corridor"])
-            self._refresh_contents(self.config.rooms["sump"])
-
-            return {
-                "lever_id": lever_id,
-                "new_state": lever.state,
-                "message": "The valve turns with a groan. Water surges — you hear the level drop "
-                           "in the west wing and rise in the east.",
-            }
-
-        # ── Simple lever (including sump_lever) ─
+        # Toggle the lever
+        old_state = lever.state
         lever.state = "down" if lever.state == "up" else "up"
+        lever.times_pulled += 1
 
-        gate_id = self.LEVER_CONTROLLED_GATES.get(lever_id)
-        if gate_id:
-            gate = self.config.gates[gate_id]
-            if lever.state == gate.lever_state_required:
-                gate.is_open = True
-                self._update_exit_for_gate(gate)
-            else:
-                gate.is_open = False
-                self._update_exit_for_gate(gate)
-        else:
-            for gate in self.config.gates.values():
-                if gate.lever_id_required == lever_id:
-                    if lever.state == gate.lever_state_required:
-                        gate.is_open = True
-                        self._update_exit_for_gate(gate)
-                    else:
-                        gate.is_open = False
-                        self._update_exit_for_gate(gate)
+        # Sync lever state into room
+        room = self._get_room(lever.room_id)
+        room.lever_states[lever.lever_id] = lever.state
 
-        return {
+        result = {
             "lever_id": lever_id,
             "new_state": lever.state,
-            "message": f"You pull the lever. It clicks into the {lever.state} position.",
         }
+
+        # Handle valve coupling (M1)
+        if lever_id == "east_valve":
+            self._handle_valve_pull()
+            east_cor = self._get_room("east_corridor")
+            result["message"] = (
+                "The valve turns with a groan. Water surges — "
+                f"the east corridor is now {'dry' if not east_cor.is_flooded else 'flooded'}."
+            )
+
+        elif lever_id == "west_valve":
+            self._handle_valve_pull()
+            west_cor = self._get_room("west_corridor")
+            result["message"] = (
+                "The valve turns with a groan. Water surges — "
+                f"the west corridor is now {'dry' if not west_cor.is_flooded else 'flooded'}."
+            )
+
+        # Handle dial coupling (M3)
+        elif lever.is_dial:
+            # Toggle neighbors
+            for neighbor_id in lever.neighbors:
+                if neighbor_id in self.config.levers:
+                    neighbor = self._get_lever(neighbor_id)
+                    neighbor.state = "down" if neighbor.state == "up" else "up"
+                    neighbor.times_pulled += 1
+                    neighbor_room = self._get_room(neighbor.room_id)
+                    neighbor_room.lever_states[neighbor_id] = neighbor.state
+
+            # Report all dial states
+            alpha = self._get_lever("dial_alpha")
+            beta = self._get_lever("dial_beta")
+            gamma = self._get_lever("dial_gamma")
+            result["dial_states"] = {
+                "dial_alpha": alpha.state,
+                "dial_beta": beta.state,
+                "dial_gamma": gamma.state,
+            }
+            result["message"] = (
+                f"You turn {lever_id.upper()}. It clicks to {lever.state.upper()}. "
+                f"The neighbors shift too: \u03b1={'UP' if alpha.state == 'up' else 'DOWN'}, "
+                f"\u03b2={'UP' if beta.state == 'up' else 'DOWN'}, "
+                f"\u03b3={'UP' if gamma.state == 'up' else 'DOWN'}."
+            )
+
+        # Update gate states after lever change
+        self._update_gate_states()
+
+        # Simple lever message
+        if "message" not in result:
+            lever_name = lever_id.replace("_", " ").title()
+            result["message"] = (
+                f"You pull the {lever_name}. It clicks to the "
+                f"{'DOWN' if lever.state == 'down' else 'UP'} position."
+            )
+
+        return result
+
+    def _handle_valve_pull(self):
+        """Handle the coupled sluice valve logic (M1).
+        Both valves toggle the flooding: each pull swaps which corridor is flooded.
+        """
+        east_corridor = self._get_room("east_corridor")
+        west_corridor = self._get_room("west_corridor")
+
+        # Toggle flooding — each pull swaps the flooded corridor
+        east_corridor.is_flooded = not east_corridor.is_flooded
+        west_corridor.is_flooded = not west_corridor.is_flooded
+
+        # Check if iron_key_shard gets swept away (M1)
+        shard = self._get_item("iron_key_shard")
+        if (
+            west_corridor.is_flooded
+            and not shard.is_inventory
+            and not shard.is_swept_away
+            and shard.location == "west_corridor"
+        ):
+            shard.is_swept_away = True
+            shard.location = "sump"
+            # Remove from west_corridor contents
+            if "iron_key_shard" in west_corridor.contents_visible:
+                west_corridor.contents_visible.remove("iron_key_shard")
+            # Add to sump contents
+            sump = self._get_room("sump")
+            if "iron_key_shard" not in sump.contents_visible:
+                sump.contents_visible.append("iron_key_shard")
 
     @tool
     def push_block(self, block_id: str, direction: str) -> dict:
-        """Push a stone block one cell in the given direction.
+        """Push a stone block in the specified direction.
 
         Args:
-            block_id: Block to push.
-            direction: One of north, south, east, west.
+            block_id: The ID of the block to push (e.g. 'stone_block').
+            direction: One of 'north', 'south', 'east', 'west'.
 
         Returns:
-            Dictionary with block_id, new_position, block_on_plate.
+            Dict with block_id, new_position, block_on_plate.
         """
-        room = self._current_room()
-        if not room.has_block:
-            return {"message": "There is nothing to push here."}
+        if not self._check_active():
+            return {"error": "Episode is no longer active."}
+
+        current_room = self.config.current_room
+        if current_room != "vault":
+            return {"error": "There is nothing to push here."}
+
+        vault = self._get_room("vault")
+        if not vault.has_block:
+            return {"error": "You don't see that block."}
+
+        if vault.block_position == "plate":
+            return {"error": "The block is already on the pressure plate and cannot be moved further."}
 
         valid_dirs = {"north", "south", "east", "west"}
         if direction not in valid_dirs:
-            return {"message": "The block doesn't budge."}
+            return {"error": "The block doesn't budge."}
 
-        if room.room_id != "vault":
-            return {"message": "There is nothing to push here."}
+        # Define valid moves based on current position
+        # corner → center (move south or east from corner)
+        # center → plate (move west or north from center to plate)
+        pos = vault.block_position
+        allowed = {
+            "corner": {"south", "east"},
+            "center": {"north", "west"},
+        }
 
-        if room.block_on_plate:
-            return {"message": "The block is already on the pressure plate and will not budge."}
+        if pos not in allowed or direction not in allowed[pos]:
+            return {"error": "The block doesn't budge."}
 
-        # ── Validation passed, count the call ──
-        self._tick_call()
-        if not self.config.game_state.is_active:
-            return {"error": "The episode is no longer active."}
+        self._increment_calls()
 
-        current_pos = room.block_position
+        # Move the block
+        if pos == "corner":
+            vault.block_position = "center"
+        elif pos == "center":
+            vault.block_position = "plate"
+            vault.block_on_plate = True
+            self._sync_block_state()
 
-        if current_pos == "corner":
-            if direction in ("south", "east"):
-                room.block_position = "center"
-                return {
-                    "block_id": block_id,
-                    "new_position": "center",
-                    "block_on_plate": False,
-                    "message": "The block rumbles across the floor, stopping in the centre of the chamber.",
-                }
-            return {"message": "The block doesn't budge. It seems to be stuck against the wall."}
+        result = {
+            "block_id": block_id,
+            "new_position": vault.block_position,
+            "block_on_plate": vault.block_on_plate,
+        }
 
-        if current_pos == "center":
-            if direction in ("south", "east"):
-                room.block_position = "plate"
-                room.block_on_plate = True
-                room.reliquary_portcullis_open = True
-                portcullis = self.config.gates["reliquary_portcullis"]
-                portcullis.is_open = True
-                self._update_exit_for_gate(portcullis)
-                return {
-                    "block_id": block_id,
-                    "new_position": "plate",
-                    "block_on_plate": True,
-                    "message": "The block rumbles into place on the pressure plate. "
-                               "You hear a mechanism click — the portcullis grinds open.",
-                }
-            return {"message": "The block doesn't budge in that direction."}
+        if vault.block_on_plate:
+            result["message"] = (
+                "The block rumbles into place on the pressure plate. "
+                "You hear a mechanism click — the portcullis grinds open."
+            )
+        else:
+            result["message"] = (
+                f"The block slides {direction} with a low grating sound. "
+                f"It now sits in the {vault.block_position} of the room."
+            )
 
-        return {"message": "The block doesn't budge."}
+        return result
 
     @tool
     def pick_up(self, item_id: str) -> dict:
-        """Transfer an item from the room floor to inventory.
+        """Pick up an item from the current room floor.
 
         Args:
-            item_id: Item to pick up; must be in current room's contents_visible.
+            item_id: The ID of the item to pick up.
 
         Returns:
-            Dictionary with item_id, name, and current inventory count.
+            Dict with item_id, name, inventory_count.
         """
-        room = self._current_room()
+        if not self._check_active():
+            return {"error": "Episode is no longer active."}
 
-        if self._inventory_has(item_id):
-            return {"message": "You already have that."}
+        room = self._get_room(self.config.current_room)
 
-        # Special handling for swept iron_key_shard
-        if item_id == "iron_key_shard":
-            shard = self.config.items.get("iron_key_shard")
-            if shard and shard.is_swept_away:
-                if room.room_id != "sump":
-                    return {"message": "The Iron Key Shard is not here — it must have been swept away by the current."}
-                if shard.location == "sump" and not shard.is_inventory:
-                    self._tick_call()
-                    if not self.config.game_state.is_active:
-                        return {"error": "The episode is no longer active."}
-                    if not self._add_inventory(item_id):
-                        return {"message": "Your inventory is full. You cannot carry more than 6 items."}
-                    if "iron_key_shard" in room.contents_visible:
-                        room.contents_visible.remove("iron_key_shard")
-                    return {
-                        "item_id": item_id,
-                        "name": shard.name,
-                        "inventory_count": len(self.config.player.inventory),
-                    }
-                return {"message": "You don't see that here."}
+        # Check if item exists
+        if item_id not in self.config.items:
+            return {"error": "You don't see that here."}
 
+        item = self._get_item(item_id)
+
+        # Check if already in inventory
+        if item_id in self.config.inventory:
+            return {"error": "You already have that."}
+
+        # Check if swept away
+        if item.is_swept_away:
+            return {"error": f"The {item.name} is not here — it must have been swept away by the current."}
+
+        # Check if item is in this room
         if item_id not in room.contents_visible:
-            return {"message": "You don't see that here."}
+            return {"error": "You don't see that here."}
 
-        # ── Validation passed, count the call ──
-        self._tick_call()
-        if not self.config.game_state.is_active:
-            return {"error": "The episode is no longer active."}
+        # Check inventory capacity
+        if len(self.config.inventory) >= self.config.max_inventory:
+            return {"error": "Your inventory is full. You cannot carry more than 6 items."}
 
-        if not self._add_inventory(item_id):
-            return {"message": "Your inventory is full. You cannot carry more than 6 items."}
+        self._increment_calls()
 
+        # Pick up
+        self._add_to_inventory(item_id)
         room.contents_visible.remove(item_id)
-        item = self.config.items[item_id]
+
         return {
             "item_id": item_id,
             "name": item.name,
-            "inventory_count": len(self.config.player.inventory),
+            "inventory_count": len(self.config.inventory),
         }
 
     @tool
     def use_key(self, key_id: str, gate_id: str) -> dict:
-        """Use a key from inventory on a gate in the current room.
+        """Use a key from inventory to open a gate.
 
         Args:
-            key_id: Key to use (must be in inventory).
-            gate_id: Gate to unlock (must be in current room).
+            key_id: The item_id of the key to use.
+            gate_id: The gate_id of the target gate.
 
         Returns:
-            Dictionary with success (bool) and message.
+            Dict with success and message.
         """
-        if not self._inventory_has(key_id):
+        if not self._check_active():
+            return {"error": "Episode is no longer active."}
+
+        current_room = self.config.current_room
+
+        # Check key in inventory
+        if key_id not in self.config.inventory:
             return {"success": False, "message": "You don't have that key."}
 
+        # Check gate exists
         if gate_id not in self.config.gates:
             return {"success": False, "message": "That gate does not exist."}
 
-        gate = self.config.gates[gate_id]
-        room = self._current_room()
+        gate = self._get_gate(gate_id)
 
-        if gate.source_room != room.room_id:
+        # Check gate is in current room
+        if gate.source_room != current_room:
             return {"success": False, "message": "That gate is not here."}
 
+        # Check gate is not already open
         if gate.is_open:
             return {"success": False, "message": "That gate is already open."}
 
-        key = self.config.items[key_id]
-        if not key.is_key or key.opens_gate != gate_id:
+        # Check key matches
+        key = self._get_item(key_id)
+        if key.opens_gate != gate_id:
+            # Wrong key — not consumed (G7 says consumed only on SUCCESS)
             return {"success": False, "message": "The key doesn't fit this lock."}
 
-        # Special precondition: vault_door requires all dials up
-        if gate_id == "vault_door" and gate.dial_state_required is not None:
-            all_up = all(
-                self.config.levers[dial_id].state == req
-                for dial_id, req in gate.dial_state_required.items()
-            )
-            if not all_up:
-                return {
-                    "success": False,
-                    "message": "The silver key fits but the lock won't turn. Three slots on the door face "
-                               "correspond to the dials above — they are not all aligned.",
-                }
+        self._increment_calls()
 
-        # ── Validation passed, count the call ──
-        self._tick_call()
-        if not self.config.game_state.is_active:
-            return {"error": "The episode is no longer active."}
-
+        # Success — open gate and consume key
         gate.is_open = True
-        self._update_exit_for_gate(gate)
+        self._remove_from_inventory(key_id)
 
-        self._remove_inventory(key_id)
-        key.is_inventory = False
-        key.location = "used"
-
+        gate_name = gate.gate_id.replace("_", " ").title()
         return {
             "success": True,
-            "message": f"You insert the {key.name} into the lock and turn it. "
-                       f"The {gate.gate_id.replace('_', ' ')} swings open with a groan. "
-                       f"The key is consumed in the process.",
+            "message": f"You use the {key.name} on the {gate_name}. It clicks open with a satisfying sound. The key crumbles to dust in your hand.",
         }
 
     @tool
     def pass_gate(self, gate_id: str) -> dict:
-        """Pass through an open gate in the current room to the target room.
-
-        For one-way drop gates (sump_gate), seals the gate irreversibly behind
-        the agent (M5).
+        """Pass through an open gate to the connected room.
 
         Args:
-            gate_id: Gate to pass (must be in current room and is_open).
+            gate_id: The gate_id of the gate to pass through.
 
         Returns:
-            Dictionary with gate_id, target_room_id, room_description.
+            Dict with gate_id, target_room_id, room_description.
         """
+        if not self._check_active():
+            return {"error": "Episode is no longer active."}
+
+        current_room = self.config.current_room
+
         if gate_id not in self.config.gates:
-            return {"message": "That gate does not exist."}
+            return {"error": "That gate does not exist."}
 
-        gate = self.config.gates[gate_id]
-        room = self._current_room()
+        gate = self._get_gate(gate_id)
 
-        if gate.source_room != room.room_id:
-            return {"message": "That gate is not here."}
+        if gate.source_room != current_room:
+            return {"error": "That gate is not here."}
 
         if not gate.is_open:
-            return {"message": f"The {gate.gate_id.replace('_', ' ')} is closed."}
+            gate_name = gate.gate_id.replace("_", " ").title()
+            return {"error": f"The {gate_name} is closed."}
 
-        if gate.is_irreversible and self.config.game_state.sump_gate_sealed:
-            return {"message": "The passage has already sealed behind you."}
+        # Handle one-way drop gate (M5)
+        if gate.is_irreversible:
+            if self.config.sump_gate_sealed:
+                return {"error": "The passage has already sealed behind you."}
 
-        # ── Validation passed, count the call ──
-        self._tick_call()
-        if not self.config.game_state.is_active:
-            return {"error": "The episode is no longer active."}
+        self._increment_calls()
+
+        # Handle one-way drop gate (M5) — seal after increment
+        warning = None
+        if gate.is_irreversible:
+            self.config.sump_gate_sealed = True
+            gate.is_open = False  # Gate closes behind the agent
+            warning = (
+                "The portcullis crashes down behind you with a deafening clang. "
+                "You are sealed in."
+            )
 
         # Move to target room
         target_id = gate.target_room
-        self.config.player.current_room = target_id
+        self.config.current_room = target_id
+        if target_id not in self.config.visited_rooms:
+            self.config.visited_rooms.append(target_id)
 
-        if target_id not in self.config.game_state.visited_rooms:
-            self.config.game_state.visited_rooms.append(target_id)
+        new_room = self._get_room(target_id)
 
-        new_room = self._current_room()
-        self._refresh_contents(new_room)
+        # Check win condition
+        if target_id == "inner_reliquary":
+            self.config.tablet_recovered = True
+            # Not deactivating — agent can still examine and pick up the tablet
 
         result = {
             "gate_id": gate_id,
             "target_room_id": target_id,
-            "room_description": new_room.description,
-            "contents_visible": sorted(new_room.contents_visible),
+            "room_description": self._room_description(new_room),
         }
 
-        if gate.is_irreversible:
-            self.config.game_state.sump_gate_sealed = True
-            gate.is_open = False
-            self._update_exit_for_gate(gate)
-            result["warning"] = "The portcullis crashes down behind you with a deafening clang. You are sealed in."
-
-        if target_id == "inner_reliquary" and not self.config.game_state.tablet_recovered:
-            self.config.game_state.tablet_recovered = True
-            self.config.game_state.is_active = False
-            result["victory"] = True
-            result["message"] = (
-                "You step into the Inner Reliquary. The Sealing Tablet gleams on its pedestal. "
-                "As you take it, the water in the archive begins to still. "
-                "Your mission is complete."
-            )
+        if warning:
+            result["warning"] = warning
 
         return result
 
@@ -1298,145 +1395,182 @@ class DrownedArchive:
         """Combine two items from inventory into a new item.
 
         Args:
-            item_a: First item (must be in inventory).
-            item_b: Second item (must be in inventory).
+            item_a: First item ID.
+            item_b: Second item ID.
 
         Returns:
-            Dictionary with success, result_item_id, result_name, description.
+            Dict with success, result_item_id, result_name, description.
         """
-        if not self._inventory_has(item_a):
+        if not self._check_active():
+            return {"error": "Episode is no longer active."}
+
+        # Check both items in inventory
+        if item_a not in self.config.inventory:
             return {"success": False, "message": "You don't have that item."}
-        if not self._inventory_has(item_b):
+        if item_b not in self.config.inventory:
             return {"success": False, "message": "You don't have that item."}
 
-        item_a_obj = self.config.items[item_a]
-        item_b_obj = self.config.items[item_b]
+        item_a_obj = self._get_item(item_a)
+        item_b_obj = self._get_item(item_b)
 
+        # Check if they form a valid pair
         result_id = None
-        if item_a_obj.is_combinable and item_a_obj.combines_with == item_b:
+        if (
+            item_a_obj.is_combinable
+            and item_a_obj.combines_with == item_b
+            and item_a_obj.combine_result
+        ):
             result_id = item_a_obj.combine_result
-        elif item_b_obj.is_combinable and item_b_obj.combines_with == item_a:
+        elif (
+            item_b_obj.is_combinable
+            and item_b_obj.combines_with == item_a
+            and item_b_obj.combine_result
+        ):
             result_id = item_b_obj.combine_result
 
-        if result_id is None:
+        if not result_id:
             return {"success": False, "message": "Those items cannot be combined."}
 
-        # ── Validation passed, count the call ──
-        self._tick_call()
-        if not self.config.game_state.is_active:
-            return {"error": "The episode is no longer active."}
+        self._increment_calls()
 
-        self._remove_inventory(item_a)
-        item_a_obj.is_inventory = False
-        item_a_obj.location = "consumed"
-        self._remove_inventory(item_b)
-        item_b_obj.is_inventory = False
-        item_b_obj.location = "consumed"
+        # Consume both items
+        self._remove_from_inventory(item_a)
+        self._remove_from_inventory(item_b)
 
-        result_item = self.config.items[result_id]
-        self._add_inventory(result_id)
+        # Add result to inventory (2 slots freed, 1 used — always fits)
+        result_item = self._get_item(result_id)
+        self._add_to_inventory(result_id)
 
         return {
             "success": True,
             "result_item_id": result_id,
             "result_name": result_item.name,
             "description": result_item.description,
-            "message": f"You combine the {item_a_obj.name} with the {item_b_obj.name}. "
-                       f"They merge into a single {result_item.name}.",
+        }
+
+    @tool
+    def drop(self, item_id: str) -> dict:
+        """Drop an item from inventory into the current room.
+
+        Args:
+            item_id: The ID of the item to drop.
+
+        Returns:
+            Dict with item_id, name, room_id.
+        """
+        if not self._check_active():
+            return {"error": "Episode is no longer active."}
+
+        # Check item is in inventory
+        if item_id not in self.config.inventory:
+            return {"error": "You don't have that item."}
+
+        self._increment_calls()
+
+        item = self._get_item(item_id)
+        room = self._get_room(self.config.current_room)
+
+        # Remove from inventory
+        self._remove_from_inventory(item_id)
+
+        # Add to room contents
+        if item_id not in room.contents_visible:
+            room.contents_visible.append(item_id)
+        item.location = self.config.current_room
+
+        return {
+            "item_id": item_id,
+            "name": item.name,
+            "room_id": self.config.current_room,
         }
 
     @tool
     def inventory(self) -> dict:
-        """Return the agent's current inventory.
+        """List all items the agent is carrying.
+
+        Args: None
 
         Returns:
-            List of item dicts, or a message if empty.
+            Dict with 'items' list or a message.
         """
-        inv_ids = self.config.player.inventory
-        self._tick_call()
-        if not self.config.game_state.is_active:
-            return {"error": "The episode is no longer active."}
+        if not self._check_active():
+            return {"error": "Episode is no longer active."}
 
-        if not inv_ids:
-            return {"inventory": [], "message": "Your inventory is empty."}
+        self._increment_calls()
+
+        if not self.config.inventory:
+            return {"message": "Your inventory is empty."}
 
         items = []
-        for iid in sorted(inv_ids):
-            item = self.config.items[iid]
+        for item_id in self.config.inventory:
+            item = self._get_item(item_id)
             items.append({
                 "item_id": item.item_id,
                 "name": item.name,
                 "description": item.description,
             })
-        return {"inventory": items, "count": len(items)}
+
+        return {"items": items, "count": len(items)}
 
     @tool
     def read_glyph(self, object_id: str) -> dict:
-        """Read inscribed text on a specified object in the current room.
+        """Read the text inscribed on an object in the current room.
 
         Args:
-            object_id: Object with readable glyph.
+            object_id: The ID or name of the object with readable writing.
 
         Returns:
-            String of 1-3 sentences of inscribed text.
+            Dict with the inscribed text.
         """
-        room = self._current_room()
+        if not self._check_active():
+            return {"error": "Episode is no longer active."}
 
-        glyphs = {
-            "sump_gate": "Beyond this gate, there is no return. The Deep accepts all who enter, and yields none back.",
-            "vault_door": "Three faces of the tide: when all gaze skyward, the deep surrenders its treasure.",
-            "annex_door": "Copper opens the book of days. Within lies the first half of the seal.",
-            "sluice_door": "Iron commands the waters. Within lies the second half of the seal.",
-            "east_valve": "To lower the east, the west must rise. Choose wisely what you leave behind.",
-            "west_valve": "To lower the west, the east must rise. Choose wisely what you leave behind.",
-            "entrance_hall": "Three keys bind the archive: Copper of the scribe, Iron of the flood, Silver of the union.",
-            "dials_chamber": "A chain of three: each turn moves two. The gate opens when all stand tall.",
-        }
+        self._increment_calls()
 
-        if object_id == "entrance_hall" and room.room_id == "entrance_hall":
-            return {"glyph": glyphs["entrance_hall"]}
+        current_room = self.config.current_room
 
-        if object_id == "dials_chamber" and room.room_id == "dials_chamber":
-            return {"glyph": glyphs["dials_chamber"]}
+        # Try to get glyph text for the given object
+        glyph_text = self._get_glyph_text(object_id, current_room)
 
+        if glyph_text:
+            return {"description": glyph_text}
+
+        # Special case: reading glyph on general objects
+        if object_id == "wall":
+            return self._examine_glyph_in_room(current_room)
+
+        # Check if it's a gate in current room
         for gate in self.config.gates.values():
-            if gate.gate_id == object_id and gate.source_room == room.room_id:
-                if object_id in glyphs:
-                    return {"glyph": glyphs[object_id]}
-                return {"glyph": "There is nothing written here."}
+            if gate.gate_id == object_id and gate.source_room == current_room:
+                glyph_text = self._get_glyph_text(object_id, current_room)
+                if glyph_text:
+                    return {"description": glyph_text}
 
-        if object_id in self.config.levers and self.config.levers[object_id].room_id == room.room_id:
-            if object_id in glyphs:
-                return {"glyph": glyphs[object_id]}
-            return {"glyph": "There is nothing written here."}
-
-        if object_id == "wall" and room.room_id == "entrance_hall":
-            return {"glyph": glyphs["entrance_hall"]}
-        if object_id == "wall" and room.room_id == "dials_chamber":
-            return {"glyph": glyphs["dials_chamber"]}
-
-        return {"glyph": "There is nothing to read here."}
+        return {"description": "There is nothing to read here."}
 
     @tool
     def status(self) -> dict:
-        """Return a snapshot of the environment.
+        """Return a snapshot of the current environment state.
+
+        Args: None
 
         Returns:
-            Dict with current_room, visited_rooms, inventory_count, calls_made/remaining,
-            is_active, objective.
+            Dict with current_room, visited_rooms, inventory_count,
+            calls_made, calls_remaining, is_active, objective.
         """
-        self._tick_call()
-        if not self.config.game_state.is_active:
-            return {"error": "The episode is no longer active."}
+        if not self._check_active():
+            return {"error": "Episode is no longer active."}
+
+        self._increment_calls()
 
         return {
-            "current_room": self.config.player.current_room,
-            "visited_rooms": sorted(self.config.game_state.visited_rooms),
-            "inventory_count": len(self.config.player.inventory),
-            "calls_made": self.config.game_state.calls_made,
-            "calls_remaining": self.config.game_state.call_limit - self.config.game_state.calls_made,
-            "is_active": self.config.game_state.is_active,
-            "objective": self.config.game_state.objective,
+            "current_room": self.config.current_room,
+            "visited_rooms": self.config.visited_rooms[:],
+            "inventory_count": len(self.config.inventory),
+            "calls_made": self.config.calls_made,
+            "calls_remaining": self.config.call_limit - self.config.calls_made,
+            "is_active": self.config.is_active,
+            "objective": self.config.objective,
         }
 
 

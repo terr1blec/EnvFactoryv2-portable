@@ -1,801 +1,853 @@
-## 1. Existing-Environment Analysis
+# 1. Existing-Environment Analysis
 
-### What is already covered (both in domain: travel)
+The travel domain currently has two environments:
 
-| Environment | Coverage |
-|---|---|
-| **FlightBooking** | Full airline booking lifecycle: search aircraft → routes → flights → fare offers → price verification → passenger creation → booking → ancillaries → payment → ticketing → cancellation → changes. Entities: Aircraft, Airport, Airline, Route, Flight, FareClass, FlightOffer, Passenger, Booking, Payment, AncillaryService, CancellationQuote. |
-| **HotelBooking** | Full GDS-connected hotel booking lifecycle: destination search → hotel/room/rate discovery → priced quotes → booking → guest management → modifications (dates/board) → cancellation with tiered penalties → asynchronous supplier confirmations. Entities: Destination, Hotel, RoomType, BoardType, RatePlan, CancellationPolicy, RateOffer, Guest, Booking, BookedRoom, CancellationQuote. |
+| Environment | Core Function | Coverage |
+|---|---|---|
+| **FlightHub** | Flight search, pricing, ancillaries, booking, ticketing, cancellation (Amadeus GDS). | Full lifecycle — search → price → book → ticket → cancel/manage. |
+| **HotelBooking** | Hotel search by destination, rate-check, booking, voucher, cancellation (B2B hotel workflow). | Full lifecycle — search rates → check → book → modify/cancel → voucher. |
 
-### Coverage gaps identified
+**Gaps identified:**
 
-1. **Counterpart gap** — The natural third pillar of travel is **Car Rental**. Flights get you there, hotels give you a place to stay, car rental lets you explore. Yet no car rental environment exists. It is the most glaring omission in the travel domain.
+1. **Natural Third Pillar — Car Rental.** Flights + Hotels + Cars is the classic travel triad. Every major GDS (Amadeus, Travelport/Sabre) offers a car rental vertical alongside air and hotel. There is no car rental environment yet.
 
-2. **Adjacent-system gaps** — Travel Insurance, Airport Transfers/Shuttles, Tour/Excursion booking, Trip Packaging (flight+hotel+car bundles), and Traveler Loyalty/Rewards are all adjacent but absent.
+2. **Counterparts missing.** Both existing systems are search-and-book. Neither covers post-rental lifecycle items like pickup/dropoff logistics, fuel policy, mileage, insurance/waivers, additional drivers, young-driver surcharges, equipment extras (GPS, child seats), or cross-border restrictions — all core to car rental.
 
-3. **Domain coverage gaps** — All existing environments are exclusively in **travel**. No environments exist for finance, energy, health, legal, business, security, gaming, or other available domains. This is a strategic gap, but an entirely new domain would lack the familiar touchpoints of the existing travel ecosystem.
+3. **Adjacent systems missing.** No ground transportation (trains, buses, transfers), no travel insurance, no activities/tours. Car rental is the most natural adjacency since it shares the same booking pattern (date/location/availability → offer → price → booking → cancellation) and the same distribution channels (GDSs).
 
-4. **Complexity gaps within travel** — The existing environments are already quite sophisticated. However, car rental introduces unique complexities not present in flight or hotel booking: vehicle classification (ACRISS 4-character codes), insurance tiers (CDW/LDW/PAI/SLI), fuel policies (full-to-full vs. prepaid), mileage limitations, age-related surcharges, additional drivers, one-way drop fees, security deposits, and specialized equipment (child seats, GPS, ski racks, toll passes).
+4. **Complexity gap.** Car rental offers a *different* kind of complexity from flights and hotels — fewer price components but more *policy-driven* rules: age brackets with surcharges, fuel policies, mileage limits, insurance coverage tiers, one-way rental fees, equipment availability constraints, and credit card guarantee requirements.
 
----
+# 2. Proposed Research Directions
 
-## 2. Proposed Research Directions
+## Direction A: CarRental — A GDS-inspired car rental booking platform
+- **Domain:** travel
+- **What it does:** Search for rental vehicles by location and dates, view detailed pricing with coverage options and equipment, create bookings with driver details and payment guarantee, manage reservations (retrieve, modify, add drivers/equipment, cancel).
+- **Why valuable:** The natural third pillar after flights and hotels. Every major GDS (Amadeus Car Enterprise, Travelport Vehicle, Sabre Cars) has a car rental API. It introduces a different complexity model — policy-driven rules (age, fuel, mileage, insurance) rather than itinerary-driven complexity. It also integrates naturally with FlightHub (flight number + car pickup).
 
-### Direction A: CarRental (Travel)
-The natural third pillar of travel. Real-world APIs are mature and well-documented (Expedia Rapid Car API, Booking.com Car Rentals API, Travelport Universal API, SkyScanner Car Hire API). Unique complexities set it apart from flight and hotel booking.
+## Direction B: TravelInsurance — Ancillary insurance products for trip protection
+- **Domain:** travel / finance
+- **What it does:** Search for insurance policies covering trip cancellation, medical, baggage, and flight delays. Quote, bind, and manage policies.
+- **Why valuable:** A natural add-on sold alongside flights and hotels; introduces actuarial complexity (risk scoring, coverage tiers, exclusion handling, claims).
 
-### Direction B: UtilityBilling (Energy)
-An energy utility management system with meters, tariffs, billing cycles, smart metering, consumption forecasting, and outage management. Domain is entirely new, offering fresh complexity. However, the API landscape is fragmented (Oracle Utilities, UtilityAPI) and less standardized than travel APIs.
+## Direction C: RailBooking — Train ticket booking across operators
+- **Domain:** travel
+- **What it does:** Search train schedules between stations, book tickets with seat selection, manage reservations.
+- **Why valuable:** Ground transportation adjacency with different pricing (dynamic vs fixed), class-of-service, and station geography.
 
-### Direction C: ClinicScheduling (Health)
-A healthcare provider scheduling system with practitioners, appointment slots, patient registration, insurance verification, telemedicine, and referral management. The FHIR-based APIs (Medplum, NHS Booking API) provide good standards, but regulatory and privacy requirements would dominate the complexity.
+## COMMITTED DIRECTION: CarRental
 
-### Committed Direction: **CarRental**
+Car rental is chosen because:
+- It is the most obvious counterpart — the third pillar after flights and hotels.
+- It has well-documented GDS API specifications (Amadeus, Travelport, Sabre, Booking.com Demand API, Duffel, Expedia Rapid) that provide a real-world foundation.
+- It introduces a fresh complexity model centered on *policy rules* (age, fuel, mileage, insurance) rather than the itinerary-segment model of flights or the room-rate model of hotels.
+- It can wire into the existing travel ecosystem (airport codes, dates, travelers) without needing a new domain.
 
-**Rationale:**
-- **Natural fit with existing environments** — car rental is the missing piece that completes the travel trio (flight, hotel, car). Agents operating FlightBooking and HotelBooking can seamlessly transition to a familiar booking lifecycle.
-- **Rich, well-documented real-world APIs** — Expedia Group, Booking.com, Travelport, and Skyscanner all provide comprehensive car rental APIs with years of refinement. The ACRISS vehicle classification code system is an industry-wide standard.
-- **Unique complexity dimensions** — Car rental introduces complexity axes absent from flight/hotel: vehicle categorization, insurance/waiver options, fuel policies, mileage models, age restrictions, multi-driver scenarios, one-way rentals, security deposits, and specialized equipment. This creates a rich design space.
-- **Zero overlap** — No existing environment covers vehicles, depots, rental-specific pricing, or the unique operational rules of car rental.
+# 3. Overview
 
----
+**CarRental** models a GDS-powered car rental booking platform. The core flow is:
 
-## 3. Overview — CarRental
-
-**What it does:** A car rental booking platform connected to a Global Distribution System (GDS). Users search for available vehicles at pickup locations, compare rental offers from multiple vendors with full price breakdowns, select optional extras (insurance, equipment, additional drivers), create bookings, manage existing reservations, and cancel with penalty calculations.
+1. **Search** for available vehicles by pickup/dropoff location (airport or city), pickup/return dates, driver age, and optional filters (car category, supplier, transmission).
+2. **View details** on a specific offer — see pricing breakdown, included/excluded coverage (CDW/LDW/theft protection), fuel policy, mileage allowance, available equipment extras, and cancellation rules.
+3. **Check availability** — re-price the offer in real time (pricing may change between search and booking).
+4. **Book** — provide driver details, select coverage level, add equipment/additional drivers, provide a credit card for guarantee, and confirm. Returns a booking with a confirmation number.
+5. **Manage** — retrieve, modify (change pickup location, add extras), or cancel the booking with applicable penalties.
 
 **Core resources and their relationships:**
+- A **Supplier** (rental company like Hertz, Avis, Enterprise) operates many **RentalLocations**.
+- Each location has a **Fleet** of **Vehicle** types classified by **ACRISS** code (e.g., CDAR = Compact, 4-door, Automatic, Air-con).
+- A **VehicleOffer** is a search result combining a vehicle, a time period, a supplier rate, and policy terms.
+- A **RentalBooking** is the confirmed reservation tying a vehicle, driver(s), coverage, equipment, and payment together.
 
-```
-Vendor (supplier) ── has many ──> Location (depot)
-Vendor ── has many ──> VehicleClass (ACRISS-coded vehicle category)
-VehicleClass ── available at ──> Location
-VehicleClass + Location + DateWindow ── produces ──> RentalOffer
-RentalOffer ── priced with ──> Rate (daily/weekly, mileage, fees, taxes)
-RentalOffer ── can include ──> InsuranceOption, EquipmentExtra
-RentalOffer ── booked as ──> Booking
-Booking ── has ──> PrimaryDriver, AdditionalDriver(s)
-Booking ── can have ──> EquipmentSelection(s), InsuranceSelection(s)
-Booking ── produces ──> CancellationQuote
-```
+# 4. Research Findings
 
----
+## GDS Car Rental APIs (Primary Authority Sources)
 
-## 4. Research Findings
+### Travelport Universal API — Vehicle Module
+- **VehicleSearchAvailabilityReq/Res**: Search by pickup/dropoff location codes (IATA airport or city), pickup/return dates+times. Returns up to 10 availability options with status (Available / Call / Closed). Supports modifiers: car type, features, vendor, preferred currency, corporate discount numbers.
+- **VehicleRulesReq/Res**: Get detailed rental terms for a specific vehicle/rate — mileage policy, fuel policy, deposit, insurance included, cross-border restrictions, driver requirements.
+- **VehicleCreateReservationReq/Res**: Book the vehicle. Requires BookingTraveler, VehicleDateLocation, Vehicle details (supplier code, class, transmission), rate tokens (InventoryToken, RateToken). Supports: loyalty cards, guarantee (credit card), special requests, flight arrival info, additional drivers, equipment.
+- **Key constraints**: Rate must be guaranteed or checked again at booking; rate match/variance (MandatoryRateMatch) can reject booking if price changed beyond a tolerance; Age surcharges determined by supplier, not GDS.
 
-### 4.1 Real-World API Landscape
+### Amadeus Cars & Transfers (Enterprise)
+- Search by pickup/dropoff location (IATA codes, addresses, geo-coordinates, Google Place IDs). Returns offers with vehicle details, service provider, quotation, extra services, equipment, cancellation rules, methods of payment.
+- Vehicle details: code (e.g., VAN), category (e.g., BU), description, seats, baggage capacity, image.
+- Quotation: monetaryAmount, currencyCode, base amount, discount, fees (AIRPORT, etc.), total taxes.
+- Extra services: code (EWT = extra wait time), itemId, quotation, isBookable, taxIncluded, includedInTotal.
+- Equipment: code (BBS = baby stroller), similar structure.
+- Cancellation rules: feeType (PERCENTAGE/AMOUNT), feeValue, metricType (DAYS/HOURS), metricMin/Max.
+- Booking: passengers (firstName, lastName, title, contacts, billingAddress), payment (method, creditCard with vendorCode, expiryDate, cvv), extraServices, equipment, connected segment (flight info).
 
-**Expedia Group Rapid Car API:**
-- RESTful endpoints: `GET /cars/availability` → `GET /cars/{id}/details` → `POST /payments` → `POST /itineraries/car` → `GET /itineraries/{id}/car` → `DELETE /itineraries/{id}/car`
-- Search parameters: pickup/dropoff time (ISO 8601), location (area radius + coords or airport code), driver_age, currency, country_code
-- Returns: up to 200 cars, each with vendor info, ACRISS code, passenger/luggage counts, mileage tracking, fuel_level policy, insurance coverage breakdown, rate details (daily_rate, totals inclusive/exclusive, due_at_booking, strikethrough pricing), cancel_penalties, optional_extras, policies
-- Insurance detail: included_collision_damage_waiver with deductible; supplemental insurance options
-- Booking requires: payment_token, affiliate_reference_id, primary_driver info (name, phone, email), flight_details (optional), traveler_loyalty_member_id, requested_extras
-- Manage: retrieve itinerary, cancel booking
+### Sabre Car Rental API
+- Search by city/airport code, pick-up/return dates. Returns: vendor code, rate code, vehicle type (ACRISS), total charge, mileage allowance (UNL = unlimited, or numeric), additional day/hour rates, commission, guarantee indicator.
+- Vehicle categories from the Sabre sample: ECAR (Economy), XXAR (Unknown/Intermediate).
+- EnhancedVehBookRQ/RS: Book with booking traveler info, payment, special equipment.
+- Modify Car Reservation API: retrieve/cancel/modify existing bookings.
 
-**Booking.com Car Rentals API (v3.2 Beta):**
-- Endpoints: `cars/search` → `cars/suppliers` → `cars/details` → `cars/availability` → `cars/terms-and-conditions` → `orders/preview` → `orders/create` → `orders/details/cars/live`
-- Features: 45,000 locations, 200+ suppliers in 150 countries, depot coordinates/opening hours, structured legal terms, optional extras
+### Booking.com Demand API — Cars (v3.2)
+- **/cars/search**: Route (pickup/dropoff locations+times), driver age, booker country, language, currency. Returns search_token, offers, car.id.
+- **/cars/availability**: Check live pricing with search_token + offer, returns full price breakdown, optional extras (products).
+- **/cars/terms-and-conditions**: Damage excess/deposit amounts, accepted cards, driver/licence requirements, mileage rules, insurance/waivers.
+- **/orders/preview**: Locks a booking snapshot. order_token expires in 15 minutes.
+- **/orders/create**: Driver details (name, address, email, phone), booker details, payment (card with timing: pay_online_now / pay_at_pickup).
+- **Key insight**: Search tokens expire after 90 minutes; order tokens expire after 15 minutes.
 
-**Travelport Universal API:**
-- VehicleSearch → VehicleDetails → VehicleRules → VehicleCreateReservation
-- Supports: age-based surcharge (DriverInfo @Age), rate variance check (@MandatoryRateMatch, @RateVariance), loyalty cards, flight arrival info, special requests, guarantee/credit card, pickup/dropoff at different locations
-- Rules: PayNow/PayLater attributes, one-way drop charge, mandatory rate match with tolerance percentage
+### Duffel Car API
+- Quote → Booking flow. Booking schema: base_amount, total_amount, car (code=ACRISS, name, category, transmission, fuel, air_conditioning, max_passengers, baggage), driver, pickup/dropoff locations with opening hours, status (confirmed/cancelled), charges (insurance fee, one-way fee), conditions (cancellation policy, fuel policy), mileage, payment_type (postpaid/guarantee/prepaid), reference.
+- Cancel booking: POST to /cars/bookings/{id}/actions/cancel.
+- **Key entities**: CarBooking, CarQuote, Car (with ACRISS code), Driver, Location, Supplier.
 
-### 4.2 ACRISS Vehicle Classification System
+## Car Classification (ACRISS Standard)
 
-The industry standard 4-character code:
-
-| Position | Meaning | Examples |
+The ACRISS code is a 4-character standard:
+| Position | Meaning | Example Values |
 |---|---|---|
-| Char 1 — Category | Size/class | M=Mini, E=Economy, C=Compact, I=Intermediate, S=Standard, F=Fullsize, P=Premium, L=Luxury, O=Oversize, X=Special |
-| Char 2 — Type | Body style | B=2-3 Door, C=2/4 Door, D=4-5 Door, W=Wagon, F=SUV, G=Crossover, V=Van, S=Sport, T=Convertible, P=Pickup |
-| Char 3 — Transmission/Drive | Gear + drive | M=Manual 2WD, A=Auto 2WD, N=Manual 4WD, B=Auto 4WD, C=Manual AWD, D=Auto AWD |
-| Char 4 — Fuel/AC | Fuel type + AC | R=Unspecified with AC, N=Unspecified no AC, D=Diesel AC, H=Hybrid, E=Electric, V=Petrol AC, Z=Petrol no AC |
+| 1 — Category | Size/price tier | M=Mini, E=Economy, C=Compact, I=Intermediate, S=Standard, F=Fullsize, P=Premium, L=Luxury, O=Oversize, X=Special |
+| 2 — Type | Body style | B=2-3 door, C=2/4 door, D=4-5 door, W=Wagon, F=SUV, V=Passenger Van, S=Sport, T=Convertible, P=Pickup, G=Crossover |
+| 3 — Transmission/Drive | Drivetrain | M=Manual 2WD, A=Auto 2WD, N=Manual 4WD, B=Auto 4WD, C=Manual AWD, D=Auto AWD |
+| 4 — Fuel/AC | Fuel + AC | R=Petrol/AC, N=Petrol/No AC, D=Diesel/AC, Q=Diesel/No AC, H=Hybrid/AC, I=Hybrid Plug-in/AC, E=Electric, C=Electric |
 
-Example: `IFAR` = Intermediate, SUV, Auto 2WD, Unspecified fuel with AC (e.g., Nissan Rogue).
+Example: **CDAR** = Compact, 4-5 door, Auto 2WD, Petrol + AC. This is the most common rental car class.
 
-**Elite categories** (N, H, J, R, G, U, W) denote higher-specification vehicles of similar size.
+## Rental Insurance / Coverage Types
 
-### 4.3 Rental Insurance Types
-
-| Code | Name | What it covers |
+| Coverage | Code | Description |
 |---|---|---|
-| CDW | Collision Damage Waiver | Damage to rental vehicle (waives right to charge for collision damage, typically with deductible/excess) |
-| LDW | Loss Damage Waiver | CDW + theft protection |
-| SLI/ALI | Supplemental/Additional Liability Insurance | Damage/injury to others and property (third-party liability extension) |
-| PAI | Personal Accident Insurance | Medical expenses for driver and passengers |
-| PEI | Personal Effects Insurance | Theft of personal belongings from the rental car |
-| TP | Theft Protection | Reduces theft-related excess |
-| SCDW | Super CDW | Reduces CDW deductible to zero |
-| Roadside | Roadside Assistance | Covers call-out fees for non-mechanical issues |
+| Collision Damage Waiver | CDW | Waives repair cost for collision damage (excess/deductible applies) |
+| Loss Damage Waiver | LDW | Like CDW but also covers theft |
+| Super CDW/LDW | SCDW/SLDW | Reduced or zero deductible |
+| Supplemental Liability Insurance | SLI/ALI | Third-party liability above statutory minimum |
+| Personal Accident Insurance | PAI | Medical coverage for driver/passengers |
+| Personal Effects Coverage | PEC | Covers theft of personal belongings |
+| Roadside Assistance | RAP/RSN | Towing, flat tire, lockout, battery jump |
 
-### 4.4 Fuel Policies
+## Fuel Policies
 
-| Policy | Description |
-|---|---|
-| Full-to-Full | Pick up full, return full. Most common and fairest. |
-| Full-to-Empty | Pick up full, pay for full tank upfront, return empty (no refund for unused fuel). |
-| Same-to-Same | Return at same level as pickup (checked on paperwork). |
-| Prepaid Fuel | Prepay for a full tank; no need to refill. |
+| Policy | Pickup | Return | Best For |
+|---|---|---|---|
+| Full-to-Full (FTF) | Full tank | Full tank | Most transparent; you fill before return |
+| Same-to-Same (STS) | Tank level X | Same level X | Short rentals; avoid refueling hassle |
+| Full-to-Empty (FTE) | Full tank | Empty | Prepaid fuel; no need to refuel (but expensive) |
+| Prepaid Fuel | Full tank | Any | Pay upfront for full tank at lower rate; no refund if returned full |
 
-### 4.5 Age and Driver Policies
+## Mileage Policies
+- **Unlimited mileage**: No per-mile charge; most common in North America from major suppliers.
+- **Limited mileage**: Daily allowance (e.g., 100-200 miles/day or 250 km/day); excess per mile/km charged.
+- **Per-day/Per-rental**: Some European suppliers offer a total mileage cap for the rental period.
 
-- **Minimum age**: typically 21 (25 for some premium/luxury vehicles); 18 in NY and MI.
-- **Young driver surcharge**: $15–$35/day for drivers under 25.
-- **Maximum age**: some suppliers limit to 70–75 for certain vehicle categories.
-- **Additional drivers**: 1-2 additional drivers allowed; fee of ~$10–$15/day, often capped per rental. Spouse may be free in some US states.
-- **Age for additional drivers**: typically 25+ (or 21+ with surcharge).
+## Age Restrictions and Young Driver Surcharges
+- **Typical minimum age**: 21 (US) / 18 (some US states) / 21 (Europe varies).
+- **Young driver surcharge**: Applied to drivers aged 21-24 (sometimes up to 29). Surcharge can be $15-35/day.
+- **Senior driver surcharge**: Some suppliers apply surcharge for drivers over 70.
+- **License held**: Minimum 1 year (sometimes 2-3 years for premium/luxury vehicles).
 
-### 4.6 Optional Extras / Special Equipment (ACRISS codes)
+## Additional Drivers
+- Most rentals allow 1-3 additional drivers.
+- Additional driver fee per day/person.
+- Spouse/partner sometimes included free.
+- All must be present at pickup with valid license.
 
-| Code | Item | Typical daily cost |
-|---|---|---|
-| ADD | Additional Driver | $10–$15/day |
-| NAV / NVS | Navigation System (handheld / built-in) | $10–$15/day |
-| CSB / CSI / CST | Child Seats (various age ranges) | $10–$15/day |
-| SKR | Ski Rack | $5–$10/day |
-| TOL | Toll Pass / Tag | $3–$10/day (plus usage) |
-| WIF | Wi-Fi Access | $10–$15/day |
-| CSR | Satellite/Digital Radio | $3–$5/day |
-| SNP | Snow Packs | varies |
-| CBF | Cross Border Fee Pass | flat fee |
+## Common Equipment Extras (ACRISS Special Equipment Codes)
+- **NAV** — Navigation system (handheld)
+- **NVS** — Navigation system (built-in)
+- **CSI** — Child seat infant (0-12mo/0-13kg)
+- **CSB** — Child seat baby (1-3yr/9-18kg)
+- **CST** — Child seat booster (4-7yr/15-30kg)
+- **CBS** — Booster seat (<135cm/<12yr)
+- **BBS** — Baby stroller/push chair
+- **ADD** — Additional driver
+- **SKR** — Ski rack
+- **SNO** — Snow chains
+- **WIF** — Wi-Fi access
+- **TOL** — Toll payment tag/pass
+- **CBF** — Cross-border fee pass
+- **MCE** — Mobility service card EV
 
-### 4.7 Pricing and Fees Structures
+# 5. Entities
 
-- **Daily rate** — base cost per day (often decreases for longer rentals)
-- **Weekly rate** — may be cheaper than 7× daily rate
-- **Mileage**: Unlimited, Limited (e.g., 100 free miles/day, then $0.30–$0.60 per extra mile), or mileage package
-- **One-way drop fee**: if dropoff location differs from pickup
-- **After-hours fee**: picking up or dropping off outside business hours
-- **Airport concession fee**: % added when renting at airport locations
-- **Vehicle license fee**: varies by state/country
-- **Security deposit hold**: $200–$500 on credit card (can be up to $3,000 for luxury/prestige)
-- **Late return fee**: often an extra day's charge plus $12/day penalty
-- **Refueling charge**: if car returned not full, charged at premium per-gallon rate
-
-### 4.8 Cancellation Policies
-
-- **Prepaid (Pay Now)**: Free cancellation up to 24–48 hours before pickup; after that, partial or no refund. Typical: 100% refund >24h, 50% 24-6h, 0% <6h or no-show.
-- **Pay Later**: Generally free cancellation up to 48 hours or 24 hours before pickup.
-- **Non-refundable rates**: Some deeply discounted rates are non-refundable from the moment of booking.
-
----
-
-## 5. Entities
-
-### Location
-**Purpose:** Represents a physical depot/rental counter where vehicles can be picked up or dropped off.
-
-| Field | Type | Constraints | Default | Description |
+## Supplier
+Represents a car rental company (vendor/brand).
+| Field | Type | Default | Constraints | Description |
 |---|---|---|---|---|
-| location_id | integer | PK, auto | — | Internal location identifier |
-| location_code | string | 3-char alphanumeric | — | Supplier's location code (e.g., "LAS01") |
-| name | string | Max 200 chars | — | Location name (e.g., "Las Vegas Airport") |
-| address_line_1 | string | Max 100 chars | — | Street address |
-| city | string | Max 50 chars | — | City |
-| state_province | string | Max 50 chars, nullable | — | State or province |
-| postal_code | string | Max 20 chars, nullable | — | Postal/ZIP code |
-| country_code | string | ISO 3166-1 alpha-2 | — | Country code |
-| latitude | float | -90 to 90 | — | Decimal latitude |
-| longitude | float | -180 to 180 | — | Decimal longitude |
-| location_type | string | enum: AIRPORT, CITY, RAIL_STATION, HOTEL | "CITY" | Type of location |
-| airport_code | string | 3-letter IATA, nullable | — | Airport code if location_type=AIRPORT |
-| vendor_code | string | FK to Vendor | — | Which vendor operates this location |
-| opening_hours | string | Free-text | "09:00-17:00" | General opening hours description |
-| is_active | boolean | — | true | Whether this location is currently in service |
+| code | string | — | 2-3 uppercase alphanumeric | IATA/Supplier code (e.g., "ZE"=Hertz, "ZD"=Avis, "ZT"=Enterprise, "ZS"=Sixt) |
+| name | string | — | max 100 chars | Full brand name |
+| logo_url | string | null | URL format | Brand logo image URL |
+| participation_level | string | "B" | enum: A, B, C, D | GDS participation level (A=full automation, B=automated, C=manual, D=no participation) |
+| phone_number | string | null | E.164 format | Customer service phone |
+| website | string | null | URL format | Company website |
 
-### Vendor
-**Purpose:** A car rental supplier/brand (Hertz, Avis, Enterprise, Sixt, etc.).
-
-| Field | Type | Constraints | Default | Description |
+## RentalLocation
+A branch/desk where vehicles can be picked up or dropped off.
+| Field | Type | Default | Constraints | Description |
 |---|---|---|---|---|
-| vendor_code | string | 2-3 char code (PK) | — | IATA-like vendor code (e.g., "ZI" for Avis, "ZE" for Sixt) |
-| name | string | Max 100 chars | — | Full vendor name |
-| image_url | string | URL, nullable | — | Logo image URL |
-| is_active | boolean | — | true | Whether vendor is currently bookable |
+| code | string | — | 3-4 alphanumeric | Location code (e.g., "DFW01" for Dallas/Fort Worth terminal 1) |
+| name | string | — | max 100 chars | Location description (e.g., "Dallas/Fort Worth Airport Terminal A") |
+| supplier_code | string | — | FK → Supplier.code | Supplier operating this location |
+| location_type | string | "AIRPORT" | enum: AIRPORT, CITY, DOWNTOWN, SUBURBAN, HOTEL, RAIL_STATION, OFF_AIRPORT | Counter location type |
+| address_line | string | — | max 200 chars | Street address |
+| city | string | — | max 100 chars | City name |
+| country_code | string | — | ISO 3166-1 alpha-2 | Country |
+| latitude | float | null | -90 to 90 | GPS latitude |
+| longitude | float | null | -180 to 180 | GPS longitude |
+| phone_number | string | null | E.164 | Location phone |
+| opening_hours | dict | null | {mon_fri: {open, close}, sat, sun} | Regular operating hours in local time |
+| airport_code | string | null | IATA 3-letter code (if airport) | Associated airport (e.g., "DFW") |
+| shuttle_info | string | null | max 200 chars | "Shuttle to terminal" or "On-airport walking distance" |
 
-### VehicleClass
-**Purpose:** A vehicle category defined by an ACRISS code, with standardized characteristics.
-
-| Field | Type | Constraints | Default | Description |
+## Vehicle
+A car model/type available for rent, classified by ACRISS code.
+| Field | Type | Default | Constraints | Description |
 |---|---|---|---|---|
-| acriss_code | string | 4-char uppercase (PK) | — | ACRISS classification code (e.g., "CFAR" = Compact, 4-5 Door, Auto, AC) |
-| category | string | enum from ACRISS | — | First char: M, N, E, H, C, D, I, J, S, R, F, G, P, U, L, W, O, X |
-| category_name | string | Max 50 chars | — | e.g., "Compact", "Intermediate", "Fullsize" |
-| vehicle_type | string | enum from ACRISS | — | Second char: B, C, D, W, V, L, S, T, F, J, X, P, Q, Z, E, M, R, H, Y, N, G, K |
-| type_name | string | Max 50 chars | — | e.g., "SUV", "Convertible", "Wagon/Estate" |
-| transmission_drive | string | enum from ACRISS | — | Third char: M, N, C, A, B, D, Q, H, F |
-| transmission_drive_name | string | Max 60 chars | — | e.g., "Manual 4WD", "Auto Unspecified Drive" |
-| fuel_ac | string | enum from ACRISS | — | Fourth char: R, N, D, Q, H, I, E, C, L, S, A, B, M, F, V, Z, U, X |
-| fuel_ac_name | string | Max 60 chars | — | e.g., "Petrol Air", "Diesel Air", "Electric", "Hybrid" |
-| typical_passengers | integer | 1-15 | — | Maximum passenger count |
-| typical_large_bags | integer | 0-6 | — | Large suitcase capacity |
-| typical_small_bags | integer | 0-4 | — | Small suitcase capacity |
-| min_doors | integer | 2-5 | — | Minimum number of doors |
-| max_doors | integer | 2-5 | — | Maximum number of doors |
-| is_elite | boolean | — | false | True if category is an "Elite" variant |
+| acriss_code | string | — | 4-alpha ACRISS code | Standard vehicle classification (e.g., "CDAR") |
+| name | string | — | max 100 chars | Human-readable model description (e.g., "Toyota Corolla or similar") |
+| category | string | — | ACRISS category (1st char) | M, N, E, H, C, D, I, J, S, R, F, G, P, U, L, W, O, X |
+| type | string | — | ACRISS type (2nd char) | B, C, D, W, V, L, S, T, F, J, X, P, Q, Z, E, M, R |
+| transmission | string | "A" | enum: M, A, N, B, C, D | M=Manual 2WD, A=Auto 2WD, N=Manual 4WD, B=Auto 4WD, C=Manual AWD, D=Auto AWD |
+| fuel_type | string | "R" | ACRISS fuel code | R=Petrol AC, D=Diesel AC, H=Hybrid, E=Electric, ... |
+| air_conditioning | boolean | true | — | Whether vehicle has AC |
+| max_passengers | integer | 5 | 1-12 | Seatbelts / passenger capacity |
+| doors | integer | 4 | 2-5 | Number of doors |
+| large_bags | integer | 2 | 0-6 | Large suitcase capacity |
+| small_bags | integer | 1 | 0-4 | Small bag/carryon capacity |
+| image_url | string | null | URL | Representative image |
+| supplier_code | string | — | FK → Supplier.code | Which supplier operates this vehicle type |
 
-### InsuranceOption
-**Purpose:** An insurance or damage waiver product that can be added to a rental.
-
-| Field | Type | Constraints | Default | Description |
+## VehicleOffer
+A search-result object representing a bookable vehicle at a specific rate for specific dates at a specific location.
+| Field | Type | Default | Constraints | Description |
 |---|---|---|---|---|
-| insurance_code | string | 5-char code (PK) | — | e.g., "CDW", "LDW", "SLI", "PAI", "SCDW", "TP" |
-| name | string | Max 100 chars | — | Human-readable name |
-| description | string | Max 500 chars | — | What it covers in detail |
-| default_deductible | float | >= 0 | — | Standard excess/deductible amount in vendor's currency |
-| zero_excess_deductible | float | >= 0, nullable | — | If Super/Zero Excess version exists, the reduced deductible |
-| trip_rate | float | >= 0 | — | Cost per rental (not per day) |
-| is_included_in_rate | boolean | — | false | Whether it's automatically included in the base rate |
+| id | string | auto | UUID | Unique offer identifier |
+| supplier_code | string | — | FK → Supplier.code | Rental supplier |
+| vehicle_acriss | string | — | FK → Vehicle.acriss_code | Vehicle class offered |
+| pickup_location_code | string | — | FK → RentalLocation.code | Pickup branch |
+| dropoff_location_code | string | — | FK → RentalLocation.code | Return branch |
+| pickup_date_time | string | — | ISO 8601 | Pickup date+time |
+| dropoff_date_time | string | — | ISO 8601 | Return date+time |
+| status | string | "AVAILABLE" | AVAILABLE, CALL, CLOSED | Availability status |
+| base_rate_amount | float | — | > 0 | Base rental price (before discounts/taxes/fees) |
+| base_rate_period | string | "DAILY" | DAILY, WEEKLY, MONTHLY, TOTAL | Pricing period |
+| currency | string | "USD" | ISO 4217 | Pricing currency |
+| estimated_total_amount | float | — | ≥ 0 | Estimated total (base + fees + taxes) |
+| discount_amount | float | 0 | ≥ 0 | Discount applied |
+| fees | list | [] | array of {indicator, amount} | Fees: AIRPORT, CONCESSION, ENERGY, FACILITY |
+| taxes | float | — | ≥ 0 | Total taxes |
+| mileage_allowance | string | "UNL" | UNL, or integer+unit (e.g., "100 MI", "200 KM") | Mileage included |
+| extra_mileage_charge | float | 0 | ≥ 0 | Per mile/km charge over allowance |
+| fuel_policy | string | "FULL_FULL" | FULL_FULL, SAME_SAME, FULL_EMPTY, PREPAID | Fuel policy type |
+| rate_guaranteed | boolean | true | — | Whether the rate is guaranteed (vs estimated) |
+| pay_now | float | null | ≥ 0 | Amount due at booking (prepaid) |
+| pay_later | float | null | ≥ 0 | Amount due at pickup |
+| included_coverage | list | ["CDW"] | array of CoverageType codes | Insurance/waiver included in rate |
+| deposit_required | float | null | ≥ 0 | Security deposit/hold amount |
+| excess_amount | float | — | ≥ 0 | Standard deductible/excess in case of damage |
+| created_at | string | auto | ISO 8601 | When the offer was generated |
+| expires_at | string | auto | ISO 8601 | When the offer expires (search_token TTL ~90 min) |
 
-### EquipmentExtra
-**Purpose:** Optional physical equipment or service that can be added to a rental (child seat, GPS, ski rack, toll pass, etc.).
-
-| Field | Type | Constraints | Default | Description |
+## RateDetail
+Detailed pricing breakdown and policy conditions for a specific offer (returned by get_vehicle_details).
+| Field | Type | Default | Constraints | Description |
 |---|---|---|---|---|
-| equipment_code | string | 3-char code (PK) | — | ACRISS equipment code (e.g., "CSB", "NAV", "SKR", "TOL") |
-| name | string | Max 100 chars | — | Descriptive name |
-| description | string | Max 300 chars | — | Detailed description |
-| daily_price | float | >= 0 | — | Cost per day or per rental |
-| price_type | string | enum: PER_DAY, PER_RENTAL, FLAT | PER_DAY | How the price is charged |
-| max_quantity_per_booking | integer | 1-10 | 1 | Maximum units of this extra that can be booked |
+| offer_id | string | — | FK → VehicleOffer.id | Parent offer |
+| base_rate | float | — | ≥ 0 | Base rental rate for the period |
+| currency | string | "USD" | ISO 4217 | Currency |
+| additional_day_rate | float | null | ≥ 0 | Per extra day rate (if returning late) |
+| additional_hour_rate | float | null | ≥ 0 | Per extra hour rate (if returning late) |
+| drop_off_charge | float | 0 | ≥ 0 | One-way/different-dropoff fee |
+| young_driver_surcharge | float | 0 | ≥ 0 | Daily surcharge if driver under 25 |
+| additional_driver_fee | float | null | ≥ 0 | Per additional driver per day |
+| equipment_prices | list | [] | array of {code, amount, currency, per_day} | Price per equipment item |
+| coverage_options | list | [] | array of {code, name, amount, currency, per_day, excess} | Optional upgrade coverages available |
+| cancellation_policies | list | [] | array of {fee_type, fee_value, metric_min, metric_max, metric_type} | Penalty rules (same structure as Amadeus) |
+| mileage_policy | dict | — | {allowance, unit, extra_charge} | Detailed mileage rules |
+| fuel_policy_description | string | — | max 500 chars | Human-readable fuel rules |
+| driver_requirements | list | [] | [min_age, max_age, min_license_years, accepted_license_types] | Driver eligibility |
+| cross_border_allowed | boolean | — | — | Whether cross-border travel is permitted |
+| cross_border_countries | list | [] | array of country codes | Allowed countries if cross-border permitted |
+| payment_methods_accepted | list | ["CREDIT_CARD"] | enum values | Accepted payment methods |
 
-### RentalOffer
-**Purpose:** A priced, bookable vehicle offer returned by search, containing vehicle, vendor, location, rate, and policy details.
-
-| Field | Type | Constraints | Default | Description |
+## CoverageType
+An insurance/waiver product offered with a rental.
+| Field | Type | Default | Constraints | Description |
 |---|---|---|---|---|
-| offer_id | string | UUID (PK) | — | Unique offer identifier |
-| vehicle_class_code | string | FK to VehicleClass (acriss_code) | — | ACRISS code of the offered vehicle |
-| vendor_code | string | FK to Vendor | — | Supplier providing this offer |
-| pickup_location_id | integer | FK to Location | — | Pickup depot |
-| dropoff_location_id | integer | FK to Location | — | Dropoff depot (can differ from pickup) |
-| pickup_datetime | string | ISO 8601 | — | Scheduled pickup time |
-| dropoff_datetime | string | ISO 8601 | — | Scheduled dropoff time |
-| rental_days | integer | Min 1 | — | Computed rental duration in days (24h increments) |
-| daily_rate | float | > 0 | — | Base daily rate (before discounts, in cents) |
-| total_base_rate | float | >= 0 | — | Base rate × rental_days (in cents) |
-| total_taxes_fees | float | >= 0 | — | All mandatory taxes, airport fees, surcharges (in cents) |
-| total_inclusive | float | > 0 | — | Total payable including taxes/fees (in cents) |
-| due_at_booking | float | >= 0 | — | Amount due at booking time (prepaid portion) |
-| due_at_pickup | float | >= 0 | — | Amount due at counter (remaining) |
-| currency | string | ISO 4217 | "USD" | Currency code |
-| mileage_policy | string | — | "unlimited" | e.g., "unlimited", "100_miles_per_day" |
-| mileage_extra_charge | float | >= 0, nullable | — | Cost per mile/km beyond included limit |
-| mileage_extra_currency | string | ISO 4217, nullable | — | Currency for extra mileage charges |
-| fuel_policy | string | enum: FULL_TO_FULL, FULL_TO_EMPTY, SAME_TO_SAME, PREPAID | FULL_TO_FULL | Fuel policy type |
-| insurance_included | list of InsuranceOption codes | — | [{"CDW": {"deductible": 105000}}] | Insurance coverages included in base rate |
-| insurance_supplemental | list of InsuranceOption | — | [] | Insurance coverages available as add-ons |
-| available_extras | list of EquipmentExtra | — | [] | Optional equipment available for this offer |
-| cancel_penalties | list of dict | — | [] | Cancellation penalty tiers [{hours_before_pickup: int, penalty_percent: float}] |
-| strikethrough_total | float | nullable | — | Original total before discount for strikethrough display |
-| is_recheck_required | boolean | — | false | Whether check_rate must be called before booking |
-| offer_token | string | Max 200 chars | — | Opaque token from search, required for booking |
-| expires_at | string | ISO 8601 | — | Offer validity deadline |
+| code | string | — | 4-5 alpha | Code (CDW, LDW, SCDW, SLI, PAI, PEC, RAP) |
+| name | string | — | max 100 chars | Display name |
+| description | string | — | max 500 chars | What it covers |
+| daily_rate | float | — | ≥ 0 | Price per day |
+| total_rate | float | — | ≥ 0 | Total for rental period |
+| excess_amount | float | — | ≥ 0 | Deductible/excess amount |
+| is_included | boolean | false | — | Whether included in base rate |
+| is_optional | boolean | true | — | Whether optional or mandatory |
 
-### Driver
-**Purpose:** A person who will drive the rental vehicle (primary or additional).
-
-| Field | Type | Constraints | Default | Description |
+## SpecialEquipment
+An ancillary item (child seat, GPS, ski rack, etc.) that can be added to a booking.
+| Field | Type | Default | Constraints | Description |
 |---|---|---|---|---|
-| driver_id | string | UUID (PK) | — | Unique driver identifier |
-| first_name | string | Max 50 chars | — | Given name |
-| last_name | string | Max 50 chars | — | Surname |
-| date_of_birth | string | YYYY-MM-DD | — | Date of birth (for age verification and surcharge calc) |
-| age | integer | Computed | — | Age at time of rental (computed from DOB) |
-| driver_license_number | string | Max 30 chars | — | Driver's license number |
-| driver_license_country | string | ISO 3166-1 alpha-2 | — | Issuing country |
-| email | string | Email, nullable | — | Contact email |
-| phone | string | Max 20 chars, nullable | — | Contact phone |
-| is_primary | boolean | — | false | Whether this is the primary driver |
-| loyalty_member_id | string | Max 30 chars, nullable | — | Vendor loyalty program membership |
+| code | string | — | ACRISS equipment code | Standard code (e.g., "CSI", "NAV", "SKR", "ADD") |
+| name | string | — | max 100 chars | Human-readable name (e.g., "Infant Child Seat") |
+| description | string | null | max 500 chars | Details |
+| daily_rate | float | — | ≥ 0 | Price per day |
+| total_rate | float | — | ≥ 0 | Total for rental period |
+| max_quantity | integer | 1 | 0-10 | Maximum orderable quantity |
+| supplier_code | string | — | FK → Supplier.code | Which supplier offers it |
+| location_code | string | null | FK → RentalLocation.code | Location-specific availability (null = all locations) |
 
-### Booking
-**Purpose:** A confirmed rental car reservation.
-
-| Field | Type | Constraints | Default | Description |
+## Driver
+The primary renter/driver information.
+| Field | Type | Default | Constraints | Description |
 |---|---|---|---|---|
-| booking_id | string | UUID (PK) | — | Unique booking identifier |
-| booking_reference | string | 8-char alphanumeric | — | Human-readable locator code |
-| status | string | enum | RESERVED | RESERVED, CONFIRMED, ACTIVE, COMPLETED, CANCELLED, NO_SHOW |
-| offer_id | string | FK to RentalOffer | — | The original offer that was booked |
-| offer_token | string | — | — | Token used at booking |
-| vendor_code | string | FK to Vendor | — | Rental supplier |
-| pickup_location_id | integer | FK to Location | — | Pickup depot |
-| dropoff_location_id | integer | FK to Location | — | Dropoff depot |
-| pickup_datetime | string | ISO 8601 | — | Confirmed pickup time |
-| dropoff_datetime | string | ISO 8601 | — | Confirmed dropoff time |
-| primary_driver_id | string | FK to Driver | — | Primary renter |
-| additional_driver_ids | list of string | FK to Driver, max 2 | [] | Additional authorized drivers |
-| insurance_selections | list of dict | — | [] | Insurance options selected: [{code, price}] |
-| equipment_selections | list of dict | — | [] | Equipment added: [{code, quantity, price}] |
-| flight_details | dict, nullable | — | — | {airline_code, flight_number} for arrivals |
-| total_base_rate | float | >= 0 | — | Base rate portion |
-| total_insurance | float | >= 0 | — | Insurance add-ons total |
-| total_equipment | float | >= 0 | — | Equipment extras total |
-| total_taxes_fees | float | >= 0 | — | Taxes and mandatory fees |
-| total_gross | float | > 0 | — | Grand total payable |
-| amount_paid | float | >= 0 | — | Amount already paid |
-| amount_due_at_pickup | float | >= 0 | — | Remaining balance due at counter |
-| currency | string | ISO 4217 | "USD" | Currency |
-| payment_method | string | enum: PREPAID, PAY_LATER | PAY_LATER | Payment timing |
-| security_deposit_hold | float | >= 0 | — | Credit card authorization amount (in cents) |
-| vendor_confirmation_id | string | Max 30 chars, nullable | — | Supplier's own confirmation number |
-| affiliate_reference_id | string | Max 50 chars, nullable | — | External reference from booking partner |
-| created_at | string | ISO 8601 | — | Booking creation timestamp |
-| modified_at | string | ISO 8601, nullable | — | Last modification timestamp |
+| first_name | string | — | max 50 chars | Given name |
+| last_name | string | — | max 50 chars | Family name |
+| date_of_birth | string | — | ISO 8601 date | Date of birth (used for age check & surcharge) |
+| email | string | — | valid email format | Contact email |
+| phone | string | — | E.164 | Contact phone |
+| address_line | string | — | max 200 chars | Street address |
+| city | string | — | max 100 chars | City |
+| country_code | string | — | ISO 3166-1 alpha-2 | Country |
+| postal_code | string | null | max 20 chars | Postal/ZIP code |
+| license_number | string | — | max 50 chars | Driver's license number |
+| license_country | string | — | ISO 3166-1 alpha-2 | License issuing country |
+| license_date_of_issue | string | — | ISO 8601 date | When license was issued (to check min holding period) |
 
-### CancellationQuote
-**Purpose:** A preview of fees and refund for a cancellation.
-
-| Field | Type | Constraints | Default | Description |
+## AdditionalDriver
+An extra authorized driver on the rental.
+| Field | Type | Default | Constraints | Description |
 |---|---|---|---|---|
-| quote_id | string | UUID (PK) | — | Unique quote identifier |
-| booking_id | string | FK to Booking | — | The booking to cancel |
-| cancellation_fee | float | >= 0 | — | Total penalty charged |
-| refund_amount | float | >= 0 | — | Amount to be refunded |
-| total_paid | float | > 0 | — | Original amount paid |
-| penalty_tier_applied | string | — | — | Which penalty tier was used (e.g., ">48h", "24-48h", "<24h") |
-| policy_summary | string | Max 500 chars | — | Human-readable explanation |
-| expires_at | string | ISO 8601 | — | Quote validity deadline (15 min) |
+| id | string | auto | UUID | Identifier |
+| first_name | string | — | max 50 chars | Given name |
+| last_name | string | — | max 50 chars | Family name |
+| date_of_birth | string | — | ISO 8601 date | DOB for age check |
+| license_number | string | — | max 50 chars | Driver's license |
+| license_country | string | — | ISO 3166-1 alpha-2 | License country |
 
----
+## RentalBooking
+A confirmed reservation.
+| Field | Type | Default | Constraints | Description |
+|---|---|---|---|---|
+| id | string | auto | UUID | Unique booking ID |
+| confirmation_number | string | auto | 6-10 alphanumeric | Supplier confirmation/locator code |
+| status | string | "PENDING" | PENDING, CONFIRMED, AMENDED, CANCELLED, CHECKED_OUT, CLOSED | Booking lifecycle status |
+| offer_id | string | — | FK → VehicleOffer.id | The offer that was booked |
+| supplier_code | string | — | FK → Supplier.code | Rental supplier |
+| pickup_location_code | string | — | FK → RentalLocation.code | Pickup branch |
+| dropoff_location_code | string | — | FK → RentalLocation.code | Return branch |
+| pickup_date_time | string | — | ISO 8601 | Scheduled pickup time |
+| dropoff_date_time | string | — | ISO 8601 | Scheduled return time |
+| vehicle_acriss | string | — | FK → Vehicle.acriss_code | Vehicle class booked |
+| driver | Driver | — | — | Primary driver details |
+| additional_drivers | list | [] | array of AdditionalDriver | Extra authorized drivers |
+| selected_coverage | list | ["CDW"] | array of CoverageType codes | Coverage selected |
+| equipment | list | [] | array of {code, quantity} | Equipment booked |
+| total_amount | float | — | ≥ 0 | Total price confirmed |
+| currency | string | "USD" | ISO 4217 | Billing currency |
+| base_amount | float | — | ≥ 0 | Base rental rate |
+| fees_and_taxes | float | — | ≥ 0 | Mandatory fees and taxes |
+| coverage_cost | float | 0 | ≥ 0 | Cost of selected coverage upgrades |
+| equipment_cost | float | 0 | ≥ 0 | Cost of equipment |
+| young_driver_surcharge | float | 0 | ≥ 0 | Young driver surcharge applied |
+| additional_driver_fee | float | 0 | ≥ 0 | Additional driver fees |
+| drop_off_charge | float | 0 | ≥ 0 | One-way/different dropoff fee |
+| mileage_policy | dict | — | — | Mileage policy at time of booking |
+| fuel_policy | string | "FULL_FULL" | — | Fuel policy at time of booking |
+| payment_type | string | "GUARANTEE" | GUARANTEE, PREPAID, POSTPAID | Payment type |
+| credit_card_last_four | string | — | 4 digits | Masked card identifier |
+| affiliate_reference_id | string | null | unique (idempotency key) | Client's unique reference to prevent duplicates |
+| created_at | string | auto | ISO 8601 | Booking creation timestamp |
+| modified_at | string | auto | ISO 8601 | Last modification timestamp |
+| cancelled_at | string | null | ISO 8601 | Cancellation timestamp |
+| cancel_reason | string | null | max 500 chars | Reason for cancellation |
+| refund_amount | float | null | ≥ 0 | Amount refunded if cancelled |
+| penalty_amount | float | null | ≥ 0 | Cancellation penalty |
 
-## 6. Tools
+# 6. Tools
 
-### search_vehicles
-Search for available rental vehicles at a location for given dates.
+## search_vehicles
+Searches for available rental cars based on pickup/dropoff locations, dates, and driver details.
 
 **Parameters:**
 | Name | Type | Default | Description |
 |---|---|---|---|
-| pickup_location | string | required | Location code (airport IATA, city code, or location_id) |
-| dropoff_location | string | same as pickup | Dropoff location (for one-way rentals) |
-| pickup_datetime | string (ISO 8601) | required | Pickup date and time |
-| dropoff_datetime | string (ISO 8601) | required | Dropoff date and time |
-| driver_age | integer | 30 | Age of primary driver (used for surcharge calculation) |
-| vendor_codes | list of string | null | Filter to specific vendors (max 5) |
-| acriss_category | string | null | Filter by vehicle category (first ACRISS char, e.g., "C", "I", "F") |
-| vehicle_type | string | null | Filter by body type (second ACRISS char, e.g., "F" for SUV, "D" for sedan) |
+| pickup_location_code | string | — | IATA airport code or city code (mutually exclusive with pickup_latitude/longitude) |
+| pickup_latitude | float | null | Pickup geo-coordinate latitude (alternative to code) |
+| pickup_longitude | float | null | Pickup geo-coordinate longitude |
+| pickup_radius | integer | 10 | Search radius in km/miles when using coordinates |
+| dropoff_location_code | string | null | Dropoff code (same as pickup if null = same location) |
+| pickup_date_time | string | — | ISO 8601 pickup datetime |
+| dropoff_date_time | string | — | ISO 8601 return datetime |
+| driver_age | integer | 30 | Driver age for pricing and eligibility |
+| driver_country_code | string | "US" | ISO country code of driver's residence |
+| supplier_codes | list | null | Comma-separated supplier codes to include (mutually exclusive with excluded_supplier_codes) |
+| excluded_supplier_codes | list | null | Suppliers to exclude |
+| vehicle_category | string | null | Filter by ACRISS category (1st char): E=Economy, C=Compact, I=Intermediate, S=Standard, F=Fullsize, P=Premium, L=Luxury |
+| transmission | string | null | A=Auto, M=Manual |
 | min_passengers | integer | null | Minimum passenger capacity |
-| fuel_policy | string | null | Filter by fuel policy (FULL_TO_FULL, etc.) |
-| mileage_policy | string | null | Filter by mileage (unlimited, limited) |
-| max_daily_rate | integer (cents) | null | Maximum daily rate filter |
-| currency | string | "USD" | Currency for pricing |
-| max_results | integer | 50 | Max offers to return (1-200) |
+| fuel_policy | string | null | Filter by fuel policy: FULL_FULL, SAME_SAME |
+| mileage_type | string | null | UNLIMITED or LIMITED |
+| currency | string | "USD" | ISO 4217 currency for pricing |
+| max_results | integer | 50 | Max offers to return (capped at 200) |
 
-**Behavior:**
-1. Validate location codes, future dates, and time ordering (pickup < dropoff).
-2. Compute rental days as ceil((dropoff - pickup) / 24h).
-3. Find matching vehicles: filter by location availability, vendor, vehicle class criteria.
-4. Calculate pricing: daily_rate × days, apply length-of-stay discounts if applicable (e.g., 10% off for 7+ days).
-5. Apply driver_age surcharge: if age < 25, add young driver fee ($20-30/day).
-6. Simulate ±3% price fluctuation with 15% probability (real API behavior).
-7. Determine included insurance (CDW with standard deductible).
-8. Compile up to max_results RentalOffer objects sorted by total_inclusive ascending.
-9. Attach available extras and supplemental insurance options per offer.
-10. Set expires_at = now + 30 minutes.
+**Behavior:** Queries the supplier inventory. Returns a list of VehicleOffer objects. Prices are estimates subject to change until confirmed. Offers have an expiry (typically 90 minutes). Validates that driver_age meets minimum requirements for the location/supplier.
 
-**Returns:** List of RentalOffer objects.
+**Returns:** List of VehicleOffer objects (simplified; full details retrieved separately).
 
-**Errors:** INVALID_LOCATION, DATES_IN_PAST, DROPOFF_BEFORE_PICKUP, RENTAL_TOO_LONG (>90 days), DRIVER_AGE_TOO_YOUNG (<18), DRIVER_AGE_TOO_OLD (>99), VENDOR_NOT_FOUND, NO_VEHICLES_AVAILABLE.
+**Errors:**
+- `INVALID_LOCATION` — pickup_location_code not found
+- `INVALID_DATE_RANGE` — dropoff before pickup, or rental shorter than 1 day / longer than 90 days
+- `DRIVER_TOO_YOUNG` — driver_age below minimum for this market (default min 18)
+- `NO_AVAILABILITY` — no vehicles found matching criteria
+- `CURRENCY_NOT_SUPPORTED` — currency not valid for this market
 
-### get_vehicle_details
-Get full details and policies for a specific offer.
+## get_vehicle_details
+Retrieves full pricing breakdown, policy conditions, coverage options, and available equipment for a specific offer.
 
 **Parameters:**
 | Name | Type | Default | Description |
 |---|---|---|---|
-| offer_id | string (UUID) | required | Offer from search_vehicles |
+| offer_id | string | — | ID of the VehicleOffer to inspect |
+| language | string | "ENG" | Language for policy text content |
 
-**Behavior:**
-1. Fetch the full offer including all policies (fuel, mileage, deposit, cancellation, insurance breakdown).
-2. Return enriched data: location hours of operation, all available optional extras with prices, all supplemental insurance options, detailed cancellation penalty tiers, security deposit amount required, accepted payment methods, any geographical restrictions.
+**Behavior:** Returns the full RateDetail for the offer — base rate, daily/hourly extra rates, fees (airport, concession, etc.), taxes, drop-off charge, young driver surcharge (if applicable), additional driver fee, available coverage upgrades (CDW, LDW, SCDW, SLI, PAI, PEC), available equipment (GPS, child seats, ski racks, etc.) with prices, cancellation penalty tiers, mileage policy details, fuel policy, driver requirements, cross-border restrictions, and accepted payment methods.
 
-**Returns:** Full detail view of RentalOffer with all policy sections populated.
+**Returns:** RateDetail object.
 
-**Errors:** OFFER_NOT_FOUND, OFFER_EXPIRED.
+**Errors:**
+- `OFFER_NOT_FOUND` — offer_id invalid or expired
+- `OFFER_EXPIRED` — offer has passed its expires_at
+- `INVENTORY_CHANGED` — availability status changed since search (e.g., from AVAILABLE to CLOSED)
 
-### check_rate
-Re-validate pricing and availability before booking. Mandatory if is_recheck_required is true.
-
-**Parameters:**
-| Name | Type | Default | Description |
-|---|---|---|---|
-| offer_id | string (UUID) | required | Offer to re-check |
-
-**Behavior:**
-1. Re-validate inventory/availability with vendor (simulated: 10% chance of sellout).
-2. Recalculate price with ±5% fluctuation (15% probability).
-3. Update expiry timestamp.
-4. Return refreshed offer.
-
-**Returns:** Updated RentalOffer.
-
-**Errors:** OFFER_NOT_FOUND, OFFER_SOLD_OUT, OFFER_EXPIRED.
-
-### create_booking
-Reserve the vehicle and create a confirmed booking.
+## check_availability
+Re-checks live pricing and availability for an offer, simulating a real-time inventory refresh.
 
 **Parameters:**
 | Name | Type | Default | Description |
 |---|---|---|---|
-| offer_id | string (UUID) | required | Valid, non-expired offer |
-| primary_driver | dict (Driver fields) | required | Primary renter details (first_name, last_name, date_of_birth, driver_license_number, driver_license_country, email, phone) |
-| additional_drivers | list of dict | [] | Additional driver details (same fields; max 2) |
-| insurance_selections | list of string (codes) | [] | Selected supplemental insurance codes |
-| equipment_selections | list of dict | [] | Selected extras: [{equipment_code, quantity}] |
-| flight_details | dict | null | {airline_code: string, flight_number: string} for arrival information |
-| loyalty_member_id | string | null | Vendor loyalty program ID |
-| affiliate_reference_id | string | null | External booking reference (max 50 chars) |
-| payment_type | string | "PAY_LATER" | PREPAID or PAY_LATER |
-| tolerance | float | 2.0 | Acceptable price increase % (0.0-10.0) |
+| offer_id | string | — | ID of VehicleOffer |
+| driver_age | integer | null | Override driver age for pricing recalculation |
 
-**Behavior:**
-1. Validate offer is not expired.
-2. Check rate: if price changed > tolerance%, fail with PRICE_CHANGED.
-3. Validate driver age: if age < 21 (or < 25 for premium/luxury categories), fail or apply surcharge. If age < 18, fail.
-4. Validate additional drivers meet age requirements (25+ or 21+ with surcharge).
-5. Validate equipment availability and quantity limits.
-6. Compute total: base + insurance selections + equipment + young driver fee + any one-way drop fee.
-7. Compute security deposit amount (based on vehicle category: compact=$200, luxury=$1000+).
-8. Generate booking_reference (8-char alphanumeric).
-9. Reduce virtual inventory (decrement available count for this vehicle class at location).
-10. Create Booking with status RESERVED.
-11. Set amount_paid = due_at_booking if PREPAID, else 0.
+**Behavior:** Re-queries the supplier for current pricing and availability. (Models the Travelport rate match / Booking.com availability check.) If the price changed ≤ 10%, returns updated pricing with a `PRICE_CHANGED` warning. If the price changed > 10%, returns `PRICE_CHANGED_SIGNIFICANTLY`. If inventory is lost, returns `NO_LONGER_AVAILABLE`. Extends the offer expiry by 15 minutes on success.
 
-**Returns:** Booking object with booking_reference.
+**Returns:** Updated VehicleOffer with fresh pricing and a `status_update` field indicating any changes.
 
-**Errors:** OFFER_NOT_FOUND, OFFER_EXPIRED, PRICE_CHANGED, DRIVER_AGE_TOO_YOUNG, DRIVER_LICENSE_INVALID, ADDITIONAL_DRIVER_AGE_TOO_YOUNG, ADDITIONAL_DRIVERS_EXCEEDED, EQUIPMENT_NOT_AVAILABLE, EQUIPMENT_QUANTITY_EXCEEDED, INVALID_INSURANCE_SELECTION, VENDOR_REJECTED.
+**Errors:**
+- `OFFER_NOT_FOUND` or `OFFER_EXPIRED`
+- `NO_LONGER_AVAILABLE` — vehicle no longer bookable at this rate
+- `PRICE_CHANGED_SIGNIFICANTLY` — price change > 10% (can still be booked but requires driver acknowledgement)
 
-### get_booking
-Retrieve full booking details.
+## create_booking
+Confirms a reservation for the selected vehicle.
 
 **Parameters:**
 | Name | Type | Default | Description |
 |---|---|---|---|
-| booking_reference | string | required | Booking reference code or booking UUID |
+| offer_id | string | — | ID of the VehicleOffer to book |
+| driver | Driver | — | Primary driver details (name, DOB, contact, license, address) |
+| additional_drivers | list | null | Array of AdditionalDriver objects (max 3) |
+| selected_coverage | list | ["CDW"] | Array of coverage codes (e.g., ["CDW", "SLI"]) |
+| equipment | list | null | Array of {code, quantity} objects |
+| payment_method | string | "CREDIT_CARD" | CREDIT_CARD, DEBIT_CARD, VOUCHER |
+| credit_card | dict | — | {number, holder_name, vendor_code, expiry_date, cvv} |
+| affiliate_reference_id | string | null | Unique client reference (idempotency key) |
+| note | string | null | Special request / note for supplier (max 500 chars) |
+| flight_number | string | null | Arriving flight number (for airport pickup synchronization) |
 
-**Behavior:**
-1. Look up booking by reference or UUID.
-2. Return full booking with all details, primary driver, additional drivers, equipment, insurance, vendor confirmation.
+**Behavior:** Validates that the offer is still valid (unexpired, available). Validates driver eligibility (age, license holding period). Calculates total price including base rate, young driver surcharge (if driver < 25), additional driver fees, selected coverage upgrades, equipment costs, and any applicable drop-off charge. Processes the credit card as guarantee (pre-authorization hold). Creates the booking with status CONFIRMED. Generates a confirmation number. Supports idempotency via affiliate_reference_id.
 
-**Returns:** Full Booking object.
+**Returns:** RentalBooking object with confirmation_number and full breakdown.
 
-**Errors:** BOOKING_NOT_FOUND.
+**Errors:**
+- `OFFER_EXPIRED` — offer no longer valid
+- `INVENTORY_LOST` — vehicle no longer available
+- `DRIVER_TOO_YOUNG` — driver below minimum age for this vehicle class
+- `DRIVER_LICENSE_INVALID` — license_country not accepted or issue date too recent
+- `INVALID_COVERAGE` — selected coverage combination invalid (e.g., CDW requires basic CDW to be present)
+- `EQUIPMENT_UNAVAILABLE` — requested equipment not available at this location
+- `ADDITIONAL_DRIVERS_EXCEEDED` — more than 3 additional drivers
+- `PAYMENT_FAILED` — credit card declined or invalid
+- `DUPLICATE_BOOKING` — affiliate_reference_id already used
+- `CROSS_BORDER_NOT_ALLOWED` — dropoff in different country not permitted by supplier/policy
 
-### list_bookings
-List bookings with optional filters.
-
-**Parameters:**
-| Name | Type | Default | Description |
-|---|---|---|---|
-| status | string | null | Filter by status (RESERVED, CONFIRMED, ACTIVE, COMPLETED, CANCELLED) |
-| vendor_code | string | null | Filter by vendor |
-| pickup_location | string | null | Filter by pickup location code |
-| pickup_date_from | string (YYYY-MM-DD) | null | Min pickup date |
-| pickup_date_to | string (YYYY-MM-DD) | null | Max pickup date |
-| date_from | string (YYYY-MM-DD) | null | Created after this date |
-| date_to | string (YYYY-MM-DD) | null | Created before this date |
-| from | integer | 1 | Pagination start |
-| to | integer | 20 | Pagination end (max 100) |
-
-**Returns:** Paginated list of Booking summaries.
-
-### modify_booking
-Modify a booking (dates, location, equipment, insurance). Cannot change driver.
-
-**Parameters:**
-| Name | Type | Default | Description |
-|---|---|---|---|
-| booking_reference | string | required | Booking to modify |
-| mode | string | "SIMULATION" | SIMULATION or UPDATE |
-| changes | dict | required | Fields to change: {pickup_datetime?, dropoff_datetime?, pickup_location?, dropoff_location?, insurance_selections?, equipment_selections?} |
-
-**Behavior:**
-1. Validate booking exists and is in RESERVED or CONFIRMED status.
-2. Validate modification is at least 24h before pickup.
-3. SIMULATION: compute price difference without applying.
-4. UPDATE: re-price with new parameters, apply any price difference charges/refunds, update booking.
-5. Time changes that reduce rental may trigger partial cancellation penalties.
-6. Location changes that become one-way may add drop fee.
-
-**Returns:** Modified Booking (in UPDATE mode) or price difference summary (in SIMULATION mode).
-
-**Errors:** BOOKING_NOT_FOUND, BOOKING_NOT_MODIFIABLE (ACTIVE or CANCELLED), MODIFICATION_TOO_LATE (<24h to pickup), INVALID_CHANGES.
-
-### cancel_booking
-Cancel a booking and process refund.
+## get_booking
+Retrieves the full details of an existing booking.
 
 **Parameters:**
 | Name | Type | Default | Description |
 |---|---|---|---|
-| booking_reference | string | required | Booking to cancel |
-| mode | string | "SIMULATION" | SIMULATION or CANCELLATION |
-| confirm | boolean | false | Must be true for CANCELLATION mode |
+| booking_id | string | — | Booking UUID or confirmation_number |
+| language | string | "ENG" | Language for policy text |
 
-**Behavior:**
-1. Look up booking.
-2. Calculate penalty based on cancellation policy tiers using time until pickup:
-   - >48h before pickup: 0% penalty (free cancellation)
-   - 24-48h: 50% penalty
-   - <24h: 100% penalty (or 50% for pay-at-counter non-prepad)
-   - After pickup (no-show): 100% penalty
-   - Prepaid non-refundable rates: 100% from booking time.
-3. SIMULATION: return CancellationQuote without applying.
-4. CANCELLATION: update status to CANCELLED, release inventory, record cancellation fee, compute refund, return final summary.
+**Behavior:** Returns the full RentalBooking object with all details, including status, driver, pricing breakdown, coverage, equipment, cancellation info, and modification history.
 
-**Returns:** CancellationQuote (SIMULATION) or final CancellationQuote with refund processed (CANCELLATION).
+**Returns:** RentalBooking.
 
-**Errors:** BOOKING_NOT_FOUND, BOOKING_ALREADY_CANCELLED, BOOKING_ALREADY_COMPLETED, CONFIRMATION_REQUIRED.
+**Errors:**
+- `BOOKING_NOT_FOUND` — invalid booking_id
 
-### get_supplier_confirmation
-Retrieve the vendor's confirmation number (simulated async).
+## list_bookings
+Lists bookings with optional filters.
 
 **Parameters:**
 | Name | Type | Default | Description |
 |---|---|---|---|
-| booking_reference | string | required | Booking UUID or reference |
+| status | string | null | Filter: PENDING, CONFIRMED, AMENDED, CANCELLED, CHECKED_OUT, CLOSED |
+| supplier_code | string | null | Filter by supplier |
+| pickup_location_code | string | null | Filter by pickup location |
+| driver_email | string | null | Filter by driver email |
+| date_from | string | null | Created after (ISO 8601 date) |
+| date_to | string | null | Created before (ISO 8601 date) |
+| affiliate_reference_id | string | null | Filter by client reference |
+| page | integer | 1 | Page number |
+| per_page | integer | 20 | Results per page (max 100) |
 
-**Behavior:**
-1. If vendor_confirmation_id already populated, return it.
-2. If not, simulate async confirmation (1-30 sec delay modeled as a status check).
-3. Return confirmation status (PENDING, CONFIRMED, or FAILED).
+**Behavior:** Returns paginated list of RentalBooking summaries (with id, status, confirmation_number, dates, supplier, total_amount).
 
-**Returns:** {booking_reference, vendor_confirmation_id (nullable), status}.
+**Returns:** List of RentalBooking objects (summary fields only).
 
----
+**Errors:** None.
 
-## 7. Complexity Design
+## cancel_booking
+Cancels a booking and calculates applicable penalties.
 
-### Resource Lifecycle
+**Parameters:**
+| Name | Type | Default | Description |
+|---|---|---|---|
+| booking_id | string | — | Booking to cancel |
+| reason | string | null | Optional cancellation reason |
+| simulate | boolean | false | If true, returns penalty estimate without cancelling |
 
-**Vehicle inventory lifecycle:**
+**Behavior:** Calculates the cancellation penalty based on the stored cancellation_policies, comparing the current time against the pickup date/time. Applies the appropriate penalty tier (e.g., 100% if < 24h before pickup, 50% if 24-48h, 0% if > 48h). If simulate, returns the penalty and refund amounts without changing status. If not simulate, updates status to CANCELLED, records cancelled_at, refund_amount, penalty_amount, and reason. Cancellation releases the credit card hold.
+
+**Returns:** {status, refund_amount, penalty_amount, currency, cancelled_at} (or simulated equivalents if simulate=true).
+
+**Errors:**
+- `BOOKING_NOT_FOUND`
+- `BOOKING_ALREADY_CANCELLED` — booking already in CANCELLED status
+- `BOOKING_CHECKED_OUT` — cannot cancel after vehicle has been checked out
+
+## modify_booking
+Modifies selected fields of an existing booking.
+
+**Parameters:**
+| Name | Type | Default | Description |
+|---|---|---|---|
+| booking_id | string | — | Booking to modify |
+| dropoff_location_code | string | null | New dropoff location |
+| dropoff_date_time | string | null | New return datetime |
+| selected_coverage | list | null | New coverage selections |
+| equipment | list | null | New equipment list (replaces existing) |
+| additional_drivers | list | null | New additional driver list (replaces existing) |
+| note | string | null | Updated special request |
+
+**Behavior:** Validates the requested changes. If dropoff location or time changes, recalculates pricing (may add drop-off charge or extra day charges). If coverage changes, recalculates coverage cost differences. If extending duration, validates availability. Charges or credits the difference (component must handle refund logic). Updates status to AMENDED. Cannot change the vehicle class, pickup location, or pickup date/time (those require cancellation and rebook).
+
+**Returns:** Updated RentalBooking with recalculated pricing and status AMENDED.
+
+**Errors:**
+- `BOOKING_NOT_FOUND` — invalid booking_id
+- `BOOKING_CANCELLED` — cancelled bookings cannot be modified
+- `BOOKING_CHECKED_OUT` — cannot modify after pickup
+- `MODIFICATION_NOT_ALLOWED` — request to change pickup location/datetime or vehicle class
+- `INVENTORY_UNAVAILABLE` — vehicle not available for extended period
+- `INVALID_COVERAGE` — invalid coverage combination
+- `EQUIPMENT_UNAVAILABLE` — equipment not available
+
+## add_equipment
+Adds equipment to an existing booking (convenience wrapper).
+
+**Parameters:**
+| Name | Type | Default | Description |
+|---|---|---|---|
+| booking_id | string | — | Booking UUID |
+| equipment | list | — | Array of {code, quantity} to add |
+| replace_existing | boolean | false | If true, replaces all existing equipment. If false, appends. |
+
+**Behavior:** Validates equipment availability at the booking's pickup location. Calculates additional cost. Updates the booking's equipment list and total amount.
+
+**Returns:** Updated RentalBooking.
+
+**Errors:**
+- `BOOKING_NOT_FOUND` / `BOOKING_CANCELLED` / `BOOKING_CHECKED_OUT`
+- `EQUIPMENT_UNAVAILABLE` — equipment not available at this location
+- `QUANTITY_EXCEEDED` — more than max_quantity ordered
+
+## generate_voucher
+Generates a rent voucher/confirmation document for a confirmed booking.
+
+**Parameters:**
+| Name | Type | Default | Description |
+|---|---|---|---|
+| booking_id | string | — | Booking to generate voucher for |
+| format | string | "JSON" | JSON or PDF |
+
+**Behavior:** Compiles a voucher document containing: supplier name and location details, confirmation number, booked vehicle (with ACRISS code and description), pickup/return dates and times, driver details, coverage summary, equipment list, total price breakdown, fuel policy, mileage policy, cancellation policy summary, and any special notes. Returns the voucher in requested format.
+
+**Returns:** Voucher document (JSON object or PDF stub URL).
+
+**Errors:**
+- `BOOKING_NOT_FOUND`
+- `BOOKING_CANCELLED` — cannot generate voucher for cancelled booking
+
+# 7. Complexity Design
+
+## Resource Lifecycle / State Machine
+
 ```
-AVAILABLE (pre-search)
-  → included in search results as RentalOffer
-  → offer expires (30 min) → AVAILABLE again
-  → checked + booked → inventory decremented
-  → booking CANCELLED → inventory restored
+[SEARCH] → VehicleOffer (AVAILABLE / CALL / CLOSED)
+   ↓ (get_vehicle_details)
+RateDetail
+   ↓ (check_availability → re-price)
+VehicleOffer (up-to-date)
+   ↓ (create_booking)
+[RentalBooking: PENDING → CONFIRMED]
+   ↓ (modify_booking)
+[RentalBooking: AMENDED]
+   ↓ (pickup occurs — simulated)
+[RentalBooking: CHECKED_OUT]
+   ↓ (return occurs — simulated)
+[RentalBooking: CLOSED]
+   │
+   └── cancel_booking ──→ [CANCELLED] (any state except CHECKED_OUT/CLOSED)
 ```
 
-**Booking lifecycle:**
-```
-RESERVED (after create_booking, before pickup)
-  → (payment processed if PREPAID)
-  → CONFIRMED (vendor confirms, async)
-  → ACTIVE (pickup time passed, car is rented)
-  → COMPLETED (car returned)
-  → CANCELLED (at any pre-ACTIVE stage via cancel_booking)
-  → NO_SHOW (pickup time passed without action)
-```
+Rules for state transitions:
+- **PENDING → CONFIRMED**: Payment guarantee successful, all validations pass.
+- **CONFIRMED → AMENDED**: Modification applied successfully.
+- **CONFIRMED/AMENDED → CANCELLED**: cancellation requested; penalty may apply.
+- **CONFIRMED/AMENDED → CHECKED_OUT**: (simulated) pickup confirmed, rental in progress.
+- **CHECKED_OUT → CLOSED**: (simulated) vehicle returned safely, rental complete.
 
-**State restrictions:**
-- RESERVED → can modify, cancel, or await CONFIRMED
-- CONFIRMED → can modify (dates/extras), cancel, or transition to ACTIVE after pickup time
-- ACTIVE → cannot modify; can only complete or report incident (out of scope)
-- CANCELLED → terminal state
-- COMPLETED → terminal state
+## Rules
 
-### Rules (Realistic Scenarios)
+**R1 — Young Driver Surcharge**
+When the driver's age (derived from date_of_birth relative to pickup_date_time) is between 18 and 24 (inclusive), the system automatically applies a young driver surcharge of $25/day (adjustable by supplier). This surcharge is calculated at check_availability and create_booking time. If the driver is under 18, the booking is rejected outright.
 
-**R1 — Young Driver Surcharge Rule:**
-When the primary driver's age is between 21 and 24 (inclusive), a young driver surcharge of $27/day (in USD) must be added to the daily rate. When age is 18-20, rental is restricted to economy/compact categories only, with a surcharge of $35/day. Drivers under 18 cannot rent any vehicle. Premium, Luxury, and Elite vehicles require driver age ≥ 25 with no surcharge; if age < 25, those categories are unavailable.
+**R2 — Minimum License Holding Period**
+If the driver's license issue date (license_date_of_issue) indicates the license has been held for fewer than 12 months at the time of pickup, additional eligibility checks are triggered: the vehicle category is restricted to Economy, Compact, or Intermediate (categories E, C, I). Luxury, Premium, and Oversize categories are blocked.
 
-**R2 — Additional Driver Restrictions:**
-A maximum of two additional drivers may be added per booking. Each additional driver under 25 incurs a young driver surcharge of $15/day. Spouse of the primary driver is free of additional-driver fee if added at the counter (but must still meet age requirements). Additional drivers must present a valid driver's license and be physically present at pickup.
+**R3 — Cross-Border Travel Restriction**
+If dropoff_location_code is in a different country from pickup_location_code, the system checks whether the supplier allows cross-border travel. If cross_border_allowed is false, the booking is rejected. If true, a one-way/drop-off fee (drop_off_charge) is applied. Additionally, the coverage selected must include at least basic third-party liability valid in the dropoff country.
 
-**R3 — One-Way Drop Fee:**
-When the dropoff location differs from the pickup location, a one-way drop fee is charged. This fee varies by distance tier: same city zone = $0 (e.g., two airport locations in same metro area), different city same region = $50 flat, different region = $150 flat, or mileage-based ($0.50/mile if distance > 200 miles). The fee is added to due_at_pickup and is non-refundable even on cancellation.
+**R4 — Coverage Consistency**
+The system enforces that insurance/waiver selections form a valid hierarchy. If the driver selects Super CDW (SCDW), basic CDW must already be included. If the driver selects LDW, CDW must also be included (the system automatically adds CDW if LDW is selected without it). SLI cannot be selected without at least basic CDW or LDW.
 
-**R4 — Fuel Policy Enforcement:**
-If the fuel policy is FULL_TO_FULL and the returned fuel level is less than full, a refueling charge applies at $8.00/gallon (premium rate vs. market). For FULL_TO_EMPTY, the prepaid fuel credit is non-refundable if the car is returned with less than 1/4 tank, but a small refund may apply if returned with more than 1/4 tank. SAME_TO_SAME policy expects the tank at the marked level; a $35 service fee plus refueling costs apply if below that level.
+**R5 — Equipment Overlap Prevention**
+Certain equipment may conflict: for example, NAV (handheld navigation) and NVS (built-in navigation) cannot both be rented for the same booking. Similarly, CSI (infant seat), CSB (baby seat), and CST (booster seat) — no more than two child seats per booking, and they must be for different age categories.
 
-**R5 — Cancellation Tier Progression:**
-- Cancellation more than 48 hours before pickup: 100% refund (free cancellation), no penalty.
-- Cancellation between 24 and 48 hours before pickup: 50% penalty on total gross.
-- Cancellation less than 24 hours before pickup: 100% penalty (no refund).
-- After scheduled pickup time (no-show): 100% penalty, status set to NO_SHOW.
-- Non-refundable ("Pay Now") rate: 100% penalty from moment of booking; no refund under any circumstance.
-- Insurance add-ons: 100% refundable if cancelled before pickup (even on non-refundable rates).
+**R6 — Price Guarantee Window**
+The total confirmed at create_booking is locked — the system guarantees the price from the moment the booking is created (status CONFIRMED). However, if the booking is modified (modify_booking), any price difference is calculated at current live rates, not at original booking rates. Cancellation penalties are based on the original total, not the modified total.
 
-**R6 — Maximum Rental Duration:**
-Rental duration (pickup to dropoff) cannot exceed 90 consecutive days. Minimum rental duration is 24 hours (1 rental day). Some suppliers may enforce a 3-day minimum on certain vehicle categories (luxury, elite, specialty) or during peak seasons.
+**R7 — Cancellation Penalty Tiers**
+Cancellation penalties follow a time-based tier system stored in each offer's cancellation_policies:
+- More than 48 hours before pickup: no penalty (100% refund minus any non-refundable fees).
+- Between 24 and 48 hours before pickup: 50% of total amount is forfeited.
+- Less than 24 hours before pickup: 100% of total amount is forfeited (no refund).
+- No-show (checked-out but never returned): 100% forfeited plus any additional fees.
+Prepaid bookings (pay_now > 0) may have stricter cancellation rules (as per supplier policy).
 
-**R7 — Security Deposit Tiering:**
-The security deposit (credit card hold) depends on vehicle category: Economy/Compact = $200, Intermediate/Standard = $300, Fullsize = $400, Premium = $500, Luxury/Elite = $1,000, Oversize/Special = $1,500. If the driver is under 25, the deposit is doubled. This amount is authorized on the renter's credit card and released upon safe return.
+**R8 — Fuel Policy Enforcement**
+If the fuel policy is FULL_FULL, the system requires a fuel deposit (included in the credit card pre-authorization amount). If the policy is FULL_EMPTY (prepaid fuel), the system adds the prepaid fuel cost to the total at booking time and no fuel deposit is needed. Returns with fuel level documentation are out of scope (simulated).
 
-**R8 — Late Return Penalty:**
-If the vehicle is returned more than 30 minutes late but less than 90 minutes late, an additional half-day rental charge applies. If 90+ minutes late, a full additional day is charged plus a $12 late-processing fee. Returns beyond 24 hours late may be treated as a new rental if inventory permits.
+**R9 — Payment Guarantee Timing**
+If payment_type is GUARANTEE, the credit card is pre-authorized (hold placed) but not charged at booking time. The hold amount equals the estimated_total_amount plus the deposit_required. If payment_type is PREPAID, the card is charged the total_amount at booking time. When cancel_booking is called with a GUARANTEE booking, the hold is released and any penalty amount may be charged separately.
 
-### Dependencies
+**R10 — Loyalty Program Discount**
+If a loyalty_programme_account_number is provided (by extending the Driver entity or as a booking parameter), the system validates it with the supplier. Valid members receive a 5-10% discount on the base_rate and may have additional benefits (free additional driver, upgraded vehicle category if available). Invalid or expired membership numbers are silently ignored.
 
-**D1 — Offer Validity Check:**
-`create_booking` must verify that the RentalOffer's `expires_at` is in the future. If expired, the booking is rejected with OFFER_EXPIRED. The caller must re-run `search_vehicles` to obtain a fresh offer.
+## Dependencies
 
-**D2 — Price Recheck with Tolerance:**
-Before `create_booking` finalizes, the system re-prices the offer using current rates. If the recalculated total exceeds the original `total_inclusive` by more than the specified tolerance percentage (default 2.0%), the booking fails with PRICE_CHANGED. The caller must accept the new price via `check_rate` or choose a different offer.
+**D1 — Offer Validity Chain (search → details → booking)**
+Before get_vehicle_details can succeed, the VehicleOffer must be in AVAILABLE status and not expired. Before check_availability can succeed, the offer must exist and not be expired. Before create_booking can succeed, the offer must have been re-validated (either implicitly or via check_availability within the last 15 minutes), or a fresh check_availability is triggered automatically.
 
-**D3 — Age-Gated Vehicle Access:**
-`create_booking` must validate that the primary driver's age meets the minimum for the selected vehicle category. Luxury, Premium, and some Elite categories require age ≥ 25. If a 22-year-old books a Luxury vehicle, the booking is rejected with DRIVER_AGE_TOO_YOUNG for that category.
+**D2 — Location Cross-Reference**
+Before search_vehicles can run with an airport code (e.g., "JFK"), the system must resolve the nearest RentalLocation for that airport. The system ships a lookup table mapping IATA airport codes → RentalLocation codes. If no mapping exists, the search returns NO_AVAILABILITY.
 
-**D4 — Prepaid Payment Requirement:**
-If the offer's payment type is PREPAID, `create_booking` requires the total `due_at_booking` to be paid upfront (simulated as a payment processing step). If payment fails, the booking is not created. If PAY_LATER, no upfront payment is collected.
+**D3 — Equipment Availability**
+Before create_booking or add_equipment accepts an equipment code, it checks that the equipment is available at the booking's pickup_location_code (via the equipment's location_code or supplier-wide availability). Equipment with max_quantity=0 globally (e.g., seasonal items like SKR in summer in Florida) is rejected with EQUIPMENT_UNAVAILABLE.
 
-**D5 — Insurance Dependency:**
-CDW (Collision Damage Waiver) is always included in the base rate. If a driver selects SCDW (Super CDW) as supplemental, the original CDW deductible is reduced to zero. If the driver is under 25, they can only select CDW (SCDW not available). This is validated in `create_booking`.
+**D4 — Coverage-Driver Age Interaction**
+If the driver is under 21 (young driver), the system blocks selection of certain coverage types: SCDW (Super CDW) is not available to under-21 drivers. SLI coverage has a higher daily rate for drivers under 25. If the driver is over 70, LDW is mandatory (cannot be declined).
 
-**D6 — Vendor Confirmation (Async):**
-After `create_booking` returns a Booking, the vendor confirmation may arrive asynchronously. The booking starts in RESERVED status and transitions to CONFIRMED only when `get_supplier_confirmation` returns a confirmation ID. Until then, the booking cannot be modified (but can be cancelled).
+**D5 — Booking Modification Dependency on Pickup Status**
+modify_booking checks the booking's current status. If CHECKED_OUT (simulating that the vehicle has been picked up), only add_equipment is permitted (can add equipment at pickup). If CLOSED, no modifications are allowed. If CANCELLED, no operations except get_booking and generate_voucher (which returns an error for cancelled bookings anyway) are permitted.
 
-### Constraints
+**D6 — Rate Match Consistency**
+When create_booking is called, the system compares the current quoted rate against the rate in the offer. If the rate increased by more than 10%, the booking fails with PRICE_CHANGED_SIGNIFICANTLY (requiring the client to call check_availability and present the new price to the user). If the rate increased by ≤ 10%, the booking proceeds with the new price and a warning is returned. Rate decreases are always passed on to the customer.
 
-**C1 — Vehicle Inventory Limit:**
-Each vehicle class at each location has a finite allotment (e.g., 5 units). Each booking decrements this allotment. When a booking is cancelled (pre-pickup), the allotment is restored. When allotment reaches 0, no further RentalOffers for that class at that location are returned by `search_vehicles`. This models real-world fleet limitations.
+**D7 — Idempotency Dependency**
+create_booking checks affiliate_reference_id for uniqueness across all bookings. If a booking with the same affiliate_reference_id exists (regardless of status), the system returns that booking instead of creating a new one. This prevents duplicate charges when retrying after a network timeout.
 
-**C2 — Driver Age Range:**
-Driver age must be 18-99. Ages 18-20 can only rent Economy (E, H) or Compact (C, D) categories. Ages 21-24 can rent up to Fullsize (F, G). Ages 25+ have no category restrictions. These are hard constraints enforced in both search (filtering) and booking (validation).
+## Constraints
 
-**C3 — Maximum Additional Drivers:**
-A booking can have at most 2 additional drivers beyond the primary driver. This aligns with real-world supplier policies (Hertz, Avis, Enterprise all cap at 2).
+**C1 — Maximum Rental Duration**
+Rental period cannot exceed 90 days from pickup to dropoff. Minimum rental is 1 day (24 hours). For rentals shorter than 24 hours, an hourly rate applies (using additional_hour_rate).
 
-**C4 — Equipment Quantity Limits:**
-Child seats (any type): max 2 per booking. Navigation systems: max 1 per booking. Ski/snowboard racks: max 1 per booking. Wi-Fi: max 1 per booking. These limits prevent impossible equipment configurations.
+**C2 — Maximum Additional Drivers**
+No more than 3 additional drivers per booking (total including primary driver = max 4 authorized drivers).
 
-**C5 — Offer Expiry:**
-All RentalOffer objects expire 30 minutes after creation. Expired offers cannot be used in `create_booking`, `check_rate`, or `get_vehicle_details`. The agent must re-search.
+**C3 — Maximum Equipment Quantity per Type**
+Each equipment code has a max_quantity limit. Child seats (CSI, CSB, CST) max at 2 per booking. GPS units (NAV, NVS) max at 1 per booking. Ski racks (SKR) max at 1.
 
-**C6 — Search Result Limit:**
-`search_vehicles` returns at most 200 offers per request (matching the real Expedia Car API limit). Pagination is not supported; the agent must refine filters to access different inventory.
+**C4 — Minimum Driver Age Per Vehicle Category**
+- Economy (E), Compact (C), Intermediate (I): minimum age 18
+- Standard (S), Fullsize (F): minimum age 21
+- Premium (P), Luxury (L): minimum age 25
+- Oversize (O), Special (X): minimum age 25
+If driver_age is below the minimum for the selected category, the booking fails with DRIVER_TOO_YOUNG. The search already filters out categories the driver is too young for.
 
-**C7 — Modification Window:**
-A booking can only be modified if the current time is at least 24 hours before the scheduled pickup time. This prevents last-minute changes that the vendor cannot process.
+**C5 — Cross-Border Country Limit**
+When cross-border is allowed, the number of countries the vehicle may be driven into is limited to the countries listed in cross_border_countries. The system does not enforce this at booking time but displays it prominently in the voucher. (Real-world: GPS monitoring or toll systems may catch violations.)
 
-**C8 — Cancellation Quote Expiry:**
-`CancellationQuote` objects expire 15 minutes after creation. The cancellation must be confirmed within that window or the quote must be regenerated.
+**C6 — Payment Card Brand Restrictions**
+Some suppliers only accept certain card brands. VISA and MASTERCARD are universally accepted. AMEX may have a surcharge. DINERS and DISCOVER are accepted by some suppliers. The accepted list is returned in get_vehicle_details → payment_methods_accepted. If the provided card brand is not accepted, create_booking rejects with PAYMENT_FAILED.
 
-**C9 — Price Fluctuation Simulation:**
-To model real-world dynamic pricing:
-- `search_vehicles` has 15% probability of applying ±3% fluctuation to the total.
-- `check_rate` has 15% probability of applying ±5% fluctuation.
-- `create_booking` re-prices based on current (simulated) rates; if > tolerance%, fails.
-- These fluctuations simulate the reality of GDS live pricing vs. cached pricing.
+**C7 — Currency Precision**
+All monetary amounts are stored as floats with 2 decimal places (cent precision). Currency conversion is not supported — the offer's currency is the billing currency. If a client requests a different currency in search_vehicles, an estimated converted amount is shown but the actual booking is in the supplier's native currency.
 
-**C10 — Cross-Border Restrictions:**
-Some rental agreements do not permit taking vehicles across certain borders. If specified in the vehicle's rules, a CBF (Cross Border Fee Pass) extra must be purchased at booking to enable cross-border travel. This is validated at booking time if an equipment_selection includes CBF for a restricted route.
+**C8 — Equipment Daily Rate Proration**
+Equipment is priced per day, matching the rental period. If the rental is 3 days and 4 hours, equipment for the extra 4 hours is charged at the daily_rate (no hourly proration for equipment). This matches real-world car rental practice.
 
----
+# 8. Reference Data
 
-## 8. Reference Data
+## Suppliers (Rental Car Companies)
 
-### 8.1 Vendors (10)
+| Code | Name | Participation Level | Phone |
+|---|---|---|---|
+| ZE | Hertz | A | +1-800-654-3131 |
+| ZD | Avis | A | +1-800-352-7900 |
+| ZT | Enterprise | A | +1-800-261-7331 |
+| ZR | Dollar | B | +1-800-800-4000 |
+| ZC | Thrifty | B | +1-800-847-4389 |
+| ZS | Sixt | A | +49-89-74444-444 |
+| ZB | Budget | A | +1-800-527-0700 |
+| ZN | National | A | +1-800-227-7368 |
+| ZA | Alamo | A | +1-800-462-5266 |
+| ZE | Europcar | A | +33-1-76-49-40-40 |
 
-| Code | Name |
-|---|---|
-| ZI | Avis |
-| ZE | Sixt |
-| ZR | Hertz |
-| ZN | Enterprise |
-| ZL | National |
-| ZC | Alamo |
-| ZB | Budget |
-| ZD | Dollar |
-| ZT | Thrifty |
-| ZE | Europcar |
+## Rental Locations (Airport)
 
-### 8.2 Vehicle Classes — ACRISS Codes (20)
+| Code | Supplier Code | Airport Code | City | Country | Location Type | Name |
+|---|---|---|---|---|---|---|
+| JFK01 | ZE | JFK | New York | US | AIRPORT | Hertz JFK Terminal 4 |
+| JFK02 | ZD | JFK | New York | US | AIRPORT | Avis JFK Terminal 1 |
+| JFK03 | ZT | JFK | New York | US | AIRPORT | Enterprise JFK Terminal 4 |
+| LAX01 | ZE | LAX | Los Angeles | US | AIRPORT | Hertz LAX Terminal B |
+| LAX02 | ZD | LAX | Los Angeles | US | AIRPORT | Avis LAX Terminal 1 |
+| LHR01 | ZE | LHR | London | GB | AIRPORT | Hertz LHR Terminal 3 |
+| LHR02 | ZD | LHR | London | GB | AIRPORT | Avis LHR Terminal 5 |
+| LHR03 | ZS | LHR | London | GB | AIRPORT | Sixt LHR Terminal 2 |
+| CDG01 | ZE | CDG | Paris | FR | AIRPORT | Hertz CDG Terminal 2E |
+| CDG02 | ZD | CDG | Paris | FR | AIRPORT | Avis CDG Terminal 2F |
+| SFO01 | ZE | SFO | San Francisco | US | AIRPORT | Hertz SFO Terminal 3 |
+| SFO02 | ZD | SFO | San Francisco | US | AIRPORT | Avis SFO Terminal 1 |
+| ORD01 | ZE | ORD | Chicago | US | AIRPORT | Hertz ORD Terminal 5 |
+| ORD02 | ZT | ORD | Chicago | US | AIRPORT | Enterprise ORD Terminal 2 |
+| MIA01 | ZE | MIA | Miami | US | AIRPORT | Hertz MIA Terminal D |
+| MIA02 | ZD | MIA | Miami | US | AIRPORT | Avis MIA Terminal E |
+| BCN01 | ZS | BCN | Barcelona | ES | AIRPORT | Sixt BCN Terminal 1 |
+| FRA01 | ZE | FRA | Frankfurt | DE | AIRPORT | Hertz FRA Terminal 1 |
+| SYD01 | ZD | SYD | Sydney | AU | AIRPORT | Avis SYD Terminal 1 |
+| NRT01 | ZE | NRT | Tokyo | JP | AIRPORT | Hertz NRT Terminal 1 |
 
-| Code | Category | Type | Trans | Fuel | Pass. | Bags (Lg/Sm) | Example Vehicle |
-|---|---|---|---|---|---|---|---|
-| ECMR | Economy | 2/4 Door | Manual | AC | 4 | 1/2 | Fiat Panda |
-| EDAR | Economy | 4-5 Door | Auto | AC | 5 | 2/2 | Toyota Yaris |
-| CCMR | Compact | 2/4 Door | Manual | AC | 4 | 2/2 | Ford Focus |
-| CDAR | Compact | 4-5 Door | Auto | AC | 5 | 2/2 | Volkswagen Golf |
-| IDAR | Intermediate | 4-5 Door | Auto | AC | 5 | 2/3 | Toyota Corolla |
-| SDAR | Standard | 4-5 Door | Auto | AC | 5 | 2/3 | Hyundai Sonata |
-| FDAR | Fullsize | 4-5 Door | Auto | AC | 5 | 3/3 | Toyota Camry |
-| PDAR | Premium | 4-5 Door | Auto | AC | 5 | 3/3 | BMW 3 Series |
-| LDAR | Luxury | 4-5 Door | Auto | AC | 5 | 3/3 | Mercedes-Benz E-Class |
-| CFAR | Compact | SUV | Auto | AC | 5 | 2/2 | Nissan Kicks |
-| IFAR | Intermediate | SUV | Auto | AC | 5 | 2/3 | Nissan Rogue |
-| SFAR | Standard | SUV | Auto | AC | 5 | 3/3 | Ford Escape |
-| FFAR | Fullsize | SUV | Auto | AC | 5-7 | 3/3 | Toyota Highlander |
-| PFAR | Premium | SUV | Auto | AC | 5-7 | 3/3 | BMW X5 |
-| SSAR | Standard | Sport | Auto | AC | 4 | 1/1 | Ford Mustang |
-| STAR | Standard | Convertible | Auto | AC | 4 | 1/1 | Mazda MX-5 Miata |
-| IVAR | — | Passenger Van | Auto | AC | 6+ | 3/4 | Dodge Grand Caravan |
-| FVAR | — | Passenger Van | Auto | AC | 7+ | 4/4 | Ford Transit |
-| XPAR | Special | Pickup (2dr) | Auto | AC | 4 | 2/1 | Ford F-150 |
-| EDAR | Economy | 4-5 Door | Auto | Electric | 5 | 2/2 | Nissan Leaf |
+## Vehicles (by ACRISS Code)
 
-*(Note: EDAR appears twice — once for petrol and once for electric, distinguished by the 4th ACRISS char. The electric variant would be EDAE or EDAC.)*
+| ACRISS | Name | Category | Type | Trans | Fuel | AC | Pass | Doors | Large Bags | Small Bags |
+|---|---|---|---|---|---|---|---|---|---|---|
+| ECAR | Economy (Kia Rio or similar) | E | C | A | R | true | 5 | 4 | 2 | 1 |
+| EDAR | Economy 4-door (Nissan Versa) | E | D | A | R | true | 5 | 4 | 2 | 1 |
+| CDAR | Compact (Toyota Corolla) | C | D | A | R | true | 5 | 4 | 2 | 1 |
+| IDAR | Intermediate (VW Jetta) | I | D | A | R | true | 5 | 4 | 3 | 2 |
+| IFAR | Intermediate SUV (Ford Escape) | I | F | A | R | true | 5 | 4 | 3 | 2 |
+| SDAR | Standard (Honda Accord) | S | D | A | R | true | 5 | 4 | 3 | 2 |
+| FDAR | Fullsize (Chevrolet Malibu) | F | D | A | R | true | 5 | 4 | 3 | 2 |
+| FFAR | Fullsize SUV (Chevrolet Tahoe) | F | F | A | R | true | 7 | 4 | 4 | 2 |
+| PDAR | Premium (Chrysler 300) | P | D | A | R | true | 5 | 4 | 3 | 2 |
+| LDAR | Luxury (Mercedes C-Class) | L | D | A | R | true | 5 | 4 | 3 | 2 |
+| LFAR | Luxury SUV (BMW X5) | L | F | D | A | R | true | 5 | 4 | 3 | 2 |
+| XSAR | Sport (Ford Mustang) | X | S | A | R | true | 4 | 2 | 1 | 1 |
+| CDAV | Compact Auto Van (Kia Soul) | C | V | A | R | true | 5 | 4 | 2 | 2 |
+| FVMR | Fullsize Passenger Van | F | V | M | R | true | 8 | 4 | 5 | 3 |
+| CDAN | Compact No AC (Fiat 500) | C | D | A | N | false | 4 | 2 | 1 | 1 |
+| ECMR | Economy Manual (VW Polo) | E | C | M | R | true | 5 | 4 | 2 | 1 |
+| IDAH | Intermediate Hybrid (Toyota Prius) | I | D | A | H | true | 5 | 4 | 2 | 2 |
+| FDAE | Fullsize Electric (Tesla Model 3) | F | D | A | E | true | 5 | 4 | 2 | 2 |
+| PGAR | Premium Crossover (Audi Q5) | P | G | A | R | true | 5 | 4 | 3 | 2 |
 
-Let me correct: For electric, the 4th char is E or C. So electric economy auto: `EDAE`.
+## Coverage Types
 
-### 8.3 Locations (10)
-
-| Code | Name | City | Country | Type | Airport |
+| Code | Name | Description | Daily Rate | Excess | Included |
 |---|---|---|---|---|---|
-| LAS01 | Las Vegas Airport | Las Vegas | US | AIRPORT | LAS |
-| LAX01 | Los Angeles Airport | Los Angeles | US | AIRPORT | LAX |
-| SFO01 | San Francisco Airport | San Francisco | US | AIRPORT | SFO |
-| JFK01 | JFK Airport | New York | US | AIRPORT | JFK |
-| MIA01 | Miami Airport | Miami | US | AIRPORT | MIA |
-| ORL01 | Orlando Airport | Orlando | US | AIRPORT | MCO |
-| CHI01 | Chicago O'Hare Airport | Chicago | US | AIRPORT | ORD |
-| DTT01 | Detroit Metro Airport | Detroit | US | AIRPORT | DTW |
-| LON01 | London Heathrow Airport | London | GB | AIRPORT | LHR |
-| CDG01 | Paris Charles de Gaulle | Paris | FR | AIRPORT | CDG |
+| CDW | Collision Damage Waiver | Waives damage repair costs up to full vehicle value | 0.00 | 1500.00 | true |
+| LDW | Loss Damage Waiver | CDW + theft protection | 0.00 | 1000.00 | false |
+| SCDW | Super CDW | CDW with reduced excess | 15.00 | 250.00 | false |
+| SLD | Super LDW | LDW with reduced excess | 20.00 | 100.00 | false |
+| SLI | Supplemental Liability Insurance | Third-party liability above statutory minimum | 12.00 | 0.00 | false |
+| PAI | Personal Accident Insurance | Medical coverage for driver and passengers | 5.00 | 0.00 | false |
+| PEC | Personal Effects Coverage | Coverage for theft of personal belongings | 3.00 | 200.00 | false |
+| RAP | Roadside Assistance | Towing, lockout, flat tire, battery jump | 7.00 | 0.00 | false |
 
-### 8.4 Insurance Options (8)
+## Special Equipment (ACRISS Codes)
 
-| Code | Name | Deductible | Trip Rate (USD) | Included? |
+| Code | Name | Daily Rate | Max Qty | Description |
 |---|---|---|---|---|
-| CDW | Collision Damage Waiver | $1,050 | $0.00 | yes (base) |
-| LDW | Loss Damage Waiver | $0 | $25.00 | no |
-| SCDW | Super Collision Damage Waiver ($0 deductible) | $0 | $128.40 | no |
-| SLI | Supplemental Liability Insurance | $34,000 limit | $0.00 | no |
-| PAI | Personal Accident Insurance | $0 | $62.93 | no |
-| TP | Theft Protection | $950 | $25.17 | no |
-| RSP | Roadside Service Plan | $0 | $62.77 | no |
-| TPP | Total Protection Plus | $0 | $138.50 | no |
+| NAV | GPS Navigation (Handheld) | 9.99 | 1 | Portable GPS unit with vehicle mount |
+| NVS | GPS Navigation (Built-in) | 12.99 | 1 | In-dash premium navigation |
+| CSI | Infant Child Seat (0-12mo) | 10.99 | 2 | Rearward-facing infant carrier |
+| CSB | Baby Child Seat (1-3yr) | 10.99 | 2 | Forward-facing child seat |
+| CST | Booster Seat (4-7yr) | 8.99 | 2 | Belt-positioning booster seat |
+| CBS | Booster Cushion (>135cm) | 6.99 | 2 | Simple booster cushion |
+| BBS | Baby Stroller | 11.99 | 1 | Foldable baby pushchair |
+| ADD | Additional Driver | 13.50 | 3 | Extra authorized driver per day |
+| SKR | Ski Rack | 14.99 | 1 | Roof-mounted ski/snowboard carrier |
+| SNO | Snow Chains | 15.99 | 1 | Emergency snow traction devices |
+| WIF | Wi-Fi Hotspot | 12.99 | 1 | In-car mobile Wi-Fi device |
+| TOL | Toll Pass | 5.99 | 1 | Electronic toll collection device |
+| CBF | Cross-Border Fee | 35.00 | 1 | One-time fee for cross-border travel permission |
+| RSN | Roadside Assistance | 7.00 | 1 | Roadside assistance coverage card |
 
-### 8.5 Equipment Extras (12)
+## Airport → RentalLocation Mapping (for search resolution)
 
-| Code | Name | Price Type | Price | Max Qty |
-|---|---|---|---|---|
-| ADD | Additional Driver | PER_DAY | $1,500 (cents) | 2 |
-| NAV | Navigation System (handheld) | PER_DAY | $1,200 | 1 |
-| CSB | Child Seat (9-18 kg) | PER_DAY | $1,300 | 2 |
-| CSI | Child Seat (infant, 0-13 kg) | PER_DAY | $1,300 | 2 |
-| CST | Child Seat (booster, 15-30 kg) | PER_DAY | $1,100 | 2 |
-| SKR | Ski Rack | PER_DAY | $700 | 1 |
-| SBR | Snow Board Rack | PER_DAY | $700 | 1 |
-| TOL | Toll Pass | PER_DAY | $500 | 1 |
-| WIF | Wi-Fi Hotspot | PER_DAY | $1,200 | 1 |
-| CSR | Satellite Radio | PER_DAY | $400 | 1 |
-| CBF | Cross Border Fee Pass | FLAT | $5,000 | 1 |
-| SNP | Snow Pack (Tyres + Chains) | PER_RENTAL | $7,500 | 1 |
-
-### 8.6 Cancellation Policy Tiers (by booking payment type)
-
-**Prepaid (Pay Now) bookings:**
-| Condition | Penalty |
-|---|---|
-| > 48 hours before pickup | 0% (full refund) |
-| 24-48 hours before pickup | 50% |
-| < 24 hours before pickup | 100% |
-| No-show | 100% |
-| Non-refundable rate | 100% always |
-
-**Pay Later bookings:**
-| Condition | Penalty |
-|---|---|
-| > 48 hours before pickup | 0% (no charge) |
-| 24-48 hours before pickup | $50 flat fee |
-| < 24 hours before pickup | 100% of first day's rate |
-| No-show | 100% of first day's rate |
-
----
-
-## 9. Sources
-
-| Source | URL | Contribution |
+| IATA Airport | Default Location Code | Nearby Locations |
 |---|---|---|
-| Expedia Group Rapid Car API — Overview, Shopping, Booking, Manage Booking | https://developers.expediagroup.com/rapid/cars | Core API flow: search → details → payment → booking → manage → cancel. Price breakdown structure, cancel_penalties, insurance fields, optional_extras, affiliate_reference_id, payment_token, primary driver schema, flight_details, loyalty_member_id. |
-| Booking.com Car Rentals API — Overview | https://developers.booking.com/demand/docs/cars/overview | Search, look, and book flow. Availability checks, terms & conditions, order retrieval. Depot coordinates, supplier info, structured legal T&Cs. |
-| AltexSoft — Car Rental APIs Integrations | https://www.altexsoft.com/blog/car-rental-apis-integrations-with-gdss-otas-and-tech-providers/ | Market overview of GDS (Sabre, Amadeus, Travelport), tech providers (CarTrawler, Smartcar), OTAs (Skyscanner, Priceline, DiscoverCars), direct suppliers (Hertz, Avis, Sixt, Europcar). Industry trends (carsharing, green vehicles). |
-| ACRISS Car Classification System | https://www.acriss.org/car-codes/ | Full 4-character code breakdown: category (size/class), type (body style), transmission/drive, fuel type/AC. Elite categories, passenger van coding. Foundation for VehicleClass entity. |
-| ACRISS Expanded Matrix | https://www.acriss.org/car-codes/expanded-matrix/ | Complete matrix of all valid codes per character position. Algorithm, pseudo-codes, selling guides. |
-| ACRISS Optional Extras and Special Equipment | https://www.acriss.org/travel-industry/special-equipment/ | Standard ACRISS codes for child seats (CSB, CSI, CST), GPS (NAV, NVS), ski racks (SKR), toll passes (TOL), additional drivers (ADD), cross-border fees (CBF), Wi-Fi (WIF), etc. Used for EquipmentExtra entity. |
-| ACRISS Coverages & Insurances | https://www.acriss.org/car-rental/coverages-and-insurances/ | CDW, LDW, SLI, PAI definitions, deductibles, and standard coverage descriptions. |
-| Travelport Universal API — Vehicle Shopping and Booking | https://support.travelport.com/webhelp/uapi/Content/Vehicle/Vehicle_Shopping_and_Booking.htm | Vehicle search, matrix, details, rules, booking workflow. Modifiers, location types, participation levels. |
-| Travelport Universal API — Creating Vehicle Bookings | https://support.travelport.com/webhelp/uapi/Content/Vehicle/Vehicle_Booking/Creating_Vehicle_Bookings.htm | Required booking data: BookingTraveler, VehicleDateLocation, LoyaltyCard, Vehicle details. Rate variance (MandatoryRateMatch, RateVariance), PayNow/PayLater, guarantee/credit card, age surcharge (DriverInfo @Age), one-way drop charge (DropOffCharge). |
-| Avis Driver Age Requirements | https://www.avis.com/en/help/usa-faqs/age-requirements | Minimum age 21 (25+ no surcharge), underage surcharge $27/day for 21-24. Real-world age constraint data. |
-| Enterprise Additional Driver Policy | https://www.enterprise.com/en/car-rental-faqs/us-general/additional-driver.html | Additional driver policies, max 2 additional drivers, age requirements. |
-| Enterprise One-Way Drop Policy | https://www.enterprise.com/en/car-rental-faqs/us-general/car-rental-drop-charge.html | One-way rental drop fee explanation and typical costs. |
-| Enterprise Security Deposit | https://www.enterprise.com/en/car-rental-faqs/us-deposits-and-payments/how-much-is-a-rental-car-deposit.html | Security deposit policies — typical $200-$500 hold for standard cars. |
-| Car Rental Fuel Policies Guide | https://www.carrentalgateway.com/glossary/fuel-policy/ | Full-to-Full, Full-to-Empty, Same-to-Same, Prepaid fuel policy definitions. |
-| Enterprise Cancellation Policy | https://www.enterprise.com/en/car-rental-faqs/us-reservations/change-cancel-reservation.html | Cancellation timing: >24h full refund, <24h prepaid penalty. No-show 100% charge. |
-| Car Rental Late Return Fee | https://images.hertz.com/pdfs/ChargesExplained.pdf | Late return penalties: 30-min grace period, extra half-day at 30-90 min, full day at 90+ min, $12 late-processing fee. |
+| JFK | JFK01 | JFK02, JFK03 |
+| LGA | JFK02 | (nearby JFK locations) |
+| LAX | LAX01 | LAX02 |
+| LHR | LHR01 | LHR02, LHR03 |
+| CDG | CDG01 | CDG02 |
+| SFO | SFO01 | SFO02 |
+| ORD | ORD01 | ORD02 |
+| MIA | MIA01 | MIA02 |
+| BCN | BCN01 | — |
+| FRA | FRA01 | — |
+| SYD | SYD01 | — |
+| NRT | NRT01 | — |
+
+## Default Cancellation Policies (by Supplier)
+
+| Supplier Code | Window From | Window To | Fee Type | Fee Value | Metric Type |
+|---|---|---|---|---|---|
+| ZE | 0 | 1 | PERCENTAGE | 100 | DAYS |
+| ZE | 1 | 2 | PERCENTAGE | 50 | DAYS |
+| ZE | 2 | 90 | PERCENTAGE | 0 | DAYS |
+| ZD | 0 | 1 | PERCENTAGE | 100 | DAYS |
+| ZD | 1 | 7 | PERCENTAGE | 50 | DAYS |
+| ZD | 7 | 90 | PERCENTAGE | 0 | DAYS |
+| ZT | 0 | 1 | PERCENTAGE | 100 | DAYS |
+| ZT | 1 | 90 | PERCENTAGE | 0 | DAYS |
+| ZS | 0 | 2 | PERCENTAGE | 100 | DAYS |
+| ZS | 2 | 14 | PERCENTAGE | 50 | DAYS |
+| ZS | 14 | 90 | PERCENTAGE | 0 | DAYS |
+
+# 9. Sources
+
+| Source | What It Contributed |
+|---|---|
+| [Amadeus Cars & Transfers API Tutorial](https://developers.amadeus.com/self-service/apis-docs/guides/developer-guides/resources/cars-transfers/) | Full search → offer → booking → cancellation flow with vehicle, quotation, extra services, equipment, cancellation rules, payment, service provider structures. |
+| [Travelport Universal API — Vehicle Search](https://support.travelport.com/webhelp/uapi/Content/Vehicle/Vehicle_Search/Vehicle_Search.htm) | Search modifiers, availability status (Available/Call/Closed), rate guaranteed indicator, prepay/pay-now structures, ACRISS codes, inventory tokens, one-way rental handling. |
+| [Travelport — Creating Vehicle Bookings](https://support.travelport.com/webhelp/uapi/Content/Vehicle/Vehicle_Booking/Creating_Vehicle_Bookings.htm) | Booking request fields: BookingTraveler, VehicleDateLocation, Vehicle, Guarantee, RateMatch/Variance, FlightArrivalInfo, PaymentInformation/Voucher, loyalty cards, special requests, age-override. |
+| [Sabre Car Rental API Sample](https://gist.github.com/lingchn/f9ebead867ec63234001f60ae517f61b) | ACRISS vehicle types in real response (ECAR, XXAR), rate codes, vehicle charges (additional day/hour, mileage allowance UNL), total charge, vendor participation levels. |
+| [Booking.com Demand API — Cars Tutorial](https://developers.booking.com/demand/docs/cars/3.2/cars-tutorial) | Complete search → availability → terms → preview → create order flow. Search token TTL (90 min), order token TTL (15 min), driver/booker details, payment timing (pay_online_now/pay_at_pickup). |
+| [Duffel Car Bookings API](https://duffel.com/docs/api/v2/cars-booking) | Booking schema: ACRISS code, driver, mileage, charges, conditions, payment_type (postpaid/guarantee/prepaid), cancel booking endpoint. |
+| [ACRISS Car Classification Matrix](https://www.acriss.org/car-codes/expanded-matrix/) | Complete 4-character ACRISS code specification: Category (M-X), Type (B-Z), Transmission/Drive (M-D + autonomous codes), Fuel/AC (R-Z, H, E, C). |
+| [ACRISS Optional Extras & Equipment](https://www.acriss.org/travel-industry/special-equipment/) | Full list of standard equipment codes (NAV, CSI, CSB, CST, ADD, SKR, TOL, CBF, etc.) with descriptions. |
+| [Expedia Rapid Car API](https://developers.expediagroup.com/rapid/cars) | Search by airport/coordinates with radius, driver_age field, payment tokenization flow, affiliate_reference_id for booking retrieval. |
+| [AltexSoft — Car Rental APIs Overview](https://www.altexsoft.com/blog/car-rental-apis-integrations-with-gdss-otas-and-tech-providers/) | Market landscape: GDS providers (Sabre, Amadeus, Travelport), tech providers, OTAs, major supplier programs. |
+| [ACRISS — Coverages & Insurances](https://www.acriss.org/car-hire/coverages-and-insurances/) | Insurance types: CDW, LDW, SLI, PAI, PEC, RAP definitions. |
+| [Auto Europe — Rental Car Age Requirements](https://www.autoeurope.com/travel-tips/rental-car-age-requirements/) | Age requirement by country (18-25), young driver surcharge information. |
+| [Booking.com — Car Rental Fuel Policies](https://www.booking.com/guides/article/cars/what-is-the-best-fuel-policy-for-my-rental.html) | Fuel policy types: Full-to-Full, Same-to-Same, Full-to-Empty, Prepaid. |

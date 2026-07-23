@@ -1,0 +1,466 @@
+{
+  "name": "TheCatalyticCascade",
+  "description": "A batch chemical reactor process environment for VeraPharm production. Manage multi-batch experiments to uncover hidden reaction kinetics, catalyst deactivation, exothermic runaway, heat-exchanger fouling, and inter-batch carryover contamination, all under a limited budget.",
+  "domain": "resource",
+  "entities": [
+    {
+      "name": "Plant",
+      "fields": [
+        {
+          "name": "plant_id",
+          "type": "string",
+          "description": "Fixed identifier 'Cascade-1'."
+        },
+        {
+          "name": "batch_counter",
+          "type": "integer",
+          "description": "Incremented each time a batch is completed, starts at 0."
+        },
+        {
+          "name": "budget",
+          "type": "float",
+          "description": "Remaining operations budget, starts at 200.0. Depleted by tool calls; when ≤0 all cost-bearing operations are refused."
+        },
+        {
+          "name": "total_batches_completed",
+          "type": "integer",
+          "description": "Cumulative count of successfully completed batches."
+        },
+        {
+          "name": "total_product_yield",
+          "type": "float",
+          "description": "Cumulative kilograms of VeraPharm produced across all completed batches."
+        },
+        {
+          "name": "feedstock_inventory",
+          "type": "dict",
+          "description": "Maps feedstock_name → remaining_quantity (float). Depleted by charge_reactor."
+        },
+        {
+          "name": "catalyst_roster",
+          "type": "dict",
+          "description": "Maps catalyst_id → activity (float, 0–1), regeneration_count (int), is_in_reactor (bool)."
+        },
+        {
+          "name": "batch_log",
+          "type": "list",
+          "description": "Chronological history of all batches: each entry holds batch_id, yield_kg, purity_pct, max_temp, feed_rate, hold_time, catalyst_id, conversion_pct, status."
+        }
+      ]
+    },
+    {
+      "name": "Reactor",
+      "fields": [
+        {
+          "name": "reactor_id",
+          "type": "string",
+          "description": "Fixed 'R-101'."
+        },
+        {
+          "name": "temperature",
+          "type": "float",
+          "description": "Current internal temperature in °C, range 20–150. Rises/falls based on jacket and reaction exotherm. Starts at 25.0."
+        },
+        {
+          "name": "target_temperature",
+          "type": "float",
+          "description": "Setpoint for jacket controller, range 20–150. Null when no target set."
+        },
+        {
+          "name": "pressure",
+          "type": "float",
+          "description": "Internal pressure in bar, range 1.0–5.0. Rises with temperature and gas evolution."
+        },
+        {
+          "name": "contents",
+          "type": "list",
+          "description": "Each entry: {name: str, amount: float, unit: str}. Populated by charge_reactor, cleared by clean_reactor."
+        },
+        {
+          "name": "jacket_temp",
+          "type": "float",
+          "description": "Temperature of the heating/cooling jacket fluid in °C."
+        },
+        {
+          "name": "jacket_efficiency",
+          "type": "string",
+          "description": "Qualitative band of heat transfer multiplier: 'excellent' (>0.85), 'good' (0.70–0.85), 'fair' (0.50–0.70), 'poor' (0.30–0.50), 'critical' (<0.30). Never numeric."
+        },
+        {
+          "name": "fouling_level",
+          "type": "float",
+          "description": "Hidden cumulative scale on heat-exchange surfaces, starts at 0.0. Not returned numerically; only qualitative bands."
+        },
+        {
+          "name": "batch_phase",
+          "type": "string",
+          "description": "One of: idle, charging, heating, feeding, holding, cooling, sampling, completed."
+        },
+        {
+          "name": "has_uncleaned_residue",
+          "type": "boolean",
+          "description": "True if previous batch completed and reactor was not deep-cleaned."
+        },
+        {
+          "name": "residue_profile",
+          "type": "dict",
+          "description": "Hidden. Contains impurity_A_ppm and unreacted_precursor_A_kg from previous batch if has_uncleaned_residue is true."
+        }
+      ]
+    },
+    {
+      "name": "Catalyst",
+      "fields": [
+        {
+          "name": "catalyst_id",
+          "type": "string",
+          "description": "Unique identifier, e.g., 'C-01'."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Display name, e.g., 'Palladium-ZSM5'."
+        },
+        {
+          "name": "activity",
+          "type": "float",
+          "description": "Hidden catalytic activity level, starts at 1.0. Decreased each batch. Never returned numerically; only qualitative band."
+        },
+        {
+          "name": "total_usage_hours",
+          "type": "float",
+          "description": "Cumulative hours this catalyst has been in use across all batches."
+        },
+        {
+          "name": "regeneration_count",
+          "type": "integer",
+          "description": "Number of times regenerated, starts at 0."
+        },
+        {
+          "name": "is_in_reactor",
+          "type": "boolean",
+          "description": "Whether this catalyst is currently loaded in the reactor."
+        }
+      ]
+    },
+    {
+      "name": "ProductBatch",
+      "fields": [
+        {
+          "name": "batch_id",
+          "type": "string",
+          "description": "Auto-generated sequential identifier, e.g., 'B-001'."
+        },
+        {
+          "name": "recipe_snapshot",
+          "type": "dict",
+          "description": "Recorded at batch start: what was charged and in what amounts."
+        },
+        {
+          "name": "max_temperature",
+          "type": "float",
+          "description": "Peak temperature reached during the batch in °C."
+        },
+        {
+          "name": "feed_rate_setting",
+          "type": "string",
+          "description": "One of 'slow', 'moderate', 'fast'."
+        },
+        {
+          "name": "hold_time_minutes",
+          "type": "integer",
+          "description": "Actual hold duration, 10–120."
+        },
+        {
+          "name": "catalyst_id",
+          "type": "string",
+          "description": "Which catalyst was used."
+        },
+        {
+          "name": "yield_kg",
+          "type": "float",
+          "description": "Kilograms of VeraPharm produced."
+        },
+        {
+          "name": "purity_pct",
+          "type": "float",
+          "description": "Product purity percentage, 0–100."
+        },
+        {
+          "name": "impurity_A_ppm",
+          "type": "float",
+          "description": "Dimer byproduct; main impurity."
+        },
+        {
+          "name": "impurity_B_ppm",
+          "type": "float",
+          "description": "Fragment byproduct; appears when catalyst activity <0.4 and high temperature."
+        },
+        {
+          "name": "impurity_C_ppm",
+          "type": "float",
+          "description": "Cross-dimer; appears only when carryover from previous batch exists."
+        },
+        {
+          "name": "conversion_pct",
+          "type": "float",
+          "description": "Percentage of Precursor-A converted, 0–100."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "One of: in_progress, completed, failed, runaway."
+        }
+      ]
+    },
+    {
+      "name": "AnalysisReport",
+      "fields": [
+        {
+          "name": "report_id",
+          "type": "string",
+          "description": "Auto-generated unique identifier."
+        },
+        {
+          "name": "batch_id",
+          "type": "string",
+          "description": "Foreign key to ProductBatch."
+        },
+        {
+          "name": "yield_kg",
+          "type": "float",
+          "description": "VeraPharm yield in kg."
+        },
+        {
+          "name": "purity_pct",
+          "type": "float",
+          "description": "Main product purity percentage."
+        },
+        {
+          "name": "impurity_A_ppm",
+          "type": "float",
+          "description": "Dimer side-product, always included."
+        },
+        {
+          "name": "impurity_B_ppm",
+          "type": "float",
+          "description": "Fragment impurity, only in comprehensive analysis."
+        },
+        {
+          "name": "impurity_C_ppm",
+          "type": "float",
+          "description": "Carryover cross-dimer, only in comprehensive analysis."
+        },
+        {
+          "name": "conversion_pct",
+          "type": "float",
+          "description": "Precursor-A conversion rate."
+        },
+        {
+          "name": "notes",
+          "type": "string",
+          "description": "Qualitative observations."
+        }
+      ]
+    },
+    {
+      "name": "Journal",
+      "fields": [
+        {
+          "name": "entries",
+          "type": "list",
+          "description": "Free-text hypotheses recorded by the assistant. Never interpreted by any tool."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "inspect_plant",
+      "description": "Returns plant_id, batch_counter, budget, total_batches_completed, total_product_yield, feedstock_inventory, and catalyst_roster with qualitative activity bands and is_in_reactor status. Cost: 0.",
+      "parameters": []
+    },
+    {
+      "name": "inspect_reactor",
+      "description": "Returns reactor_id, temperature, pressure, jacket_temp, batch_phase, contents list, and qualitative jacket_efficiency band. Does NOT return numeric jacket_efficiency or fouling_level. Cost: 0.",
+      "parameters": []
+    },
+    {
+      "name": "inspect_catalyst",
+      "description": "Given catalyst_id, returns catalyst name, qualitative activity band (highly active, active, weakening, depleted, spent), total_usage_hours, regeneration_count, is_in_reactor. Never returns numeric activity. Fails with 'Unknown catalyst.' if catalyst_id is not recognized. Cost: 0.",
+      "parameters": [
+        {
+          "name": "catalyst_id",
+          "type": "string",
+          "description": "The catalyst identifier.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "inspect_feedstock",
+      "description": "Given feedstock_name, returns name, available_quantity, unit_cost, state, concentration if applicable, and qualitative description. Fails with 'Unknown feedstock.' if name not found. Cost: 0.",
+      "parameters": [
+        {
+          "name": "feedstock_name",
+          "type": "string",
+          "description": "The feedstock name.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "charge_reactor",
+      "description": "Adds feedstock to reactor contents, reducing feedstock_inventory. Requires batch_phase to be 'idle' or 'charging' (transitions from idle to charging on first call). Checks total liquid volume ≤ 80 L working limit. Refuses if insufficient feedstock, would exceed volume, or incompatible mix (solids require sufficient solvent). Returns confirmation. Cost: 0 (feedstock cost deducted only at batch completion).",
+      "parameters": [
+        {
+          "name": "feedstock_name",
+          "type": "string",
+          "description": "Name of feedstock to charge.",
+          "default": null
+        },
+        {
+          "name": "amount",
+          "type": "float",
+          "description": "Amount in L/kg, range 0.1–50.0.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "set_temperature",
+      "description": "Sets target temperature and starts ramping jacket. Ramp rate is 'slow', 'medium', or 'fast' (nominal medium = 3°C/min) multiplied by jacket_efficiency. Only allowed during 'heating' or 'holding' phases. Returns estimated time to reach setpoint. Refuses if phase inappropriate or target out of range. Cost: 1.",
+      "parameters": [
+        {
+          "name": "target",
+          "type": "float",
+          "description": "Target temperature in °C, 20–150.",
+          "default": null
+        },
+        {
+          "name": "ramp_rate",
+          "type": "string",
+          "description": "One of 'slow', 'medium', 'fast'. Default 'medium'.",
+          "default": "medium"
+        }
+      ]
+    },
+    {
+      "name": "start_feed",
+      "description": "Initiates controlled addition of Reagent-C. Exothermic: temperature rises at rate = feed_rate_multiplier × 12 × (unreacted Precursor-A fraction). Feed_rate_multiplier: slow=1, moderate=2, fast=3. If temperature exceeds 85°C, triggers runaway (status 'runaway', batch lost, emergency cleanup costs 10). Returns minute-by-minute temperature updates and final state. If initial projection exceeds 85°C, issues warning but proceeds. Refuses if phase not 'feeding' or Reagent-C not charged. Cost: 2.",
+      "parameters": [
+        {
+          "name": "rate",
+          "type": "string",
+          "description": "Feed rate: 'slow' (1 L/min), 'moderate' (2 L/min), 'fast' (3 L/min). Default 'moderate'.",
+          "default": "moderate"
+        }
+      ]
+    },
+    {
+      "name": "start_hold",
+      "description": "Initiates holding phase for a set duration (10–120 min). Reactor maintains temperature ±2°C (oscillation increases with poor jacket efficiency). Conversion and impurity formation occur during hold via Arrhenius kinetics. Refuses if phase not 'holding' or temperature not within 5°C of target. Returns estimated conversion after hold. Cost: 1.",
+      "parameters": [
+        {
+          "name": "duration",
+          "type": "integer",
+          "description": "Hold duration in minutes, 10–120. Default 30.",
+          "default": 30
+        }
+      ]
+    },
+    {
+      "name": "advance_phase",
+      "description": "Advances batch phase to next in sequence: charging → heating → feeding → holding → cooling → sampling. Checks prerequisites: charging→heating requires Precursor-A ≥10 L and Solvent-X ≥20 L; heating→feeding requires temperature within 5°C of target for 5 simulated minutes; feeding→holding requires feed complete; holding→cooling requires hold duration elapsed; cooling→sampling requires temperature <35°C. Returns confirmation or refusal with reason. Cost: 0.",
+      "parameters": []
+    },
+    {
+      "name": "sample_reactor",
+      "description": "During 'sampling' phase, draws a sample and returns preliminary conversion (±5% accuracy) and qualitative observation (clear, slightly cloudy, discolored, contains precipitate). No yield, purity, or impurity data. Refuses if phase not 'sampling'. Cost: 2.",
+      "parameters": []
+    },
+    {
+      "name": "complete_batch",
+      "description": "Finalizes batch: computes yield from conversion × initial Precursor-A × molecular weight factor; purity from 100% - impurity_A/100 - impurity_B/200 - impurity_C/100; sets status to 'completed'; records batch log; deducts feedstock costs from budget; decreases catalyst activity; updates residue/contamination state; increments batch_counter and total_product_yield; increments fouling. Refuses if phase not 'sampling' or budget insufficient for feedstock costs. Returns preliminary yield and prompts for analysis. Cost: 2.",
+      "parameters": []
+    },
+    {
+      "name": "request_analysis",
+      "description": "Returns an AnalysisReport for a completed batch. Standard analysis: yield, purity, impurity_A, conversion, notes. Comprehensive: adds impurity_B and impurity_C. If already analyzed, returns stored report. Refuses if batch not found or not completed. Cost: 3 (standard), 5 (comprehensive).",
+      "parameters": [
+        {
+          "name": "batch_id",
+          "type": "string",
+          "description": "The batch to analyze.",
+          "default": null
+        },
+        {
+          "name": "analysis_type",
+          "type": "string",
+          "description": "Either 'standard' or 'comprehensive'. Default 'standard'.",
+          "default": "standard"
+        }
+      ]
+    },
+    {
+      "name": "clean_reactor",
+      "description": "Light cleaning (cost 3): removes all contents, reduces fouling_level by 40% (min 0), removes residue, sets has_uncleaned_residue=False. Deep cleaning (cost 6): resets fouling_level to 0, removes residue. Both set batch_phase to 'idle'. Refuses if phase not 'idle' or 'completed' (or if budget insufficient). Returns cleaned level and qualitative jacket_efficiency band. Cost: 3 (light), 6 (deep).",
+      "parameters": [
+        {
+          "name": "cleaning_level",
+          "type": "string",
+          "description": "'light' or 'deep'. Default 'light'.",
+          "default": "light"
+        }
+      ]
+    },
+    {
+      "name": "regenerate_catalyst",
+      "description": "Restores catalyst activity to min(0.9, 0.9 - 0.05 × regeneration_count). Increments regeneration_count. Costs 8 budget. Only works if catalyst is in reactor or available in roster. Refuses if unknown catalyst, activity already at/above regenerated max, or insufficient budget. Returns qualitative band and regeneration count. Cost: 8.",
+      "parameters": [
+        {
+          "name": "catalyst_id",
+          "type": "string",
+          "description": "The catalyst identifier to regenerate.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "load_catalyst",
+      "description": "Loads specified catalyst into reactor. If another catalyst is loaded, the old one is stored (activity preserved). Only one catalyst in reactor at a time. Refuses if unknown catalyst or already in reactor. Returns confirmation. Cost: 0.",
+      "parameters": [
+        {
+          "name": "catalyst_id",
+          "type": "string",
+          "description": "The catalyst identifier to load.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "get_batch_history",
+      "description": "Returns summary entries from batch_log for specified batch_id (or all if omitted). Each entry: batch_id, yield_kg, purity_pct, max_temperature, feed_rate_setting, hold_time_minutes, catalyst_id, conversion_pct, status. Refuses if specific batch_id not found. Cost: 0.",
+      "parameters": [
+        {
+          "name": "batch_id",
+          "type": "string",
+          "description": "Optional batch identifier. If omitted, returns all batches.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "record_hypothesis",
+      "description": "Appends text to Journal. No effect on simulation state. Returns 'Hypothesis recorded.' Cost: 0.",
+      "parameters": [
+        {
+          "name": "text",
+          "type": "string",
+          "description": "Free-text hypothesis to record.",
+          "default": null
+        }
+      ]
+    }
+  ]
+}

@@ -11,10 +11,15 @@ logger = logging.getLogger(__name__)
 
 # Batch configuration
 CONCURRENCY = 3
-SEEDS = range(123, 170)
+SEEDS = range(20, 30)
 CKPT_PATH = None
-JUDGE_BACKEND = "llm"
-JUDGE_TRAJECTORY_MODE = "full"
+JUDGE_BACKEND = "agent"
+SAVE_FOLDER = "data/queries_agent"
+LOG_FOLDER = "log/QueryGen_agent"
+
+# JUDGE_BACKEND = "llm"
+# SAVE_FOLDER = "data/queries_llm"
+# LOG_FOLDER = "log/QueryGen_llm"
 
 
 def build_config(seed: int) -> QueryGenConfig:
@@ -30,25 +35,26 @@ def build_config(seed: int) -> QueryGenConfig:
         grade_model="deepseek",
 
         # Pipeline Configuration
-        max_retries=3,
-        max_iterations=20,
-        max_agent_turns=15,
+        max_retries=4,
         max_turns=3,
+        max_iterations_per_turn=20,
+        max_agent_turns=15,
 
         # Environment Sampling
         sample_strategy="naive",
         min_envs=1,
-        max_envs=2,
+        max_envs=3,
         seed=seed,
 
         # Solve / Judge
         pass_k=8,
+        max_tool_response_len=1024,
         max_interaction_steps=20,
         judge_backend=JUDGE_BACKEND,
-        judge_trajectory_mode=JUDGE_TRAJECTORY_MODE,
 
         # Difficulty Evolution
         max_evolve=3,
+        max_repair=2,
         accept_threshold=0.5,
 
         # Model Settings
@@ -58,13 +64,13 @@ def build_config(seed: int) -> QueryGenConfig:
         enable_thinking=True,
 
         # Logging
-        log_folder="log/QueryGen",
+        log_folder=LOG_FOLDER,
 
         # Tool Configuration
         model_family="DeepSeek-V4",
 
         # File Management
-        save_folder="data/queries_v1",
+        save_folder=SAVE_FOLDER,
         environment_config_path="configs/environment_config_v1.json",
     )
 

@@ -1,0 +1,325 @@
+{
+  "name": "TidePoolObservatory",
+  "description": "A simulated rocky-intertidal ecosystem where the agent discovers hidden ecological rules (keystone predation, trophic cascades, competitive hierarchies, facilitative mutualisms) by introducing species, adjusting conditions, advancing tides, and observing interactions. The goal is to build and maintain a stable, biodiverse community of ≥5 species for 10+ consecutive tide cycles.",
+  "domain": "environment",
+  "entities": [
+    {
+      "name": "Pool",
+      "fields": [
+        {
+          "name": "pool_id",
+          "type": "string",
+          "description": "Unique auto-generated identifier for the pool instance."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Human-readable label (default 'Mukkaw Bay Tide Pool')."
+        },
+        {
+          "name": "tide_zone",
+          "type": "string",
+          "description": "One of 'high', 'middle', 'low'. Determines baseline desiccation stress and which species can survive without aid."
+        },
+        {
+          "name": "water_temperature",
+          "type": "float",
+          "description": "Current water temperature in °C (range 8–25). Influences metabolic rates and stress mortality."
+        },
+        {
+          "name": "salinity",
+          "type": "float",
+          "description": "Current salinity in ppt (range 28–38). Deviations from 32 cause osmoregulatory stress."
+        },
+        {
+          "name": "tide_state",
+          "type": "string",
+          "description": "'high' or 'low'. Cycles every two calls to advance_tides. During low tide, desiccation stress applies."
+        },
+        {
+          "name": "space_remaining",
+          "type": "float",
+          "description": "Abstract space units (0–100). Each sessile population occupies space. When 0, no new sessile organisms can establish."
+        },
+        {
+          "name": "habitat_complexity",
+          "type": "float",
+          "description": "0–1. Boosted by mussel beds. Increases carrying capacity for small mobile species."
+        },
+        {
+          "name": "biodiversity_score",
+          "type": "float",
+          "description": "Computed each tide cycle as (species_count / 8) × (1 − abundance_evenness_penalty)."
+        },
+        {
+          "name": "stability_score",
+          "type": "float",
+          "description": "0–1. Drops when populations fluctuate wildly. If it hits 0, the ecosystem collapses."
+        },
+        {
+          "name": "elapsed_tides",
+          "type": "integer",
+          "description": "Total completed tide cycles."
+        },
+        {
+          "name": "recent_events",
+          "type": "list[dict]",
+          "description": "Last 20 Event objects observed during tide cycles."
+        }
+      ]
+    },
+    {
+      "name": "SpeciesReference",
+      "fields": [
+        {
+          "name": "species_id",
+          "type": "string",
+          "description": "e.g., 'pisaster_ochraceus'."
+        },
+        {
+          "name": "common_name",
+          "type": "string",
+          "description": "Human-readable common name."
+        },
+        {
+          "name": "trophic_level",
+          "type": "string",
+          "description": "One of 'producer', 'grazer', 'filter_feeder', 'predator', 'top_predator'."
+        },
+        {
+          "name": "preferred_zone",
+          "type": "string",
+          "description": "One of 'high', 'middle', 'low', 'any'."
+        },
+        {
+          "name": "temp_tolerance_min",
+          "type": "float",
+          "description": "Lower lethal temperature in °C."
+        },
+        {
+          "name": "temp_tolerance_max",
+          "type": "float",
+          "description": "Upper lethal temperature in °C."
+        },
+        {
+          "name": "salinity_tolerance_min",
+          "type": "float",
+          "description": "Lower lethal salinity in ppt."
+        },
+        {
+          "name": "salinity_tolerance_max",
+          "type": "float",
+          "description": "Upper lethal salinity in ppt."
+        },
+        {
+          "name": "desiccation_resistance",
+          "type": "float",
+          "description": "0–1. Probability of surviving one low-tide exposure. High-zone species have 0.9+, low-zone species 0.3–0.5."
+        },
+        {
+          "name": "competitive_ability",
+          "type": "float",
+          "description": "0–1. Relative ability to win space competition. Mussels = 0.9, barnacles = 0.6, algae = 0.3."
+        },
+        {
+          "name": "prey_ids",
+          "type": "list[string]",
+          "description": "IDs of species this one consumes."
+        },
+        {
+          "name": "facilitates",
+          "type": "list[string]",
+          "description": "IDs of species this one facilitates (provides habitat, shade, etc.)."
+        },
+        {
+          "name": "facilitated_by",
+          "type": "list[string]",
+          "description": "IDs of species that facilitate this one."
+        },
+        {
+          "name": "is_keystone",
+          "type": "boolean",
+          "description": "Whether removal triggers a trophic cascade (true only for Pisaster ochraceus)."
+        }
+      ]
+    },
+    {
+      "name": "Population",
+      "fields": [
+        {
+          "name": "population_id",
+          "type": "string",
+          "description": "Unique auto-generated identifier."
+        },
+        {
+          "name": "species_id",
+          "type": "string",
+          "description": "Reference to SpeciesReference.species_id."
+        },
+        {
+          "name": "abundance",
+          "type": "integer",
+          "description": "Number of individuals (1–100)."
+        },
+        {
+          "name": "health",
+          "type": "float",
+          "description": "0–1. Declines from stress, predation, competition. If 0, population dies. Recovers slowly under good conditions."
+        },
+        {
+          "name": "biomass",
+          "type": "float",
+          "description": "Computed as abundance × individual_mass (used for predation calculations)."
+        },
+        {
+          "name": "zone",
+          "type": "string",
+          "description": "Which zone they occupy (defaults to pool's tide_zone). Mobile species can shift zones."
+        },
+        {
+          "name": "established",
+          "type": "boolean",
+          "description": "Becomes true after surviving 3+ tide cycles. Established populations reproduce and recruit."
+        }
+      ]
+    },
+    {
+      "name": "Event",
+      "fields": [
+        {
+          "name": "event_id",
+          "type": "string",
+          "description": "Unique auto-generated identifier."
+        },
+        {
+          "name": "tide_cycle",
+          "type": "integer",
+          "description": "Which tide cycle this occurred in."
+        },
+        {
+          "name": "event_type",
+          "type": "string",
+          "description": "One of 'predation', 'competition', 'facilitation', 'mortality', 'reproduction', 'migration', 'disturbance'."
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "Natural language summary of what happened."
+        },
+        {
+          "name": "species_involved",
+          "type": "list[string]",
+          "description": "species_ids involved."
+        },
+        {
+          "name": "outcome",
+          "type": "string",
+          "description": "Brief result, e.g., 'mussel abundance decreased by 5'."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "survey_pool",
+      "description": "Returns the Pool entity with all scalar fields (conditions, scores, space, elapsed_tides) and a summary list of every Population present (species_id, common_name, abundance, health, established status). Also returns recent_events. No preconditions. Always succeeds.",
+      "parameters": [],
+      "returns": "{ pool: Pool, populations: list[Population], recent_events: list[Event] }"
+    },
+    {
+      "name": "introduce_species",
+      "description": "Creates a new Population in the pool with abundance = quantity, health = 1.0, established = False. If a population of this species already exists, adds to the existing abundance instead. If the species is sessile and space_remaining < quantity × 2, only as many individuals as space allows are added (the rest die immediately); the message reports this. If the species' preferred_zone differs from the pool's tide_zone by 2 steps, a warning is returned but the introduction still succeeds. Returns success message and population_id. Fails if species_id is unknown or quantity is ≤0 or >10.",
+      "parameters": [
+        {
+          "name": "species_id",
+          "type": "string",
+          "description": "From the species reference table.",
+          "default": null
+        },
+        {
+          "name": "quantity",
+          "type": "integer",
+          "description": "Number of individuals to introduce (1–10).",
+          "default": 1
+        }
+      ],
+      "returns": "{ success: boolean, population_id?: string, message: string }"
+    },
+    {
+      "name": "remove_species",
+      "description": "Removes quantity individuals from the specified population. If quantity is null, removes the entire population. If the population drops to 0 abundance, it is deleted. If the removed species is Pisaster ochraceus (keystone), a cryptic cascade warning is returned. Returns success message and optionally the warning. Fails if population_id is not found.",
+      "parameters": [
+        {
+          "name": "population_id",
+          "type": "string",
+          "description": "ID of the population to remove from.",
+          "default": null
+        },
+        {
+          "name": "quantity",
+          "type": "integer",
+          "description": "Number of individuals to remove (default null = all).",
+          "default": null
+        }
+      ],
+      "returns": "{ success: boolean, message: string, cascade_warning?: string }"
+    },
+    {
+      "name": "adjust_condition",
+      "description": "Sets the pool's temperature or salinity to the requested value. If the new value is outside any species' tolerance, those species will suffer health loss on the next tide cycle. Returns success message. Fails if parameter is not 'temperature' or 'salinity', or if value is outside the allowed range (temp 8–25, salinity 28–38).",
+      "parameters": [
+        {
+          "name": "parameter",
+          "type": "string",
+          "description": "One of 'temperature' or 'salinity'.",
+          "default": null
+        },
+        {
+          "name": "value",
+          "type": "float",
+          "description": "New value within allowed range.",
+          "default": null
+        }
+      ],
+      "returns": "{ success: boolean, new_value: float, message: string }"
+    },
+    {
+      "name": "advance_tides",
+      "description": "Simulates count full tide cycles (each = 1 low tide + 1 high tide). For each cycle, processes desiccation, temperature/salinity stress, predation, competition for space, facilitation, reproduction, score updates, and event generation. If stability_score hits 0 mid-cycle, simulation stops early and returns collapse message. Returns cycles completed, summary, new events, and scores. Fails if count ≤0 or >10.",
+      "parameters": [
+        {
+          "name": "count",
+          "type": "integer",
+          "description": "Number of tide cycles to simulate (1–10).",
+          "default": 1
+        }
+      ],
+      "returns": "{ cycles_completed: integer, summary: string, new_events: list[Event], scores: { biodiversity: float, stability: float } }"
+    },
+    {
+      "name": "observe_population",
+      "description": "Returns detailed information about a specific population: species reference, exact health, health_trend (increasing/stable/decreasing based on last 3 cycles), and recent_encounters (list of Events involving this population). Fails if population_id not found.",
+      "parameters": [
+        {
+          "name": "population_id",
+          "type": "string",
+          "description": "ID of the population to observe.",
+          "default": null
+        }
+      ],
+      "returns": "{ population: Population, species: SpeciesReference, health_trend: string, recent_encounters: list[Event] }"
+    },
+    {
+      "name": "get_species_catalog",
+      "description": "Returns the full species reference table (all discoverable species). Always available. No preconditions.",
+      "parameters": [],
+      "returns": "{ species: list[SpeciesReference] }"
+    },
+    {
+      "name": "check_stability",
+      "description": "Returns current biodiversity_score, stability_score, a qualitative assessment ('stable', 'declining', 'unstable', 'collapsed'), and the number of species with abundance > 2. No preconditions.",
+      "parameters": [],
+      "returns": "{ biodiversity_score: float, stability_score: float, assessment: string, species_count: integer }"
+    }
+  ]
+}

@@ -1,120 +1,111 @@
+"""
+ChokePoint — A five-station serial production line simulation enforcing
+Goldratt's Five Focusing Steps as a discoverable improvement loop.
+"""
+
+from __future__ import annotations
+
+from typing import Dict, List, Optional
+
 from pydantic import BaseModel, Field
-from typing import Dict, List, Optional, Union
 from src.utils.decorator import tool
 
+
 # ---------------------------------------------------------------------------
-# Station capacity profiles (selected deterministically by profile_index)
+# Constants
 # ---------------------------------------------------------------------------
-PROFILES = [
-    {"cutting": 100, "welding": 50, "painting": 80, "assembly": 60, "qa": 70, "target": 72},
-    {"cutting": 110, "welding": 55, "painting": 85, "assembly": 65, "qa": 75, "target": 76},
-    {"cutting": 95,  "welding": 60, "painting": 90, "assembly": 55, "qa": 80, "target": 70},
-    {"cutting": 120, "welding": 65, "painting": 70, "assembly": 60, "qa": 85, "target": 74},
-    {"cutting": 90,  "welding": 55, "painting": 100, "assembly": 70, "qa": 65, "target": 70},
+
+VALID_STATIONS = ["cutting", "welding", "painting", "assembly", "qa"]
+
+# Five hidden capacity profiles; index chosen by reset()
+STATION_PROFILES = [
+    {"cutting": 100, "welding": 50, "painting": 80, "assembly": 60, "qa": 70},   # A — Welding bottleneck
+    {"cutting": 110, "welding": 55, "painting": 85, "assembly": 65, "qa": 75},   # B — Welding bottleneck
+    {"cutting": 95,  "welding": 60, "painting": 90, "assembly": 55, "qa": 80},   # C — Assembly bottleneck
+    {"cutting": 120, "welding": 65, "painting": 70, "assembly": 60, "qa": 85},   # D — Assembly bottleneck
+    {"cutting": 90,  "welding": 55, "painting": 100, "assembly": 70, "qa": 65},  # E — QA bottleneck
 ]
 
-STATION_NAMES = ["cutting", "welding", "painting", "assembly", "qa"]
-WIP_CAP = 500          # hidden
+PROFILE_TARGETS = [72, 76, 70, 74, 70]
+
+WIP_CAP = 500
 ELEVATION_COST = 30
 ELEVATION_INCREMENT = 25
-MAX_ELEVATIONS_PER_STATION = 3
+MAX_ELEVATIONS = 3
 INITIAL_BUDGET = 120
+MIN_RELEASE_RATE = 10
+MAX_RELEASE_RATE = 200
+MAX_SHIFTS_PER_CALL = 5
 
 # ---------------------------------------------------------------------------
-# Database schema — Pydantic v2 models
+# Pydantic v2 schema
 # ---------------------------------------------------------------------------
 
 class Station(BaseModel):
-    """A single station on the production line.
-
-    Capacity fields are excluded from model_dump() so the agent cannot read them.
-    They are reconstructed on load from profile_index + elevation_count.
-    """
-    station_id: str = Field(..., pattern=r"^(cutting|welding|painting|assembly|qa)$",
-                            description="Unique station identifier")
-    capacity: Optional[int] = Field(default=None, exclude=True,
-                                    description="Hidden processing capacity, never returned directly")
-
-    elevation_count: int = Field(default=0, ge=0, le=3,
-                                 description="Number of times this station has been elevated")
-    queue_in: int = Field(default=0, ge=0,
-                          description="Units waiting in the buffer immediately upstream")
-    queue_out: int = Field(default=0, ge=0,
-                           description="Units waiting in the buffer immediately downstream")
+    """A single station on the production line."""
+    station_id: str = Field(..., description="One of the five station names")
+    capacity: int = Field(..., ge=0, description="Hidden processing capacity per shift (never returned)")
+    base_capacity: int = Field(..., ge=0, description="Original capacity before any elevations")
+    elevation_count: int = Field(default=0, ge=0, le=MAX_ELEVATIONS,
+                                 description="How many times this station has been elevated")
+    queue_in: int = Field(default=0, ge=0, description="Units in upstream buffer (observable)")
+    queue_out: int = Field(default=0, ge=0, description="Units in downstream buffer (observable; same as next station's queue_in)")
     idle_time: float = Field(default=0.0, ge=0.0, le=1.0,
-                             description="Fraction of the most recent shift this station spent idle (no input)")
+                             description="Fraction of most recent shift spent idle (starved of input)")
     starve_time: float = Field(default=0.0, ge=0.0, le=1.0,
-                               description="Fraction of the most recent shift this station spent starved (blocked downstream)")
+                               description="Fraction of most recent shift spent blocked (downstream buffer full)")
     units_processed: int = Field(default=0, ge=0,
                                  description="Units processed in the most recent shift")
     processing_pattern: List[int] = Field(default=[],
-                                          description="Rolling history of units_processed over last 5 shifts (internal)")
-
-
-class DiagnosisRecord(BaseModel):
-    """A single diagnosis event."""
-    diagnosis_id: int = Field(..., ge=0, description="Auto-incrementing diagnosis ID")
-    shift: int = Field(..., ge=0, description="Cycle at which this diagnosis was made")
-    flagged_station: str = Field(..., pattern=r"^(cutting|welding|painting|assembly|qa)$",
-                                 description="Station identified as the likely bottleneck")
-    confidence: str = Field(..., pattern=r"^(low|medium|high)$",
-                            description="How clear the bottleneck signal was")
-    bottleneck_signature: dict = Field(default={},
-                                       description="WIP and idle-time patterns that triggered the flag")
+                                          description="Rolling history of units_processed over last 5 shifts")
 
 
 class ProductionLine(BaseModel):
-    """Top-level scenario model holding the full production-line state."""
-    # -- counters --
-    cycle: int = Field(default=0, ge=0,
-                       description="Number of completed shifts (incremented by run_shift)")
+    """Singleton holding the global production-line state."""
+    cycle: int = Field(default=0, ge=0, description="Number of completed shifts")
     shift_throughput: int = Field(default=0, ge=0,
-                                  description="Finished units that cleared QA in the most recent shift")
+                                  description="Finished units from QA in the most recent shift")
     cumulative_throughput: int = Field(default=0, ge=0,
                                        description="Total finished units across all completed shifts")
-    total_wip: int = Field(default=0, ge=0,
-                           description="Sum of all units currently in all inter-station buffers")
-
-    # -- budget / spoilage --
+    total_wip: int = Field(default=0, ge=0, description="Sum of units in all inter-station buffers")
+    wip_cap: int = Field(default=WIP_CAP, ge=0,
+                         description="Hidden cap on total WIP; spoilage accrues when exceeded (never returned)")
     spoilage_cost: int = Field(default=0, ge=0,
-                               description="Cumulative spoilage cost incurred so far")
+                               description="Cumulative spoilage cost from exceeding wip_cap")
     budget: int = Field(default=INITIAL_BUDGET, ge=0,
                         description="Remaining capital budget for elevation and spoilage")
-
-    # -- release / target --
-    release_rate: int = Field(default=50, ge=10, le=200,
+    release_rate: int = Field(default=50, ge=MIN_RELEASE_RATE, le=MAX_RELEASE_RATE,
                               description="Units released into Cutting per shift")
-    target_throughput: int = Field(default=72, ge=1,
-                                   description="Sustained throughput target (over 3 consecutive shifts)")
+    target_throughput: int = Field(default=72, ge=0,
+                                   description="Hidden per-episode throughput target (never returned)")
     target_met: bool = Field(default=False,
-                             description="True when running average over last 3 shifts >= target_throughput")
+                             description="True when running avg over last 3 shifts >= target")
     consecutive_met: int = Field(default=0, ge=0, le=3,
-                                 description="Count of consecutive shifts meeting the target")
-
-    # -- diagnosis state --
-    last_diagnosis_shift: int = Field(default=-1, ge=-1,
-                                      description="Cycle when run_diagnosis was last called (-1 = never)")
+                                 description="Consecutive shifts meeting throughput target")
+    last_diagnosis_shift: int = Field(default=-1,
+                                      description="Cycle when run_diagnosis was last called")
     last_diagnosis_result: Optional[str] = Field(default=None,
-                                                  description="Station flagged by the most recent diagnosis, or null")
-    diagnosis_counter: int = Field(default=0, ge=0,
-                                   description="Auto-increment counter for diagnosis IDs")
-    diagnosis_history: List[DiagnosisRecord] = Field(default=[],
-                                                     description="Append-only log of all diagnosis calls")
-
-    # -- stations --
-    stations: Dict[str, Station] = Field(default={},
-                                         description="Five station models keyed by station_id")
-
-    # -- internal (profile selection) --
-    profile_index: int = Field(default=0, ge=0,
-                               description="Index into PROFILES used on init / reset")
-
-    # -- rolling throughput for target check --
-    recent_throughputs: List[int] = Field(default=[],
-                                          description="Last 3 shift_throughput values for target check")
+                                                 description="Station flagged by most recent diagnosis, or null")
+    # Rolling window for throughput averaging
+    throughput_window: List[int] = Field(default=[], description="Last 3 shift_throughput values")
+    # Profile-seed counter for deterministic reset cycling
+    profile_seed: int = Field(default=0, ge=0, description="Incremented on reset to select next profile")
 
 
-DATABASE_SCHEMA = [Station, DiagnosisRecord, ProductionLine]
+class ChokePointState(BaseModel):
+    """Complete state of the ChokePoint environment."""
+    line: ProductionLine = Field(default_factory=ProductionLine,
+                                 description="Global production-line state")
+    stations: Dict[str, Station] = Field(
+        default_factory=lambda: {
+            sid: Station(station_id=sid, capacity=0, base_capacity=0)
+            for sid in VALID_STATIONS
+        },
+        description="Five stations keyed by station_id"
+    )
+
+
+DATABASE_SCHEMA = [Station, ProductionLine, ChokePointState]
 
 
 # ---------------------------------------------------------------------------
@@ -122,629 +113,488 @@ DATABASE_SCHEMA = [Station, DiagnosisRecord, ProductionLine]
 # ---------------------------------------------------------------------------
 
 class ChokePoint:
-    """A serial production line simulation enforcing Goldratt's Five Focusing Steps."""
+    """Five-station serial production line (Cutting→Welding→Painting→Assembly→QA).
+
+    The agent must discover and elevate the system bottleneck through the
+    Theory of Constraints improvement cycle while managing WIP and budget.
+    """
 
     def __init__(self, config: dict):
-        """Initialise the environment; ALL state lives in self.config."""
-        if not config:
-            config = {}
-        if "profile_index" not in config:
-            config["profile_index"] = 0
-        self.config = ProductionLine(**config)
-        # Rebuild capacities if they were excluded from serialisation
-        self._ensure_capacities()
+        self.config = ChokePointState(**config)
+        # If no profile has been loaded (all capacities are 0), set up defaults
+        if all(s.capacity == 0 for s in self.config.stations.values()):
+            self._load_profile(0)
 
-    # -----------------------------------------------------------------------
-    # Helpers
-    # -----------------------------------------------------------------------
+    # ------------------------------------------------------------------
+    # Internal helpers
+    # ------------------------------------------------------------------
 
-    def _ensure_capacities(self) -> None:
-        """Ensure all stations have valid capacity values.
+    def _load_profile(self, index: int):
+        """Set station capacities from a profile without resetting run state."""
+        profile = STATION_PROFILES[index % len(STATION_PROFILES)]
+        target = PROFILE_TARGETS[index % len(PROFILE_TARGETS)]
+        line = self.config.line
+        line.target_throughput = target
+        for sid, cap in profile.items():
+            station = self.config.stations[sid]
+            station.capacity = cap
+            station.base_capacity = cap
+            station.elevation_count = 0
+            station.queue_in = 0
+            station.queue_out = 0
+            station.idle_time = 0.0
+            station.starve_time = 0.0
+            station.units_processed = 0
+            station.processing_pattern = []
+        line.profile_seed = index
 
-        Three cases:
-        1. Stations dict is empty — initialise from profile_index.
-        2. Stations exist but capacity is None (restored from model_dump)
-           — rebuild capacities from profile_index + elevation_count.
-        3. Stations exist with capacity already set — no action.
+    def _simulate_shift(self):
+        """Run one shift of the production line.
+
+        Mutates self.config in place.
         """
-        stations = self.config.stations
-        if not stations:
-            self._init_from_profile(self.config.profile_index)
-            return
+        line = self.config.line
+        stations_list = [self.config.stations[sid] for sid in VALID_STATIONS]
 
-        first = next(iter(stations.values())) if stations else None
-        if first is not None and first.capacity is not None:
-            return  # Already populated (normal initialisation)
+        # 1. Release raw material into Cutting's input buffer
+        stations_list[0].queue_in += line.release_rate
 
-        # Rebuild capacities from profile, applying any accumulated elevations
-        profile = PROFILES[self.config.profile_index % len(PROFILES)]
-        for name in STATION_NAMES:
-            stn = stations[name]
-            base = profile[name]
-            stn.capacity = base + stn.elevation_count * ELEVATION_INCREMENT
-            if stn.capacity > 200:
-                stn.capacity = 200
+        # 2. Process each station in order
+        for i, station in enumerate(stations_list):
+            available = station.queue_in
+            can_process = min(station.capacity, available)
+            station.units_processed = can_process
+            station.queue_in -= can_process
 
-    def _init_from_profile(self, idx: int) -> None:
-        """Set station capacities and target from the profile at given index."""
-        profile = PROFILES[idx % len(PROFILES)]
-        stations = {}
-        for name in STATION_NAMES:
-            cap = profile[name]
-            stations[name] = Station(
-                station_id=name,
-                capacity=cap,
-                elevation_count=0,
-                queue_in=0,
-                queue_out=0,
-                idle_time=0.0,
-                starve_time=0.0,
-                units_processed=0,
-                processing_pattern=[],
-            )
-        self.config.stations = stations
-        self.config.target_throughput = profile["target"]
-        self.config.recent_throughputs = []
-
-    def _reset_state(self, profile_index: int) -> None:
-        """Reset all mutable fields while keeping config structure.
-        Called by reset() to start a fresh episode."""
-        profile = PROFILES[profile_index % len(PROFILES)]
-        stations = {}
-        for name in STATION_NAMES:
-            cap = profile[name]
-            stations[name] = Station(
-                station_id=name,
-                capacity=cap,
-                elevation_count=0,
-                queue_in=0,
-                queue_out=0,
-                idle_time=0.0,
-                starve_time=0.0,
-                units_processed=0,
-                processing_pattern=[],
-            )
-        self.config.stations = stations
-        self.config.cycle = 0
-        self.config.shift_throughput = 0
-        self.config.cumulative_throughput = 0
-        self.config.total_wip = 0
-        self.config.spoilage_cost = 0
-        self.config.budget = INITIAL_BUDGET
-        self.config.release_rate = 50
-        self.config.target_throughput = profile["target"]
-        self.config.target_met = False
-        self.config.consecutive_met = 0
-        self.config.last_diagnosis_shift = -1
-        self.config.last_diagnosis_result = None
-        self.config.diagnosis_counter = 0
-        self.config.diagnosis_history = []
-        self.config.recent_throughputs = []
-        self.config.profile_index = profile_index
-
-    def _get_capacity(self, station_id: str) -> int:
-        """Return the current (effective) capacity of a station."""
-        return self.config.stations[station_id].capacity
-
-    def _compute_spoilage(self, wip_value: int) -> int:
-        """Compute spoilage cost when total_wip exceeds the hidden cap."""
-        if wip_value > WIP_CAP:
-            return (wip_value - WIP_CAP) * 2
-        return 0
-
-    def _check_target(self) -> None:
-        """Update target_met and consecutive_met based on recent throughputs."""
-        recent = self.config.recent_throughputs
-        target = self.config.target_throughput
-        if len(recent) >= 3:
-            # Check the last 3
-            last3 = recent[-3:]
-            if all(t >= target for t in last3):
-                self.config.consecutive_met = 3
-                self.config.target_met = True
+            # Send output downstream (or to finished goods for QA)
+            if i < 4:
+                stations_list[i + 1].queue_in += can_process
+                station.queue_out = stations_list[i + 1].queue_in
             else:
-                # Count consecutive from the end
-                count = 0
-                for t in reversed(recent):
-                    if t >= target:
-                        count += 1
-                    else:
-                        break
-                self.config.consecutive_met = min(count, 3)
-                self.config.target_met = (self.config.consecutive_met >= 3)
-        elif len(recent) > 0:
-            # Less than 3 shifts - check what we have
-            count = 0
-            for t in reversed(recent):
-                if t >= target:
-                    count += 1
+                # QA — finished goods
+                line.shift_throughput = can_process
+                line.cumulative_throughput += can_process
+                station.queue_out = 0
+
+            # Compute idle_time and starve_time
+            if station.capacity > 0:
+                station.idle_time = round(1.0 - (can_process / station.capacity), 4)
+                # Clamp to [0.0, 1.0]
+                station.idle_time = max(0.0, min(1.0, station.idle_time))
+            else:
+                station.idle_time = 1.0
+
+            # Starve_time (blocked) — only for non-QA stations
+            if i < 4:
+                next_units = stations_list[i + 1].units_processed
+                if can_process > 0 and next_units < can_process:
+                    station.starve_time = round((can_process - next_units) / can_process, 4)
+                    station.starve_time = max(0.0, min(1.0, station.starve_time))
                 else:
-                    break
-            self.config.consecutive_met = min(count, 3)
-            self.config.target_met = (self.config.consecutive_met >= 3)
+                    station.starve_time = 0.0
+            else:
+                station.starve_time = 0.0
+
+            # Update processing pattern (rolling window of 5)
+            station.processing_pattern.append(can_process)
+            if len(station.processing_pattern) > 5:
+                station.processing_pattern.pop(0)
+
+        # 3. Update total_wip (sum of all queue_in values)
+        line.total_wip = sum(s.queue_in for s in stations_list)
+
+        # 4. Check spoilage
+        if line.total_wip > line.wip_cap:
+            excess = line.total_wip - line.wip_cap
+            spoilage = excess * 2
+            line.spoilage_cost += spoilage
+            line.budget = max(0, line.budget - spoilage)
+
+        # 5. Update throughput window and consecutive target checks
+        window = line.throughput_window
+        window.append(line.shift_throughput)
+        if len(window) > 3:
+            window.pop(0)
+
+        if len(window) >= 3:
+            recent_avg = sum(window[-3:]) / 3.0
+            if recent_avg >= line.target_throughput:
+                line.target_met = True
+            else:
+                line.target_met = False
+
+        if line.shift_throughput >= line.target_throughput:
+            line.consecutive_met += 1
+            if line.consecutive_met > 3:
+                line.consecutive_met = 3
         else:
-            self.config.consecutive_met = 0
-            self.config.target_met = False
+            line.consecutive_met = 0
 
-    def _compute_starve_time(self, idx: int, processed: List[int]) -> float:
-        """Compute starve_time (blocked downstream) for station at index idx.
-        Processed list is in STATION_NAMES order after completing the shift."""
-        if idx >= len(STATION_NAMES) - 1:
-            return 0.0  # QA has no downstream
-        my_processed = processed[idx]
-        next_processed = processed[idx + 1]
-        if my_processed > 0 and next_processed < my_processed:
-            return round((my_processed - next_processed) / my_processed, 4)
-        return 0.0
+        # 6. Increment cycle
+        line.cycle += 1
 
-    def _run_single_shift(self) -> None:
-        """Simulate one shift of material flow through all five stations."""
-        stations = self.config.stations
-        names = STATION_NAMES
-
-        # Step 1: Release raw material into Cutting's input buffer
-        release = self.config.release_rate
-        stations["cutting"].queue_in += release
-
-        # Step 2: Process each station in order
-        processed = []
-        for i, name in enumerate(names):
-            station = stations[name]
-            cap = station.capacity
-            avail = station.queue_in
-            proc = min(cap, avail)
-            station.queue_in -= proc
-            # Pass output to next station (except QA)
-            if i < len(names) - 1:
-                next_name = names[i + 1]
-                stations[next_name].queue_in += proc
-            # Record units processed
-            station.units_processed = proc
-            processed.append(proc)
-            # Compute idle_time
-            if cap > 0:
-                station.idle_time = round(1.0 - (proc / cap), 4)
+        # 7. Update queue_out for each station (align with next station's queue_in)
+        for i, station in enumerate(stations_list):
+            if i < 4:
+                station.queue_out = stations_list[i + 1].queue_in
             else:
-                station.idle_time = 0.0
+                station.queue_out = 0
 
-        # Step 3: Compute starve_time for each station (needs all processed values)
-        for i, name in enumerate(names):
-            stations[name].starve_time = self._compute_starve_time(i, processed)
+    def _compute_diagnosis(self) -> tuple:
+        """Run bottleneck-detection heuristics; return (flagged_station, confidence, signature)."""
+        line = self.config.line
+        stations = [self.config.stations[sid] for sid in VALID_STATIONS]
+        scores: Dict[str, float] = {}
+        cycle = line.cycle
 
-        # Step 4: Update processing_pattern rolling history
-        for name in names:
-            pat = stations[name].processing_pattern
-            pat.append(stations[name].units_processed)
-            if len(pat) > 5:
-                pat.pop(0)
+        if cycle == 0:
+            return None, "error", {}
 
-        # Step 5: Update station-level queue_out to reflect post-process buffer positions
-        for i, name in enumerate(names):
-            stn = stations[name]
-            # queue_out = next station's queue_in (for convenience)
-            if i < len(names) - 1:
-                next_name = names[i + 1]
-                stn.queue_out = stations[next_name].queue_in
-            else:
-                stn.queue_out = 0
+        # Score each station
+        for i, station in enumerate(stations):
+            sid = station.station_id
+            score = 0.0
 
-        # Step 6: Compute total_wip
-        total_wip = sum(stations[name].queue_in for name in names)
-        self.config.total_wip = total_wip
+            # --- Pattern 3: Working continuously with backlog (strongest signal) ---
+            if station.idle_time < 0.05 and station.queue_in > 50:
+                score += 4.0
+            elif station.idle_time < 0.10 and station.queue_in > 30:
+                score += 3.0
+            elif station.idle_time < 0.15 and station.queue_in > 20:
+                score += 1.5
+            elif station.idle_time < 0.20:
+                score += 0.5
 
-        # Step 6: Compute spoilage and deduct from budget
-        spoilage = self._compute_spoilage(total_wip)
-        self.config.spoilage_cost += spoilage
-        self.config.budget = max(0, self.config.budget - spoilage)
+            # --- Pattern 2: Downstream station shows idle ---
+            if i < 4:
+                next_s = stations[i + 1]
+                if next_s.idle_time > 0.15:
+                    score += 2.0
+                if next_s.starve_time > 0.10:
+                    score += 1.0
 
-        # Step 7: Record shift throughput (QA's output)
-        qa_processed = stations["qa"].units_processed
+            # --- Pattern 4: Spare capacity — eliminate ---
+            if station.idle_time > 0.2 and station.starve_time > 0.2:
+                score -= 3.0
 
-        # Step 7b: Throughput-based budget recovery (revenue from units sold)
-        revenue = qa_processed
-        self.config.budget += revenue
-        self.config.shift_throughput = qa_processed
-        self.config.cumulative_throughput += qa_processed
+            # --- Queue-growth trend (only with 2+ shifts of data) ---
+            if cycle >= 2 and len(station.processing_pattern) >= 2:
+                # If the station consistently processes at/near capacity and queue_in grows
+                recent = station.processing_pattern[-2:]
+                if recent[1] >= station.capacity * 0.95 and station.queue_in > recent[0]:
+                    score += 1.5  # Running flat-out with growing backlog
 
-        # Step 8: Update cycle count
-        self.config.cycle += 1
+            # --- Upstream blocking evidence ---
+            if i > 0:
+                prev_s = stations[i - 1]
+                if prev_s.starve_time > 0.10:
+                    score += 0.5  # Upstream is blocked → this station may be bottleneck
 
-        # Step 9: Update recent throughputs and check target
-        self.config.recent_throughputs.append(qa_processed)
-        if len(self.config.recent_throughputs) > 5:
-            self.config.recent_throughputs = self.config.recent_throughputs[-5:]
-        self._check_target()
+            scores[sid] = score
 
-    # -----------------------------------------------------------------------
-    # Diagnosis helpers (bottleneck detection)
-    # -----------------------------------------------------------------------
+        # Determine highest-scoring candidate
+        max_score = max(scores.values())
+        candidates = [s for s, sc in scores.items() if sc == max_score]
 
-    def _compute_bottleneck_scores(self) -> Dict[str, float]:
-        """Score each station as a bottleneck candidate.
+        # Tie-break: lowest idle_time, then highest queue_in
+        def tie_key(sid):
+            s = self.config.stations[sid]
+            return (s.idle_time, -s.queue_in)
+        candidates.sort(key=tie_key)
+        flagged = candidates[0]
 
-        Uses capacity utilisation as the primary signal: the station running closest
-        to its capacity limit while downstream stations show starvation is the
-        bottleneck. Queue depth is normalised by capacity so that a large queue at
-        a high-capacity station does not drown out a moderate queue at a
-        low-capacity station.
+        # Confidence based on data quantity (cycle)
+        if cycle == 1:
+            confidence = "low"
+        elif cycle == 2:
+            confidence = "medium"
+        else:
+            confidence = "high"
 
-        Returns dict of station -> score (higher = more likely bottleneck).
-        """
-        stations = self.config.stations
-        names = STATION_NAMES
-        scores = {}
-
-        for i, name in enumerate(names):
-            stn = stations[name]
-            cap = stn.capacity
-            proc = stn.units_processed
-
-            # Prevent division by zero
-            cap_safe = max(cap, 1)
-
-            # 1. Capacity utilisation (0-1): how hard the station worked this shift
-            #    A station processing at 100% of its capacity is a bottleneck candidate.
-            utilisation = proc / cap_safe
-            util_score = utilisation * 3.0
-
-            # 2. idle_time: low idle means the station was working continuously
-            idle_score = (1.0 - stn.idle_time) * 2.0
-
-            # 3. Relative queue depth: queue_in normalised by capacity
-            #    A queue of 50 at a station with capacity 50 is critical;
-            #    a queue of 50 at a station with capacity 200 is minor.
-            rel_queue = min(stn.queue_in / cap_safe, 3.0)
-            queue_score = rel_queue * 1.0
-
-            # 4. Downstream starvation: if stations after this one are idle,
-            #    this station is constricting the flow.
-            downstream_score = 0.0
-            for j in range(i + 1, len(names)):
-                ds = stations[names[j]]
-                if ds.idle_time > 0.15:
-                    downstream_score += 0.8
-                # If downstream utilisation is substantially below 70% while
-                # this station is working at >90%, this station is the constraint.
-                ds_util = ds.units_processed / max(ds.capacity, 1)
-                if ds_util < 0.70 and utilisation > 0.90:
-                    downstream_score += 1.0
-
-            # 5. Starve-time penalty: a station with high starve_time is blocked
-            #    by a downstream constraint — it is NOT the bottleneck itself.
-            starve_penalty = stn.starve_time * 1.5
-
-            # 6. Upstream blockage: if upstream stations have starve_time > 0,
-            #    this station is blocking them (bottleneck signal).
-            upstream_blocked_score = 0.0
-            for j in range(0, i):
-                us = stations[names[j]]
-                if us.starve_time > 0.0:
-                    upstream_blocked_score += 0.5
-
-            score = (
-                util_score
-                + idle_score
-                + queue_score
-                + downstream_score
-                - starve_penalty
-                + upstream_blocked_score
-            )
-            scores[name] = round(score, 4)
-
-        return scores
-
-    def _build_bottleneck_signature(self, flagged: str, scores: Dict[str, float]) -> dict:
-        """Build a descriptive bottleneck signature for the diagnosis result."""
-        stations = self.config.stations
-        names = STATION_NAMES
-        idx = names.index(flagged)
-
-        # Queue growth estimate
-        stn = stations[flagged]
-        queue_growth = "+0 per shift avg"
-        if len(stn.processing_pattern) >= 2:
-            # Rough: compare queue_in over time... we don't track queue_in historically,
-            # so use processing pattern as proxy
-            if len(stn.processing_pattern) >= 3:
-                growth = "+{:.0f} per shift avg".format(stn.queue_in / max(len(stn.processing_pattern), 1))
-                queue_growth = growth
-
-        # Downstream stations showing starvation
+        # Build bottleneck signature
+        flagged_s = self.config.stations[flagged]
+        flagged_idx = VALID_STATIONS.index(flagged)
         downstream_starved = []
-        for j in range(idx + 1, len(names)):
-            if stations[names[j]].idle_time > 0.1:
-                downstream_starved.append(names[j])
-
-        # Upstream stations blocked (starve_time > 0)
+        for j in range(flagged_idx + 1, 5):
+            if stations[j].idle_time > 0.15:
+                downstream_starved.append(VALID_STATIONS[j])
         upstream_blocked = []
-        for j in range(0, idx):
-            if stations[names[j]].starve_time > 0.0:
-                upstream_blocked.append(names[j])
+        for j in range(0, flagged_idx):
+            if stations[j].starve_time > 0.10:
+                upstream_blocked.append(VALID_STATIONS[j])
 
-        return {
-            "queue_growth_front": queue_growth,
-            "idle_fraction": stn.idle_time,
-            "starve_fraction": stn.starve_time,
+        signature = {
+            "queue_growth_front": f"+{flagged_s.queue_in} per shift avg",
+            "idle_fraction": flagged_s.idle_time,
+            "starve_fraction": flagged_s.starve_time,
             "downstream_starved": downstream_starved,
-            "upstream_blocked": upstream_blocked,
+            "upstream_blocked": upstream_blocked
         }
 
-    def _determine_confidence(self) -> str:
-        """Determine diagnosis confidence based on available shift data."""
-        min_shifts = min(
-            len(self.config.stations[n].processing_pattern)
-            for n in STATION_NAMES
-        )
-        if min_shifts < 2:
-            return "low"
-        elif min_shifts < 3:
-            return "medium"
-        else:
-            return "high"
+        return flagged, confidence, signature
 
-    # -----------------------------------------------------------------------
-    # Agent tools
-    # -----------------------------------------------------------------------
+    # ------------------------------------------------------------------
+    # Agent-facing tools
+    # ------------------------------------------------------------------
 
     @tool
     def run_shift(self, count: int = 1) -> dict:
-        """Advance the production line by count shifts (1-5).
+        """Advance the production line by 1 to 5 shifts.
 
         Each shift simulates material flow: release_rate units enter Cutting,
-        each station processes up to its capacity, shift_throughput equals QA's output.
-        If total_wip exceeds a hidden cap, spoilage cost accrues and reduces budget.
+        each station processes up to its capacity, and finished units exit QA.
+        If total WIP exceeds the hidden cap, spoilage costs reduce budget.
 
         Args:
-            count: Number of shifts to run (1-5).
+            count: Number of shifts to run consecutively (1–5). Default 1.
 
         Returns:
-            Summary of cycle, throughputs, WIP, spoilage, and target progress.
+            Dict with cycle, shifts_run, shift_throughput, cumulative_throughput,
+            total_wip, spoilage_cost, budget_remaining, consecutive_target_shifts, target_met.
         """
-        if not isinstance(count, int) or count < 1 or count > 5:
-            return {"error": "count must be between 1 and 5"}
+        if count < 1 or count > MAX_SHIFTS_PER_CALL:
+            return {"error": f"count must be between 1 and {MAX_SHIFTS_PER_CALL}"}
 
-        if self.config.budget <= 0 and not self.config.target_met:
+        line = self.config.line
+        if line.budget <= 0 and not line.target_met:
             return {"error": "Budget exhausted — cannot run further shifts."}
 
-        actual_shifts = 0
+        shifts_run = 0
         for _ in range(count):
-            if self.config.budget <= 0 and not self.config.target_met:
-                # Stop early if budget exhausted mid-batch
+            if line.budget <= 0 and not line.target_met:
                 break
-            self._run_single_shift()
-            actual_shifts += 1
+            self._simulate_shift()
+            shifts_run += 1
 
         return {
-            "cycle": self.config.cycle,
-            "shifts_run": actual_shifts,
-            "shift_throughput": self.config.shift_throughput,
-            "cumulative_throughput": self.config.cumulative_throughput,
-            "total_wip": self.config.total_wip,
-            "spoilage_cost": self.config.spoilage_cost,
-            "budget_remaining": self.config.budget,
-            "consecutive_target_shifts": self.config.consecutive_met,
-            "target_met": self.config.target_met,
+            "cycle": line.cycle,
+            "shifts_run": shifts_run,
+            "shift_throughput": line.shift_throughput,
+            "cumulative_throughput": line.cumulative_throughput,
+            "total_wip": line.total_wip,
+            "spoilage_cost": line.spoilage_cost,
+            "budget_remaining": line.budget,
+            "consecutive_target_shifts": line.consecutive_met,
+            "target_met": line.target_met
         }
 
     @tool
     def read_wip(self) -> dict:
-        """Return a per-station snapshot of queue depths, idle/starve times, and units processed.
+        """Return a per-station snapshot from the most recently completed shift.
 
-        Args: None.
+        Returns queue_in, queue_out, idle_time, starve_time, and units_processed
+        for each station, plus aggregate totals.
+
+        Args:
+            None.
 
         Returns:
-            Per-station data and summary from the most recently completed shift.
+            Dict with cycle, stations dict, total_wip, shift_throughput.
         """
-        stations = self.config.stations
-        station_data = {}
-        for name in STATION_NAMES:
-            stn = stations[name]
-            station_data[name] = {
-                "queue_in": stn.queue_in,
-                "queue_out": stn.queue_out,
-                "idle_time": stn.idle_time,
-                "starve_time": stn.starve_time,
-                "units_processed": stn.units_processed,
+        line = self.config.line
+        stations_data = {}
+        for sid in VALID_STATIONS:
+            s = self.config.stations[sid]
+            stations_data[sid] = {
+                "queue_in": s.queue_in,
+                "queue_out": s.queue_out,
+                "idle_time": s.idle_time,
+                "starve_time": s.starve_time,
+                "units_processed": s.units_processed
             }
         return {
-            "cycle": self.config.cycle,
-            "stations": station_data,
-            "total_wip": self.config.total_wip,
-            "shift_throughput": self.config.shift_throughput,
+            "cycle": line.cycle,
+            "stations": stations_data,
+            "total_wip": line.total_wip,
+            "shift_throughput": line.shift_throughput
         }
 
     @tool
     def run_diagnosis(self) -> dict:
-        """Analyse production data to flag the most likely bottleneck station.
+        """Analyse production data to identify the bottleneck station.
 
-        Requires at least one shift run; with 2+ shifts confidence improves,
-        with 3+ shifts confidence is high. If no shift has been run yet, returns an error.
-        If no new shift since last diagnosis, returns the previous result (stale).
+        Uses Roser et al. bottleneck-walk heuristics on queue growth, idle
+        time, and starve time patterns. Requires at least 1 shift to have been
+        run.
 
-        Args: None.
+        Args:
+            None.
 
         Returns:
-            Flagged station, confidence, and bottleneck signature.
+            Dict with cycle, analysis_shift_range, flagged_station, confidence,
+            and bottleneck_signature.
         """
-        if self.config.cycle == 0:
+        line = self.config.line
+        if line.cycle == 0:
             return {"error": "Cannot diagnose — run at least one shift first."}
 
-        # If no new shift since last diagnosis, return stale result
-        if self.config.last_diagnosis_shift == self.config.cycle and self.config.last_diagnosis_result is not None:
-            # Return previous diagnosis result from history
-            prev = None
-            if self.config.diagnosis_history:
-                prev = self.config.diagnosis_history[-1]
-            return {
-                "cycle": self.config.cycle,
-                "analysis_shift_range": list(range(
-                    max(1, self.config.cycle - 4),
-                    self.config.cycle + 1
-                )),
-                "flagged_station": self.config.last_diagnosis_result,
-                "confidence": prev.confidence if prev else self._determine_confidence(),
-                "bottleneck_signature": prev.bottleneck_signature if prev else {},
-                "note": "No new shifts since last diagnosis — result is stale.",
-            }
+        flagged, confidence, signature = self._compute_diagnosis()
 
-        # Compute scores
-        scores = self._compute_bottleneck_scores()
-        # Sort by score descending, break ties by station order
-        sorted_stations = sorted(scores.items(), key=lambda x: (-x[1], self.config.stations[x[0]].capacity))
-        flagged = sorted_stations[0][0]
+        if flagged is None:
+            return {"error": "Cannot diagnose — run at least one shift first."}
 
-        confidence = self._determine_confidence()
-        signature = self._build_bottleneck_signature(flagged, scores)
+        # Update diagnosis tracking
+        line.last_diagnosis_shift = line.cycle
+        line.last_diagnosis_result = flagged
 
-        # Record the diagnosis
-        self.config.diagnosis_counter += 1
-        diag_id = self.config.diagnosis_counter
-        record = DiagnosisRecord(
-            diagnosis_id=diag_id,
-            shift=self.config.cycle,
-            flagged_station=flagged,
-            confidence=confidence,
-            bottleneck_signature=signature,
-        )
-        self.config.diagnosis_history.append(record)
-        self.config.last_diagnosis_shift = self.config.cycle
-        self.config.last_diagnosis_result = flagged
-
-        shift_range = list(range(
-            max(1, self.config.cycle - min(len(self.config.stations["cutting"].processing_pattern), 5) + 1),
-            self.config.cycle + 1
-        ))
+        # Analysis range
+        start = max(1, line.cycle - 2)
+        analysis_range = list(range(start, line.cycle + 1))
 
         return {
-            "cycle": self.config.cycle,
-            "analysis_shift_range": shift_range,
+            "cycle": line.cycle,
+            "analysis_shift_range": analysis_range,
             "flagged_station": flagged,
             "confidence": confidence,
-            "bottleneck_signature": signature,
+            "bottleneck_signature": signature
         }
 
     @tool
     def elevate_station(self, station_id: str) -> dict:
-        """Spend 30 budget to increase the hidden capacity of a station by 25 units/shift.
+        """Spend budget to increase a station's hidden capacity by +25 units/shift.
 
         Preconditions:
-        - The station must have been flagged by the most recent run_diagnosis
-          at the current cycle (stale diagnosis refused).
-        - The station must not already be elevated 3 times.
-        - Budget must be at least 30.
+        - station_id must be valid.
+        - A diagnosis must have been run (last_diagnosis_result is not null).
+        - The station must match the most recent diagnosis flag.
+        - No additional shifts may have been run since the diagnosis.
+        - Budget >= 30.
+        - Station has been elevated fewer than 3 times.
 
         Args:
-            station_id: One of cutting, welding, painting, assembly, qa.
+            station_id: One of 'cutting', 'welding', 'painting', 'assembly', 'qa'.
 
         Returns:
-            Station name, elevation count, budget remaining, message.
+            Dict with station, elevation_count, budget_remaining, message.
+            On failure returns an error dict with state unchanged.
         """
-        # Validate station_id
-        if station_id not in STATION_NAMES:
-            return {"error": f"Invalid station_id '{station_id}'. Must be one of: {', '.join(STATION_NAMES)}."}
+        line = self.config.line
 
-        # Check diagnosis exists
-        if self.config.last_diagnosis_result is None:
-            return {"error": "No diagnosis data available. Run run_diagnosis after a shift to identify the bottleneck before elevating."}
+        if station_id not in VALID_STATIONS:
+            return {"error": f"Invalid station '{station_id}'. Must be one of {VALID_STATIONS}."}
 
-        # Check diagnosis is not stale
-        if self.config.last_diagnosis_shift < self.config.cycle:
-            return {"error": "Diagnosis data is stale. Run run_diagnosis again after the most recent shift."}
-
-        # Check the flagged station matches
-        if self.config.last_diagnosis_result != station_id:
+        if line.last_diagnosis_result is None:
             return {
-                "error": (
-                    f"Elevation of {station_id} refused. The most recent diagnosis "
-                    f"flagged {self.config.last_diagnosis_result} as the constraint. "
-                    "Only the diagnosed constraint may be elevated."
-                )
+                "error": "No diagnosis data available. Run run_diagnosis after a shift "
+                         "to identify the bottleneck before elevating."
             }
 
-        # Check budget
-        if self.config.budget < ELEVATION_COST:
-            return {"error": f"Insufficient budget ({self.config.budget}) — elevation costs {ELEVATION_COST}."}
+        if line.last_diagnosis_result != station_id:
+            return {
+                "error": f"Elevation of {station_id} refused. The most recent diagnosis "
+                         f"flagged {line.last_diagnosis_result} as the constraint. Only "
+                         "the diagnosed constraint may be elevated."
+            }
 
-        # Check max elevations
-        stn = self.config.stations[station_id]
-        if stn.elevation_count >= MAX_ELEVATIONS_PER_STATION:
-            return {"error": f"{station_id} has already been elevated {MAX_ELEVATIONS_PER_STATION} times and cannot be further upgraded."}
+        if line.last_diagnosis_shift < line.cycle:
+            return {
+                "error": "Diagnosis data is stale. Run run_diagnosis again after the "
+                         "most recent shift."
+            }
+
+        if line.budget < ELEVATION_COST:
+            return {
+                "error": f"Insufficient budget ({line.budget}) — elevation costs {ELEVATION_COST}."
+            }
+
+        station = self.config.stations[station_id]
+        if station.elevation_count >= MAX_ELEVATIONS:
+            return {
+                "error": f"{station_id} has already been elevated {MAX_ELEVATIONS} times "
+                         "and cannot be further upgraded."
+            }
 
         # Perform elevation
-        stn.elevation_count += 1
-        stn.capacity += ELEVATION_INCREMENT
-        self.config.budget -= ELEVATION_COST
+        station.capacity += ELEVATION_INCREMENT
+        station.elevation_count += 1
+        line.budget -= ELEVATION_COST
 
         return {
             "station": station_id,
-            "elevation_count": stn.elevation_count,
+            "elevation_count": station.elevation_count,
             "new_capacity_estimate": None,
-            "budget_remaining": self.config.budget,
-            "message": f"{station_id.capitalize()} capacity increased. Run shifts to see the effect.",
+            "budget_remaining": line.budget,
+            "message": f"{station_id.capitalize()} capacity increased. Run shifts to see the effect."
         }
 
     @tool
     def set_release_rate(self, rate: int) -> dict:
-        """Set the release rate for future shifts (10-200).
+        """Set the number of units released into Cutting per shift.
 
         Args:
-            rate: Units to release into Cutting per shift (10-200).
+            rate: Units per shift (10–200).
 
         Returns:
-            New release rate and confirmation message.
+            Dict with the new release_rate and a confirmation message.
         """
-        if not isinstance(rate, int) or rate < 10 or rate > 200:
-            return {"error": "Release rate must be between 10 and 200."}
-
-        self.config.release_rate = rate
+        if rate < MIN_RELEASE_RATE or rate > MAX_RELEASE_RATE:
+            return {
+                "error": f"Release rate must be between {MIN_RELEASE_RATE} and {MAX_RELEASE_RATE}."
+            }
+        self.config.line.release_rate = rate
         return {
             "release_rate": rate,
-            "message": f"Release rate set to {rate} units/shift.",
+            "message": f"Release rate set to {rate} units/shift."
         }
 
     @tool
     def get_financials(self) -> dict:
-        """Return budget, spoilage costs, throughput summary, and target progress.
+        """Return current budget, spoilage costs, and throughput summary.
 
-        Args: None.
+        Args:
+            None.
 
         Returns:
-            Financial and throughput summary.
+            Dict with budget_remaining, budget_spent_on_elevations, spoilage_cost,
+            cumulative_throughput, total_shifts_run, avg_throughput_per_shift,
+            target_throughput, consecutive_target_shifts.
         """
-        total_shifts = self.config.cycle
-        avg_throughput = 0.0
-        if total_shifts > 0:
-            avg_throughput = round(self.config.cumulative_throughput / total_shifts, 1)
-
+        line = self.config.line
+        total_elevation_spend = sum(
+            s.elevation_count * ELEVATION_COST
+            for s in self.config.stations.values()
+        )
+        avg_tp = round(line.cumulative_throughput / max(1, line.cycle), 1)
         return {
-            "budget_remaining": self.config.budget,
-            "budget_spent_on_elevations": sum(
-                stn.elevation_count * ELEVATION_COST
-                for stn in self.config.stations.values()
-            ),
-            "spoilage_cost": self.config.spoilage_cost,
-            "cumulative_throughput": self.config.cumulative_throughput,
-            "total_shifts_run": total_shifts,
-            "avg_throughput_per_shift": avg_throughput,
-            "target_throughput": self.config.target_throughput,
-            "consecutive_target_shifts": self.config.consecutive_met,
+            "budget_remaining": line.budget,
+            "budget_spent_on_elevations": total_elevation_spend,
+            "spoilage_cost": line.spoilage_cost,
+            "cumulative_throughput": line.cumulative_throughput,
+            "total_shifts_run": line.cycle,
+            "avg_throughput_per_shift": avg_tp,
+            "target_throughput": line.target_throughput,
+            "consecutive_target_shifts": line.consecutive_met
         }
 
     @tool
     def reset(self) -> dict:
-        """Reset the environment with a fresh profile (deterministic cycling through profiles).
+        """Reset the environment to its initial state with a new capacity profile.
 
-        Args: None.
+        Cycles through the available station-capacity profiles deterministically.
+
+        Args:
+            None.
 
         Returns:
-            Confirmation with new target throughput and initial budget.
+            Dict with status, new_target_throughput, initial_budget.
         """
-        next_idx = (self.config.profile_index + 1) % len(PROFILES)
-        self._reset_state(next_idx)
+        # Determine next profile index
+        next_seed = self.config.line.profile_seed + 1
+        profile_idx = next_seed % len(STATION_PROFILES)
+
+        # Reset line state
+        self.config.line = ProductionLine()
+        # Reset stations data (zero everything)
+        for sid in VALID_STATIONS:
+            self.config.stations[sid] = Station(station_id=sid, capacity=0, base_capacity=0)
+
+        # Load the new profile
+        self._load_profile(profile_idx)
+
         return {
             "status": "reset complete",
-            "new_target_throughput": self.config.target_throughput,
-            "initial_budget": INITIAL_BUDGET,
+            "new_target_throughput": self.config.line.target_throughput,
+            "initial_budget": INITIAL_BUDGET
         }
 
 

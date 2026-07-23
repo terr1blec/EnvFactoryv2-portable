@@ -1,1333 +1,1773 @@
+"""
+CinemaPro — Movie Theater Ticket Booking & Concessions Platform
+"""
+
 from pydantic import BaseModel, Field
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Tuple
 from src.utils.decorator import tool
 
-# =============================================================================
-# Database Schema
-# =============================================================================
+# ---------------------------------------------------------------------------
+# Entity Models
+# ---------------------------------------------------------------------------
 
 class Movie(BaseModel):
-    """A movie in the cinema system."""
     id: str = Field(..., description="Unique movie identifier")
-    name: str = Field(default="", description="Full movie title")
-    sortable_name: str = Field(default="", description="Sortable title (leading articles moved)")
-    synopsis: str = Field(default="", description="Plot summary")
-    genre: str = Field(default="", description="Primary genre classification (ACTION, COMEDY, etc.)")
-    mpaa_rating: str = Field(default="NR", description="MPAA rating (G, PG, PG-13, R, NC-17, NR)")
-    rating_descriptors: str = Field(default="", description="Content descriptors")
-    runtime_minutes: int = Field(default=0, ge=0, description="Feature film duration in minutes")
-    release_date_utc: str = Field(default="", description="Public release date (ISO 8601)")
-    distributor_code: str = Field(default="", description="Distributor identifier")
-    imdb_id: str = Field(default="", pattern=r"^tt\d+$", description="IMDb identifier")
-    poster_url: str = Field(default="", description="Movie poster image URL")
-    trailer_url: str = Field(default="", description="Movie trailer URL")
-    has_scheduled_showtimes: bool = Field(default=False, description="Whether showtimes are currently scheduled")
+    name: str = Field(..., max_length=200, description="Full movie title")
+    sortable_name: str = Field(..., max_length=200, description="Sortable title (leading articles moved)")
+    synopsis: str = Field(..., max_length=2000, description="Plot summary")
+    genre: str = Field(..., description="Primary genre: ACTION, COMEDY, DRAMA, HORROR, SCI_FI, THRILLER, ROMANCE, ANIMATION, DOCUMENTARY, OTHER")
+    mpaa_rating: str = Field(..., description="MPAA rating: G, PG, PG-13, R, NC-17, NR")
+    rating_descriptors: Optional[str] = Field(default=None, max_length=500, description="Content descriptors")
+    runtime_minutes: int = Field(..., ge=1, le=600, description="Feature film duration")
+    release_date_utc: str = Field(..., description="Public release date (ISO 8601)")
+    distributor_code: Optional[str] = Field(default=None, max_length=20, description="Distributor identifier")
+    imdb_id: Optional[str] = Field(default=None, pattern=r"^tt\d+$", description="IMDb identifier")
+    poster_url: Optional[str] = Field(default=None, description="Movie poster URL")
+    trailer_url: Optional[str] = Field(default=None, description="Movie trailer URL")
+    has_scheduled_showtimes: bool = Field(default=False, description="Whether showtimes are scheduled")
     is_now_playing: bool = Field(default=False, description="Available in theatres now")
     is_coming_soon: bool = Field(default=False, description="Pre-release")
-    active: bool = Field(default=True, description="Whether movie is active in the system")
+    active: bool = Field(default=True, description="Whether movie is active")
 
 
 class Theatre(BaseModel):
-    """A theatre location."""
     id: str = Field(..., description="Unique theatre identifier")
-    name: str = Field(default="", description="Theatre brand name")
-    long_name: str = Field(default="", description="Full theatre name with location details")
-    slug: str = Field(default="", description="URL slug for the theatre")
-    address_line_1: str = Field(default="", description="Street address")
-    address_line_2: str = Field(default="", description="Suite/floor")
-    city: str = Field(default="", description="City name")
-    state: str = Field(default="", description="State/province code")
-    postal_code: str = Field(default="", description="ZIP/Postal code")
-    country: str = Field(default="US", description="ISO 3166-1 alpha-2 country code")
-    latitude: float = Field(default=0.0, description="Geographic latitude")
-    longitude: float = Field(default=0.0, description="Geographic longitude")
-    timezone: str = Field(default="America/New_York", description="IANA timezone (e.g., America/New_York)")
-    utc_offset: str = Field(default="-05:00", pattern=r"^[+-]\d{2}:\d{2}$", description="UTC offset")
-    phone_number: str = Field(default="", description="Guest services phone in E.164 format")
-    is_closed: bool = Field(default=False, description="Whether theatre is permanently closed")
-    market_id: str = Field(default="", description="Geographic market identifier")
-    brand: str = Field(default="", description="Theatre sub-brand (e.g., AMC Dine-In)")
-    amenities: List[str] = Field(default=[], description="Feature flags: IMAX, DOLBY_CINEMA, REAL_D_3D, D_BOX, RESERVED_SEATING")
+    name: str = Field(..., max_length=150, description="Theatre brand name")
+    long_name: str = Field(..., max_length=300, description="Full theatre name with location")
+    slug: str = Field(..., max_length=100, description="URL slug")
+    address_line_1: str = Field(..., max_length=200, description="Street address")
+    address_line_2: Optional[str] = Field(default=None, max_length=200, description="Suite/floor")
+    city: str = Field(..., max_length=100, description="City")
+    state: str = Field(..., max_length=50, description="State/province code")
+    postal_code: str = Field(..., max_length=20, description="ZIP/Postal code")
+    country: str = Field(default="US", max_length=2, description="ISO 3166-1 alpha-2")
+    latitude: float = Field(..., ge=-90, le=90, description="Latitude")
+    longitude: float = Field(..., ge=-180, le=180, description="Longitude")
+    timezone: str = Field(..., description="IANA timezone")
+    utc_offset: str = Field(..., pattern=r"^[+-]\d{2}:\d{2}$", description="UTC offset")
+    phone_number: Optional[str] = Field(default=None, description="Phone number (E.164)")
+    is_closed: bool = Field(default=False, description="Whether permanently closed")
+    market_id: Optional[str] = Field(default=None, max_length=50, description="Market identifier")
+    brand: Optional[str] = Field(default=None, max_length=100, description="Sub-brand")
+    amenities: List[str] = Field(default_factory=list, description="Feature flags")
 
 
 class Screen(BaseModel):
-    """A screen/auditorium within a theatre."""
     id: str = Field(..., description="Unique screen identifier")
-    theatre_id: str = Field(..., description="Foreign key to Theatre")
-    screen_number: int = Field(default=0, ge=0, description="Local screen number")
-    name: str = Field(default="", description="Screen name (e.g., Auditorium 1)")
-    premium_format: str = Field(default="STANDARD", description="Premium format capability")
+    theatre_id: str = Field(..., description="FK to Theatre")
+    screen_number: int = Field(..., ge=1, description="Local screen number")
+    name: Optional[str] = Field(default=None, max_length=100, description="Screen name")
+    premium_format: str = Field(default="STANDARD", description="STANDARD, IMAX, DOLBY_CINEMA, REAL_D_3D, IMAX_3D, D_BOX, RPX")
     is_allocated_seating: bool = Field(default=True, description="Whether seats can be pre-selected")
-    seat_layout_id: str = Field(default="", description="Current active seat layout ID")
-    accessibility_features: List[str] = Field(default=[], description="Accessibility features (wheelchair access, companion seating)")
+    seat_layout_id: str = Field(..., description="FK to SeatLayout")
+    accessibility_features: List[str] = Field(default_factory=list, description="Accessibility features")
 
 
 class Seat(BaseModel):
-    """A single seat within a seat layout."""
     row: int = Field(..., ge=0, description="Row index (0-based)")
     column: int = Field(..., ge=0, description="Column index (0-based)")
-    seat_name: str = Field(default="", description="Display name (e.g., A1)")
-    type: str = Field(default="CanReserve", description="Type: CanReserve, NotASeat, Blocked, Wheelchair, Companion, GeneralAdmission, NA, LoveSeatLeft, LoveSeatRight")
-    seat_tier: str = Field(default="Standard", description="Sightline pricing tier: Value, Standard, Premier")
-    wheelchair_linked_seat_id: Optional[str] = Field(default=None, description="If Companion, links to Wheelchair seat ID")
-    sofa_group_id: Optional[str] = Field(default=None, description="If LoveSeat, groups paired seats together")
+    seat_name: str = Field(..., max_length=10, description="Display name (e.g., A1)")
+    type: str = Field(..., description="CanReserve, NotASeat, Blocked, Wheelchair, Companion, GeneralAdmission, NA, LoveSeatLeft, LoveSeatRight")
+    seat_tier: str = Field(default="Standard", description="Value, Standard, Premier, or empty")
+    wheelchair_linked_seat_id: Optional[str] = Field(default=None, description="If Companion, linked Wheelchair seat ID")
+    sofa_group_id: Optional[str] = Field(default=None, description="If LoveSeat, groups paired seats")
 
 
 class SeatLayout(BaseModel):
-    """A seat layout/grid for a screen."""
     id: str = Field(..., description="Unique layout identifier")
-    screen_id: str = Field(..., description="Foreign key to Screen")
-    version_number: int = Field(default=1, ge=1, description="Incremented when seats are reconfigured")
-    rows: int = Field(default=0, ge=0, description="Number of rows in grid")
-    columns: int = Field(default=0, ge=0, description="Number of columns in grid")
-    seats: List[Seat] = Field(default=[], description="All Seat objects in the layout")
-    created_at: str = Field(default="2024-01-01T00:00:00Z", description="Layout creation timestamp (ISO 8601)")
+    screen_id: str = Field(..., description="FK to Screen")
+    version_number: int = Field(default=1, ge=1, description="Layout version")
+    rows: int = Field(..., ge=1, le=100, description="Number of rows")
+    columns: int = Field(..., ge=1, le=100, description="Number of columns")
+    seats: List[Seat] = Field(..., description="All seats in layout")
+    created_at: str = Field(..., description="Layout creation timestamp (ISO 8601)")
 
 
 class Showtime(BaseModel):
-    """A scheduled screening of a movie."""
     id: str = Field(..., description="Unique showtime identifier")
-    movie_id: str = Field(..., description="Foreign key to Movie")
-    screen_id: str = Field(..., description="Foreign key to Screen")
-    theatre_id: str = Field(..., description="Foreign key to Theatre (denormalized)")
-    performance_number: int = Field(default=0, ge=0, description="Back-end performance number")
-    show_date_time_utc: str = Field(default="", description="Screening start in UTC")
-    show_date_time_local: str = Field(default="", description="Screening start in theatre local time")
-    sell_until_date_time_utc: str = Field(default="", description="Deadline for online ticket sales")
-    trailer_duration_minutes: int = Field(default=15, ge=0, description="Pre-show trailer/ad content duration")
-    cleanup_duration_minutes: int = Field(default=10, ge=0, description="Post-show cleanup buffer")
-    feature_start_date_time_utc: str = Field(default="", description="Computed: show_date_time_utc + trailer_duration")
-    feature_end_date_time_utc: str = Field(default="", description="Computed: feature_start + movie.runtime_minutes")
-    is_allocated_seating: bool = Field(default=True, description="Whether this showtime supports seat selection")
-    seat_layout_id: str = Field(default="", description="Layout used for this showtime")
+    movie_id: str = Field(..., description="FK to Movie")
+    screen_id: str = Field(..., description="FK to Screen")
+    theatre_id: str = Field(..., description="FK to Theatre")
+    performance_number: int = Field(..., description="Performance number")
+    show_date_time_utc: str = Field(..., description="Screening start (ISO 8601)")
+    show_date_time_local: str = Field(..., description="Local screening start (ISO 8601)")
+    sell_until_date_time_utc: str = Field(..., description="Online sales deadline (ISO 8601)")
+    trailer_duration_minutes: int = Field(default=15, ge=0, le=45, description="Pre-show content duration")
+    cleanup_duration_minutes: int = Field(default=15, ge=0, le=30, description="Post-show cleanup")
+    feature_start_date_time_utc: str = Field(..., description="Feature start = show + trailers (ISO 8601)")
+    feature_end_date_time_utc: str = Field(..., description="Feature end = feature_start + runtime (ISO 8601)")
+    is_allocated_seating: bool = Field(default=True, description="Supports seat selection")
+    seat_layout_id: str = Field(..., description="FK to SeatLayout for this showtime")
     status: str = Field(default="SCHEDULED", description="SCHEDULED, ON_SALE, SOLD_OUT, CANCELLED")
-    attributes: List[str] = Field(default=[], description="Premium format flags inherited from screen")
-    created_at: str = Field(default="2024-01-01T00:00:00Z", description="Record creation timestamp")
+    attributes: List[str] = Field(default_factory=list, description="Premium format flags")
+    created_at: str = Field(..., description="Record creation timestamp (ISO 8601)")
 
 
 class TicketType(BaseModel):
-    """A type of ticket (Adult, Child, Senior, etc.)."""
     id: str = Field(..., description="Unique ticket type identifier")
-    code: str = Field(default="", description="Short code (e.g., ADULT, CHILD, SENIOR)")
-    name: str = Field(default="", description="Display name")
-    description: str = Field(default="", description="Eligibility description")
-    min_age: Optional[int] = Field(default=None, ge=0, description="Minimum age (null = no minimum)")
-    max_age: Optional[int] = Field(default=None, ge=0, description="Maximum age (null = no maximum)")
-    active: bool = Field(default=True, description="Whether ticket type is available")
+    code: str = Field(..., max_length=20, description="Short code (e.g., ADULT)")
+    name: str = Field(..., max_length=100, description="Display name")
+    description: Optional[str] = Field(default=None, max_length=500, description="Eligibility description")
+    min_age: Optional[int] = Field(default=None, ge=0, description="Minimum age")
+    max_age: Optional[int] = Field(default=None, ge=0, description="Maximum age")
+    active: bool = Field(default=True, description="Whether available")
 
 
 class TicketPrice(BaseModel):
-    """Pricing for a specific ticket type + sightline zone for a showtime."""
     id: str = Field(..., description="Unique price identifier")
-    showtime_id: str = Field(..., description="Foreign key to Showtime")
-    ticket_type_id: str = Field(..., description="Foreign key to TicketType")
-    area_category_code: str = Field(default="STANDARD", description="Sightline zone (VALUE, STANDARD, PREMIER)")
-    price_including_tax: float = Field(default=0.0, ge=0, description="Ticket price including tax")
-    price_excluding_tax: float = Field(default=0.0, ge=0, description="Ticket price before tax")
-    tax_amount: float = Field(default=0.0, ge=0, description="Tax component (computed)")
-    booking_fee_including_tax: float = Field(default=0.0, ge=0, description="Online booking/convenience fee")
-    is_default: bool = Field(default=False, description="Whether this is the default price for the showtime")
-    restrictions: List[str] = Field(default=[], description="Restriction types: Member, MemberReward, Voucher, Discount")
-    reward_id: Optional[str] = Field(default=None, description="If MemberReward restriction, which reward enables this price")
-    active: bool = Field(default=True, description="Whether this price is current")
+    showtime_id: str = Field(..., description="FK to Showtime")
+    ticket_type_id: str = Field(..., description="FK to TicketType")
+    area_category_code: str = Field(default="DEFAULT", max_length=20, description="Sightline zone (VALUE, STANDARD, PREMIER)")
+    price_including_tax: float = Field(..., ge=0, description="Price including tax")
+    price_excluding_tax: float = Field(..., ge=0, description="Price before tax")
+    tax_amount: float = Field(default=0.0, ge=0, description="Tax component")
+    booking_fee_including_tax: float = Field(default=0.0, ge=0, description="Online booking fee")
+    is_default: bool = Field(default=False, description="Default price for showtime")
+    restrictions: List[str] = Field(default_factory=list, description="Restriction types")
+    reward_id: Optional[str] = Field(default=None, description="If MemberReward restriction, which Reward")
+    active: bool = Field(default=True, description="Whether current")
 
 
 class ConcessionModifierGroup(BaseModel):
-    """A modifier group for concession products."""
     id: str = Field(..., description="Unique modifier group identifier")
-    name: str = Field(default="", description="Group display name")
-    is_required: bool = Field(default=False, description="Whether a selection is mandatory")
-    max_selections: int = Field(default=1, ge=1, description="Maximum number of choices")
-    options: List[str] = Field(default=[], description="Available modifier option IDs")
-
-
-class ModifierOption(BaseModel):
-    """An option within a concession modifier group."""
-    id: str = Field(..., description="Unique option identifier")
-    modifier_group_id: str = Field(..., description="Foreign key to ConcessionModifierGroup")
-    name: str = Field(default="", description="Option display name")
-    price_adjustment: float = Field(default=0.0, description="Additional price if selected")
-    sort_order: int = Field(default=0, ge=0, description="Display order")
+    name: str = Field(..., max_length=100, description="Display name")
+    is_required: bool = Field(default=True, description="Whether selection is mandatory")
+    max_selections: int = Field(default=1, ge=1, description="Maximum choices")
+    options: List[dict] = Field(default_factory=list, description="ModifierOption dicts")
 
 
 class ConcessionProduct(BaseModel):
-    """A concession product available at a theatre."""
     id: str = Field(..., description="Unique product identifier")
-    theatre_id: str = Field(..., description="Foreign key to Theatre")
-    name: str = Field(default="", description="Product display name")
-    description: str = Field(default="", description="Product description")
-    category: str = Field(default="", description="Category (POPCORN, DRINKS, etc.)")
-    group: str = Field(default="", description="Sub-group (e.g., LARGE_DRINKS)")
-    price: float = Field(default=0.0, ge=0, description="Price including tax")
-    estimated_price_with_fees: float = Field(default=0.0, ge=0, description="Price with estimated fees")
+    theatre_id: str = Field(..., description="FK to Theatre")
+    name: str = Field(..., max_length=200, description="Display name")
+    description: Optional[str] = Field(default=None, max_length=1000, description="Description")
+    category: str = Field(..., max_length=100, description="Category")
+    group: Optional[str] = Field(default=None, max_length=100, description="Sub-group")
+    price: float = Field(..., ge=0, description="Price including tax")
+    estimated_price_with_fees: float = Field(..., ge=0, description="Price with estimated fees")
     tax: float = Field(default=0.0, ge=0, description="Tax component")
-    sku: str = Field(default="", description="Stock keeping unit")
-    prep_time_minutes: int = Field(default=0, ge=0, description="Estimated preparation time")
-    is_combo: bool = Field(default=False, description="Whether this is a combo/bundle")
-    combo_component_ids: List[str] = Field(default=[], description="IDs of constituent products if combo")
-    modifier_group_ids: List[str] = Field(default=[], description="IDs of optional/required modifier groups")
-    upsell_group_id: Optional[str] = Field(default=None, description="Upsell suggestion group ID")
-    image_small_url: str = Field(default="", description="Small product image URL")
-    image_large_url: str = Field(default="", description="Large product image URL")
-    disabled_thru_date: Optional[str] = Field(default=None, description="Temporary disablement expiry")
-    active: bool = Field(default=True, description="Whether product is available")
+    sku: str = Field(..., max_length=50, description="SKU")
+    prep_time_minutes: int = Field(default=5, ge=0, description="Preparation time")
+    is_combo: bool = Field(default=False, description="Whether this is a combo")
+    combo_component_ids: List[str] = Field(default_factory=list, description="If combo, constituent product IDs")
+    modifier_group_ids: List[str] = Field(default_factory=list, description="Modifier group IDs")
+    upsell_group_id: Optional[str] = Field(default=None, description="Upsell suggestion group")
+    image_small_url: Optional[str] = Field(default=None, description="Small product image URL")
+    image_large_url: Optional[str] = Field(default=None, description="Large product image URL")
+    disabled_thru_date: Optional[str] = Field(default=None, description="If disabled, expiry of disablement")
+    active: bool = Field(default=True, description="Whether available")
 
 
 class Order(BaseModel):
-    """A customer order."""
     id: str = Field(..., description="Unique order identifier")
-    status: str = Field(default="Pending", description="Order lifecycle status (Pending, InProgress, Submitted, Fulfilled, etc.)")
-    theatre_id: str = Field(..., description="Foreign key to Theatre")
-    customer_email: str = Field(default="", description="Contact email")
-    customer_phone: str = Field(default="", description="Contact phone in E.164 format")
-    subtotal: float = Field(default=0.0, ge=0, description="Sum of all item prices before tax/fees")
+    status: str = Field(default="Pending", description="Pending, InProgress, Submitted, Fulfilled, Errored, RefundInProgress, Refunded, PartiallyRefunded, Cancelled, Abandoned")
+    theatre_id: str = Field(..., description="FK to Theatre")
+    customer_email: Optional[str] = Field(default=None, max_length=200, description="Contact email")
+    customer_phone: Optional[str] = Field(default=None, description="Contact phone (E.164)")
+    subtotal: float = Field(default=0.0, ge=0, description="Sum of item prices before tax/fees")
     tax: float = Field(default=0.0, ge=0, description="Total tax amount")
     booking_fees: float = Field(default=0.0, ge=0, description="Total convenience/booking fees")
     savings: float = Field(default=0.0, ge=0, description="Discounts and waived fees")
-    total: float = Field(default=0.0, ge=0, description="Grand total (subtotal + tax + fees - savings)")
-    paid: float = Field(default=0.0, ge=0, description="Amount covered by payment tenders")
-    expires_at: str = Field(default="", description="Timestamp when order auto-cancels (ISO 8601)")
-    created_date_utc: str = Field(default="2024-01-01T00:00:00Z", description="Order creation timestamp")
-    submitted_date_utc: Optional[str] = Field(default=None, description="Order submission/fulfillment timestamp")
-    confirmation_url: Optional[str] = Field(default=None, description="URL for order confirmation page")
+    total: float = Field(default=0.0, ge=0, description="Grand total")
+    paid: float = Field(default=0.0, ge=0, description="Amount covered by payments")
+    expires_at: str = Field(..., description="Timestamp when order auto-cancels (ISO 8601)")
+    created_date_utc: str = Field(..., description="Creation timestamp (ISO 8601)")
+    submitted_date_utc: Optional[str] = Field(default=None, description="Submission timestamp")
+    confirmation_url: Optional[str] = Field(default=None, description="Confirmation page URL")
     loyalty_card_number: Optional[str] = Field(default=None, description="Associated loyalty card")
     amc_account_id: Optional[str] = Field(default=None, description="Associated account ID")
 
 
 class OrderLineItem(BaseModel):
-    """A single line item within an order."""
     id: str = Field(..., description="Unique line item identifier")
-    order_id: str = Field(..., description="Foreign key to Order")
+    order_id: str = Field(..., description="FK to Order")
     line_number: int = Field(..., ge=1, description="Display line number")
     item_type: str = Field(..., description="TICKET or CONCESSION")
     quantity: int = Field(default=1, ge=1, description="Quantity")
-    unit_price: float = Field(default=0.0, ge=0, description="Price per unit")
-    total_price: float = Field(default=0.0, ge=0, description="quantity * unit_price")
-    ticket_type_id: Optional[str] = Field(default=None, description="If TICKET, foreign key to TicketType")
-    showtime_id: Optional[str] = Field(default=None, description="If TICKET, foreign key to Showtime")
-    seat_row: Optional[int] = Field(default=None, ge=0, description="If TICKET, selected seat row")
-    seat_column: Optional[int] = Field(default=None, ge=0, description="If TICKET, selected seat column")
+    unit_price: float = Field(..., ge=0, description="Price per unit")
+    total_price: float = Field(..., ge=0, description="quantity * unit_price")
+    ticket_type_id: Optional[str] = Field(default=None, description="If TICKET, FK to TicketType")
+    showtime_id: Optional[str] = Field(default=None, description="If TICKET, FK to Showtime")
+    seat_row: Optional[int] = Field(default=None, description="If TICKET, selected seat row")
+    seat_column: Optional[int] = Field(default=None, description="If TICKET, selected seat column")
     seat_name: Optional[str] = Field(default=None, description="If TICKET, selected seat name")
     seat_tier: Optional[str] = Field(default=None, description="If TICKET, seat Sightline tier")
-    premium_surcharge: float = Field(default=0.0, ge=0, description="If TICKET, premium format surcharge")
-    concession_product_id: Optional[str] = Field(default=None, description="If CONCESSION, product ID")
-    modifier_choices: List[str] = Field(default=[], description="Selected modifier option IDs")
-    delivery_method: str = Field(default="EXPRESS_PICKUP", description="EXPRESS_PICKUP or DELIVERY_TO_SEAT")
-    delivery_time_id: Optional[str] = Field(default=None, description="If DELIVERY_TO_SEAT, selected slot ID")
-    is_refunded: bool = Field(default=False, description="Whether line has been refunded")
-    refunded_amount: float = Field(default=0.0, ge=0, description="Amount refunded if refunded")
-    picked_up: bool = Field(default=False, description="Whether concession has been picked up (for EXPRESS_PICKUP)")
+    premium_surcharge: float = Field(default=0.0, description="If TICKET, premium format surcharge")
+    concession_product_id: Optional[str] = Field(default=None, description="If CONCESSION, FK to ConcessionProduct")
+    modifier_choices: Optional[List[str]] = Field(default=None, description="If CONCESSION, selected modifier option IDs")
+    delivery_method: str = Field(default="EXPRESS_PICKUP", description="EXPRESS_PICKUP, DELIVERY_TO_SEAT, THEATRE_PURCHASE")
+    delivery_time_id: Optional[str] = Field(default=None, description="If DELIVERY_TO_SEAT, slot ID")
+    is_refunded: bool = Field(default=False, description="Whether refunded")
+    refunded_amount: Optional[float] = Field(default=None, description="Amount refunded")
 
 
 class Payment(BaseModel):
-    """A payment tender applied to an order."""
     id: str = Field(..., description="Unique payment identifier")
-    order_id: str = Field(..., description="Foreign key to Order")
+    order_id: str = Field(..., description="FK to Order")
     line_number: int = Field(..., ge=1, description="Payment sequence number")
     type: str = Field(..., description="CREDIT_CARD, LOYALTY_POINTS, GIFT_CARD, STORED_VALUE")
     amount: float = Field(..., ge=0, description="Amount tendered")
-    card_type: Optional[str] = Field(default=None, description="If CREDIT_CARD, card brand (VISA, MASTERCARD, etc.)")
+    card_type: Optional[str] = Field(default=None, description="If CREDIT_CARD: VISA, MASTERCARD, AMEX, DISCOVER")
     last_four: Optional[str] = Field(default=None, pattern=r"^\d{4}$", description="Last 4 digits")
     token: Optional[str] = Field(default=None, description="Payment token")
     gift_card_number: Optional[str] = Field(default=None, description="If GIFT_CARD, card number")
-    loyalty_points_used: Optional[int] = Field(default=None, ge=0, description="If LOYALTY_POINTS, points redeemed")
+    loyalty_points_used: Optional[int] = Field(default=None, description="If LOYALTY_POINTS, points redeemed")
     status: str = Field(default="AUTHORIZED", description="AUTHORIZED, CAPTURED, REFUNDED, FAILED")
-    created_at: str = Field(default="2024-01-01T00:00:00Z", description="Payment creation timestamp")
-
-
-class ConcessionDeliveryTime(BaseModel):
-    """A delivery-to-seat time slot for a showtime."""
-    id: str = Field(..., description="Unique slot identifier")
-    showtime_id: str = Field(..., description="Foreign key to Showtime")
-    delivery_date_time_utc: str = Field(default="", description="When items will be delivered")
-    delivery_date_time_local: str = Field(default="", description="Local delivery time")
-    available_slots: int = Field(default=0, ge=0, description="Remaining capacity for this time")
-    is_default: bool = Field(default=False, description="Whether this is the default suggested time")
+    created_at: str = Field(..., description="Payment creation timestamp (ISO 8601)")
 
 
 class LoyaltyAccount(BaseModel):
-    """A loyalty rewards account."""
     id: str = Field(..., description="Unique account identifier")
-    card_number: str = Field(..., description="Loyalty card number (unique)")
+    card_number: str = Field(..., max_length=20, description="Loyalty card number")
     tier: str = Field(default="INSIDER", description="INSIDER, PREMIER, A_LIST")
-    first_name: str = Field(default="", description="Account holder first name")
-    last_name: str = Field(default="", description="Account holder last name")
-    email: str = Field(default="", description="Account email")
-    phone: str = Field(default="", description="Mobile phone number in E.164")
+    first_name: str = Field(..., max_length=100, description="First name")
+    last_name: str = Field(..., max_length=100, description="Last name")
+    email: str = Field(..., max_length=200, description="Email")
+    phone: Optional[str] = Field(default=None, description="Phone (E.164)")
     points_balance: int = Field(default=0, ge=0, description="Current available points")
-    points_earned_lifetime: int = Field(default=0, ge=0, description="Total points earned all time")
+    points_earned_lifetime: int = Field(default=0, ge=0, description="Total points earned")
     status: str = Field(default="Active", description="Active, Inactive, Closed")
-    is_earn_enabled: bool = Field(default=True, description="Whether account can earn points")
-    is_redeem_enabled: bool = Field(default=True, description="Whether account can redeem points")
-    favorite_theatre_id: Optional[str] = Field(default=None, description="Preferred theatre ID")
-    birth_date: Optional[str] = Field(default=None, description="Birth date for birthday rewards")
-    created_at: str = Field(default="2024-01-01T00:00:00Z", description="Account creation date")
-    expires_at: Optional[str] = Field(default=None, description="Points expiry date")
-
-
-class PointTransaction(BaseModel):
-    """A record of points earned or spent on a loyalty account."""
-    id: str = Field(..., description="Unique transaction identifier")
-    loyalty_account_id: str = Field(..., description="Foreign key to LoyaltyAccount")
-    amount: int = Field(..., description="Positive for earned, negative for spent")
-    balance_after: int = Field(..., ge=0, description="Account balance after this transaction")
-    transaction_type: str = Field(..., description="EARNED, SPENT, EXPIRED, ADJUSTMENT")
-    earned_date_utc: str = Field(default="", description="When points were earned (for EARNED type)")
-    showtime_id: Optional[str] = Field(default=None, description="Showtime that earned these points (for ticket purchases)")
-    expiry_date: str = Field(default="", description="When these points expire (earned_date + 12 months)")
-    reference_id: Optional[str] = Field(default=None, description="Reference to order/reward that caused this transaction")
-    created_at: str = Field(default="2024-01-01T00:00:00Z", description="Transaction creation timestamp")
+    is_earn_enabled: bool = Field(default=True, description="Can earn points")
+    is_redeem_enabled: bool = Field(default=True, description="Can redeem points")
+    favorite_theatre_id: Optional[str] = Field(default=None, description="Preferred theatre")
+    birth_date: Optional[str] = Field(default=None, description="Birth date (ISO 8601)")
+    created_at: str = Field(..., description="Account creation date (ISO 8601)")
+    expires_at: Optional[str] = Field(default=None, description="Points expiry date (ISO 8601)")
+    point_batches: List[dict] = Field(default_factory=list, description="FIFO point batches for expiration tracking")
 
 
 class Reward(BaseModel):
-    """A loyalty reward that can be redeemed."""
     id: str = Field(..., description="Unique reward identifier")
-    name: str = Field(default="", description="Reward display name")
-    description: str = Field(default="", description="Description")
+    name: str = Field(..., max_length=200, description="Display name")
+    description: Optional[str] = Field(default=None, max_length=500, description="Description")
     type: str = Field(..., description="FREE_TICKET, DISCOUNTED_TICKET, FREE_CONCESSION, DISCOUNTED_CONCESSION, POINTS_MULTIPLIER")
-    points_cost: int = Field(default=0, ge=0, description="Points needed to redeem")
+    points_cost: int = Field(..., ge=0, description="Points needed to redeem")
     ticket_type_id: Optional[str] = Field(default=None, description="If ticket reward, applicable ticket type")
     concession_product_id: Optional[str] = Field(default=None, description="If concession reward, applicable product")
-    discount_percentage: Optional[float] = Field(default=None, ge=0, le=100, description="If discount, percentage off")
-    discount_amount: Optional[float] = Field(default=None, ge=0, description="If fixed discount, amount off")
-    applicable_tiers: List[str] = Field(default=[], description="Which loyalty tiers can use this")
-    active: bool = Field(default=True, description="Whether reward is currently available")
+    discount_percentage: Optional[float] = Field(default=None, description="If discount, percentage off")
+    discount_amount: Optional[float] = Field(default=None, description="If fixed discount, amount off")
+    applicable_tiers: List[str] = Field(default_factory=list, description="Which loyalty tiers can use this")
+    active: bool = Field(default=True, description="Whether available")
 
 
-class CinemaProScenario(BaseModel):
-    """Top-level scenario model holding the complete cinema environment state."""
-    current_time: str = Field(default="2024-06-15T14:00:00Z", description="Current simulation time (ISO 8601)")
-    movies: Dict[str, Movie] = Field(default={}, description="Movies keyed by movie ID")
-    theatres: Dict[str, Theatre] = Field(default={}, description="Theatres keyed by theatre ID")
-    screens: Dict[str, Screen] = Field(default={}, description="Screens keyed by screen ID")
-    seat_layouts: Dict[str, SeatLayout] = Field(default={}, description="Seat layouts keyed by layout ID")
-    showtimes: Dict[str, Showtime] = Field(default={}, description="Showtimes keyed by showtime ID")
-    ticket_types: Dict[str, TicketType] = Field(default={}, description="Ticket types keyed by ticket type ID")
-    ticket_prices: Dict[str, TicketPrice] = Field(default={}, description="Ticket prices keyed by price ID")
-    concession_products: Dict[str, ConcessionProduct] = Field(default={}, description="Concession products keyed by product ID")
-    modifier_groups: Dict[str, ConcessionModifierGroup] = Field(default={}, description="Modifier groups keyed by group ID")
-    modifier_options: Dict[str, ModifierOption] = Field(default={}, description="Modifier options keyed by option ID")
-    orders: Dict[str, Order] = Field(default={}, description="Orders keyed by order ID")
-    order_line_items: Dict[str, OrderLineItem] = Field(default={}, description="Order line items keyed by line item ID")
-    payments: Dict[str, Payment] = Field(default={}, description="Payments keyed by payment ID")
-    loyalty_accounts: Dict[str, LoyaltyAccount] = Field(default={}, description="Loyalty accounts keyed by account ID")
-    rewards: Dict[str, Reward] = Field(default={}, description="Rewards keyed by reward ID")
-    concession_delivery_times: Dict[str, ConcessionDeliveryTime] = Field(default={}, description="Delivery times keyed by slot ID")
-    point_transactions: Dict[str, PointTransaction] = Field(default={}, description="Point transactions keyed by transaction ID")
-    next_entity_id: int = Field(default=1, ge=1, description="Counter for generating unique IDs")
+class ConcessionDeliveryTime(BaseModel):
+    id: str = Field(..., description="Unique slot identifier")
+    showtime_id: str = Field(..., description="FK to Showtime")
+    delivery_date_time_utc: str = Field(..., description="Delivery time (ISO 8601)")
+    delivery_date_time_local: str = Field(..., description="Local delivery time (ISO 8601)")
+    available_slots: int = Field(..., ge=0, description="Remaining capacity")
+    is_default: bool = Field(default=False, description="Default suggested time")
+
+
+# ---------------------------------------------------------------------------
+# Default Reference Data
+# ---------------------------------------------------------------------------
+
+def _build_default_movies() -> Dict[str, Movie]:
+    data = [
+        ("mov-1", "Starfall: The Awakening", "Starfall: The Awakening", "A cosmic journey begins as ancient artifacts awaken across the galaxy.", "SCI_FI", "PG-13", None, 148, "2026-06-19"),
+        ("mov-2", "The Last Detective", "Last Detective, The", "A retired detective is pulled back into a case that hits too close to home.", "THRILLER", "R", "Sequences of violence, language throughout", 132, "2026-06-12"),
+        ("mov-3", "Ocean's Whisper", "Ocean's Whisper", "A marine biologist discovers a secret communication network among ocean creatures.", "DRAMA", "PG", None, 118, "2026-05-29"),
+        ("mov-4", "Laugh Factory 3", "Laugh Factory 3", "The comedy troupe returns for their biggest laughs yet.", "COMEDY", "PG-13", "Crude humor, suggestive material", 96, "2026-06-26"),
+        ("mov-5", "Midnight Coven", "Midnight Coven", "A group of teens stumbles upon a witch's coven in the woods.", "HORROR", "R", "Horror violence, gore, language", 108, "2026-06-05"),
+        ("mov-6", "Dragon Realm", "Dragon Realm", "A young dragon must find the courage to save their magical kingdom.", "ANIMATION", "G", None, 92, "2026-06-12"),
+        ("mov-7", "Circuit Breaker", "Circuit Breaker", "A hacker races against time to prevent a global cyber catastrophe.", "ACTION", "PG-13", "Intense action sequences, brief language", 135, "2026-07-03"),
+        ("mov-8", "Echoes of Tomorrow", "Echoes of Tomorrow", "Time travelers from the future arrive with a dire warning.", "SCI_FI", "PG-13", "Sci-fi violence, thematic elements", 142, "2026-07-10"),
+        ("mov-9", "The Art of Falling", "Art of Falling, The", "Two dancers from rival schools find love on the competition stage.", "ROMANCE", "PG-13", "Romantic themes, mild language", 104, "2026-06-19"),
+        ("mov-10", "Desert Storm", "Desert Storm", "An elite squad navigates enemy territory on a high-stakes rescue mission.", "ACTION", "R", "Strong violence, language", 128, "2026-05-22"),
+        ("mov-11", "Pixel Perfect", "Pixel Perfect", "A video game character comes to life and must find their way back home.", "COMEDY", "PG", None, 88, "2026-05-15"),
+        ("mov-12", "Shadow Protocol", "Shadow Protocol", "A covert agent uncovers a conspiracy within their own agency.", "THRILLER", "R", "Violence, sexual content, language", 140, "2026-07-17"),
+        ("mov-13", "The Cookie Thief", "Cookie Thief, The", "A mischievous cookie bandit causes chaos in a tiny village.", "ANIMATION", "G", None, 78, "2026-06-05"),
+        ("mov-14", "Among the Stars", "Among the Stars", "A breathtaking documentary about the life cycle of stars.", "DOCUMENTARY", "G", None, 95, "2026-05-08"),
+        ("mov-15", "Neon Nights", "Neon Nights", "A jazz musician navigates love and loss in 1980s Tokyo.", "DRAMA", "R", "Drug use, language, sexual content", 121, "2026-07-24"),
+    ]
+    movies = {}
+    for i, (mid, name, sortable, synopsis, genre, mpaa, desc, runtime, release) in enumerate(data):
+        imdb_id = f"tt{1000000 + i}"
+        movies[mid] = Movie(
+            id=mid, name=name, sortable_name=sortable, synopsis=synopsis,
+            genre=genre, mpaa_rating=mpaa, rating_descriptors=desc,
+            runtime_minutes=runtime, release_date_utc=release,
+            distributor_code="DIST01", imdb_id=imdb_id,
+            poster_url=f"https://cinemapro.example/posters/{mid}.jpg",
+            trailer_url=f"https://cinemapro.example/trailers/{mid}.mp4",
+            has_scheduled_showtimes=True,
+            is_now_playing=release <= "2026-06-15",
+            is_coming_soon=release > "2026-06-15",
+            active=True,
+        )
+    return movies
+
+
+def _build_default_theatres() -> Dict[str, Theatre]:
+    data = [
+        ("thr-1", "AMC Empire 25", "AMC Empire 25 - New York, NY", "amc-empire-25", "234 W 42nd St", None, "New York", "NY", "10036", 40.7579, -73.9888, "America/New_York", "-05:00", "+12123980000", "new-york-city", None, ["IMAX", "DOLBY_CINEMA", "REAL_D_3D", "RESERVED_SEATING"]),
+        ("thr-2", "AMC Lincoln Square 13", "AMC Lincoln Square 13 - New York, NY", "amc-lincoln-square-13", "1998 Broadway", None, "New York", "NY", "10023", 40.7740, -73.9820, "America/New_York", "-05:00", "+12123365000", "new-york-city", None, ["IMAX", "DOLBY_CINEMA", "RESERVED_SEATING"]),
+        ("thr-3", "AMC Burbank 16", "AMC Burbank 16 - Burbank, CA", "amc-burbank-16", "125 E Palm Ave", None, "Burbank", "CA", "91502", 34.1808, -118.3090, "America/Los_Angeles", "-08:00", "+18188467500", "los-angeles", None, ["IMAX", "REAL_D_3D", "D_BOX", "RESERVED_SEATING"]),
+        ("thr-4", "AMC Century City 15", "AMC Century City 15 - Los Angeles, CA", "amc-century-city-15", "10250 Santa Monica Blvd", None, "Los Angeles", "CA", "90067", 34.0594, -118.4179, "America/Los_Angeles", "-08:00", "+13105531234", "los-angeles", None, ["DOLBY_CINEMA", "REAL_D_3D", "RESERVED_SEATING"]),
+        ("thr-5", "AMC River East 21", "AMC River East 21 - Chicago, IL", "amc-river-east-21", "322 E Illinois St", None, "Chicago", "IL", "60611", 41.8917, -87.6198, "America/Chicago", "-06:00", "+13125960333", "chicago", None, ["IMAX", "DOLBY_CINEMA", "REAL_D_3D", "RESERVED_SEATING"]),
+        ("thr-6", "AMC Metreon 16", "AMC Metreon 16 - San Francisco, CA", "amc-metreon-16", "301 4th St", None, "San Francisco", "CA", "94103", 37.7849, -122.4034, "America/Los_Angeles", "-08:00", "+14155377000", "san-francisco", None, ["IMAX", "DOLBY_CINEMA", "REAL_D_3D", "D_BOX", "RESERVED_SEATING"]),
+        ("thr-7", "AMC Georgetown 14", "AMC Georgetown 14 - Washington, DC", "amc-georgetown-14", "3111 K St NW", None, "Washington", "DC", "20007", 38.9027, -77.0618, "America/New_York", "-05:00", "+12022958000", "washington-dc", None, ["IMAX", "REAL_D_3D", "RESERVED_SEATING"]),
+        ("thr-8", "AMC Boston Common 19", "AMC Boston Common 19 - Boston, MA", "amc-boston-common-19", "175 Tremont St", None, "Boston", "MA", "02111", 42.3533, -71.0646, "America/New_York", "-05:00", "+16174235999", "boston", None, ["IMAX", "DOLBY_CINEMA", "REAL_D_3D", "RESERVED_SEATING"]),
+        ("thr-9", "AMC Houston 8", "AMC Houston 8 - Houston, TX", "amc-houston-8", "510 Texas St", None, "Houston", "TX", "77002", 29.7604, -95.3698, "America/Chicago", "-06:00", "+17132212345", "houston", None, ["REAL_D_3D", "RESERVED_SEATING"]),
+        ("thr-10", "AMC Northpark 15", "AMC Northpark 15 - Dallas, TX", "amc-northpark-15", "8687 N Central Expy", None, "Dallas", "TX", "75225", 32.8661, -96.7773, "America/Chicago", "-06:00", "+12143612434", "dallas", None, ["IMAX", "DOLBY_CINEMA", "RESERVED_SEATING"]),
+        ("thr-11", "AMC Southcenter 16", "AMC Southcenter 16 - Seattle, WA", "amc-southcenter-16", "3000 S 144th St", None, "Seattle", "WA", "98188", 47.4677, -122.2582, "America/Los_Angeles", "-08:00", "+12062482345", "seattle", None, ["IMAX", "REAL_D_3D", "RESERVED_SEATING"]),
+        ("thr-12", "AMC Miami Lakes 13", "AMC Miami Lakes 13 - Miami, FL", "amc-miami-lakes-13", "6701 Main St", None, "Miami", "FL", "33014", 25.9111, -80.3212, "America/New_York", "-05:00", "+13058231234", "miami", None, ["REAL_D_3D", "RESERVED_SEATING"]),
+    ]
+    theatres = {}
+    for rec in data:
+        tid, name, long_name, slug, addr1, addr2, city, state, zipc, lat, lng, tz, utco, phone, market, brand, amenities = rec
+        theatres[tid] = Theatre(
+            id=tid, name=name, long_name=long_name, slug=slug,
+            address_line_1=addr1, address_line_2=addr2, city=city, state=state,
+            postal_code=zipc, country="US", latitude=lat, longitude=lng,
+            timezone=tz, utc_offset=utco, phone_number=phone,
+            is_closed=False, market_id=market, brand=brand, amenities=amenities,
+        )
+    return theatres
+
+
+def _build_default_screens(theatre_ids: List[str]) -> Dict[str, Screen]:
+    screens = {}
+    counter = 0
+    for tid in theatre_ids:
+        for snum in range(1, 9):
+            counter += 1
+            sid = f"scr-{counter}"
+            fmt = "STANDARD"
+            if snum == 1:
+                fmt = "IMAX"
+            elif snum == 2:
+                fmt = "DOLBY_CINEMA"
+            elif snum == 3:
+                fmt = "REAL_D_3D"
+            layout_id = f"lay-{counter}"
+            screens[sid] = Screen(
+                id=sid, theatre_id=tid, screen_number=snum,
+                name=f"Auditorium {snum}", premium_format=fmt,
+                is_allocated_seating=True, seat_layout_id=layout_id,
+                accessibility_features=[],
+            )
+    return screens
+
+
+def _build_seat_layout(screen_id: str, layout_id: str, rows: int, cols: int, created_at: str) -> SeatLayout:
+    """Build a seat layout matching the reference pattern in section 8.4."""
+    seats = []
+    love_pairs = [(1, 2), (3, 4), (5, 6), (7, 8)]
+
+    for r in range(rows):
+        row_letter = chr(65 + r)
+        for c in range(cols):
+            seat_name = f"{row_letter}{cols - c}"
+            seat_type = "CanReserve"
+            seat_tier = "Standard"
+            sofa_group_id = None
+            wheelchair_linked = None
+
+            if r == 0:
+                if c == 0:
+                    seat_type = "NotASeat"
+                    seat_tier = ""
+                elif c == cols - 1:
+                    seat_type = "NotASeat" if cols % 2 == 1 else "CanReserve"
+                    seat_tier = "" if seat_type == "NotASeat" else "Premier"
+                else:
+                    for pair_idx, (left_c, right_c) in enumerate(love_pairs):
+                        if c == left_c:
+                            seat_type = "LoveSeatLeft"
+                            seat_tier = "Premier"
+                            sofa_group_id = f"sofa-r0-p{pair_idx}"
+                            break
+                        elif c == right_c:
+                            seat_type = "LoveSeatRight"
+                            seat_tier = "Premier"
+                            sofa_group_id = f"sofa-r0-p{pair_idx}"
+                            break
+            elif r == 4:
+                if c == 0:
+                    seat_type = "Wheelchair"
+                    seat_tier = "Standard"
+                    wheelchair_linked = f"{layout_id}-s-{r}-{1}"
+                elif c == 1:
+                    seat_type = "Companion"
+                    seat_tier = "Standard"
+                    wheelchair_linked = f"{layout_id}-s-{r}-{0}"
+                elif c == cols - 1:
+                    seat_type = "NotASeat"
+                    seat_tier = ""
+                else:
+                    seat_type = "CanReserve"
+                    seat_tier = "Standard"
+            elif r >= 5:
+                if c == 0:
+                    seat_type = "CanReserve"
+                    seat_tier = "Value"
+                elif c == cols - 1:
+                    seat_type = "NotASeat"
+                    seat_tier = ""
+                else:
+                    seat_type = "CanReserve"
+                    seat_tier = "Value"
+            else:
+                if c == 0:
+                    seat_type = "NotASeat"
+                    seat_tier = ""
+                elif c == cols - 1:
+                    seat_type = "NotASeat" if r >= 4 else "CanReserve"
+                    seat_tier = "" if seat_type == "NotASeat" else "Standard"
+                else:
+                    seat_type = "CanReserve"
+                    seat_tier = "Standard"
+
+            seats.append(Seat(
+                row=r, column=c, seat_name=seat_name,
+                type=seat_type, seat_tier=seat_tier,
+                wheelchair_linked_seat_id=wheelchair_linked,
+                sofa_group_id=sofa_group_id,
+            ))
+
+    return SeatLayout(
+        id=layout_id, screen_id=screen_id, version_number=1,
+        rows=rows, columns=cols, seats=seats, created_at=created_at,
+    )
+
+
+def _build_default_seat_layouts(screens: Dict[str, Screen], created_at: str) -> Dict[str, SeatLayout]:
+    layouts = {}
+    rows, cols = 7, 9
+    for sid, screen in screens.items():
+        lid = screen.seat_layout_id
+        layouts[lid] = _build_seat_layout(sid, lid, rows, cols, created_at)
+    return layouts
+
+
+def _build_default_ticket_types() -> Dict[str, TicketType]:
+    return {
+        "tt-1": TicketType(id="tt-1", code="ADULT", name="Adult", description="Standard adult admission", min_age=13, max_age=64, active=True),
+        "tt-2": TicketType(id="tt-2", code="CHILD", name="Child", description="Child admission (ages 2-12)", min_age=2, max_age=12, active=True),
+        "tt-3": TicketType(id="tt-3", code="SENIOR", name="Senior", description="Senior admission (ages 65+)", min_age=65, max_age=None, active=True),
+        "tt-4": TicketType(id="tt-4", code="INFANT", name="Infant", description="Infant on lap (no seat)", min_age=0, max_age=1, active=True),
+    }
+
+
+def _build_default_showtimes(movies: Dict[str, Movie], screens: Dict[str, Screen], theatres: Dict[str, Theatre]) -> Dict[str, Showtime]:
+    showtimes = {}
+    counter = 0
+    base_date = "2026-06-19"
+    for mid, movie in movies.items():
+        if not movie.is_now_playing:
+            continue
+        thr_id = "thr-1"
+        thr = theatres[thr_id]
+        thr_screens = {k: v for k, v in screens.items() if v.theatre_id == thr_id}
+        for idx, (sid, screen) in enumerate(list(thr_screens.items())[:3]):
+            for hour_offset in [14, 17, 20]:
+                counter += 1
+                sh_id = f"shw-{counter}"
+                hour_str = f"{hour_offset:02d}:00:00"
+                show_utc = f"{base_date}T{hour_str}Z"
+                show_local = f"{base_date}T{hour_str}"
+                feat_hour = hour_offset
+                feat_min = 15
+                if feat_min >= 60:
+                    feat_hour += 1
+                    feat_min -= 60
+                feature_start_utc = f"{base_date}T{feat_hour:02d}:{feat_min:02d}:00Z"
+                sell_hour = feat_hour
+                sell_min = feat_min + 15
+                if sell_min >= 60:
+                    sell_hour += 1
+                    sell_min -= 60
+                sell_until = f"{base_date}T{sell_hour:02d}:{sell_min:02d}:00Z"
+                end_min_total = feat_hour * 60 + feat_min + movie.runtime_minutes
+                end_hour = end_min_total // 60
+                end_min = end_min_total % 60
+                feature_end = f"{base_date}T{end_hour:02d}:{end_min:02d}:00Z"
+
+                fmt_flags = []
+                if screen.premium_format != "STANDARD":
+                    fmt_flags.append(screen.premium_format)
+
+                showtimes[sh_id] = Showtime(
+                    id=sh_id, movie_id=mid, screen_id=sid, theatre_id=thr_id,
+                    performance_number=counter,
+                    show_date_time_utc=show_utc, show_date_time_local=show_local,
+                    sell_until_date_time_utc=sell_until,
+                    trailer_duration_minutes=15, cleanup_duration_minutes=15,
+                    feature_start_date_time_utc=feature_start_utc,
+                    feature_end_date_time_utc=feature_end,
+                    is_allocated_seating=True,
+                    seat_layout_id=screen.seat_layout_id,
+                    status="ON_SALE", attributes=fmt_flags,
+                    created_at="2026-06-01T00:00:00Z",
+                )
+    return showtimes
+
+
+def _build_default_ticket_prices(showtimes: Dict[str, Showtime]) -> Dict[str, TicketPrice]:
+    prices = {}
+    counter = 0
+    base_prices = {
+        "ADULT": {"incl": 12.50, "excl": 11.36, "tax": 1.14, "fee": 1.50},
+        "CHILD": {"incl": 8.50, "excl": 7.73, "tax": 0.77, "fee": 1.50},
+        "SENIOR": {"incl": 9.50, "excl": 8.64, "tax": 0.86, "fee": 1.50},
+        "INFANT": {"incl": 0.00, "excl": 0.00, "tax": 0.00, "fee": 0.00},
+    }
+    ticket_type_by_code = {"ADULT": "tt-1", "CHILD": "tt-2", "SENIOR": "tt-3", "INFANT": "tt-4"}
+    area_codes = ["VALUE", "STANDARD", "PREMIER"]
+
+    for sh_id, showtime in showtimes.items():
+        for code, ttid in ticket_type_by_code.items():
+            bp = base_prices[code]
+            for area in area_codes:
+                counter += 1
+                area_mult = 1.0
+                if area == "VALUE":
+                    area_mult = 0.85
+                elif area == "PREMIER":
+                    area_mult = 1.15
+                p_incl = round(bp["incl"] * area_mult, 2)
+                p_excl = round(bp["excl"] * area_mult, 2)
+                p_tax = round(bp["tax"] * area_mult, 2)
+                prices[f"tp-{counter}"] = TicketPrice(
+                    id=f"tp-{counter}", showtime_id=sh_id, ticket_type_id=ttid,
+                    area_category_code=area, price_including_tax=p_incl,
+                    price_excluding_tax=p_excl, tax_amount=p_tax,
+                    booking_fee_including_tax=bp["fee"],
+                    is_default=(area == "STANDARD" and code == "ADULT"),
+                    restrictions=[], reward_id=None, active=True,
+                )
+    return prices
+
+
+def _build_default_modifier_groups() -> Dict[str, ConcessionModifierGroup]:
+    flavor_options = [
+        {"id": "mo-1", "modifier_group_id": "mg-1", "name": "Coca-Cola", "price_adjustment": 0.0, "sort_order": 0},
+        {"id": "mo-2", "modifier_group_id": "mg-1", "name": "Diet Coke", "price_adjustment": 0.0, "sort_order": 1},
+        {"id": "mo-3", "modifier_group_id": "mg-1", "name": "Sprite", "price_adjustment": 0.0, "sort_order": 2},
+        {"id": "mo-4", "modifier_group_id": "mg-1", "name": "Dr Pepper", "price_adjustment": 0.0, "sort_order": 3},
+        {"id": "mo-5", "modifier_group_id": "mg-1", "name": "Lemonade", "price_adjustment": 0.0, "sort_order": 4},
+        {"id": "mo-6", "modifier_group_id": "mg-1", "name": "Orange Fanta", "price_adjustment": 0.0, "sort_order": 5},
+    ]
+    cheese_options = [
+        {"id": "mo-7", "modifier_group_id": "mg-2", "name": "Regular Cheese", "price_adjustment": 0.0, "sort_order": 0},
+        {"id": "mo-8", "modifier_group_id": "mg-2", "name": "Jalapeño Cheese", "price_adjustment": 0.0, "sort_order": 1},
+        {"id": "mo-9", "modifier_group_id": "mg-2", "name": "Nacho Cheese", "price_adjustment": 0.0, "sort_order": 2},
+    ]
+    candy_options = [
+        {"id": "mo-10", "modifier_group_id": "mg-3", "name": "M&Ms", "price_adjustment": 0.0, "sort_order": 0},
+        {"id": "mo-11", "modifier_group_id": "mg-3", "name": "Skittles", "price_adjustment": 0.0, "sort_order": 1},
+        {"id": "mo-12", "modifier_group_id": "mg-3", "name": "Twix", "price_adjustment": 0.0, "sort_order": 2},
+        {"id": "mo-13", "modifier_group_id": "mg-3", "name": "Snickers", "price_adjustment": 0.0, "sort_order": 3},
+        {"id": "mo-14", "modifier_group_id": "mg-3", "name": "Reese's", "price_adjustment": 0.0, "sort_order": 4},
+    ]
+    return {
+        "mg-1": ConcessionModifierGroup(id="mg-1", name="Choose your drink flavor", is_required=True, max_selections=1, options=flavor_options),
+        "mg-2": ConcessionModifierGroup(id="mg-2", name="Choose your cheese", is_required=True, max_selections=1, options=cheese_options),
+        "mg-3": ConcessionModifierGroup(id="mg-3", name="Choose your candy", is_required=True, max_selections=1, options=candy_options),
+    }
+
+
+def _build_default_concession_products(theatre_ids: List[str]) -> Dict[str, ConcessionProduct]:
+    products = {}
+    counter = 0
+    for tid in theatre_ids[:3]:
+        base_products = [
+            ("cp-1", "Small Popcorn", "POPCORN", None, 6.99, 7.49, 0.50, "POP-SM"),
+            ("cp-2", "Medium Popcorn", "POPCORN", None, 8.49, 9.09, 0.60, "POP-MD"),
+            ("cp-3", "Large Popcorn", "POPCORN", None, 9.99, 10.69, 0.70, "POP-LG"),
+            ("cp-4", "Small Soft Drink", "DRINKS", "SMALL_DRINKS", 5.49, 5.99, 0.40, "DRK-SM"),
+            ("cp-5", "Medium Soft Drink", "DRINKS", "MEDIUM_DRINKS", 6.49, 7.09, 0.50, "DRK-MD"),
+            ("cp-6", "Large Soft Drink", "DRINKS", "LARGE_DRINKS", 7.49, 8.19, 0.60, "DRK-LG"),
+            ("cp-7", "Bottled Water", "DRINKS", None, 4.99, 5.49, 0.40, "WATER"),
+            ("cp-8", "Nachos", "NACHOS", None, 7.99, 8.69, 0.60, "NACHOS"),
+            ("cp-9", "Candy Box", "CANDY", None, 4.99, 5.49, 0.40, "CANDY"),
+            ("cp-10", "Medium Combo", "COMBO", None, 12.99, 13.89, 0.90, "COMBO-MD"),
+            ("cp-11", "Large Combo", "COMBO", None, 15.99, 17.09, 1.10, "COMBO-LG"),
+            ("cp-12", "Kids' Pack", "COMBO", None, 8.99, 9.69, 0.60, "KIDS-PACK"),
+        ]
+
+        modifier_map = {
+            "cp-4": ["mg-1"], "cp-5": ["mg-1"], "cp-6": ["mg-1"],
+            "cp-8": ["mg-2"], "cp-9": ["mg-3"],
+            "cp-10": ["mg-1"], "cp-11": ["mg-1"],
+        }
+        combo_map = {
+            "cp-10": ["cp-2", "cp-5"],
+            "cp-11": ["cp-3", "cp-6"],
+            "cp-12": ["cp-1", "cp-4", "cp-9"],
+        }
+
+        for pid, name, category, group, price, est_price, tax, sku in base_products:
+            counter += 1
+            full_pid = f"{pid}-{tid}"
+            is_combo = category == "COMBO"
+            products[full_pid] = ConcessionProduct(
+                id=full_pid, theatre_id=tid, name=name,
+                description=None, category=category, group=group,
+                price=price, estimated_price_with_fees=est_price, tax=tax,
+                sku=sku, prep_time_minutes=5, is_combo=is_combo,
+                combo_component_ids=[f"{x}-{tid}" for x in combo_map.get(pid, [])],
+                modifier_group_ids=modifier_map.get(pid, []),
+                upsell_group_id=None, image_small_url=None, image_large_url=None,
+                disabled_thru_date=None, active=True,
+            )
+    return products
+
+
+def _build_default_rewards() -> Dict[str, Reward]:
+    return {
+        "rew-1": Reward(id="rew-1", name="Free Small Popcorn", description="Redeem for one small popcorn", type="FREE_CONCESSION", points_cost=100, concession_product_id="cp-1-thr-1", applicable_tiers=["INSIDER", "PREMIER", "A_LIST"], active=True),
+        "rew-2": Reward(id="rew-2", name="Free Small Drink", description="Redeem for one small soft drink", type="FREE_CONCESSION", points_cost=100, concession_product_id="cp-4-thr-1", applicable_tiers=["INSIDER", "PREMIER", "A_LIST"], active=True),
+        "rew-3": Reward(id="rew-3", name="Free Standard Ticket", description="Any standard 2D ticket before 4pm", type="FREE_TICKET", points_cost=500, ticket_type_id="tt-1", applicable_tiers=["INSIDER", "PREMIER", "A_LIST"], active=True),
+        "rew-4": Reward(id="rew-4", name="Free Any Ticket (up to $13)", description="Covers standard ticket, pay surcharge for premium", type="FREE_TICKET", points_cost=750, ticket_type_id="tt-1", discount_amount=13.00, applicable_tiers=["PREMIER", "A_LIST"], active=True),
+        "rew-5": Reward(id="rew-5", name="$5 Concession Credit", description="$5 off any concession purchase", type="DISCOUNTED_CONCESSION", points_cost=200, discount_amount=5.00, applicable_tiers=["INSIDER", "PREMIER", "A_LIST"], active=True),
+        "rew-6": Reward(id="rew-6", name="20% Off Ticket", description="20% off one ticket", type="DISCOUNTED_TICKET", points_cost=300, ticket_type_id="tt-1", discount_percentage=20.0, applicable_tiers=["INSIDER", "PREMIER", "A_LIST"], active=True),
+    }
+
+
+def _build_default_loyalty_accounts() -> Dict[str, LoyaltyAccount]:
+    return {
+        "loy-1": LoyaltyAccount(id="loy-1", card_number="LOYAL1001", tier="INSIDER", first_name="Alice", last_name="Johnson", email="alice@example.com", phone="+12125550001", points_balance=200, points_earned_lifetime=500, status="Active", is_earn_enabled=True, is_redeem_enabled=True, favorite_theatre_id="thr-1", birth_date="1990-05-15", created_at="2025-01-15T00:00:00Z", expires_at="2027-01-15T00:00:00Z"),
+        "loy-2": LoyaltyAccount(id="loy-2", card_number="LOYAL1002", tier="PREMIER", first_name="Bob", last_name="Smith", email="bob@example.com", phone="+13105550002", points_balance=750, points_earned_lifetime=2000, status="Active", is_earn_enabled=True, is_redeem_enabled=True, favorite_theatre_id="thr-2", birth_date="1985-10-20", created_at="2024-06-01T00:00:00Z", expires_at="2026-06-01T00:00:00Z"),
+        "loy-3": LoyaltyAccount(id="loy-3", card_number="LOYAL1003", tier="A_LIST", first_name="Carol", last_name="Williams", email="carol@example.com", phone="+13105550003", points_balance=1500, points_earned_lifetime=5000, status="Active", is_earn_enabled=True, is_redeem_enabled=True, favorite_theatre_id="thr-3", birth_date="1992-03-08", created_at="2024-01-01T00:00:00Z", expires_at="2026-01-01T00:00:00Z"),
+        "loy-4": LoyaltyAccount(id="loy-4", card_number="LOYAL1004", tier="INSIDER", first_name="David", last_name="Brown", email="david@example.com", phone="+12125550004", points_balance=50, points_earned_lifetime=100, status="Active", is_earn_enabled=True, is_redeem_enabled=True, favorite_theatre_id=None, birth_date="2000-11-30", created_at="2026-03-01T00:00:00Z", expires_at="2027-03-01T00:00:00Z"),
+    }
+
+
+def _build_default_gift_cards() -> Dict[str, float]:
+    return {
+        "GIFT-1001-ABCD": 50.00,
+        "GIFT-1002-EFGH": 25.00,
+        "GIFT-1003-IJKL": 100.00,
+        "GIFT-1004-MNOP": 10.00,
+    }
+
+
+def _build_default_delivery_times(showtimes: Dict[str, Showtime]) -> Dict[str, ConcessionDeliveryTime]:
+    times = {}
+    counter = 0
+    for sh_id, showtime in list(showtimes.items())[:20]:
+        sh_hour = int(showtime.show_date_time_utc[11:13])
+        sh_min = int(showtime.show_date_time_utc[14:16])
+        for offset in [30, 60]:
+            counter += 1
+            dt_id = f"dt-{counter}"
+            total_min = sh_hour * 60 + sh_min + offset
+            dt_hour = total_min // 60
+            dt_min = total_min % 60
+            dt_utc = f"{showtime.show_date_time_utc[:11]}{dt_hour:02d}:{dt_min:02d}:00Z"
+            dt_local = f"{showtime.show_date_time_local[:11]}{dt_hour:02d}:{dt_min:02d}:00"
+            times[dt_id] = ConcessionDeliveryTime(
+                id=dt_id, showtime_id=sh_id,
+                delivery_date_time_utc=dt_utc, delivery_date_time_local=dt_local,
+                available_slots=10, is_default=(offset == 30),
+            )
+    return times
+
+
+PREMIUM_SURCHARGE_MAP = {
+    "STANDARD": 0.00,
+    "REAL_D_3D": 4.00,
+    "IMAX": 6.00,
+    "IMAX_3D": 9.00,
+    "DOLBY_CINEMA": 5.00,
+    "D_BOX": 5.00,
+    "RPX": 4.00,
+}
+
+# ---------------------------------------------------------------------------
+# Main Config Model
+# ---------------------------------------------------------------------------
+
+class CinemaProConfig(BaseModel):
+    """Top-level scenario model holding the complete CinemaPro state."""
+    system_current_time_utc: str = Field(default="2026-06-19T10:00:00Z", description="Simulated current UTC time")
+
+    movies: Dict[str, Movie] = Field(default_factory=lambda: _build_default_movies())
+    theatres: Dict[str, Theatre] = Field(default_factory=lambda: _build_default_theatres())
+    screens: Dict[str, Screen] = Field(default_factory=lambda: _build_default_screens(list(_build_default_theatres().keys())))
+    seat_layouts: Dict[str, SeatLayout] = Field(default_factory=lambda: _build_default_seat_layouts(
+        _build_default_screens(list(_build_default_theatres().keys())), "2026-06-01T00:00:00Z"))
+    showtimes: Dict[str, Showtime] = Field(default_factory=lambda: _build_default_showtimes(
+        _build_default_movies(),
+        _build_default_screens(list(_build_default_theatres().keys())),
+        _build_default_theatres()))
+    ticket_types: Dict[str, TicketType] = Field(default_factory=_build_default_ticket_types)
+    ticket_prices: Dict[str, TicketPrice] = Field(default_factory=lambda: _build_default_ticket_prices(
+        _build_default_showtimes(
+            _build_default_movies(),
+            _build_default_screens(list(_build_default_theatres().keys())),
+            _build_default_theatres())))
+
+    concession_products: Dict[str, ConcessionProduct] = Field(default_factory=lambda: _build_default_concession_products(list(_build_default_theatres().keys())))
+    modifier_groups: Dict[str, ConcessionModifierGroup] = Field(default_factory=_build_default_modifier_groups)
+
+    orders: Dict[str, Order] = Field(default_factory=dict)
+    line_items: Dict[str, OrderLineItem] = Field(default_factory=dict)
+    payments: Dict[str, Payment] = Field(default_factory=dict)
+
+    loyalty_accounts: Dict[str, LoyaltyAccount] = Field(default_factory=_build_default_loyalty_accounts)
+    rewards: Dict[str, Reward] = Field(default_factory=_build_default_rewards)
+    gift_cards: Dict[str, float] = Field(default_factory=_build_default_gift_cards)
+    delivery_times: Dict[str, ConcessionDeliveryTime] = Field(default_factory=lambda: _build_default_delivery_times(
+        _build_default_showtimes(
+            _build_default_movies(),
+            _build_default_screens(list(_build_default_theatres().keys())),
+            _build_default_theatres())))
+
+    # Seat availability per showtime: showtime_id -> "row,col" -> status (Available, Held, Sold, Blocked)
+    seat_availability: Dict[str, Dict[str, str]] = Field(default_factory=dict)
+
+    # ID counters for auto-generation
+    order_counter: int = Field(default=0, ge=0, description="Counter for generating order IDs")
+    line_item_counter: int = Field(default=0, ge=0, description="Counter for generating line item IDs")
+    payment_counter: int = Field(default=0, ge=0, description="Counter for generating payment IDs")
 
 
 DATABASE_SCHEMA = [
     Movie, Theatre, Screen, Seat, SeatLayout, Showtime,
-    TicketType, TicketPrice, ConcessionModifierGroup, ModifierOption,
-    ConcessionProduct, Order, OrderLineItem, Payment,
-    ConcessionDeliveryTime, LoyaltyAccount, PointTransaction, Reward,
-    CinemaProScenario
+    TicketType, TicketPrice, ConcessionProduct, ConcessionModifierGroup,
+    Order, OrderLineItem, Payment, LoyaltyAccount, Reward, ConcessionDeliveryTime,
+    CinemaProConfig,
 ]
 
-
-# =============================================================================
+# ---------------------------------------------------------------------------
 # Environment Class
-# =============================================================================
+# ---------------------------------------------------------------------------
 
 class CinemaPro:
-    """Movie theatre ticket booking and concessions platform."""
+    """Movie theater ticket booking and concessions platform."""
 
     def __init__(self, config: dict):
-        """Initialize the environment; ALL state lives in self.config."""
-        self.config = CinemaProScenario(**config)
-        self._process_expired_orders()
+        self.config = CinemaProConfig(**config)
+        self._init_seat_availability()
+        self._fix_seeded_orders()
 
-    # ------------------------------------------------------------------
-    # Helpers
-    # ------------------------------------------------------------------
+    def _init_seat_availability(self):
+        """Initialize seat availability for ALL showtimes from seat layouts, overwriting any partial state."""
+        for sh_id, showtime in self.config.showtimes.items():
+            if showtime.seat_layout_id not in self.config.seat_layouts:
+                continue
+            layout = self.config.seat_layouts[showtime.seat_layout_id]
+            # Always rebuild from scratch
+            avail = {}
+            for seat in layout.seats:
+                key = f"{seat.row},{seat.column}"
+                if seat.type in ("NotASeat", "NA", "Blocked"):
+                    avail[key] = "Blocked"
+                else:
+                    avail[key] = "Available"
+            # If seed had Held/Sold seats, preserve them
+            if sh_id in self.config.seat_availability:
+                for key, status in self.config.seat_availability[sh_id].items():
+                    if status in ("Held", "Sold"):
+                        avail[key] = status
+            self.config.seat_availability[sh_id] = avail
 
-    def _gen_id(self) -> str:
-        """Generate a unique identifier string."""
-        n = self.config.next_entity_id
-        self.config.next_entity_id = n + 1
-        return str(n)
+    def _fix_seeded_orders(self):
+        """Reconcile any seeded orders: set counters past existing items and recalc totals."""
+        max_li = 0
+        max_ord = 0
+        max_pay = 0
+        for li_id in self.config.line_items:
+            # Parse numeric part
+            num_str = li_id.replace("li-", "")
+            try:
+                num = int(num_str)
+                if num > max_li:
+                    max_li = num
+            except ValueError:
+                pass
+        for oid in self.config.orders:
+            num_str = oid.replace("ord-", "")
+            try:
+                num = int(num_str)
+                if num > max_ord:
+                    max_ord = num
+            except ValueError:
+                pass
+        for pid in self.config.payments:
+            num_str = pid.replace("pay-", "")
+            try:
+                num = int(num_str)
+                if num > max_pay:
+                    max_pay = num
+            except ValueError:
+                pass
+        self.config.line_item_counter = max_li
+        self.config.order_counter = max_ord
+        self.config.payment_counter = max_pay
 
-    def _parse_iso(self, ts: str) -> tuple:
-        """Parse an ISO-8601 timestamp into a comparable tuple (year, month, day, hour, min, sec)."""
-        if not ts:
-            return (9999, 1, 1, 0, 0, 0)
-        dt_part = ts
-        if 'T' in dt_part:
-            date_part, time_part = dt_part.split('T', 1)
-            # Strip timezone suffix
-            time_part = time_part.replace('Z', '')
-            if '+' in time_part:
-                time_part = time_part.split('+')[0]
-            elif '-' in time_part[2:]:  # offset like -05:00, but not negative hours in time itself
-                # Find the last '-' that indicates timezone offset
-                # Time format is HH:MM:SS[.fffff], so look for '-' after position 5 (HH:MM)
-                idx = time_part.find('-', 5)
-                if idx != -1:
-                    time_part = time_part[:idx]
-        else:
-            date_part = dt_part
-            time_part = "00:00:00"
-        parts = date_part.split('-')
-        year, month, day = int(parts[0]), int(parts[1]), int(parts[2])
-        tparts = time_part.split(':')
-        hour = int(tparts[0]) if len(tparts) > 0 else 0
-        minute = int(tparts[1]) if len(tparts) > 1 else 0
-        sec = int(float(tparts[2])) if len(tparts) > 2 else 0
-        return (year, month, day, hour, minute, sec)
+        # Recalculate all seeded order totals
+        for order in self.config.orders.values():
+            self._recalc_order_totals(order)
 
-    def _ts_compare(self, a: str, b: str) -> int:
-        """Compare two ISO timestamps. Returns -1 if a < b, 0 if equal, 1 if a > b."""
-        if not a and not b:
-            return 0
-        if not a:
+    def _utc_now(self) -> str:
+        return self.config.system_current_time_utc
+
+    def _parse_iso_datetime(self, dt_str: str) -> tuple:
+        """Parse ISO 8601 datetime string to (year, month, day, hour, minute)."""
+        dt_str = dt_str.replace("Z", "")
+        date_part, time_part = dt_str.split("T")
+        year, month, day = [int(x) for x in date_part.split("-")]
+        hour, minute, _ = [int(x) for x in time_part.split(":")]
+        return (year, month, day, hour, minute)
+
+    def _compare_datetime(self, dt1: str, dt2: str) -> int:
+        """Compare two ISO datetime strings. Return -1 if dt1 < dt2, 0 if equal, 1 if dt1 > dt2."""
+        t1 = self._parse_iso_datetime(dt1)
+        t2 = self._parse_iso_datetime(dt2)
+        if t1 < t2:
             return -1
-        if not b:
-            return 1
-        ta = self._parse_iso(a)
-        tb = self._parse_iso(b)
-        if ta < tb:
-            return -1
-        if ta > tb:
+        if t1 > t2:
             return 1
         return 0
 
-    def _ts_add_minutes(self, ts: str, minutes: int) -> str:
-        """Add minutes to an ISO timestamp. Returns ISO string."""
-        from datetime import datetime, timedelta, timezone
-        dt_str = ts.replace('Z', '+00:00')
-        try:
-            dt = datetime.fromisoformat(dt_str)
-        except ValueError:
-            if '+' not in dt_str and dt_str.count('-') <= 2:
-                dt_str += '+00:00'
-            dt = datetime.fromisoformat(dt_str)
-        dt = dt + timedelta(minutes=minutes)
-        return dt.strftime('%Y-%m-%dT%H:%M:%SZ')
+    def _datetime_add_minutes(self, dt_str: str, minutes: int) -> str:
+        """Add minutes to an ISO datetime string."""
+        dt_str_clean = dt_str.replace("Z", "")
+        date_part, time_part = dt_str_clean.split("T")
+        year, month, day = [int(x) for x in date_part.split("-")]
+        hour, minute, second = [int(x) for x in time_part.split(":")]
+        total_min = hour * 60 + minute + minutes
+        new_hour = total_min // 60
+        new_min = total_min % 60
+        if new_hour >= 24:
+            day += 1
+            new_hour -= 24
+        return f"{year:04d}-{month:02d}-{day:02d}T{new_hour:02d}:{new_min:02d}:{second:02d}Z"
 
-    def _get_day_of_week(self, ts: str) -> str:
-        """Return day of week name (e.g., 'Tuesday') for a given ISO timestamp."""
-        from datetime import datetime, timezone
-        dt_str = ts.replace('Z', '+00:00')
-        try:
-            dt = datetime.fromisoformat(dt_str)
-        except ValueError:
-            if '+' not in dt_str and dt_str.count('-') <= 2:
-                dt_str += '+00:00'
-            dt = datetime.fromisoformat(dt_str)
-        return dt.strftime('%A')
+    def _get_local_date(self, showtime: Showtime) -> str:
+        """Get the local date (YYYY-MM-DD) from a showtime's local time."""
+        return showtime.show_date_time_local[:10]
 
-    def _get_local_hour(self, showtime_id: str) -> int:
-        """Get the local hour of a showtime."""
-        st = self.config.showtimes.get(showtime_id)
-        if not st:
-            return 0
-        local_ts = st.show_date_time_local
-        return self._parse_iso(local_ts)[3]
+    def _is_tuesday(self, date_str: str) -> bool:
+        """Check if the given ISO date is a Tuesday."""
+        from datetime import datetime
+        dt = datetime.strptime(date_str, "%Y-%m-%d")
+        return dt.weekday() == 1
 
-    def _process_expired_orders(self):
-        """Cancel any orders that have passed their expiry time and release held seats."""
-        for oid, order in list(self.config.orders.items()):
-            if order.status in ("Pending", "InProgress") and order.expires_at:
-                if self._ts_compare(self.config.current_time, order.expires_at) >= 0:
-                    order.status = "Cancelled"
+    def _get_surcharge(self, showtime: Showtime) -> float:
+        """Get premium format surcharge for a showtime from its screen format."""
+        if showtime.screen_id in self.config.screens:
+            screen = self.config.screens[showtime.screen_id]
+            fmt = screen.premium_format
+            if fmt == "IMAX_3D":
+                return PREMIUM_SURCHARGE_MAP.get("IMAX", 0.0) + PREMIUM_SURCHARGE_MAP.get("REAL_D_3D", 0.0)
+            return PREMIUM_SURCHARGE_MAP.get(fmt, 0.0)
+        return 0.0
 
-    def _find_layout_seat(self, layout_id: str, row: int, column: int) -> Optional[Seat]:
-        """Find a seat in a layout by row/column."""
+    def _get_ticket_price_for_showtime(self, showtime_id: str, ticket_type_id: str, area_category: str, loyalty_card: Optional[str]) -> Optional[TicketPrice]:
+        """Find the matching TicketPrice for given parameters."""
+        for tp in self.config.ticket_prices.values():
+            if tp.showtime_id == showtime_id and tp.ticket_type_id == ticket_type_id and tp.area_category_code == area_category and tp.active:
+                if "Member" in tp.restrictions and not loyalty_card:
+                    continue
+                if "MemberReward" in tp.restrictions and not loyalty_card:
+                    continue
+                return tp
+        return None
+
+    def _refresh_order_expiry_internal(self, order: Order):
+        """Reset order expiry to now + 10 minutes."""
+        order.expires_at = self._datetime_add_minutes(self._utc_now(), 10)
+
+    def _calc_booking_fee_multiplier(self, order: Order) -> float:
+        """Calculate booking fee multiplier based on loyalty tier (G31)."""
+        if not order.loyalty_card_number:
+            return 1.0
+        loyalty = self._find_loyalty_by_card(order.loyalty_card_number)
+        if not loyalty:
+            return 1.0
+        if loyalty.tier in ("PREMIER", "A_LIST"):
+            return 0.0
+        elif loyalty.tier == "INSIDER":
+            return 0.5
+        return 1.0
+
+    def _recalc_order_totals(self, order: Order):
+        """Recalculate order subtotal, tax, booking_fees, savings, total."""
+        order.subtotal = 0.0
+        order.tax = 0.0
+        order.booking_fees = 0.0
+        order.savings = 0.0
+
+        fee_rate = self._calc_booking_fee_multiplier(order)
+
+        # Sum up line items and booking fees
+        for li in self.config.line_items.values():
+            if li.order_id == order.id and not li.is_refunded:
+                order.subtotal += li.total_price
+                if li.item_type == "TICKET" and li.showtime_id:
+                    tier_for_lookup = (li.seat_tier or "STANDARD").upper()
+                    for tp in self.config.ticket_prices.values():
+                        if tp.showtime_id == li.showtime_id and tp.ticket_type_id == li.ticket_type_id and tp.area_category_code == tier_for_lookup:
+                            order.booking_fees += tp.booking_fee_including_tax * fee_rate * li.quantity
+                            break
+        order.total = max(0.0, order.subtotal + order.booking_fees - order.savings)
+
+    def _find_loyalty_by_card(self, card_number: str) -> Optional[LoyaltyAccount]:
+        for acct in self.config.loyalty_accounts.values():
+            if acct.card_number == card_number and acct.status == "Active":
+                return acct
+        return None
+
+    def _find_seat_in_layout(self, layout_id: str, row: int, col: int) -> Optional[Seat]:
         layout = self.config.seat_layouts.get(layout_id)
         if not layout:
             return None
         for s in layout.seats:
-            if s.row == row and s.column == column:
+            if s.row == row and s.column == col:
                 return s
         return None
 
-    def _is_seat_available(self, showtime_id: str, row: int, column: int,
-                           exclude_order_id: Optional[str] = None) -> bool:
-        """Check if a seat is available (not already in a non-cancelled, non-expired order)."""
-        # Process expired orders first to release their seats
-        self._process_expired_orders()
+    def _check_gap_rule(self, layout_id: str, showtime_id: str, selected_seats: List[tuple]) -> bool:
+        """Check seat selection gap rule (G8) - no single seat isolated between selected seats."""
+        layout = self.config.seat_layouts.get(layout_id)
+        if not layout:
+            return True
+        avail = self.config.seat_availability.get(showtime_id, {})
 
-        for li in self.config.order_line_items.values():
-            if li.item_type != "TICKET":
-                continue
-            if li.showtime_id != showtime_id:
-                continue
-            if li.seat_row == row and li.seat_column == column:
-                order = self.config.orders.get(li.order_id)
-                if order and order.status not in ("Cancelled", "Refunded"):
-                    if exclude_order_id and li.order_id == exclude_order_id:
-                        continue
-                    return False
+        seats_by_row: Dict[int, List[int]] = {}
+        for r, c in selected_seats:
+            if r not in seats_by_row:
+                seats_by_row[r] = []
+            seats_by_row[r].append(c)
+
+        for row, cols in seats_by_row.items():
+            cols_sorted = sorted(cols)
+            for i in range(len(cols_sorted) - 1):
+                col_a = cols_sorted[i]
+                col_b = cols_sorted[i + 1]
+                gap_size = col_b - col_a - 1
+                if gap_size == 1:
+                    mid_col = col_a + 1
+                    seat_obj = self._find_seat_in_layout(layout_id, row, mid_col)
+                    if seat_obj and seat_obj.type not in ("NotASeat", "NA", "Blocked"):
+                        return False
         return True
 
-    def _get_order_line_items(self, order_id: str) -> List[OrderLineItem]:
-        """Get all line items for an order, sorted by line_number."""
-        items = [li for li in self.config.order_line_items.values() if li.order_id == order_id]
-        items.sort(key=lambda x: x.line_number)
-        return items
+    def _check_wheelchair_companion(self, layout_id: str, selected_seats: List[tuple]) -> bool:
+        """Check wheelchair-companion pairing (G9)."""
+        for r, c in selected_seats:
+            seat = self._find_seat_in_layout(layout_id, r, c)
+            if seat and seat.type == "Companion":
+                linked_id = seat.wheelchair_linked_seat_id
+                if linked_id:
+                    parts = linked_id.split("-")
+                    if len(parts) >= 4:
+                        try:
+                            lr = int(parts[-2])
+                            lc = int(parts[-1])
+                            if (lr, lc) not in selected_seats:
+                                return False
+                        except (ValueError, IndexError):
+                            pass
+        return True
 
-    def _recalculate_order_totals(self, order_id: str):
-        """Recalculate subtotal, tax, booking_fees, savings, total for an order."""
-        order = self.config.orders.get(order_id)
-        if not order:
-            return
+    def _check_sofa_integrity(self, layout_id: str, selected_seats: List[tuple]) -> bool:
+        """Check love-seat/sofa group integrity (G10)."""
+        sofa_groups: Dict[str, List[tuple]] = {}
+        for r, c in selected_seats:
+            seat = self._find_seat_in_layout(layout_id, r, c)
+            if seat and seat.sofa_group_id:
+                if seat.sofa_group_id not in sofa_groups:
+                    sofa_groups[seat.sofa_group_id] = []
+                sofa_groups[seat.sofa_group_id].append((r, c))
 
-        items = self._get_order_line_items(order_id)
-        subtotal = 0.0
-        total_tax = 0.0
-        total_booking_fees = 0.0
-        total_savings = 0.0
+        for group_id, positions in sofa_groups.items():
+            all_in_group = []
+            layout = self.config.seat_layouts.get(layout_id)
+            if layout:
+                for s in layout.seats:
+                    if s.sofa_group_id == group_id:
+                        all_in_group.append((s.row, s.column))
+            if set(positions) != set(all_in_group):
+                return False
+        return True
 
-        # Determine booking fee rules based on loyalty
-        loyalty_tier = None
-        if order.loyalty_card_number:
-            for acc in self.config.loyalty_accounts.values():
-                if acc.card_number == order.loyalty_card_number and acc.status == "Active":
-                    loyalty_tier = acc.tier
-                    break
+    def _check_mpaa_restrictions(self, showtime: Showtime, movie: Movie, ticket_type_id: str) -> Optional[str]:
+        """Check MPAA age restrictions (G11, G12). Return error message or None."""
+        tt = self.config.ticket_types.get(ticket_type_id)
+        if not tt:
+            return "INVALID_TICKET_TYPE"
 
-        for li in items:
-            if li.is_refunded:
-                continue
-            subtotal += li.total_price
+        # G12: enforce ticket type age range - ticket types with age ranges must have a customer age
+        # If the ticket type has a min_age > 0, we need to validate. Without a customer age param,
+        # check that the ticket type itself is valid for the movie rating.
+        if not tt.active:
+            return "INVALID_TICKET_TYPE"
 
-            if li.item_type == "TICKET" and li.showtime_id and li.ticket_type_id and li.seat_tier:
-                for tp in self.config.ticket_prices.values():
-                    if (tp.showtime_id == li.showtime_id and
-                            tp.ticket_type_id == li.ticket_type_id and
-                            tp.area_category_code.upper() == li.seat_tier.upper() and
-                            tp.active):
-                        bf = tp.booking_fee_including_tax
-                        if loyalty_tier == "PREMIER" or loyalty_tier == "A_LIST":
-                            # Waived entirely
-                            total_savings += bf
-                        elif loyalty_tier == "INSIDER":
-                            total_booking_fees += bf * 0.5
-                            total_savings += bf * 0.5
-                        else:
-                            total_booking_fees += bf
-                        break
+        if movie.mpaa_rating == "NC-17":
+            if tt.max_age is not None and tt.max_age < 17:
+                return "RATING_AGE_RESTRICTION_VIOLATED"
 
-        order.subtotal = round(subtotal, 2)
-        order.booking_fees = round(total_booking_fees, 2)
-        order.savings = round(total_savings, 2)
-        order.total = round(subtotal + total_booking_fees - total_savings, 2)
+        if movie.mpaa_rating == "R":
+            if tt.code in ("INFANT",) or (tt.min_age is not None and tt.min_age < 6):
+                local_time = showtime.show_date_time_local
+                local_hour = int(local_time[11:13])
+                if local_hour >= 18:
+                    return "RATING_AGE_RESTRICTION_VIOLATED"
 
-        # Sum payments
-        total_paid = 0.0
-        for p in self.config.payments.values():
-            if p.order_id == order_id and p.status in ("AUTHORIZED", "CAPTURED"):
-                total_paid += p.amount
-        order.paid = round(total_paid, 2)
-
-    def _get_loyalty_account_by_card(self, card_number: str) -> Optional[LoyaltyAccount]:
-        """Find a loyalty account by card number."""
-        for acc in self.config.loyalty_accounts.values():
-            if acc.card_number == card_number and acc.status == "Active":
-                return acc
         return None
 
-    def _get_available_points(self, account_id: str) -> int:
-        """Calculate available (non-expired, non-committed) points for a loyalty account.
-        Points are consumed FIFO: oldest earned points are spent first.
-        Points earned from ticket purchases are not available until 24h after the showtime.
-        Points expire 12 months after earned on a FIFO basis."""
-        account = self.config.loyalty_accounts.get(account_id)
-        if not account:
-            return 0
+    def _check_ticket_type_age(self, ticket_type_id: str, customer_age: Optional[int]) -> Optional[str]:
+        """Enforce ticket type min_age/max_age (G12). Return error message or None."""
+        tt = self.config.ticket_types.get(ticket_type_id)
+        if not tt or not tt.active:
+            return "INVALID_TICKET_TYPE"
+        if customer_age is not None:
+            if tt.min_age is not None and customer_age < tt.min_age:
+                return "RATING_AGE_RESTRICTION_VIOLATED"
+            if tt.max_age is not None and customer_age > tt.max_age:
+                return "RATING_AGE_RESTRICTION_VIOLATED"
+        return None
 
-        # Get all transactions for this account, sorted by creation time
-        txs = [tx for tx in self.config.point_transactions.values()
-               if tx.loyalty_account_id == account_id]
-        txs.sort(key=lambda x: self._parse_iso(x.created_at))
+    def _check_sell_by(self, showtime: Showtime) -> bool:
+        """Check if current time is before sell_until."""
+        return self._compare_datetime(self._utc_now(), showtime.sell_until_date_time_utc) < 0
 
-        current_time = self.config.current_time
+    def _check_order_expired(self, order: Order) -> bool:
+        """Check if order has expired."""
+        return self._compare_datetime(self._utc_now(), order.expires_at) >= 0
 
-        # Track earned point chunks with their remaining amounts
-        earned_chunks = []
-        spent_total = 0
+    def _check_order_modifiable(self, order: Order) -> Optional[str]:
+        """Check if order can be modified. Return error or None."""
+        if order.status not in ("Pending", "InProgress"):
+            return "ORDER_WRONG_STATUS"
+        if self._check_order_expired(order):
+            if order.status == "InProgress":
+                order.status = "Abandoned"
+                self._release_order_seats(order)
+            return "ORDER_EXPIRED"
+        return None
 
-        for tx in txs:
-            if tx.transaction_type == "EARNED":
-                # Check if these points are from a ticket purchase (24h hold after showtime)
-                hold_until = None
-                if tx.showtime_id:
-                    showtime = self.config.showtimes.get(tx.showtime_id)
-                    if showtime:
-                        end_time = showtime.feature_end_date_time_utc or showtime.show_date_time_utc
-                        hold_until = self._ts_add_minutes(end_time, 24 * 60)
+    def _release_order_seats(self, order: Order):
+        """Release all held seats for an order's ticket line items."""
+        for li in self.config.line_items.values():
+            if li.order_id == order.id and li.item_type == "TICKET" and li.showtime_id and li.seat_row is not None and li.seat_column is not None:
+                key = f"{li.seat_row},{li.seat_column}"
+                avail = self.config.seat_availability.get(li.showtime_id)
+                if avail and avail.get(key) == "Held":
+                    avail[key] = "Available"
 
-                # Check if still in the 24h hold period
-                if hold_until and self._ts_compare(current_time, hold_until) < 0:
-                    # These points are not yet available for redemption
-                    earned_chunks.append({
-                        "amount": tx.amount,
-                        "remaining": 0,
-                        "expiry_date": tx.expiry_date,
-                    })
-                    continue
+    def _get_order_response(self, order: Order) -> dict:
+        """Build a response dict for an order including its line items and payments."""
+        items = []
+        for li in self.config.line_items.values():
+            if li.order_id == order.id:
+                items.append(li.model_dump())
+        pays = []
+        for p in self.config.payments.values():
+            if p.order_id == order.id:
+                pays.append(p.model_dump())
+        result = order.model_dump()
+        result["line_items"] = items
+        result["payments"] = pays
+        return result
 
-                # Check if expired (12 months)
-                if tx.expiry_date and self._ts_compare(current_time, tx.expiry_date) >= 0:
-                    # Expired - don't add to available pool
-                    continue
+    def _paginate(self, items: list, page: int, per_page: int) -> dict:
+        """Paginate a list of items."""
+        total = len(items)
+        total_pages = max(1, (total + per_page - 1) // per_page)
+        if page < 1 or page > total_pages:
+            raise ValueError("PAGE_OUT_OF_RANGE")
+        start = (page - 1) * per_page
+        end = start + per_page
+        return {
+            "items": items[start:end],
+            "page": page,
+            "per_page": per_page,
+            "total": total,
+            "total_pages": total_pages,
+        }
 
-                earned_chunks.append({
-                    "amount": tx.amount,
-                    "remaining": tx.amount,
-                    "expiry_date": tx.expiry_date,
-                })
-
-            elif tx.transaction_type == "SPENT":
-                spent_total += abs(tx.amount)
-
-        # Apply FIFO: deduct spent from oldest chunks first
-        to_spend = spent_total
-        for chunk in earned_chunks:
-            if to_spend <= 0:
-                break
-            if chunk["remaining"] <= 0:
-                continue
-            deduct = min(chunk["remaining"], to_spend)
-            chunk["remaining"] -= deduct
-            to_spend -= deduct
-
-        # Sum remaining available points
-        available = sum(c["remaining"] for c in earned_chunks)
-        return available
-
-    def _deduct_points(self, account_id: str, points: int, reference_id: str):
-        """Deduct points from a loyalty account. Records a SPENT transaction."""
-        account = self.config.loyalty_accounts.get(account_id)
-        if not account:
-            return
-
-        new_balance = max(account.points_balance - points, 0)
-        tx = PointTransaction(
-            id=self._gen_id(),
-            loyalty_account_id=account_id,
-            amount=-points,
-            balance_after=new_balance,
-            transaction_type="SPENT",
-            earned_date_utc=self.config.current_time,
-            expiry_date="",
-            reference_id=reference_id,
-            created_at=self.config.current_time,
-        )
-        self.config.point_transactions[tx.id] = tx
-        account.points_balance = new_balance
-
-    def _earn_points(self, account_id: str, points: int, showtime_id: Optional[str],
-                     reference_id: str):
-        """Earn points for a loyalty account. Records an EARNED transaction."""
-        account = self.config.loyalty_accounts.get(account_id)
-        if not account:
-            return
-
-        new_balance = account.points_balance + points
-        earned_date = self.config.current_time
-        # 12 months expiry (approximate as 365 days)
-        expiry_date = self._ts_add_minutes(earned_date, 365 * 24 * 60)
-
-        tx = PointTransaction(
-            id=self._gen_id(),
-            loyalty_account_id=account_id,
-            amount=points,
-            balance_after=new_balance,
-            transaction_type="EARNED",
-            earned_date_utc=earned_date,
-            showtime_id=showtime_id,
-            expiry_date=expiry_date,
-            reference_id=reference_id,
-            created_at=self.config.current_time,
-        )
-        self.config.point_transactions[tx.id] = tx
-        account.points_balance = new_balance
-        account.points_earned_lifetime += points
-
-    # ------------------------------------------------------------------
-    # Tools
-    # ------------------------------------------------------------------
+    # -----------------------------------------------------------------------
+    # TOOLS
+    # -----------------------------------------------------------------------
 
     @tool
     def search_movies(self, name: Optional[str] = None, view: str = "now_playing",
                       genre: Optional[str] = None, mpaa_rating: Optional[str] = None,
-                      include_attributes: Optional[List[str]] = None,
-                      exclude_attributes: Optional[List[str]] = None,
+                      include_attributes: Optional[list] = None,
+                      exclude_attributes: Optional[list] = None,
                       start_date: Optional[str] = None, end_date: Optional[str] = None,
                       page: int = 1, per_page: int = 20) -> dict:
         """Searches movies by criteria.
 
         Args:
-            name: Movie title to search.
-            view: View filter: now_playing, coming_soon, advance, all.
-            genre: Genre filter.
-            mpaa_rating: MPAA rating filter.
-            include_attributes: Include movies with these attributes.
-            exclude_attributes: Exclude movies with these attributes.
-            start_date: Start date for release date range (ISO date).
-            end_date: End date for release date range (ISO date).
+            name: Partial movie title to search.
+            view: now_playing, coming_soon, advance, all.
+            genre: Filter by genre.
+            mpaa_rating: Filter by MPAA rating.
+            include_attributes: Movies must have all listed attributes.
+            exclude_attributes: Movies must not have these attributes.
+            start_date: Filter release date >= (ISO 8601 date).
+            end_date: Filter release date <= (ISO 8601 date).
             page: Page number (1-indexed).
             per_page: Results per page (max 100).
 
         Returns:
-            Dict with movies list and pagination info.
+            Paginated list of Movie objects.
         """
+        valid_views = {"now_playing", "coming_soon", "advance", "all"}
+        if view not in valid_views:
+            return {"error": "INVALID_VIEW"}
+
+        if start_date and end_date:
+            if start_date > end_date:
+                return {"error": "INVALID_DATE_RANGE"}
+
+        if page < 1:
+            return {"error": "PAGE_OUT_OF_RANGE"}
+        per_page = min(per_page, 100)
+
         results = []
-        for m in self.config.movies.values():
-            if not m.active:
+        for movie in self.config.movies.values():
+            if not movie.active:
                 continue
 
-            if view == "now_playing" and not m.is_now_playing:
+            if view == "now_playing" and not movie.is_now_playing:
                 continue
-            if view == "coming_soon" and not m.is_coming_soon:
-                continue
-            if view == "advance" and not (m.is_now_playing or m.is_coming_soon):
+            if view == "coming_soon" and not movie.is_coming_soon:
                 continue
 
-            if name and name.lower() not in m.name.lower() and name.lower() not in m.sortable_name.lower():
+            if name and name.lower() not in movie.name.lower():
                 continue
-            if genre and genre.upper() != m.genre.upper():
+            if genre and movie.genre != genre:
                 continue
-            if mpaa_rating and mpaa_rating.upper() != m.mpaa_rating.upper():
+            if mpaa_rating and movie.mpaa_rating != mpaa_rating:
                 continue
-            if start_date and m.release_date_utc[:10] < start_date:
+            if start_date and movie.release_date_utc < start_date:
                 continue
-            if end_date and m.release_date_utc[:10] > end_date:
+            if end_date and movie.release_date_utc > end_date:
                 continue
 
-            results.append(m)
+            if include_attributes:
+                has_attrs = False
+                for sh in self.config.showtimes.values():
+                    if sh.movie_id == movie.id and sh.status == "ON_SALE":
+                        if all(attr in sh.attributes for attr in include_attributes):
+                            has_attrs = True
+                            break
+                if not has_attrs:
+                    continue
 
-        total = len(results)
-        start_idx = (page - 1) * per_page
-        end_idx = start_idx + per_page
-        page_results = results[start_idx:end_idx]
+            if exclude_attributes:
+                for sh in self.config.showtimes.values():
+                    if sh.movie_id == movie.id:
+                        if any(attr in sh.attributes for attr in exclude_attributes):
+                            break
+                else:
+                    results.append(movie.model_dump())
+                    continue
+                continue
 
-        return {
-            "movies": [m.model_dump() for m in page_results],
-            "page": page,
-            "per_page": per_page,
-            "total": total,
-            "total_pages": (total + per_page - 1) // per_page if per_page > 0 else 0,
-        }
+            results.append(movie.model_dump())
+
+        try:
+            return self._paginate(results, page, per_page)
+        except ValueError as e:
+            return {"error": str(e)}
 
     @tool
     def search_theatres(self, latitude: Optional[float] = None, longitude: Optional[float] = None,
                         radius: int = 50, state: Optional[str] = None, city: Optional[str] = None,
-                        name: Optional[str] = None, include_attributes: Optional[List[str]] = None,
+                        name: Optional[str] = None, include_attributes: Optional[list] = None,
                         page: int = 1, per_page: int = 20) -> dict:
-        """Searches theatres by location or criteria.
+        """Searches theatres by location or name.
 
         Args:
-            latitude: Latitude of search center.
-            longitude: Longitude of search center.
+            latitude: Latitude of search center (required with longitude).
+            longitude: Longitude of search center (required with latitude).
             radius: Search radius in miles (max 100).
-            state: State/province filter.
-            city: City filter.
-            name: Theatre name search.
-            include_attributes: Include theatres with these amenities.
+            state: Filter by state/province code.
+            city: Filter by city name.
+            name: Filter by theatre name (partial).
+            include_attributes: Require all listed amenities.
             page: Page number.
             per_page: Results per page (max 100).
 
         Returns:
-            Dict with theatres list and pagination info.
+            Paginated list of Theatre objects with distance.
         """
+        if (latitude is not None) != (longitude is not None):
+            return {"error": "INVALID_COORDINATES"}
+        if latitude is not None and (latitude < -90 or latitude > 90 or longitude < -180 or longitude > 180):
+            return {"error": "INVALID_COORDINATES"}
+        if radius > 100:
+            return {"error": "INVALID_RADIUS"}
+        if page < 1:
+            return {"error": "PAGE_OUT_OF_RANGE"}
+        per_page = min(per_page, 100)
+
         results = []
-        for t in self.config.theatres.values():
-            if t.is_closed:
+        for theatre in self.config.theatres.values():
+            if theatre.is_closed:
                 continue
-            if state and t.state.upper() != state.upper():
+            if state and theatre.state.lower() != state.lower():
                 continue
-            if city and city.lower() not in t.city.lower():
+            if city and city.lower() not in theatre.city.lower():
                 continue
-            if name and name.lower() not in t.name.lower():
+            if name and name.lower() not in theatre.name.lower():
                 continue
             if include_attributes:
-                attrs_set = set(a.upper() for a in t.amenities)
-                if not all(a.upper() in attrs_set for a in include_attributes):
+                if not all(attr in theatre.amenities for attr in include_attributes):
                     continue
-            results.append(t)
 
-        total = len(results)
-        start_idx = (page - 1) * per_page
-        end_idx = start_idx + per_page
-        page_results = results[start_idx:end_idx]
+            theatre_dict = theatre.model_dump()
+            if latitude is not None:
+                import math
+                dlat = math.radians(theatre.latitude - latitude)
+                dlon = math.radians(theatre.longitude - longitude)
+                a = math.sin(dlat/2)**2 + math.cos(math.radians(latitude)) * math.cos(math.radians(theatre.latitude)) * math.sin(dlon/2)**2
+                c = 2 * math.asin(math.sqrt(a))
+                dist_miles = 3959 * c
+                theatre_dict["distance_miles"] = round(dist_miles, 1)
+                if dist_miles > radius:
+                    continue
+            results.append(theatre_dict)
 
-        return {
-            "theatres": [t.model_dump() for t in page_results],
-            "page": page,
-            "per_page": per_page,
-            "total": total,
-            "total_pages": (total + per_page - 1) // per_page if per_page > 0 else 0,
-        }
+        try:
+            return self._paginate(results, page, per_page)
+        except ValueError as e:
+            return {"error": str(e)}
 
     @tool
     def get_movie_details(self, movie_id: str) -> dict:
         """Retrieves full movie metadata.
 
         Args:
-            movie_id: Movie identifier.
+            movie_id: ID of the movie.
 
         Returns:
-            Dict with movie details.
+            Movie with extended fields.
         """
         movie = self.config.movies.get(movie_id)
         if not movie:
-            return {"error": "Movie not found"}
-        return movie.model_dump()
+            return {"error": "MOVIE_NOT_FOUND"}
+        result = movie.model_dump()
+        result["showtimes"] = []
+        for sh in self.config.showtimes.values():
+            if sh.movie_id == movie_id:
+                result["showtimes"].append(sh.model_dump())
+        return result
 
     @tool
-    def get_showtimes(self, movie_id: Optional[str] = None, theatre_id: Optional[str] = None,
+    def get_showtimes(self, movie_id: str, theatre_id: Optional[str] = None,
                       latitude: Optional[float] = None, longitude: Optional[float] = None,
                       date: Optional[str] = None, radius: int = 50,
-                      include_attributes: Optional[List[str]] = None,
-                      exclude_attributes: Optional[List[str]] = None) -> dict:
-        """Retrieves showtimes for a movie+theatre or movie+location combination.
+                      include_attributes: Optional[list] = None,
+                      exclude_attributes: Optional[list] = None) -> dict:
+        """Retrieves showtimes for a movie.
 
         Args:
-            movie_id: Movie identifier.
-            theatre_id: Theatre identifier.
-            latitude: Latitude for location-based search.
-            longitude: Longitude for location-based search.
-            date: Date for showtimes (ISO date).
+            movie_id: Movie ID.
+            theatre_id: Theatre ID (mutually exclusive with lat/lng).
+            latitude: Latitude for location search.
+            longitude: Longitude for location search.
+            date: Date in ISO 8601 (YYYY-MM-DD).
             radius: Search radius in miles.
-            include_attributes: Include showtimes with these attributes.
+            include_attributes: Only showtimes with all these attributes.
             exclude_attributes: Exclude showtimes with these attributes.
 
         Returns:
-            Dict with showtimes list.
+            List of Showtime objects.
         """
+        if movie_id not in self.config.movies:
+            return {"error": "MOVIE_NOT_FOUND"}
+        if theatre_id and theatre_id not in self.config.theatres:
+            return {"error": "THEATRE_NOT_FOUND"}
+        if not date:
+            return {"error": "INVALID_DATE"}
+
         results = []
-        for st in self.config.showtimes.values():
-            if st.status == "CANCELLED":
+        for sh in self.config.showtimes.values():
+            if sh.movie_id != movie_id:
                 continue
-            if movie_id and st.movie_id != movie_id:
+            if sh.status == "CANCELLED":
                 continue
-            if theatre_id and st.theatre_id != theatre_id:
+            if theatre_id and sh.theatre_id != theatre_id:
                 continue
-            if date and st.show_date_time_utc[:10] != date:
+            if date and not sh.show_date_time_utc.startswith(date):
                 continue
-
-            if latitude is not None and longitude is not None:
-                theatre = self.config.theatres.get(st.theatre_id)
-                if theatre:
-                    lat_diff = abs(theatre.latitude - latitude)
-                    lng_diff = abs(theatre.longitude - longitude)
-                    dist = (lat_diff ** 2 + lng_diff ** 2) ** 0.5 * 69
-                    if dist > radius:
-                        continue
-
             if include_attributes:
-                st_attrs = set(a.upper() for a in st.attributes)
-                if not all(a.upper() in st_attrs for a in include_attributes):
+                if not all(attr in sh.attributes for attr in include_attributes):
                     continue
             if exclude_attributes:
-                st_attrs = set(a.upper() for a in st.attributes)
-                if any(a.upper() in st_attrs for a in exclude_attributes):
+                if any(attr in sh.attributes for attr in exclude_attributes):
                     continue
 
-            results.append(st)
+            result = sh.model_dump()
+            screen = self.config.screens.get(sh.screen_id)
+            if screen:
+                result["screen"] = screen.model_dump()
+            prices = []
+            for tp in self.config.ticket_prices.values():
+                if tp.showtime_id == sh.id and tp.active:
+                    prices.append(tp.model_dump())
+            result["ticket_prices"] = prices
+            results.append(result)
 
-        return {"showtimes": [st.model_dump() for st in results]}
+        if not results:
+            return {"error": "NO_SHOWTIMES_FOUND"}
+        return {"showtimes": results}
 
     @tool
     def get_seat_layout(self, showtime_id: str, loyalty_card_number: Optional[str] = None) -> dict:
         """Retrieves the full seat layout grid for a showtime.
 
         Args:
-            showtime_id: Showtime identifier.
-            loyalty_card_number: Loyalty card number (enables Premier tier visibility).
+            showtime_id: Showtime ID.
+            loyalty_card_number: Optional loyalty card for Premier tier visibility.
 
         Returns:
-            Dict with seat layout and availability info.
+            SeatLayout object with seat availability.
         """
         showtime = self.config.showtimes.get(showtime_id)
         if not showtime:
-            return {"error": "Showtime not found"}
+            return {"error": "SHOWTIME_NOT_FOUND"}
+        if not showtime.is_allocated_seating:
+            return {"error": "SHOWTIME_NO_ALLOCATED_SEATING"}
 
         layout = self.config.seat_layouts.get(showtime.seat_layout_id)
         if not layout:
-            return {"error": "Seat layout not found"}
+            return {"error": "SHOWTIME_NOT_FOUND"}
 
-        show_premier = False
-        if loyalty_card_number:
-            account = self._get_loyalty_account_by_card(loyalty_card_number)
-            if account:
-                show_premier = True
+        avail = self.config.seat_availability.get(showtime_id, {})
 
-        seats_data = []
+        seats_with_avail = []
         for seat in layout.seats:
-            s = seat.model_dump()
-            s["available"] = self._is_seat_available(showtime_id, seat.row, seat.column)
-            if seat.seat_tier == "Premier" and not show_premier:
-                s["visible"] = False
-            else:
-                s["visible"] = True
-            seats_data.append(s)
+            seat_dict = seat.model_dump()
+            key = f"{seat.row},{seat.column}"
+            seat_dict["available"] = avail.get(key, "Blocked") == "Available"
+            seats_with_avail.append(seat_dict)
 
-        return {
-            "layout_id": layout.id,
-            "screen_id": layout.screen_id,
-            "rows": layout.rows,
-            "columns": layout.columns,
-            "seats": seats_data,
-            "showtime_id": showtime_id,
-        }
+        result = layout.model_dump()
+        result["seats"] = seats_with_avail
+        return result
 
     @tool
     def get_ticket_prices(self, showtime_id: str, loyalty_card_number: Optional[str] = None) -> dict:
         """Retrieves available ticket prices for a showtime.
 
         Args:
-            showtime_id: Showtime identifier.
-            loyalty_card_number: Loyalty card number (reveals member-restricted prices).
+            showtime_id: Showtime ID.
+            loyalty_card_number: Optional loyalty card for member-restricted prices.
 
         Returns:
-            Dict with ticket prices organized by type and area category.
+            List of TicketPrice objects.
         """
-        showtime = self.config.showtimes.get(showtime_id)
-        if not showtime:
-            return {"error": "Showtime not found"}
-
-        is_member = False
-        if loyalty_card_number:
-            account = self._get_loyalty_account_by_card(loyalty_card_number)
-            if account:
-                is_member = True
+        if showtime_id not in self.config.showtimes:
+            return {"error": "SHOWTIME_NOT_FOUND"}
 
         prices = []
         for tp in self.config.ticket_prices.values():
-            if tp.showtime_id != showtime_id or not tp.active:
-                continue
-            if "Member" in tp.restrictions and not is_member:
-                continue
-            if "MemberReward" in tp.restrictions and not is_member:
-                continue
-            prices.append(tp.model_dump())
-
-        is_tuesday = self._get_day_of_week(showtime.show_date_time_local) == "Tuesday"
-
-        return {
-            "showtime_id": showtime_id,
-            "prices": prices,
-            "is_tuesday": is_tuesday,
-            "tuesday_flat_rate": 5.00 if is_tuesday else None,
-        }
+            if tp.showtime_id == showtime_id and tp.active:
+                if "Member" in tp.restrictions and not loyalty_card_number:
+                    continue
+                prices.append(tp.model_dump())
+        return {"ticket_prices": prices}
 
     @tool
-    def create_order(self, theatre_id: str, customer_email: str = "",
-                     customer_phone: str = "", loyalty_card_number: Optional[str] = None) -> dict:
+    def create_order(self, theatre_id: str, customer_email: Optional[str] = None,
+                     customer_phone: Optional[str] = None, loyalty_card_number: Optional[str] = None) -> dict:
         """Creates a new empty order for a theatre.
 
         Args:
-            theatre_id: Theatre identifier.
-            customer_email: Customer contact email.
-            customer_phone: Customer contact phone in E.164 format.
-            loyalty_card_number: Associated loyalty card number.
+            theatre_id: Theatre ID.
+            customer_email: Contact email.
+            customer_phone: Contact phone.
+            loyalty_card_number: Optional loyalty card.
 
         Returns:
-            Dict with the created Order.
+            Order object with id, status 'Pending', expires_at.
         """
-        self._process_expired_orders()
+        if theatre_id not in self.config.theatres:
+            return {"error": "THEATRE_NOT_FOUND"}
+        if loyalty_card_number:
+            loyalty = self._find_loyalty_by_card(loyalty_card_number)
+            if not loyalty:
+                return {"error": "INVALID_LOYALTY_CARD"}
 
-        theatre = self.config.theatres.get(theatre_id)
-        if not theatre:
-            return {"error": "Theatre not found"}
-
-        oid = self._gen_id()
-        expires_at = self._ts_add_minutes(self.config.current_time, 10)
+        self.config.order_counter += 1
+        order_id = f"ord-{self.config.order_counter}"
+        now = self._utc_now()
+        expires = self._datetime_add_minutes(now, 10)
 
         order = Order(
-            id=oid,
-            status="Pending",
-            theatre_id=theatre_id,
-            customer_email=customer_email,
-            customer_phone=customer_phone,
-            expires_at=expires_at,
-            created_date_utc=self.config.current_time,
+            id=order_id, status="Pending", theatre_id=theatre_id,
+            customer_email=customer_email, customer_phone=customer_phone,
+            subtotal=0.0, tax=0.0, booking_fees=0.0, savings=0.0, total=0.0, paid=0.0,
+            expires_at=expires, created_date_utc=now,
             loyalty_card_number=loyalty_card_number,
         )
-        self.config.orders[oid] = order
-        return order.model_dump()
+        self.config.orders[order_id] = order
+        return self._get_order_response(order)
 
     @tool
-    def add_tickets_to_order(self, order_id: str, tickets: List[dict]) -> dict:
+    def add_tickets_to_order(self, order_id: str, tickets: list) -> dict:
         """Adds ticket line items to an order.
 
         Args:
-            order_id: Order identifier.
-            tickets: List of ticket dicts with showtime_id, seat_row, seat_column,
-                     ticket_type_id, apply_reward_id (optional).
+            order_id: Order ID.
+            tickets: List of dicts with showtime_id, seat_row, seat_column, ticket_type_id,
+                     optional apply_reward_id, optional customer_age.
 
         Returns:
-            Dict with the updated Order.
+            Updated Order with line items and totals.
         """
-        self._process_expired_orders()
-
         order = self.config.orders.get(order_id)
         if not order:
-            return {"error": "Order not found"}
-        if order.status not in ("Pending", "InProgress"):
-            return {"error": "Order is not in an editable state"}
-        if order.expires_at and self._ts_compare(self.config.current_time, order.expires_at) > 0:
-            return {"error": "Order has expired"}
+            return {"error": "ORDER_NOT_FOUND"}
 
-        existing_items = self._get_order_line_items(order_id)
+        err = self._check_order_modifiable(order)
+        if err:
+            return {"error": err}
 
-        # Validate theatre consistency
-        for li in existing_items:
-            if li.item_type == "TICKET" and li.showtime_id:
-                st = self.config.showtimes.get(li.showtime_id)
-                if st and st.theatre_id != order.theatre_id:
-                    return {"error": "All items must be for the same theatre"}
+        if not tickets:
+            return {"error": "SEAT_SELECTION_RULE_VIOLATED"}
 
-        # Check total ticket limit (max 15 across all showtimes)
-        existing_tickets = [li for li in existing_items if li.item_type == "TICKET" and not li.is_refunded]
-        existing_ticket_count = sum(li.quantity for li in existing_tickets)
-        if existing_ticket_count + len(tickets) > 15:
-            return {"error": "A single order cannot contain more than 15 tickets total"}
-
-        # Group by showtime for per-showtime limit
-        tickets_by_showtime = {}
+        # Group tickets by showtime
+        by_showtime: Dict[str, List[dict]] = {}
         for t in tickets:
-            st_id = t.get("showtime_id")
-            tickets_by_showtime[st_id] = tickets_by_showtime.get(st_id, 0) + 1
-        for st_id, count in tickets_by_showtime.items():
-            existing_for_st = sum(li.quantity for li in existing_tickets if li.showtime_id == st_id)
-            if existing_for_st + count > 10:
-                return {"error": f"Maximum 10 tickets per showtime (showtime {st_id})"}
+            sh_id = t.get("showtime_id")
+            if sh_id not in by_showtime:
+                by_showtime[sh_id] = []
+            by_showtime[sh_id].append(t)
 
-        new_line_number = max([li.line_number for li in existing_items], default=0) + 1
-        created_items = []
-
-        for ticket_data in tickets:
-            showtime_id = ticket_data["showtime_id"]
-            seat_row = ticket_data["seat_row"]
-            seat_column = ticket_data["seat_column"]
-            ticket_type_id = ticket_data["ticket_type_id"]
-            apply_reward_id = ticket_data.get("apply_reward_id")
-
-            showtime = self.config.showtimes.get(showtime_id)
+        for sh_id, showtime_tickets in by_showtime.items():
+            showtime = self.config.showtimes.get(sh_id)
             if not showtime:
-                return {"error": f"Showtime {showtime_id} not found"}
-            if showtime.status == "CANCELLED":
-                return {"error": f"Showtime {showtime_id} is cancelled"}
+                return {"error": "SHOWTIME_NOT_FOUND"}
 
-            # Check sell_until
-            if showtime.sell_until_date_time_utc:
-                if self._ts_compare(self.config.current_time, showtime.sell_until_date_time_utc) > 0:
-                    return {"error": f"Cannot add tickets: past sell_until for showtime {showtime_id}"}
+            if not self._check_sell_by(showtime):
+                return {"error": "SHOWTIME_NOT_FOUND"}
 
-            # Theatre consistency
             if showtime.theatre_id != order.theatre_id:
-                return {"error": "All items in an order must be for the same theatre"}
+                return {"error": f"Theatre mismatch: showtime theatre {showtime.theatre_id} != order theatre {order.theatre_id}"}
 
-            # Validate seat
-            seat = self._find_layout_seat(showtime.seat_layout_id, seat_row, seat_column)
-            if not seat:
-                return {"error": f"Seat ({seat_row}, {seat_column}) not found in layout"}
+            if len(showtime_tickets) < 1:
+                return {"error": "SEAT_SELECTION_RULE_VIOLATED"}
 
-            if seat.type not in ("CanReserve", "Wheelchair", "Companion", "LoveSeatLeft", "LoveSeatRight"):
-                return {"error": f"Seat ({seat_row}, {seat_column}) is not reservable (type: {seat.type})"}
-
-            if not self._is_seat_available(showtime_id, seat_row, seat_column, order_id):
-                return {"error": f"Seat ({seat_row}, {seat_column}) is already reserved"}
-
-            # Value tier requires loyalty
-            if seat.seat_tier == "Value" and not order.loyalty_card_number:
-                return {"error": "Value-tier seats require a loyalty account"}
-
-            # MPAA: children under 6 not allowed at R-rated movies after 6pm local
-            movie = self.config.movies.get(showtime.movie_id) if showtime.movie_id else None
-            if movie and movie.mpaa_rating == "R":
-                local_hour = self._get_local_hour(showtime_id)
-                if local_hour >= 18:
-                    ticket_type = self.config.ticket_types.get(ticket_type_id)
-                    if ticket_type and ticket_type.max_age is not None and ticket_type.max_age < 6:
-                        return {"error": "Children under 6 are not allowed at R-rated movies after 6pm"}
-
-            # Companion seat validation: linked wheelchair must also be selected
-            if seat.type == "Companion" and seat.wheelchair_linked_seat_id:
-                linked_found = False
-                # Check in current batch
-                for t in tickets:
-                    if t.get("showtime_id") == showtime_id:
-                        es = self._find_layout_seat(showtime.seat_layout_id, t["seat_row"], t["seat_column"])
-                        if es and es.seat_name == seat.wheelchair_linked_seat_id:
-                            linked_found = True
-                            break
-                # Check in existing line items
-                if not linked_found:
-                    for li in existing_items:
-                        if li.item_type == "TICKET" and li.showtime_id == showtime_id:
-                            if li.seat_name == seat.wheelchair_linked_seat_id:
-                                linked_found = True
-                                break
-                if not linked_found:
-                    return {"error": f"Companion seat requires linked wheelchair seat ({seat.wheelchair_linked_seat_id}) in the same order"}
-
-            # LoveSeat integrity: both sides must be selected together
-            if seat.type in ("LoveSeatLeft", "LoveSeatRight") and seat.sofa_group_id:
-                paired = None
-                for s in (self.config.seat_layouts.get(showtime.seat_layout_id).seats or []):
-                    if s.sofa_group_id == seat.sofa_group_id and (s.row != seat.row or s.column != seat.column):
-                        paired = s
-                        break
-                if paired:
-                    paired_found = False
-                    for t in tickets:
-                        if t.get("showtime_id") == showtime_id and t["seat_row"] == paired.row and t["seat_column"] == paired.column:
-                            paired_found = True
-                            break
-                    if not paired_found:
-                        for li in existing_items:
-                            if li.item_type == "TICKET" and li.showtime_id == showtime_id and li.seat_row == paired.row and li.seat_column == paired.column:
-                                paired_found = True
-                                break
-                    if not paired_found:
-                        return {"error": f"LoveSeat requires its paired seat to be selected together"}
-
-            # Determine price
-            is_tuesday = self._get_day_of_week(showtime.show_date_time_local) == "Tuesday"
-            unit_price = 0.0
-            premium_surcharge = 0.0
-
-            if is_tuesday:
-                unit_price = 5.00
-            else:
-                found_price = None
-                for tp in self.config.ticket_prices.values():
-                    if (tp.showtime_id == showtime_id and
-                            tp.ticket_type_id == ticket_type_id and
-                            tp.area_category_code.upper() == seat.seat_tier.upper() and
-                            tp.active):
-                        if "Member" in tp.restrictions and not order.loyalty_card_number:
-                            continue
-                        if "MemberReward" in tp.restrictions:
-                            if not order.loyalty_card_number:
-                                continue
-                            if apply_reward_id:
-                                reward = self.config.rewards.get(apply_reward_id)
-                                if not reward or reward.id != tp.reward_id:
-                                    continue
-                        found_price = tp
-                        break
-
-                if not found_price:
-                    return {"error": f"No price found for ticket type {ticket_type_id} in area {seat.seat_tier}"}
-
-                unit_price = found_price.price_including_tax
-
-            # Premium format surcharge (only if not Tuesday flat rate)
-            if not is_tuesday:
-                premium_formats = {"IMAX", "DOLBY_CINEMA", "REAL_D_3D", "D_BOX"}
-                for attr in showtime.attributes:
-                    if attr.upper() in premium_formats:
-                        premium_surcharge += unit_price * 0.20
-
-            total_price = unit_price + premium_surcharge
-
-            li_id = self._gen_id()
-            line_item = OrderLineItem(
-                id=li_id,
-                order_id=order_id,
-                line_number=new_line_number,
-                item_type="TICKET",
-                quantity=1,
-                unit_price=round(total_price, 2),
-                total_price=round(total_price, 2),
-                ticket_type_id=ticket_type_id,
-                showtime_id=showtime_id,
-                seat_row=seat_row,
-                seat_column=seat_column,
-                seat_name=seat.seat_name,
-                seat_tier=seat.seat_tier,
-                premium_surcharge=round(premium_surcharge, 2),
+            # Count existing tickets for this showtime and total
+            existing_sh_count = sum(
+                1 for li in self.config.line_items.values()
+                if li.order_id == order_id and li.item_type == "TICKET" and li.showtime_id == sh_id and not li.is_refunded
             )
-            self.config.order_line_items[li_id] = line_item
-            created_items.append(line_item)
-            new_line_number += 1
+            existing_total = sum(
+                1 for li in self.config.line_items.values()
+                if li.order_id == order_id and li.item_type == "TICKET" and not li.is_refunded
+            )
+
+            if existing_total + len(showtime_tickets) > 15:
+                return {"error": "MAX_TICKETS_EXCEEDED"}
+            if existing_sh_count + len(showtime_tickets) > 10:
+                return {"error": "MAX_TICKETS_EXCEEDED"}
+
+            # Collect selected seats
+            selected_seats = []
+            for tkt in showtime_tickets:
+                seat_row = tkt.get("seat_row")
+                seat_col = tkt.get("seat_column")
+                tt_id = tkt.get("ticket_type_id")
+
+                if seat_row is None or seat_col is None or not tt_id:
+                    return {"error": "SEAT_SELECTION_RULE_VIOLATED"}
+
+                selected_seats.append((seat_row, seat_col))
+
+                tt = self.config.ticket_types.get(tt_id)
+                if not tt or not tt.active:
+                    return {"error": "INVALID_TICKET_TYPE"}
+
+                # G12: Ticket type age range check
+                customer_age = tkt.get("customer_age")
+                age_err = self._check_ticket_type_age(tt_id, customer_age)
+                if age_err:
+                    return {"error": age_err}
+
+                seat = self._find_seat_in_layout(showtime.seat_layout_id, seat_row, seat_col)
+                if not seat:
+                    return {"error": "SEAT_UNAVAILABLE"}
+
+                key = f"{seat_row},{seat_col}"
+                avail = self.config.seat_availability.get(sh_id, {})
+                if avail.get(key) != "Available":
+                    return {"error": "SEAT_ALREADY_RESERVED"}
+
+                if seat.type in ("NotASeat", "NA", "Blocked"):
+                    return {"error": "SEAT_UNAVAILABLE"}
+
+            # G8: Gap rule
+            if not self._check_gap_rule(showtime.seat_layout_id, sh_id, selected_seats):
+                return {"error": "SEAT_SELECTION_RULE_VIOLATED"}
+
+            # G9: Wheelchair-companion
+            if not self._check_wheelchair_companion(showtime.seat_layout_id, selected_seats):
+                return {"error": "SEAT_SELECTION_RULE_VIOLATED"}
+
+            # G10: Sofa integrity
+            if not self._check_sofa_integrity(showtime.seat_layout_id, selected_seats):
+                return {"error": "SEAT_SELECTION_RULE_VIOLATED"}
+
+            # MPAA checks
+            movie = self.config.movies.get(showtime.movie_id)
+            if movie:
+                for tkt in showtime_tickets:
+                    err_mpaa = self._check_mpaa_restrictions(showtime, movie, tkt.get("ticket_type_id"))
+                    if err_mpaa:
+                        return {"error": err_mpaa}
+
+            local_date = self._get_local_date(showtime)
+            is_discount_tuesday = self._is_tuesday(local_date)
+
+            surcharge = self._get_surcharge(showtime)
+
+            # Add line items
+            for tkt in showtime_tickets:
+                seat_row = tkt["seat_row"]
+                seat_col = tkt["seat_column"]
+                tt_id = tkt["ticket_type_id"]
+                reward_id = tkt.get("apply_reward_id")
+
+                seat = self._find_seat_in_layout(showtime.seat_layout_id, seat_row, seat_col)
+                raw_tier = seat.seat_tier if seat and seat.seat_tier else "STANDARD"
+                area_code = raw_tier.upper()
+
+                # G15: Sightline tier restrictions
+                if area_code == "VALUE" and not order.loyalty_card_number:
+                    return {"error": "SEAT_SELECTION_RULE_VIOLATED"}
+
+                # Determine if A_LIST gets Premier at Standard price
+                effective_area = area_code
+                is_a_list_premier = False
+                if area_code == "PREMIER" and order.loyalty_card_number:
+                    loyalty = self._find_loyalty_by_card(order.loyalty_card_number)
+                    if loyalty and loyalty.tier == "A_LIST":
+                        effective_area = "STANDARD"
+                        is_a_list_premier = True
+
+                tp = self._get_ticket_price_for_showtime(sh_id, tt_id, effective_area, order.loyalty_card_number)
+                if not tp:
+                    tp = self._get_ticket_price_for_showtime(sh_id, tt_id, "STANDARD", order.loyalty_card_number)
+                if not tp:
+                    return {"error": "INVALID_TICKET_TYPE"}
+
+                if is_discount_tuesday:
+                    base_price = 5.00
+                else:
+                    base_price = tp.price_including_tax
+
+                # G15: Premier-tier seats add a premium surcharge unless the loyalty tier is A_LIST.
+                # So for A_LIST members on Premier seats, the format surcharge is waived.
+                total_price = base_price
+                if not is_a_list_premier:
+                    total_price += surcharge
+
+                self.config.line_item_counter += 1
+                li_id = f"li-{self.config.line_item_counter}"
+
+                existing_line_items = [li for li in self.config.line_items.values() if li.order_id == order_id]
+                max_ln = max([li.line_number for li in existing_line_items], default=0)
+
+                li = OrderLineItem(
+                    id=li_id, order_id=order_id, line_number=max_ln + 1,
+                    item_type="TICKET", quantity=1,
+                    unit_price=total_price, total_price=total_price,
+                    ticket_type_id=tt_id, showtime_id=sh_id,
+                    seat_row=seat_row, seat_column=seat_col,
+                    seat_name=seat.seat_name if seat else None,
+                    seat_tier=area_code,
+                    premium_surcharge=surcharge,
+                )
+                self.config.line_items[li_id] = li
+
+                if sh_id in self.config.seat_availability:
+                    self.config.seat_availability[sh_id][f"{seat_row},{seat_col}"] = "Held"
+
+        # Apply rewards
+        for tkt in tickets:
+            reward_id = tkt.get("apply_reward_id")
+            if reward_id:
+                reward = self.config.rewards.get(reward_id)
+                if not reward or not reward.active:
+                    return {"error": "REWARD_INVALID"}
+                for li in self.config.line_items.values():
+                    if li.order_id == order_id and li.item_type == "TICKET" and li.showtime_id == tkt["showtime_id"] and li.seat_row == tkt["seat_row"] and li.seat_column == tkt["seat_column"]:
+                        if reward.type == "FREE_TICKET":
+                            li.total_price = 0.0
+                            li.unit_price = 0.0
+                        elif reward.type == "DISCOUNTED_TICKET" and reward.discount_percentage:
+                            discount = li.total_price * reward.discount_percentage / 100.0
+                            li.total_price = max(0.0, li.total_price - discount)
+                            li.unit_price = li.total_price
+                        elif reward.type == "DISCOUNTED_TICKET" and reward.discount_amount:
+                            li.total_price = max(0.0, li.total_price - reward.discount_amount)
+                            li.unit_price = li.total_price
+                        break
 
         order.status = "InProgress"
-        self._recalculate_order_totals(order_id)
+        self._refresh_order_expiry_internal(order)
 
-        # Apply any rewards specified
-        for ticket_data, li in zip(tickets, created_items):
-            rid = ticket_data.get("apply_reward_id")
-            if rid:
-                result = self.apply_loyalty_reward_to_order(
-                    order_id=order_id, reward_id=rid, line_numbers=[li.line_number]
-                )
-                if isinstance(result, dict) and "error" in result:
-                    return result
+        self._recalc_order_totals(order)
 
-        return self.config.orders[order_id].model_dump()
+        return self._get_order_response(order)
 
     @tool
-    def add_concessions_to_order(self, order_id: str, concessions: List[dict]) -> dict:
+    def add_concessions_to_order(self, order_id: str, concessions: list) -> dict:
         """Adds concession line items to an order.
 
         Args:
-            order_id: Order identifier.
-            concessions: List of concession dicts with product_id, quantity,
-                         modifier_choices (optional), delivery_method, delivery_time_id (optional).
+            order_id: Order ID.
+            concessions: List of dicts with product_id, quantity, modifier_choices, delivery_method, delivery_time_id.
 
         Returns:
-            Dict with the updated Order.
+            Updated Order with added line items.
         """
-        self._process_expired_orders()
-
         order = self.config.orders.get(order_id)
         if not order:
-            return {"error": "Order not found"}
-        if order.status not in ("Pending", "InProgress"):
-            return {"error": "Order is not in an editable state"}
-        if order.expires_at and self._ts_compare(self.config.current_time, order.expires_at) > 0:
-            return {"error": "Order has expired"}
+            return {"error": "ORDER_NOT_FOUND"}
 
-        existing_items = self._get_order_line_items(order_id)
-        new_line_number = max([li.line_number for li in existing_items], default=0) + 1
+        err = self._check_order_modifiable(order)
+        if err:
+            return {"error": err}
 
-        for concession_data in concessions:
-            product_id = concession_data["product_id"]
-            quantity = concession_data.get("quantity", 1)
-            modifier_choices = concession_data.get("modifier_choices", [])
-            delivery_method = concession_data.get("delivery_method", "EXPRESS_PICKUP")
-            delivery_time_id = concession_data.get("delivery_time_id")
+        for item in concessions:
+            product_id = item.get("product_id")
+            quantity = item.get("quantity", 1)
+            modifier_choices = item.get("modifier_choices", [])
+            delivery_method = item.get("delivery_method", "EXPRESS_PICKUP")
+            delivery_time_id = item.get("delivery_time_id")
 
             product = self.config.concession_products.get(product_id)
             if not product:
-                return {"error": f"Concession product {product_id} not found"}
-            if not product.active:
-                return {"error": f"Concession product {product_id} is not active"}
-            if product.disabled_thru_date:
-                if self._ts_compare(self.config.current_time, product.disabled_thru_date) < 0:
-                    return {"error": f"Concession product {product_id} is temporarily disabled"}
+                return {"error": "PRODUCT_NOT_FOUND"}
 
             if product.theatre_id != order.theatre_id:
-                return {"error": "All items in an order must be for the same theatre"}
+                return {"error": f"Theatre mismatch: product theatre {product.theatre_id} != order theatre {order.theatre_id}"}
 
-            # Quantity limit: max 50 per product
-            existing_qty = sum(
-                li.quantity for li in existing_items
-                if li.item_type == "CONCESSION" and li.concession_product_id == product_id and not li.is_refunded
-            )
-            if existing_qty + quantity > 50:
-                return {"error": f"Cannot order more than 50 of product {product_id} in one order"}
+            if not product.active:
+                return {"error": "PRODUCT_UNAVAILABLE"}
+            if product.disabled_thru_date:
+                if self._compare_datetime(self._utc_now(), product.disabled_thru_date) < 0:
+                    return {"error": "PRODUCT_UNAVAILABLE"}
 
-            # Validate modifier groups — required groups must have exactly max_selections choices
+            if quantity < 1 or quantity > 50:
+                return {"error": "PRODUCT_NOT_FOUND"}
+
             for mg_id in product.modifier_group_ids:
                 mg = self.config.modifier_groups.get(mg_id)
                 if not mg:
                     continue
                 if mg.is_required:
-                    selected = [c for c in modifier_choices if c in mg.options]
-                    if len(selected) != mg.max_selections:
-                        return {"error": f"Modifier group '{mg.name}' requires exactly {mg.max_selections} selection(s), got {len(selected)}"}
+                    selected = [c for c in modifier_choices if any(
+                        opt.get("id") == c for opt in mg.options
+                    )]
+                    if len(selected) < mg.max_selections:
+                        return {"error": "MISSING_REQUIRED_MODIFIER"}
 
-            # Validate delivery method
             if delivery_method == "DELIVERY_TO_SEAT":
                 if not delivery_time_id:
-                    return {"error": "Delivery-to-seat requires a delivery time slot"}
-                dt_slot = self.config.concession_delivery_times.get(delivery_time_id)
-                if not dt_slot:
-                    return {"error": f"Delivery time slot {delivery_time_id} not found"}
-                if dt_slot.available_slots <= 0:
-                    return {"error": "Delivery time slot has no available capacity"}
+                    return {"error": "INVALID_DELIVERY_METHOD"}
+                dt = self.config.delivery_times.get(delivery_time_id)
+                if not dt:
+                    return {"error": "INVALID_DELIVERY_METHOD"}
+                if dt.available_slots <= 0:
+                    return {"error": "DELIVERY_TIME_UNAVAILABLE"}
+            elif delivery_method not in ("EXPRESS_PICKUP", "DELIVERY_TO_SEAT", "THEATRE_PURCHASE"):
+                return {"error": "INVALID_DELIVERY_METHOD"}
 
-            # Calculate unit price
             unit_price = product.price
-            for mc in modifier_choices:
-                opt = self.config.modifier_options.get(mc)
-                if opt:
-                    unit_price += opt.price_adjustment
-
             total_price = unit_price * quantity
 
-            li_id = self._gen_id()
-            line_item = OrderLineItem(
-                id=li_id,
-                order_id=order_id,
-                line_number=new_line_number,
-                item_type="CONCESSION",
-                quantity=quantity,
-                unit_price=round(unit_price, 2),
-                total_price=round(total_price, 2),
+            self.config.line_item_counter += 1
+            li_id = f"li-{self.config.line_item_counter}"
+            existing_line_items = [li for li in self.config.line_items.values() if li.order_id == order_id]
+            max_ln = max([li.line_number for li in existing_line_items], default=0)
+
+            li = OrderLineItem(
+                id=li_id, order_id=order_id, line_number=max_ln + 1,
+                item_type="CONCESSION", quantity=quantity,
+                unit_price=unit_price, total_price=total_price,
                 concession_product_id=product_id,
-                modifier_choices=modifier_choices,
+                modifier_choices=modifier_choices if modifier_choices else None,
                 delivery_method=delivery_method,
                 delivery_time_id=delivery_time_id,
             )
-            self.config.order_line_items[li_id] = line_item
-            new_line_number += 1
+            self.config.line_items[li_id] = li
 
         order.status = "InProgress"
-        self._recalculate_order_totals(order_id)
-        return self.config.orders[order_id].model_dump()
+        self._refresh_order_expiry_internal(order)
+        self._recalc_order_totals(order)
+        return self._get_order_response(order)
 
     @tool
     def remove_line_item_from_order(self, order_id: str, line_number: int) -> dict:
         """Removes a line item from an in-progress order.
 
         Args:
-            order_id: Order identifier.
-            line_number: Line number of the item to remove.
+            order_id: Order ID.
+            line_number: Line number of item to remove.
 
         Returns:
-            Dict with the updated Order.
+            Updated Order with removed item and recalculated totals.
         """
-        self._process_expired_orders()
-
         order = self.config.orders.get(order_id)
         if not order:
-            return {"error": "Order not found"}
-        if order.status not in ("Pending", "InProgress"):
-            return {"error": "Order is not in an editable state"}
+            return {"error": "ORDER_NOT_FOUND"}
+
+        err = self._check_order_modifiable(order)
+        if err:
+            return {"error": err}
+
+        if order.status != "InProgress":
+            return {"error": "ORDER_WRONG_STATUS"}
 
         li_to_remove = None
-        for li in self.config.order_line_items.values():
+        for li in self.config.line_items.values():
             if li.order_id == order_id and li.line_number == line_number:
                 li_to_remove = li
                 break
 
         if not li_to_remove:
-            return {"error": f"Line item {line_number} not found in order"}
+            return {"error": "LINE_ITEM_NOT_FOUND"}
 
-        del self.config.order_line_items[li_to_remove.id]
+        if li_to_remove.item_type == "TICKET" and li_to_remove.showtime_id and li_to_remove.seat_row is not None and li_to_remove.seat_column is not None:
+            key = f"{li_to_remove.seat_row},{li_to_remove.seat_column}"
+            avail = self.config.seat_availability.get(li_to_remove.showtime_id)
+            if avail and avail.get(key) == "Held":
+                avail[key] = "Available"
 
-        # Renumber
-        remaining = self._get_order_line_items(order_id)
+        del self.config.line_items[li_to_remove.id]
+
+        remaining = sorted(
+            [li for li in self.config.line_items.values() if li.order_id == order_id],
+            key=lambda x: x.line_number
+        )
         for idx, li in enumerate(remaining):
             li.line_number = idx + 1
 
-        self._recalculate_order_totals(order_id)
-        return self.config.orders[order_id].model_dump()
+        self._refresh_order_expiry_internal(order)
+        self._recalc_order_totals(order)
+        return self._get_order_response(order)
 
     @tool
     def get_order(self, order_id: str) -> dict:
-        """Retrieves full order details including all line items and payments.
+        """Retrieves full order details.
 
         Args:
-            order_id: Order identifier.
+            order_id: Order ID.
 
         Returns:
-            Dict with order details.
+            Order with all line items, payments, and status.
         """
-        self._process_expired_orders()
-
         order = self.config.orders.get(order_id)
         if not order:
-            return {"error": "Order not found"}
-
-        items = self._get_order_line_items(order_id)
-        payments = [p for p in self.config.payments.values() if p.order_id == order_id]
-        payments.sort(key=lambda x: x.line_number)
-
-        result = order.model_dump()
-        result["line_items"] = [li.model_dump() for li in items]
-        result["payments"] = [p.model_dump() for p in payments]
-        return result
+            return {"error": "ORDER_NOT_FOUND"}
+        return self._get_order_response(order)
 
     @tool
     def list_orders(self, status: Optional[str] = None, customer_email: Optional[str] = None,
@@ -1341,331 +1781,364 @@ class CinemaPro:
             customer_email: Filter by customer email.
             theatre_id: Filter by theatre.
             showtime_id: Filter by showtime.
-            date_from: Start date for order creation range (ISO date).
-            date_to: End date for order creation range (ISO date).
+            date_from: Start date (ISO 8601).
+            date_to: End date (ISO 8601).
             page: Page number.
             per_page: Results per page (max 100).
 
         Returns:
-            Dict with orders list and pagination info.
+            Paginated list of Order summaries.
         """
-        self._process_expired_orders()
+        if date_from and date_to and date_from > date_to:
+            return {"error": "INVALID_DATE_RANGE"}
+        if page < 1:
+            return {"error": "PAGE_OUT_OF_RANGE"}
+        per_page = min(per_page, 100)
 
         results = []
         for order in self.config.orders.values():
             if status and order.status != status:
                 continue
-            if customer_email and customer_email.lower() not in order.customer_email.lower():
+            if customer_email and order.customer_email != customer_email:
                 continue
             if theatre_id and order.theatre_id != theatre_id:
                 continue
-            if showtime_id:
-                items = self._get_order_line_items(order.id)
-                if not any(li.showtime_id == showtime_id for li in items):
-                    continue
             if date_from and order.created_date_utc[:10] < date_from:
                 continue
             if date_to and order.created_date_utc[:10] > date_to:
                 continue
-            results.append(order)
+            if showtime_id:
+                has_showtime = any(
+                    li.showtime_id == showtime_id for li in self.config.line_items.values()
+                    if li.order_id == order.id
+                )
+                if not has_showtime:
+                    continue
 
-        total = len(results)
-        start_idx = (page - 1) * per_page
-        end_idx = start_idx + per_page
-        page_results = results[start_idx:end_idx]
+            results.append({
+                "id": order.id, "status": order.status, "theatre_id": order.theatre_id,
+                "total": order.total, "created_date_utc": order.created_date_utc,
+            })
 
-        return {
-            "orders": [o.model_dump() for o in page_results],
-            "page": page,
-            "per_page": per_page,
-            "total": total,
-            "total_pages": (total + per_page - 1) // per_page if per_page > 0 else 0,
-        }
+        try:
+            return self._paginate(results, page, per_page)
+        except ValueError as e:
+            return {"error": str(e)}
 
     @tool
     def add_payment_to_order(self, order_id: str, payment: dict) -> dict:
         """Adds a payment tender to an order.
 
         Args:
-            order_id: Order identifier.
+            order_id: Order ID.
             payment: Payment details dict with type and type-specific fields.
 
         Returns:
-            Dict with the updated Order.
+            Updated Order with payment added.
         """
-        self._process_expired_orders()
-
         order = self.config.orders.get(order_id)
         if not order:
-            return {"error": "Order not found"}
-        if order.status not in ("Pending", "InProgress"):
-            return {"error": "Order is not in an editable state"}
+            return {"error": "ORDER_NOT_FOUND"}
+
+        err = self._check_order_modifiable(order)
+        if err:
+            return {"error": err}
+
+        existing_payments = [p for p in self.config.payments.values() if p.order_id == order_id]
+        if existing_payments:
+            return {"error": "PAYMENT_ALREADY_EXISTS"}
 
         ptype = payment.get("type")
-        amount = payment.get("amount", 0)
+        if ptype not in ("CREDIT_CARD", "LOYALTY_POINTS", "GIFT_CARD"):
+            return {"error": "PAYMENT_ALREADY_EXISTS"}
+
+        amount = 0.0
+        gift_card_number = None
+        points = 0
+        card_type = None
+        last_four = None
+        token = None
 
         if ptype == "CREDIT_CARD":
             card_number = payment.get("card_number", "")
-            if card_number:
-                digits = [int(d) for d in card_number if d.isdigit()]
-                if len(digits) > 0:
-                    total = 0
-                    for i, d in enumerate(reversed(digits)):
-                        if i % 2 == 0:
-                            total += d
-                        else:
-                            doubled = d * 2
-                            total += doubled if doubled < 10 else doubled - 9
-                    if total % 10 != 0:
-                        return {"error": "Invalid credit card number (Luhn check failed)"}
+            if not self._luhn_check(card_number):
+                return {"error": "INVALID_CARD_NUMBER"}
+            if len(card_number) < 13 or len(card_number) > 19:
+                return {"error": "INVALID_CARD_NUMBER"}
 
-            expiry = payment.get("expiry", "")
-            if expiry and ('/' not in expiry or len(expiry) < 5):
-                return {"error": "Invalid expiry format (use MM/YY)"}
+            expiry_month = payment.get("expiry_month")
+            expiry_year = payment.get("expiry_year")
+            cvv = str(payment.get("cvv", ""))
 
-            cvv = payment.get("cvv", "")
-            if cvv and (len(cvv) < 3 or len(cvv) > 4):
-                return {"error": "Invalid CVV"}
+            if not self._check_card_expiry(expiry_month, expiry_year):
+                return {"error": "INVALID_CARD_EXPIRY"}
+
+            if not cvv.isdigit() or len(cvv) not in (3, 4):
+                return {"error": "INVALID_CVV"}
+
+            card_type = self._detect_card_type(card_number)
+            last_four = card_number[-4:]
+            amount = order.total - order.paid
+            token = f"tok_{card_number[:6]}_{last_four}"
 
         elif ptype == "LOYALTY_POINTS":
+            points = payment.get("points_to_redeem", 0)
             if not order.loyalty_card_number:
-                return {"error": "No loyalty card associated with this order"}
-            account = self._get_loyalty_account_by_card(order.loyalty_card_number)
-            if not account:
-                return {"error": "Loyalty account not found"}
-            if not account.is_redeem_enabled:
-                return {"error": "Loyalty account is not enabled for redemption"}
-
-            # Check available points (after reward deductions)
-            available_points = self._get_available_points(account.id)
-            # Assume amount is in dollars, convert to points at 1:1
-            points_needed = int(round(amount))
-            if points_needed <= 0:
-                return {"error": "Payment amount must be positive"}
-            if available_points < points_needed:
-                return {"error": f"Insufficient points. Available: {available_points}, needed: {points_needed}"}
-
-            payment["loyalty_points_used"] = points_needed
-
-            # Deduct points immediately upon payment
-            self._deduct_points(
-                account_id=account.id,
-                points=points_needed,
-                reference_id=order_id,
-            )
+                return {"error": "INSUFFICIENT_LOYALTY_POINTS"}
+            loyalty = self._find_loyalty_by_card(order.loyalty_card_number)
+            if not loyalty:
+                return {"error": "INSUFFICIENT_LOYALTY_POINTS"}
+            if loyalty.points_balance < points:
+                return {"error": "INSUFFICIENT_LOYALTY_POINTS"}
+            loyalty.points_balance -= points
+            amount = points / 100.0
 
         elif ptype == "GIFT_CARD":
-            if not payment.get("gift_card_number"):
-                return {"error": "Gift card number is required"}
+            gift_card_number = payment.get("gift_card_number", "")
+            balance = self.config.gift_cards.get(gift_card_number, -1)
+            if balance < 0:
+                return {"error": "INVALID_GIFT_CARD"}
+            amount = min(order.total - order.paid, balance)
+            if amount <= 0:
+                return {"error": "GIFT_CARD_BALANCE_INSUFFICIENT"}
+            self.config.gift_cards[gift_card_number] = balance - amount
+            token = f"gift_{gift_card_number}"
 
-        # Create the payment record
-        existing_payments = [p for p in self.config.payments.values() if p.order_id == order_id]
-        line_number = max([p.line_number for p in existing_payments], default=0) + 1
+        self.config.payment_counter += 1
+        pay_id = f"pay-{self.config.payment_counter}"
 
-        pid = self._gen_id()
         pay = Payment(
-            id=pid,
-            order_id=order_id,
-            line_number=line_number,
-            type=ptype,
-            amount=amount,
-            card_type=payment.get("card_type"),
-            last_four=payment.get("last_four"),
-            token=payment.get("token"),
-            gift_card_number=payment.get("gift_card_number"),
-            loyalty_points_used=payment.get("loyalty_points_used"),
-            status="AUTHORIZED",
-            created_at=self.config.current_time,
+            id=pay_id, order_id=order_id, line_number=len(existing_payments) + 1,
+            type=ptype, amount=amount,
+            card_type=card_type, last_four=last_four, token=token,
+            gift_card_number=gift_card_number if ptype == "GIFT_CARD" else None,
+            loyalty_points_used=points if ptype == "LOYALTY_POINTS" else None,
+            status="AUTHORIZED", created_at=self._utc_now(),
         )
-        self.config.payments[pid] = pay
-        self._recalculate_order_totals(order_id)
-        return self.config.orders[order_id].model_dump()
+        self.config.payments[pay_id] = pay
+        order.paid += amount
+
+        return self._get_order_response(order)
 
     @tool
     def submit_order(self, order_id: str, send_confirmation_email: bool = True) -> dict:
-        """Submits/finalizes the order, charging payments and transitioning status.
+        """Submits/finalizes the order.
 
         Args:
-            order_id: Order identifier.
+            order_id: Order ID.
             send_confirmation_email: Whether to send confirmation email.
 
         Returns:
-            Dict with submitted Order including confirmation URL.
+            Order with status transitioned.
         """
-        self._process_expired_orders()
-
         order = self.config.orders.get(order_id)
         if not order:
-            return {"error": "Order not found"}
-        if order.status not in ("Pending", "InProgress"):
-            return {"error": "Order is not submittable"}
+            return {"error": "ORDER_NOT_FOUND"}
 
-        # Verify total matches payments
-        total_paid = sum(
-            p.amount for p in self.config.payments.values()
-            if p.order_id == order_id and p.status in ("AUTHORIZED", "CAPTURED")
-        )
+        if order.status not in ("InProgress", "Pending"):
+            return {"error": "ORDER_WRONG_STATUS"}
+
+        if self._check_order_expired(order):
+            order.status = "Abandoned"
+            self._release_order_seats(order)
+            return {"error": "ORDER_EXPIRED"}
+
+        payments = [p for p in self.config.payments.values() if p.order_id == order_id]
+        if not payments:
+            return {"error": "ORDER_NO_PAYMENT"}
+
+        total_paid = sum(p.amount for p in payments)
         if abs(total_paid - order.total) > 0.01:
-            return {"error": f"Payment total ({total_paid}) does not match order total ({order.total})"}
+            return {"error": "INSUFFICIENT_PAYMENT"}
 
-        order.status = "Submitted"
-        order.submitted_date_utc = self.config.current_time
-        order.confirmation_url = f"https://cinema.example.com/orders/{order_id}/confirm"
+        for li in self.config.line_items.values():
+            if li.order_id == order_id and li.item_type == "TICKET" and li.showtime_id and li.seat_row is not None and li.seat_column is not None:
+                key = f"{li.seat_row},{li.seat_column}"
+                avail = self.config.seat_availability.get(li.showtime_id, {})
+                if avail.get(key) != "Held":
+                    return {"error": "SEAT_LOST"}
 
-        # Mark payments as captured
-        for p in self.config.payments.values():
-            if p.order_id == order_id and p.status == "AUTHORIZED":
-                p.status = "CAPTURED"
+        showtime_has_allocated = False
+        for li in self.config.line_items.values():
+            if li.order_id == order_id and li.item_type == "TICKET" and li.showtime_id:
+                sh = self.config.showtimes.get(li.showtime_id)
+                if sh and sh.is_allocated_seating:
+                    showtime_has_allocated = True
+                    break
 
-        # Earn loyalty points for ticket purchases (if loyalty card attached)
-        if order.loyalty_card_number:
-            account = self._get_loyalty_account_by_card(order.loyalty_card_number)
-            if account and account.is_earn_enabled:
-                items = self._get_order_line_items(order_id)
-                for li in items:
-                    if li.item_type == "TICKET" and not li.is_refunded:
-                        points = int(li.total_price)
-                        if points > 0:
-                            self._earn_points(
-                                account_id=account.id,
-                                points=points,
-                                showtime_id=li.showtime_id,
-                                reference_id=order_id,
-                            )
+        if showtime_has_allocated:
+            order.status = "Fulfilled"
+            for li in self.config.line_items.values():
+                if li.order_id == order_id and li.item_type == "TICKET" and li.showtime_id and li.seat_row is not None and li.seat_column is not None:
+                    key = f"{li.seat_row},{li.seat_column}"
+                    avail = self.config.seat_availability.get(li.showtime_id)
+                    if avail and avail.get(key) == "Held":
+                        avail[key] = "Sold"
+        else:
+            order.status = "Submitted"
 
-        return self.config.orders[order_id].model_dump()
+        order.submitted_date_utc = self._utc_now()
+        order.confirmation_url = f"https://cinemapro.example/orders/{order_id}/confirmation"
+
+        for p in payments:
+            p.status = "CAPTURED"
+
+        return self._get_order_response(order)
 
     @tool
     def refresh_order_expiry(self, order_id: str) -> dict:
         """Extends the expiry of an in-progress order.
 
         Args:
-            order_id: Order identifier.
+            order_id: Order ID.
 
         Returns:
-            Dict with updated Order.
+            Order with refreshed expiry.
         """
-        self._process_expired_orders()
-
         order = self.config.orders.get(order_id)
         if not order:
-            return {"error": "Order not found"}
-        if order.status not in ("Pending", "InProgress"):
-            return {"error": "Order is not active"}
+            return {"error": "ORDER_NOT_FOUND"}
 
-        order.expires_at = self._ts_add_minutes(self.config.current_time, 10)
-        return order.model_dump()
+        if order.status not in ("Pending", "InProgress"):
+            return {"error": "ORDER_CANNOT_BE_EXTENDED"}
+
+        for li in self.config.line_items.values():
+            if li.order_id == order_id and li.item_type == "TICKET" and li.showtime_id:
+                sh = self.config.showtimes.get(li.showtime_id)
+                if sh:
+                    if self._compare_datetime(self._utc_now(), sh.sell_until_date_time_utc) >= 0:
+                        return {"error": "ORDER_CANNOT_BE_EXTENDED"}
+
+        self._refresh_order_expiry_internal(order)
+        # Do NOT call _recalc_order_totals here - just refresh expiry
+        return self._get_order_response(order)
 
     @tool
     def cancel_order(self, order_id: str) -> dict:
-        """Cancels an in-progress order, releasing held seats.
+        """Cancels/abandons an in-progress order.
 
         Args:
-            order_id: Order identifier.
+            order_id: Order ID.
 
         Returns:
-            Dict with updated Order.
+            Updated Order with status 'Cancelled'.
         """
-        self._process_expired_orders()
-
         order = self.config.orders.get(order_id)
         if not order:
-            return {"error": "Order not found"}
-        if order.status not in ("Pending", "InProgress"):
-            return {"error": "Order cannot be cancelled in its current state"}
+            return {"error": "ORDER_NOT_FOUND"}
 
-        order.status = "Cancelled"
-        return order.model_dump()
+        if order.status in ("Fulfilled", "Submitted"):
+            return {"error": "ORDER_ALREADY_FULFILLED"}
+
+        if order.status in ("Pending", "InProgress"):
+            order.status = "Cancelled"
+            self._release_order_seats(order)
+
+        return self._get_order_response(order)
 
     @tool
-    def refund_order(self, order_id: str, line_numbers: Optional[List[int]] = None,
-                     reason: str = "", self_service: bool = True) -> dict:
+    def refund_order(self, order_id: str, line_numbers: Optional[list] = None,
+                     reason: Optional[str] = None, self_service: bool = True) -> dict:
         """Refunds all or part of a submitted/fulfilled order.
 
         Args:
-            order_id: Order identifier.
-            line_numbers: List of line numbers to refund (omit for full refund).
-            reason: Refund reason.
+            order_id: Order ID.
+            line_numbers: Line numbers to refund. If omitted, refund all refundable items.
+            reason: Reason for refund.
             self_service: Whether this is a self-service refund.
 
         Returns:
-            Dict with refund summary.
+            Refund summary.
         """
-        self._process_expired_orders()
-
         order = self.config.orders.get(order_id)
         if not order:
-            return {"error": "Order not found"}
-        if order.status not in ("Submitted", "Fulfilled"):
-            return {"error": "Order must be Submitted or Fulfilled to refund"}
+            return {"error": "ORDER_NOT_FOUND"}
 
-        items = self._get_order_line_items(order_id)
+        if order.status not in ("Submitted", "Fulfilled", "PartiallyRefunded"):
+            return {"error": "ORDER_NOT_REFUNDABLE"}
+
+        order_items = sorted(
+            [li for li in self.config.line_items.values() if li.order_id == order_id and not li.is_refunded],
+            key=lambda x: x.line_number
+        )
 
         if line_numbers:
-            items_to_refund = [li for li in items if li.line_number in line_numbers and not li.is_refunded]
+            items_to_refund = [li for li in order_items if li.line_number in line_numbers]
         else:
-            items_to_refund = [li for li in items if not li.is_refunded]
+            items_to_refund = order_items
 
         if not items_to_refund:
-            return {"error": "No eligible items to refund"}
+            return {"error": "LINE_ITEM_NOT_REFUNDABLE"}
 
-        total_refund = 0.0
-        refunded_items = []
+        total_refundable_amount = 0.0
+        total_booking_fees_on_order = order.booking_fees
+        refund_results = []
+
+        # Count total non-refunded items and items being refunded now
+        total_items = len(order_items)
+        items_being_refunded = len(items_to_refund)
 
         for li in items_to_refund:
-            # Check refund eligibility
-            if li.item_type == "TICKET":
-                showtime = self.config.showtimes.get(li.showtime_id)
-                if showtime:
-                    feature_start = showtime.feature_start_date_time_utc or showtime.show_date_time_utc
-                    if self._ts_compare(self.config.current_time, feature_start) >= 0:
-                        return {"error": f"Cannot refund ticket line {li.line_number}: past showtime start"}
+            if li.item_type == "TICKET" and li.showtime_id:
+                sh = self.config.showtimes.get(li.showtime_id)
+                if sh:
+                    if self._compare_datetime(self._utc_now(), sh.feature_start_date_time_utc) >= 0:
+                        refund_results.append({
+                            "line_number": li.line_number,
+                            "refundable": False,
+                            "reason": "PAST_REFUND_WINDOW",
+                        })
+                        continue
 
-            elif li.item_type == "CONCESSION":
-                # Concessions can only be refunded if not yet picked up or delivered
-                if li.delivery_method == "EXPRESS_PICKUP":
-                    if li.picked_up:
-                        return {"error": f"Cannot refund concession line {li.line_number}: already picked up"}
-                elif li.delivery_method == "DELIVERY_TO_SEAT":
-                    if li.delivery_time_id:
-                        dt_slot = self.config.concession_delivery_times.get(li.delivery_time_id)
-                        if dt_slot and self._ts_compare(self.config.current_time, dt_slot.delivery_date_time_utc) >= 0:
-                            return {"error": f"Cannot refund concession line {li.line_number}: delivery time has passed"}
-                    # Also consider delivered if order is Fulfilled
-                    if order.status == "Fulfilled":
-                        return {"error": f"Cannot refund concession line {li.line_number}: already delivered/fulfilled"}
+            if li.is_refunded:
+                refund_results.append({
+                    "line_number": li.line_number,
+                    "refundable": False,
+                    "reason": "LINE_ITEM_ALREADY_REFUNDED",
+                })
+                continue
 
-            # Process refund
+            # G30: Booking fees are non-refundable for partial refunds.
+            # For each ticket refunded, subtract proportional booking fee.
+            # The booking fee is baked into the order total separately from line items.
             refund_amount = li.total_price
+
             li.is_refunded = True
             li.refunded_amount = refund_amount
-            total_refund += refund_amount
-            refunded_items.append({
+            total_refundable_amount += refund_amount
+
+            if li.item_type == "TICKET" and li.showtime_id and li.seat_row is not None and li.seat_column is not None:
+                key = f"{li.seat_row},{li.seat_column}"
+                avail = self.config.seat_availability.get(li.showtime_id)
+                if avail and avail.get(key) == "Sold":
+                    avail[key] = "Available"
+
+            refund_results.append({
                 "line_number": li.line_number,
-                "item_type": li.item_type,
-                "refund_amount": refund_amount,
+                "refundable": True,
+                "refunded_amount": refund_amount,
             })
 
-        self._recalculate_order_totals(order_id)
+        # After refunding, recalculate order totals which will adjust booking_fees
+        self._recalc_order_totals(order)
 
-        if total_refund > 0:
-            pid = self._gen_id()
-            refund_payment = Payment(
-                id=pid,
-                order_id=order_id,
-                line_number=len([p for p in self.config.payments.values() if p.order_id == order_id]) + 1,
-                type="REFUND",
-                amount=total_refund,
-                status="REFUNDED",
-                created_at=self.config.current_time,
-            )
-            self.config.payments[pid] = refund_payment
+        remaining_items = [li for li in self.config.line_items.values() if li.order_id == order_id and not li.is_refunded]
+        if not remaining_items:
+            order.status = "Refunded"
+        else:
+            order.status = "PartiallyRefunded"
+
+        payments = [p for p in self.config.payments.values() if p.order_id == order_id]
+        for p in payments:
+            p.status = "REFUNDED"
+
+        order.paid = max(0.0, order.paid - total_refundable_amount)
 
         return {
             "order_id": order_id,
-            "total_refunded": round(total_refund, 2),
-            "items_refunded": refunded_items,
-            "reason": reason,
+            "order_status": order.status,
+            "total_refunded": total_refundable_amount,
+            "items": refund_results,
         }
 
     @tool
@@ -1673,63 +2146,45 @@ class CinemaPro:
         """Checks whether order items can be refunded.
 
         Args:
-            order_id: Order identifier.
+            order_id: Order ID.
 
         Returns:
-            Dict with per-line-item eligibility.
+            Per-line-item refund eligibility.
         """
-        self._process_expired_orders()
-
         order = self.config.orders.get(order_id)
         if not order:
-            return {"error": "Order not found"}
+            return {"error": "ORDER_NOT_FOUND"}
 
-        items = self._get_order_line_items(order_id)
-        eligibility = []
-
-        for li in items:
-            if li.is_refunded:
-                eligibility.append({
-                    "line_number": li.line_number,
-                    "eligible": False,
-                    "reason": "Already refunded",
-                })
+        results = []
+        for li in self.config.line_items.values():
+            if li.order_id != order_id:
                 continue
 
-            if li.item_type == "TICKET":
-                showtime = self.config.showtimes.get(li.showtime_id)
-                if showtime:
-                    feature_start = showtime.feature_start_date_time_utc or showtime.show_date_time_utc
-                    if self._ts_compare(self.config.current_time, feature_start) >= 0:
-                        eligibility.append({
-                            "line_number": li.line_number,
-                            "eligible": False,
-                            "reason": "Past showtime start",
-                        })
-                        continue
-                eligibility.append({"line_number": li.line_number, "eligible": True, "reason": ""})
+            refundable = True
+            self_service_refundable = True
+            picked_up = False
+            non_refundable_reason = None
 
-            elif li.item_type == "CONCESSION":
-                if li.delivery_method == "EXPRESS_PICKUP" and li.picked_up:
-                    eligibility.append({
-                        "line_number": li.line_number,
-                        "eligible": False,
-                        "reason": "Already picked up",
-                    })
-                    continue
-                elif li.delivery_method == "DELIVERY_TO_SEAT":
-                    if li.delivery_time_id:
-                        dt_slot = self.config.concession_delivery_times.get(li.delivery_time_id)
-                        if dt_slot and self._ts_compare(self.config.current_time, dt_slot.delivery_date_time_utc) >= 0:
-                            eligibility.append({
-                                "line_number": li.line_number,
-                                "eligible": False,
-                                "reason": "Delivery time has passed",
-                            })
-                            continue
-                eligibility.append({"line_number": li.line_number, "eligible": True, "reason": ""})
+            if li.is_refunded:
+                refundable = False
+                non_refundable_reason = "LINE_ITEM_ALREADY_REFUNDED"
+            elif li.item_type == "TICKET" and li.showtime_id:
+                sh = self.config.showtimes.get(li.showtime_id)
+                if sh and self._compare_datetime(self._utc_now(), sh.feature_start_date_time_utc) >= 0:
+                    refundable = False
+                    self_service_refundable = False
+                    non_refundable_reason = "PAST_REFUND_WINDOW"
 
-        return {"order_id": order_id, "order_status": order.status, "items": eligibility}
+            results.append({
+                "line_number": li.line_number,
+                "item_type": li.item_type,
+                "refundable": refundable,
+                "self_service_refundable": self_service_refundable,
+                "picked_up": picked_up,
+                "non_refundable_reason": non_refundable_reason,
+            })
+
+        return {"items": results}
 
     @tool
     def get_concessions_for_theatre(self, theatre_id: str, category: Optional[str] = None,
@@ -1737,70 +2192,79 @@ class CinemaPro:
         """Lists available concession products for a theatre.
 
         Args:
-            theatre_id: Theatre identifier.
-            category: Category filter (POPCORN, DRINKS, etc.).
-            group: Sub-group filter (e.g., LARGE_DRINKS).
+            theatre_id: Theatre ID.
+            category: Filter by category.
+            group: Filter by group.
 
         Returns:
-            Dict with list of concession products.
+            List of ConcessionProduct objects.
         """
-        products = []
-        for p in self.config.concession_products.values():
-            if p.theatre_id != theatre_id or not p.active:
+        if theatre_id not in self.config.theatres:
+            return {"error": "THEATRE_NOT_FOUND"}
+
+        results = []
+        for prod in self.config.concession_products.values():
+            if prod.theatre_id != theatre_id:
                 continue
-            if p.disabled_thru_date and self._ts_compare(self.config.current_time, p.disabled_thru_date) < 0:
+            if not prod.active:
                 continue
-            if category and p.category.upper() != category.upper():
+            if category and prod.category != category:
                 continue
-            if group and p.group.upper() != group.upper():
+            if group and prod.group != group:
                 continue
-            products.append(p.model_dump())
-        return {"products": products}
+
+            result = prod.model_dump()
+            result["modifier_groups"] = []
+            for mg_id in prod.modifier_group_ids:
+                mg = self.config.modifier_groups.get(mg_id)
+                if mg:
+                    result["modifier_groups"].append(mg.model_dump())
+            results.append(result)
+
+        return {"concession_products": results}
 
     @tool
     def get_concession_delivery_times(self, showtime_id: str) -> dict:
         """Retrieves available delivery-to-seat time slots for a showtime.
 
         Args:
-            showtime_id: Showtime identifier.
+            showtime_id: Showtime ID.
 
         Returns:
-            Dict with list of delivery time slots.
+            List of ConcessionDeliveryTime objects.
         """
-        slots = []
-        for dt in self.config.concession_delivery_times.values():
+        if showtime_id not in self.config.showtimes:
+            return {"error": "SHOWTIME_NOT_FOUND"}
+
+        results = []
+        for dt in self.config.delivery_times.values():
             if dt.showtime_id == showtime_id:
-                slots.append(dt.model_dump())
-        return {"delivery_times": slots}
+                results.append(dt.model_dump())
+        return {"delivery_times": results}
 
     @tool
     def get_loyalty_account(self, card_number: Optional[str] = None, email: Optional[str] = None) -> dict:
-        """Looks up a loyalty account by card number or email.
+        """Looks up a loyalty account.
 
         Args:
-            card_number: Loyalty card number (mutually exclusive with email).
-            email: Account email (mutually exclusive with card_number).
+            card_number: Loyalty card number.
+            email: Account email.
 
         Returns:
-            Dict with loyalty account details.
+            LoyaltyAccount with points balance and tier.
         """
-        account = None
-        if card_number:
-            account = self._get_loyalty_account_by_card(card_number)
-        elif email:
-            for acc in self.config.loyalty_accounts.values():
-                if acc.email.lower() == email.lower() and acc.status == "Active":
-                    account = acc
-                    break
-        else:
-            return {"error": "Provide either card_number or email"}
+        if not card_number and not email:
+            return {"error": "INVALID_CREDENTIALS"}
 
-        if not account:
-            return {"error": "Loyalty account not found"}
+        for acct in self.config.loyalty_accounts.values():
+            if acct.status != "Active":
+                continue
+            if card_number and acct.card_number == card_number:
+                return acct.model_dump()
+            if email and acct.email == email:
+                return acct.model_dump()
 
-        result = account.model_dump()
-        result["available_points"] = self._get_available_points(account.id)
-        return result
+        return {"error": "LOYALTY_ACCOUNT_NOT_FOUND"}
 
     @tool
     def get_loyalty_rewards(self, loyalty_card_number: str, showtime_id: Optional[str] = None) -> dict:
@@ -1808,202 +2272,222 @@ class CinemaPro:
 
         Args:
             loyalty_card_number: Loyalty card number.
-            showtime_id: If provided, filters rewards applicable to this showtime.
+            showtime_id: Optional filter by showtime.
 
         Returns:
-            Dict with list of available rewards.
+            List of Reward objects filtered by tier eligibility.
         """
-        account = self._get_loyalty_account_by_card(loyalty_card_number)
-        if not account:
-            return {"error": "Loyalty account not found"}
+        loyalty = self._find_loyalty_by_card(loyalty_card_number)
+        if not loyalty:
+            return {"error": "LOYALTY_ACCOUNT_NOT_FOUND"}
 
-        available_points = self._get_available_points(account.id)
-        rewards = []
-
-        for r in self.config.rewards.values():
-            if not r.active:
+        results = []
+        for reward in self.config.rewards.values():
+            if not reward.active:
                 continue
-            if account.tier not in r.applicable_tiers:
+            if loyalty.tier not in reward.applicable_tiers:
                 continue
-            if r.points_cost > available_points:
-                continue
+            results.append(reward.model_dump())
 
-            if showtime_id and r.type in ("FREE_TICKET", "DISCOUNTED_TICKET"):
-                found = False
-                for tp in self.config.ticket_prices.values():
-                    if tp.showtime_id == showtime_id and tp.reward_id == r.id and tp.active:
-                        found = True
-                        break
-                if not found:
-                    continue
-
-            rewards.append(r.model_dump())
-
-        return {"rewards": rewards, "available_points": available_points}
+        return {"rewards": results}
 
     @tool
-    def apply_loyalty_reward_to_order(self, order_id: str, reward_id: str,
-                                       line_numbers: Optional[List[int]] = None) -> dict:
-        """Applies a loyalty reward to specific line items in an order.
+    def apply_loyalty_reward_to_order(self, order_id: str, reward_id: str, line_numbers: Optional[list] = None) -> dict:
+        """Applies a loyalty reward to order line items.
 
         Args:
-            order_id: Order identifier.
-            reward_id: Reward identifier.
-            line_numbers: Line numbers to apply the reward to
-                          (optional, applies to all eligible if omitted).
+            order_id: Order ID.
+            reward_id: Reward ID.
+            line_numbers: Specific line numbers to apply reward to.
 
         Returns:
-            Dict with updated Order.
+            Updated Order with reward discounts reflected.
         """
-        self._process_expired_orders()
-
         order = self.config.orders.get(order_id)
         if not order:
-            return {"error": "Order not found"}
-        if order.status not in ("Pending", "InProgress"):
-            return {"error": "Order is not editable"}
-        if not order.loyalty_card_number:
-            return {"error": "No loyalty card associated with this order"}
+            return {"error": "ORDER_NOT_FOUND"}
 
-        account = self._get_loyalty_account_by_card(order.loyalty_card_number)
-        if not account:
-            return {"error": "Loyalty account not found"}
+        err = self._check_order_modifiable(order)
+        if err:
+            return {"error": err}
+
+        if not order.loyalty_card_number:
+            return {"error": "REWARD_NOT_APPLICABLE"}
+
+        loyalty = self._find_loyalty_by_card(order.loyalty_card_number)
+        if not loyalty:
+            return {"error": "REWARD_NOT_FOUND"}
 
         reward = self.config.rewards.get(reward_id)
         if not reward or not reward.active:
-            return {"error": "Reward not found or inactive"}
-        if account.tier not in reward.applicable_tiers:
-            return {"error": f"Reward not available for tier {account.tier}"}
+            return {"error": "REWARD_NOT_FOUND"}
 
-        # Check available points before deducting
-        available_points = self._get_available_points(account.id)
-        if reward.points_cost > available_points:
-            return {"error": f"Insufficient points. Have {available_points}, need {reward.points_cost}"}
+        if loyalty.tier not in reward.applicable_tiers:
+            return {"error": "REWARD_NOT_APPLICABLE"}
 
-        items = self._get_order_line_items(order_id)
+        if loyalty.points_balance < reward.points_cost:
+            return {"error": "INSUFFICIENT_POINTS"}
 
         if line_numbers:
-            target_items = [li for li in items if li.line_number in line_numbers and not li.is_refunded]
+            items = [li for li in self.config.line_items.values() if li.order_id == order_id and li.line_number in line_numbers and not li.is_refunded]
         else:
-            if reward.type in ("FREE_TICKET", "DISCOUNTED_TICKET"):
-                target_items = [li for li in items if li.item_type == "TICKET" and not li.is_refunded]
-            elif reward.type in ("FREE_CONCESSION", "DISCOUNTED_CONCESSION"):
-                target_items = [li for li in items if li.item_type == "CONCESSION" and not li.is_refunded]
-            else:
-                target_items = []
+            items = [li for li in self.config.line_items.values() if li.order_id == order_id and not li.is_refunded]
 
-        if not target_items:
-            return {"error": "No eligible line items found"}
+        if not items:
+            return {"error": "REWARD_NOT_APPLICABLE"}
 
-        # Apply the reward to items
-        for li in target_items:
-            if reward.type == "FREE_TICKET":
-                li.unit_price = 0.0
-                li.total_price = 0.0
-            elif reward.type == "DISCOUNTED_TICKET":
+        applied = False
+        for li in items:
+            if reward.type == "FREE_CONCESSION" and li.item_type == "CONCESSION":
+                if reward.concession_product_id and li.concession_product_id == reward.concession_product_id:
+                    discount = li.total_price
+                    li.total_price = 0.0
+                    li.unit_price = 0.0
+                    applied = True
+                elif not reward.concession_product_id:
+                    discount = li.total_price
+                    li.total_price = 0.0
+                    li.unit_price = 0.0
+                    applied = True
+            elif reward.type == "FREE_TICKET" and li.item_type == "TICKET":
+                if reward.ticket_type_id and li.ticket_type_id == reward.ticket_type_id:
+                    li.total_price = 0.0
+                    li.unit_price = 0.0
+                    applied = True
+                elif not reward.ticket_type_id:
+                    li.total_price = 0.0
+                    li.unit_price = 0.0
+                    applied = True
+            elif reward.type == "DISCOUNTED_TICKET" and li.item_type == "TICKET":
                 if reward.discount_percentage:
-                    discount = li.unit_price * (reward.discount_percentage / 100.0)
-                    li.unit_price = round(li.unit_price - discount, 2)
-                    li.total_price = round(li.unit_price * li.quantity, 2)
+                    li.total_price = li.total_price * (1 - reward.discount_percentage / 100.0)
+                    li.unit_price = li.total_price
+                    applied = True
                 elif reward.discount_amount:
-                    li.unit_price = max(0, round(li.unit_price - reward.discount_amount, 2))
-                    li.total_price = round(li.unit_price * li.quantity, 2)
-            elif reward.type == "FREE_CONCESSION":
-                li.unit_price = 0.0
-                li.total_price = 0.0
-            elif reward.type == "DISCOUNTED_CONCESSION":
-                if reward.discount_percentage:
-                    discount = li.unit_price * (reward.discount_percentage / 100.0)
-                    li.unit_price = round(li.unit_price - discount, 2)
-                    li.total_price = round(li.unit_price * li.quantity, 2)
-                elif reward.discount_amount:
-                    li.unit_price = max(0, round(li.unit_price - reward.discount_amount, 2))
-                    li.total_price = round(li.unit_price * li.quantity, 2)
+                    li.total_price = max(0.0, li.total_price - reward.discount_amount)
+                    li.unit_price = li.total_price
+                    applied = True
+            elif reward.type == "DISCOUNTED_CONCESSION" and li.item_type == "CONCESSION":
+                if reward.discount_amount:
+                    li.total_price = max(0.0, li.total_price - reward.discount_amount)
+                    li.unit_price = li.total_price
+                    applied = True
 
-        # Deduct points for the reward
-        self._deduct_points(
-            account_id=account.id,
-            points=reward.points_cost,
-            reference_id=order_id,
-        )
+        if not applied:
+            return {"error": "REWARD_NOT_APPLICABLE"}
 
-        self._recalculate_order_totals(order_id)
-        return self.config.orders[order_id].model_dump()
+        loyalty.points_balance -= reward.points_cost
+
+        self._recalc_order_totals(order)
+        return self._get_order_response(order)
 
     @tool
     def get_showtime_ticket_availability(self, showtime_id: str) -> dict:
         """Quick availability summary for a showtime.
 
         Args:
-            showtime_id: Showtime identifier.
+            showtime_id: Showtime ID.
 
         Returns:
-            Dict with availability info.
+            Summary with seat counts.
         """
         showtime = self.config.showtimes.get(showtime_id)
         if not showtime:
-            return {"error": "Showtime not found"}
+            return {"error": "SHOWTIME_NOT_FOUND"}
 
-        layout = self.config.seat_layouts.get(showtime.seat_layout_id)
-        if not layout:
-            return {"error": "Seat layout not found"}
-
-        total_seats = 0
+        avail = self.config.seat_availability.get(showtime_id, {})
+        total = 0
         available = 0
         sold = 0
         blocked = 0
 
-        for seat in layout.seats:
-            if seat.type in ("NotASeat", "NA"):
-                continue
-            total_seats += 1
-            if seat.type == "Blocked":
+        for key, status in avail.items():
+            if status == "Blocked":
                 blocked += 1
-                continue
-            if self._is_seat_available(showtime_id, seat.row, seat.column):
-                available += 1
-            else:
+            elif status == "Sold":
                 sold += 1
+            elif status == "Available":
+                available += 1
+            total += 1
 
         return {
-            "showtime_id": showtime_id,
-            "total_seats": total_seats,
-            "available": available,
-            "sold": sold,
-            "blocked": blocked,
-            "sold_out": (available == 0 and total_seats > 0),
-            "sell_until": showtime.sell_until_date_time_utc,
+            "total_seats": total,
+            "available_seats": available,
+            "sold_seats": sold,
+            "blocked_seats": blocked,
+            "is_sold_out": available == 0,
+            "sell_until_utc": showtime.sell_until_date_time_utc,
         }
 
     @tool
-    def generate_barcode(self, order_id: str, type: str = "qr",
-                         height: Optional[int] = None, width: Optional[int] = None) -> dict:
-        """Generates a QR or Code128 barcode for an order confirmation.
+    def generate_barcode(self, order_id: str, type: str = "qr", height: Optional[int] = None, width: Optional[int] = None) -> dict:
+        """Generates a barcode for an order confirmation.
 
         Args:
-            order_id: Order identifier (must be submitted/fulfilled).
-            type: Barcode type: qr or code128.
-            height: Barcode height in pixels.
-            width: Barcode width in pixels.
+            order_id: Order ID.
+            type: 'qr' or 'code128'.
+            height: Optional height in pixels.
+            width: Optional width in pixels.
 
         Returns:
-            Dict with barcode image URL.
+            Barcode image URL.
         """
         order = self.config.orders.get(order_id)
         if not order:
-            return {"error": "Order not found"}
-        if order.status not in ("Submitted", "Fulfilled"):
-            return {"error": "Order must be submitted or fulfilled"}
+            return {"error": "ORDER_NOT_FOUND"}
 
-        params = f"type={type}"
-        if height is not None:
-            params += f"&height={height}"
-        if width is not None:
-            params += f"&width={width}"
+        if order.status != "Fulfilled":
+            return {"error": "ORDER_NOT_FULFILLED"}
 
-        url = f"https://barcode.cinema.example.com/order/{order_id}/barcode?{params}"
+        url = f"https://cinemapro.example/barcodes/{order_id}?type={type}"
+        if height:
+            url += f"&height={height}"
+        if width:
+            url += f"&width={width}"
 
-        return {"barcode_url": url, "order_id": order_id, "type": type}
+        return {"barcode_url": url}
+
+    # -----------------------------------------------------------------------
+    # Helper methods
+    # -----------------------------------------------------------------------
+
+    def _luhn_check(self, card_number: str) -> bool:
+        """Validate card number using Luhn algorithm."""
+        if not card_number.isdigit():
+            return False
+        digits = [int(d) for d in card_number]
+        for i in range(len(digits) - 2, -1, -2):
+            digits[i] *= 2
+            if digits[i] > 9:
+                digits[i] -= 9
+        return sum(digits) % 10 == 0
+
+    def _detect_card_type(self, card_number: str) -> str:
+        """Detect card type from number prefix."""
+        if card_number.startswith("4"):
+            return "VISA"
+        elif card_number.startswith("5"):
+            return "MASTERCARD"
+        elif card_number.startswith("3"):
+            return "AMEX"
+        elif card_number.startswith("6"):
+            return "DISCOVER"
+        return "VISA"
+
+    def _check_card_expiry(self, month: Optional[int], year: Optional[int]) -> bool:
+        """Check if card expiry is in the future."""
+        if not month or not year:
+            return False
+        if month < 1 or month > 12:
+            return False
+        now = self._utc_now()
+        parts = self._parse_iso_datetime(now)
+        cur_year, cur_month = parts[0], parts[1]
+        if year < cur_year:
+            return False
+        if year == cur_year and month < cur_month:
+            return False
+        return True
 
 
 TOOL_CLASS = CinemaPro

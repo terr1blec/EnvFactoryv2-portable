@@ -1,7 +1,7 @@
 {
   "name": "ReagentForge",
-  "description": "A chemistry laboratory synthesis discovery environment where the agent must discover a hidden reaction network by systematically mixing substances, controlling temperature, using catalysts, and managing contamination, in order to synthesize a target compound (Copper(II) Sulfate).",
-  "domain": "gaming",
+  "description": "A chemistry laboratory synthesis environment where the agent discovers a hidden reaction network by mixing starting reagents, controlling temperature, using catalysts, and managing contamination and safety hazards, in order to synthesize a target compound (Copper(II) Sulfate).",
+  "domain": "general",
   "entities": [
     {
       "name": "LabState",
@@ -9,37 +9,37 @@
         {
           "name": "is_active",
           "type": "boolean",
-          "description": "True while the episode runs; set false by declare_complete, safety failure, or call limit."
+          "description": "True while the episode runs; set false by declare_complete, safety failure (safety_score <= 0), or call limit (250)."
         },
         {
           "name": "total_calls",
           "type": "integer",
-          "description": "Count of all tool calls made so far, max 250."
+          "description": "Count of all tool calls since episode start."
         },
         {
           "name": "target_compound",
           "type": "string",
-          "description": "The substance the agent must synthesize and submit, set to 'copper_sulfate'."
+          "description": "The substance the agent must synthesize and submit via declare_complete; fixed as 'copper_sulfate'."
         },
         {
           "name": "safety_score",
           "type": "integer",
-          "description": "Starts at 100, min 0. Reduced by hazardous events (toxic release, explosion). If 0, lab shuts down and episode fails."
+          "description": "Starts at 100. Reduced by hazardous events (toxic gas: -20, explosion: -40). If it reaches 0, the lab shuts down and the episode ends in failure."
         },
         {
           "name": "ventilation_active",
           "type": "boolean",
-          "description": "Whether the fume hood is on. Must be on before reactions that produce toxic gases, or safety_score drops."
+          "description": "Whether the fume hood is on. Once activated via activate_ventilation, remains true for the episode. When false, reactions producing toxic gas reduce safety_score."
         },
         {
           "name": "cleaning_solution",
           "type": "integer",
-          "description": "Units of cleaning solution remaining to clean the vessel or repair equipment. Starts at 5."
+          "description": "Units of cleaning solution remaining to clean the vessel. Starts at 5. Consumed by clean_vessel (1 unit) and repair_equipment (2 units)."
         },
         {
           "name": "known_substances",
           "type": "list",
-          "description": "List of substance_ids the agent has successfully synthesized at least once. Starts with the 7 starting reagents."
+          "description": "List of substance_id values the agent has successfully synthesized at least once. Starts with the 7 initial reagents. Expanded when mix() produces a new substance."
         },
         {
           "name": "safety_incidents",
@@ -59,22 +59,22 @@
         {
           "name": "temperature",
           "type": "string",
-          "description": "One of: 'cryogenic', 'cold', 'room_temp', 'warm', 'hot', 'very_hot'. Changed by apply_heat and apply_cool."
+          "description": "One of: 'cryogenic', 'cold', 'room_temp', 'warm', 'hot', 'very_hot'. Changed by apply_heat and apply_cool. Defaults to 'room_temp'."
         },
         {
           "name": "contamination_level",
           "type": "float",
-          "description": "Accumulates by 0.1 after each successful mix that produces a new substance, and by 0.05 after any mix. Reduced to 0.0 by clean_vessel (consumes 1 cleaning_solution). Reduces yield of subsequent reactions by (1.0 - contamination_level)."
+          "description": "Accumulates by 0.05 after any successful mix (0.1 if a new substance is produced for the first time). Maximum 1.0. Directly reduces yield of subsequent reactions by multiplier (1.0 - contamination_level). Reset to 0 by clean_vessel."
         },
         {
           "name": "catalyst_present",
           "type": "list",
-          "description": "List of substance_ids of catalysts currently in the vessel. Catalysts are not consumed in reactions and persist until removed."
+          "description": "List of substance_id of catalysts currently in the vessel. Catalysts are not consumed by reactions. Persist until removed by clean_vessel."
         },
         {
           "name": "last_mix_result",
           "type": "string",
-          "description": "Human-readable description of the most recent mix outcome."
+          "description": "Human-readable description of the most recent mix outcome: what was produced, yield, and any safety events."
         }
       ]
     },
@@ -124,7 +124,7 @@
         {
           "name": "max_quantity",
           "type": "float",
-          "description": "Starting quantity. For unlimited substances (O₂, H₂O), this is a sentinel value (999.0)."
+          "description": "Starting quantity; for unlimited substances (O2, H2O) this is a sentinel value (e.g., 999.0)."
         }
       ]
     },
@@ -144,7 +144,7 @@
         {
           "name": "available",
           "type": "boolean",
-          "description": "True if equipment is usable. Set false by explosion damage. Can be repaired via repair_equipment (costs 2 cleaning_solution)."
+          "description": "True if the equipment is functional. Can become false if damaged by an explosion. Repairable via repair_equipment."
         }
       ]
     }
@@ -152,84 +152,84 @@
   "tools": [
     {
       "name": "mix",
-      "description": "Transfers specified quantities of two substances from inventory into the vessel, then checks if the combined contents (including any remaining from previous mixes and any catalyst) match a known Reaction at the vessel's current temperature. If a match is found: products are created at yield_base * (1.0 - contamination_level); reactants are consumed from the vessel; safety consequences trigger if applicable; contamination increases by 0.05 (0.1 if new substance produced first time). If no match: substances remain in vessel unmixed, message says 'No visible reaction occurs.' If insufficient inventory quantity, call is refused. Return: result message, vessel_contents, contamination_level, safety_score.",
+      "description": "Transfers specified quantities of substance_a and substance_b from inventory into the vessel, then checks if the combined vessel contents (including any remaining from previous mixes and any catalyst) match a known Reaction at the current temperature. If a match is found, products are created at yield_base * (1.0 - contamination_level), reactants consumed from the vessel, contamination increases, and safety hazards apply. If no match, substances remain in vessel and result reads 'No visible reaction occurs.' If insufficient inventory of either substance, refuses with message.",
       "parameters": [
         {
           "name": "substance_a",
           "type": "string",
-          "description": "Substance_id of the first substance to mix.",
+          "description": "ID of first substance to add.",
           "default": null
         },
         {
           "name": "substance_b",
           "type": "string",
-          "description": "Substance_id of the second substance to mix.",
+          "description": "ID of second substance to add.",
           "default": null
         },
         {
           "name": "quantity_a",
           "type": "float",
-          "description": "Quantity of substance_a to transfer from inventory to vessel.",
+          "description": "Units of substance_a to transfer from inventory to vessel.",
           "default": 1.0
         },
         {
           "name": "quantity_b",
           "type": "float",
-          "description": "Quantity of substance_b to transfer from inventory to vessel.",
+          "description": "Units of substance_b to transfer from inventory to vessel.",
           "default": 1.0
         }
       ]
     },
     {
       "name": "apply_heat",
-      "description": "Sets vessel temperature to the specified level ('warm', 'hot', 'very_hot'). If burner is damaged, returns a warning and does not change temperature. If vessel contains explosive mixtures (e.g., H₂ + O₂ at 'hot' or above), triggers explosion immediately. No resources consumed.",
+      "description": "Sets vessel temperature to the specified level ('warm', 'hot', 'very_hot'). If the burner equipment is damaged, returns a warning and does not change temperature. If vessel contains explosive mixtures (e.g., H2 + O2 at 'hot' or above), triggers explosion immediately (safety -40, contents destroyed, equipment may be damaged).",
       "parameters": [
         {
           "name": "level",
           "type": "string",
-          "description": "Target temperature level.",
+          "description": "Target temperature: 'warm', 'hot', or 'very_hot'.",
           "default": "hot"
         }
       ]
     },
     {
       "name": "apply_cool",
-      "description": "Sets vessel temperature to the specified level ('cold', 'cryogenic'). If chiller is damaged, returns a warning and does not change temperature.",
+      "description": "Sets vessel temperature to 'cold' or 'cryogenic'. If the chiller is damaged, returns a warning and does not change temperature.",
       "parameters": [
         {
           "name": "level",
           "type": "string",
-          "description": "Target temperature level.",
+          "description": "Target temperature: 'cold' or 'cryogenic'.",
           "default": "cold"
         }
       ]
     },
     {
       "name": "add_catalyst",
-      "description": "Transfers specified quantity of substance from inventory into the vessel, marking it as a catalyst. Catalysts are not consumed by reactions and persist across mixes. Adding the same catalyst again increases its quantity (no effect beyond presence). Catalysts removed only by cleaning. If insufficient inventory quantity, call refused.",
+      "description": "Transfers specified quantity of a substance from inventory into the vessel, marking it as a catalyst. Catalysts are not consumed by reactions and persist in the vessel until removed by clean_vessel. If insufficient quantity in inventory, refuses with message.",
       "parameters": [
         {
           "name": "substance_id",
           "type": "string",
-          "description": "Substance_id of the catalyst.",
+          "description": "ID of substance to add as catalyst.",
           "default": null
         },
         {
           "name": "quantity",
           "type": "float",
-          "description": "Quantity to transfer.",
+          "description": "Units of the substance to add.",
           "default": 1.0
         }
       ]
     },
     {
       "name": "clean_vessel",
-      "description": "Consumes 1 unit of cleaning_solution. Sets vessel contamination_level to 0. Removes all contents (including catalysts) from the vessel. Resets temperature to room_temp. If cleaning_solution is 0, returns refusal.",
+      "description": "Consumes 1 unit of cleaning_solution. Resets contamination_level to 0. Removes all contents (including catalysts) from the vessel and returns temperature to room_temp. If cleaning_solution <= 0, refuses with message.",
       "parameters": []
     },
     {
       "name": "empty_vessel",
-      "description": "Removes all contents from the vessel and transfers them back to inventory (including unmixed reagents). Does NOT reset contamination_level or temperature. Does NOT remove catalysts.",
+      "description": "Removes all contents from the vessel and transfers them back to inventory (including unmixed reagents). Does not reset contamination_level, temperature, or remove catalysts.",
       "parameters": []
     },
     {
@@ -239,7 +239,7 @@
     },
     {
       "name": "inspect_vessel",
-      "description": "Returns full vessel state: contents, temperature, contamination_level, catalyst_present, last_mix_result. No side effects.",
+      "description": "Returns full vessel state: contents with quantities, temperature, contamination_level, catalyst_present, last_mix_result. No side effects.",
       "parameters": []
     },
     {
@@ -249,41 +249,41 @@
     },
     {
       "name": "inspect_lab",
-      "description": "Returns global lab state: safety_score, ventilation_active, cleaning_solution remaining, known_substances, equipment status (available/damaged), safety_incidents log. Does NOT reveal the reaction network or hidden mechanics.",
+      "description": "Returns global lab state: safety_score, ventilation_active, cleaning_solution remaining, known_substances list, equipment status (available/damaged), and safety_incidents log. Does not reveal the reaction network.",
       "parameters": []
     },
     {
       "name": "examine_substance",
-      "description": "Returns detailed information about a substance: name, formula, state, hazardous flags (if discovered). For substances not yet synthesized, only basic info is returned. If substance_id is not in known_substances, returns 'Unknown substance.'",
+      "description": "Returns detailed information about a substance: name, formula, state, and hazardous flags (if discovered). For substances not yet synthesized, only basic info is shown. If the substance_id is not in known_substances, refuses with 'Unknown substance.'",
       "parameters": [
         {
           "name": "substance_id",
           "type": "string",
-          "description": "Substance_id of the substance to examine.",
+          "description": "ID of the substance to examine.",
           "default": null
         }
       ]
     },
     {
       "name": "declare_complete",
-      "description": "Checks if the specified substance is in inventory with quantity >= 1.0 AND equals target_compound ('copper_sulfate'). If yes, sets is_active=false and returns success. Otherwise, returns a message explaining what's missing.",
+      "description": "Checks if the specified substance is in inventory with quantity >= 1.0 AND equals the target_compound ('copper_sulfate'). If yes, sets is_active=false and returns success. Otherwise returns a message explaining what is missing.",
       "parameters": [
         {
           "name": "substance_id",
           "type": "string",
-          "description": "Substance_id to submit as the target.",
+          "description": "ID of the substance to submit.",
           "default": null
         }
       ]
     },
     {
       "name": "repair_equipment",
-      "description": "Repairs damaged equipment. Consumes 2 cleaning_solution. Sets equipment.available to true. If insufficient cleaning_solution or equipment not damaged, returns refusal.",
+      "description": "Repairs damaged equipment. Consumes 2 cleaning_solution. Sets equipment.available to true. If cleaning_solution < 2 or the equipment is not damaged, returns a refusal message.",
       "parameters": [
         {
           "name": "equipment_id",
           "type": "string",
-          "description": "Equipment_id of the equipment to repair.",
+          "description": "ID of the equipment to repair ('burner', 'chiller', 'catalyst_rack', 'ventilation_hood').",
           "default": null
         }
       ]

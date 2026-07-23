@@ -1,0 +1,603 @@
+{
+  "name": "TheLineKitchen",
+  "description": "A professional kitchen management environment where the assistant acts as Executive Chef during dinner service. The kitchen has four stations (Grill, Sauté, Fry, Cold Prep) with equipment that has hidden calibration drift, carryover cooking effects, ingredient flavor compatibility networks, mise en place spoilage rates, and station capacity bottlenecks. The assistant must prep ingredients, cook items, and assemble plates while discovering hidden mechanics through systematic experimentation.",
+  "domain": "hospitality",
+  "entities": [
+    {
+      "name": "Kitchen",
+      "fields": [
+        {
+          "name": "kitchen_id",
+          "type": "string",
+          "description": "Fixed identifier."
+        },
+        {
+          "name": "phase",
+          "type": "string",
+          "description": "Current phase: 'prep', 'service', or 'closed'. Advances via start_service() and end_service()."
+        },
+        {
+          "name": "tick",
+          "type": "integer",
+          "description": "Discrete time counter. Incremented by advance_time(). Max 60 ticks per service."
+        },
+        {
+          "name": "reputation",
+          "type": "float",
+          "description": "Running reputation score (0–100). Visible only as a qualitative band via get_kitchen_status(). Decreases with low-quality plates or order errors."
+        },
+        {
+          "name": "service_tickets_handled",
+          "type": "integer",
+          "description": "Count of tickets fully served."
+        },
+        {
+          "name": "total_quality_score",
+          "type": "float",
+          "description": "Sum of all dish quality scores across the service."
+        },
+        {
+          "name": "ticket_queue",
+          "type": "list",
+          "description": "List of OrderTicket IDs awaiting attention."
+        },
+        {
+          "name": "active_tickets",
+          "type": "list",
+          "description": "Tickets currently being worked on."
+        },
+        {
+          "name": "completed_tickets",
+          "type": "list",
+          "description": "Tickets fully served."
+        },
+        {
+          "name": "cook_skill",
+          "type": "integer",
+          "description": "Overall kitchen crew skill level (1–5). Fixed per session."
+        },
+        {
+          "name": "notes",
+          "type": "list",
+          "description": "Free-text notes recorded by the assistant via record_note()."
+        }
+      ]
+    },
+    {
+      "name": "Station",
+      "fields": [
+        {
+          "name": "station_id",
+          "type": "string",
+          "description": "One of 'grill', 'saute', 'fry', 'cold_prep'."
+        },
+        {
+          "name": "equipment",
+          "type": "Equipment",
+          "description": "The Equipment object at this station."
+        },
+        {
+          "name": "mise_en_place",
+          "type": "list",
+          "description": "List of MiseEnPlace objects currently at this station."
+        },
+        {
+          "name": "current_load",
+          "type": "integer",
+          "description": "Number of items currently being cooked at this station."
+        },
+        {
+          "name": "max_capacity",
+          "type": "integer",
+          "description": "Maximum concurrent items this station can handle. HIDDEN: Grill=3, Sauté=4, Fry=2, Cold Prep=3. Overloading extends cook times."
+        },
+        {
+          "name": "active_items",
+          "type": "list",
+          "description": "List of dicts {item_name, recipe_name, start_tick, target_temp, current_temp} representing items being cooked."
+        }
+      ]
+    },
+    {
+      "name": "Equipment",
+      "fields": [
+        {
+          "name": "equip_id",
+          "type": "string",
+          "description": "e.g., 'grill_range', 'saute_range', 'deep_fryer', 'prep_table'."
+        },
+        {
+          "name": "station",
+          "type": "string",
+          "description": "Station this equipment belongs to."
+        },
+        {
+          "name": "type",
+          "type": "string",
+          "description": "One of 'range', 'grill', 'fryer', 'flat_top', 'cold_table'."
+        },
+        {
+          "name": "heat_zones",
+          "type": "dict",
+          "description": "Mapping of zone names to {'set_temp': float, 'actual_temp': float (HIDDEN), 'calibration_offset': float (HIDDEN, -50 to +50), 'temp_stability': float (HIDDEN, 0.0–1.0)}. actual_temp = set_temp + offset. Stability affects temperature oscillation."
+        },
+        {
+          "name": "usage_counter",
+          "type": "integer",
+          "description": "Total ticks this equipment has been actively used."
+        },
+        {
+          "name": "needs_maintenance",
+          "type": "boolean",
+          "description": "HIDDEN. Becomes true when usage_counter exceeds hidden threshold (40–60). When true, calibration_offset doubles and temp_stability halves."
+        },
+        {
+          "name": "oil_quality",
+          "type": "float",
+          "description": "HIDDEN, only relevant for fryer. Starts at 1.0, decreases per batch fried. Below 0.5 penalizes fried food quality. Visible only qualitatively via get_oil_quality()."
+        }
+      ]
+    },
+    {
+      "name": "Ingredient",
+      "fields": [
+        {
+          "name": "name",
+          "type": "string",
+          "description": "e.g., 'ribeye_steak', 'mixed_greens'."
+        },
+        {
+          "name": "category",
+          "type": "string",
+          "description": "One of 'protein', 'vegetable', 'dairy', 'grain', 'spice', 'sauce', 'oil'."
+        },
+        {
+          "name": "base_freshness_decay",
+          "type": "float",
+          "description": "HIDDEN. Quality points lost per tick when prepped as mise en place. Range 0.5–5.0."
+        },
+        {
+          "name": "storage",
+          "type": "string",
+          "description": "One of 'dry', 'cold', 'frozen'."
+        },
+        {
+          "name": "flavor_compounds",
+          "type": "list",
+          "description": "HIDDEN. List of flavor compound IDs (strings) this ingredient contains. Never directly revealed."
+        },
+        {
+          "name": "size_class",
+          "type": "string",
+          "description": "HIDDEN. One of 'small', 'medium', 'large'. Determines carryover cooking magnitude."
+        },
+        {
+          "name": "target_doneness_temp",
+          "type": "dict",
+          "description": "HIDDEN. Maps doneness levels to target internal temperatures in °F. Only for proteins."
+        },
+        {
+          "name": "visible_description",
+          "type": "string",
+          "description": "Qualitative description visible via inspect_ingredient()."
+        }
+      ]
+    },
+    {
+      "name": "MiseEnPlace",
+      "fields": [
+        {
+          "name": "batch_id",
+          "type": "string",
+          "description": "Auto-generated UUID."
+        },
+        {
+          "name": "ingredient_name",
+          "type": "string",
+          "description": "Name of the ingredient this batch was made from."
+        },
+        {
+          "name": "quantity",
+          "type": "float",
+          "description": "Units available (0.1–10.0)."
+        },
+        {
+          "name": "prep_tick",
+          "type": "integer",
+          "description": "Kitchen tick when this batch was prepped."
+        },
+        {
+          "name": "freshness",
+          "type": "float",
+          "description": "HIDDEN numeric value (0.0–1.0). Starts at 1.0, decays each tick. Visible qualitatively via inspect_station(). Below 0.3 applies quality penalty; below 0.1 is spoiled."
+        },
+        {
+          "name": "storage_condition",
+          "type": "string",
+          "description": "One of 'station' (room temp, decay ×2) or 'reach_in' (refrigerated, decay ×0.5)."
+        }
+      ]
+    },
+    {
+      "name": "Recipe",
+      "fields": [
+        {
+          "name": "name",
+          "type": "string",
+          "description": "e.g., 'Grilled Ribeye', 'Caesar Salad'."
+        },
+        {
+          "name": "station",
+          "type": "string",
+          "description": "Primary station: 'grill', 'saute', 'fry', 'cold_prep'."
+        },
+        {
+          "name": "ingredients",
+          "type": "list",
+          "description": "List of {ingredient_name, quantity} dicts."
+        },
+        {
+          "name": "base_prep_time",
+          "type": "integer",
+          "description": "Visible ticks needed to prep this recipe via prep_recipe()."
+        },
+        {
+          "name": "base_cook_time",
+          "type": "integer",
+          "description": "HIDDEN. Ticks needed to cook this recipe. Must be inferred."
+        },
+        {
+          "name": "cook_method",
+          "type": "string",
+          "description": "One of 'grill', 'pan_sear', 'deep_fry', 'assemble'. Visible."
+        },
+        {
+          "name": "target_temp",
+          "type": "float",
+          "description": "HIDDEN target internal temperature for proteins."
+        },
+        {
+          "name": "flavor_synergy_score",
+          "type": "float",
+          "description": "HIDDEN. Multiplier (0.0–1.5) based on shared flavor compounds among ingredients."
+        },
+        {
+          "name": "flavor_clash_penalty",
+          "type": "float",
+          "description": "HIDDEN. Penalty multiplier (0.0–0.5) for clashing ingredient combinations."
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "Visible description of the dish."
+        }
+      ]
+    },
+    {
+      "name": "OrderTicket",
+      "fields": [
+        {
+          "name": "ticket_id",
+          "type": "string",
+          "description": "e.g., 'T-001'."
+        },
+        {
+          "name": "table_id",
+          "type": "string",
+          "description": "e.g., 'Table-4'."
+        },
+        {
+          "name": "arrival_tick",
+          "type": "integer",
+          "description": "Tick when this ticket arrived."
+        },
+        {
+          "name": "items",
+          "type": "list",
+          "description": "List of {item_name, recipe_name, station, modifiers, status} dicts."
+        },
+        {
+          "name": "courses",
+          "type": "list",
+          "description": "Ordered list of course groups with course number and items."
+        },
+        {
+          "name": "customer_patience",
+          "type": "integer",
+          "description": "HIDDEN. Max ticks this table will wait total (15–25). Exceeding causes ticket auto-failure."
+        },
+        {
+          "name": "wait_time",
+          "type": "integer",
+          "description": "Total ticks since arrival. Incremented each advance_time()."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "One of 'pending', 'in_progress', 'ready', 'served'."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "get_kitchen_status",
+      "description": "Returns current kitchen state: phase, tick, reputation band, ticket_queue IDs, active_tickets summary, completed_tickets count, and station list with current_load and mise_en_place counts. No side effects.",
+      "parameters": []
+    },
+    {
+      "name": "inspect_station",
+      "description": "Returns station details: station_id, current_load, max_capacity (visible integer), equipment type and set temperatures per zone, list of mise_en_place batches with qualitative freshness bands, and active_items summaries.",
+      "parameters": [
+        {
+          "name": "station_id",
+          "type": "string",
+          "description": "Station identifier: 'grill', 'saute', 'fry', 'cold_prep'.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "inspect_equipment",
+      "description": "Returns equipment specs: station, type, heat_zones (names and set_temp), usage_counter, and qualitative calibration note ('seems accurate', 'might be slightly off', 'runs noticeably hot or cold').",
+      "parameters": [
+        {
+          "name": "equip_id",
+          "type": "string",
+          "description": "Equipment identifier, e.g., 'grill_range'.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "inspect_ingredient",
+      "description": "Returns visible fields: name, category, storage, qualitative description, and a sensory hint about its flavor character. Does NOT reveal flavor_compounds, size_class, base_freshness_decay, or target_doneness_temp.",
+      "parameters": [
+        {
+          "name": "ingredient_name",
+          "type": "string",
+          "description": "Ingredient name, e.g., 'ribeye_steak'.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "inspect_recipe",
+      "description": "Returns recipe: name, station, ingredients list with quantities, base_prep_time, cook_method, and description. Does NOT reveal base_cook_time, target_temp, flavor_synergy_score, or flavor_clash_penalty.",
+      "parameters": [
+        {
+          "name": "recipe_name",
+          "type": "string",
+          "description": "Recipe name, e.g., 'Grilled Ribeye'.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "prep_ingredient",
+      "description": "Creates a MiseEnPlace batch of the named ingredient at the specified station with given quantity and storage condition. Reduces pantry stock. Returns batch_id and confirmation. Incurs an implicit time cost.",
+      "parameters": [
+        {
+          "name": "ingredient_name",
+          "type": "string",
+          "description": "Ingredient to prep.",
+          "default": null
+        },
+        {
+          "name": "station_id",
+          "type": "string",
+          "description": "Target station.",
+          "default": null
+        },
+        {
+          "name": "quantity",
+          "type": "float",
+          "description": "Units to prep.",
+          "default": 1.0
+        },
+        {
+          "name": "storage",
+          "type": "string",
+          "description": "Either 'station' (room temp) or 'reach_in' (refrigerated).",
+          "default": "station"
+        }
+      ]
+    },
+    {
+      "name": "set_equipment_temp",
+      "description": "Sets the set_temp for the specified zone. Returns confirmation with zone name and set temperature. Does NOT return actual_temp (which differs due to hidden calibration offset).",
+      "parameters": [
+        {
+          "name": "equip_id",
+          "type": "string",
+          "description": "Equipment identifier.",
+          "default": null
+        },
+        {
+          "name": "zone",
+          "type": "string",
+          "description": "Zone name, e.g., 'left' for grill_range.",
+          "default": null
+        },
+        {
+          "name": "temperature",
+          "type": "float",
+          "description": "Target temperature in °F (100–500 for heated, 0 for cold).",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "fire_item",
+      "description": "Starts cooking the specified item at the specified station. Creates an active_items entry. Increments station current_load. If current_load exceeds hidden max_capacity, a note appears: 'The station is getting crowded.' Returns confirmation with estimated cook time range.",
+      "parameters": [
+        {
+          "name": "ticket_id",
+          "type": "string",
+          "description": "OrderTicket ID containing this item.",
+          "default": null
+        },
+        {
+          "name": "item_name",
+          "type": "string",
+          "description": "Name of the menu item as listed on the ticket.",
+          "default": null
+        },
+        {
+          "name": "station_id",
+          "type": "string",
+          "description": "Station to cook at.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "check_item",
+      "description": "Returns current internal temperature and qualitative doneness description for an item being cooked. For proteins, descriptions range from 'still cool inside' to 'above target'. For non-proteins, 'not ready' / 'almost ready' / 'ready' / 'overcooked'. No side effects.",
+      "parameters": [
+        {
+          "name": "item_name",
+          "type": "string",
+          "description": "Name of the item.",
+          "default": null
+        },
+        {
+          "name": "station_id",
+          "type": "string",
+          "description": "Station where the item is cooking.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "remove_from_heat",
+      "description": "Removes the item from the heat source. The item's temperature continues to rise (carryover cooking) for up to 2 ticks. Returns confirmation with current_temp and a note: 'The item continues to cook as it rests.'",
+      "parameters": [
+        {
+          "name": "item_name",
+          "type": "string",
+          "description": "Name of the item.",
+          "default": null
+        },
+        {
+          "name": "station_id",
+          "type": "string",
+          "description": "Station where the item is cooking.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "plate_item",
+      "description": "Plates the item, finalizing its cooking. Computes quality score (0–10) based on temperature accuracy, ingredient freshness, equipment accuracy, flavor synergy/clash, and doneness match. Returns quality score and qualitative description. Removes item from active_items and decrements station load.",
+      "parameters": [
+        {
+          "name": "item_name",
+          "type": "string",
+          "description": "Name of the item to plate.",
+          "default": null
+        },
+        {
+          "name": "station_id",
+          "type": "string",
+          "description": "Station where the item is.",
+          "default": null
+        },
+        {
+          "name": "doneness",
+          "type": "string",
+          "description": "Optional for proteins: 'rare', 'medium_rare', 'medium', 'well'.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "serve_ticket",
+      "description": "Serves all plated items on a ticket. Computes final ticket quality (average item scores minus wait-time penalty beyond customer patience). Updates reputation. Returns table satisfaction rating: 'delighted', 'satisfied', 'unimpressed', 'disappointed'.",
+      "parameters": [
+        {
+          "name": "ticket_id",
+          "type": "string",
+          "description": "OrderTicket ID to serve.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "get_oil_quality",
+      "description": "Returns qualitative oil quality band: 'pristine', 'good', 'decent', 'dark', 'acrid'. Only meaningful for the deep_fryer.",
+      "parameters": [
+        {
+          "name": "equip_id",
+          "type": "string",
+          "description": "Equipment identifier.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "change_oil",
+      "description": "Replaces fryer oil, resetting oil_quality to 1.0. Costs 1 tick (advance_time cannot be called immediately after). Returns confirmation.",
+      "parameters": [
+        {
+          "name": "equip_id",
+          "type": "string",
+          "description": "Equipment identifier.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "advance_time",
+      "description": "Advances the kitchen clock by 1–3 ticks. During each tick: cooking progression (items heat toward actual_temp), carryover decay, mise en place freshness decay, equipment drift, station overload penalties, new ticket arrivals (during service), wait time accumulation, and overcooking checks. Returns a narrative summary of events.",
+      "parameters": [
+        {
+          "name": "ticks",
+          "type": "integer",
+          "description": "Number of ticks to advance (1–3).",
+          "default": 1
+        }
+      ]
+    },
+    {
+      "name": "start_service",
+      "description": "Transitions kitchen from 'prep' to 'service' phase. First advance_time() after this brings in the first ticket. Returns confirmation.",
+      "parameters": []
+    },
+    {
+      "name": "end_service",
+      "description": "Ends service phase. No new tickets arrive. Once all active tickets are cleared, transitions to 'closed'. Returns final report: total tickets handled, average quality, final reputation.",
+      "parameters": []
+    },
+    {
+      "name": "get_flavor_hint",
+      "description": "Returns a qualitative hint about whether two ingredients might pair well together. Possible returns: 'These share some aromatic notes — they could work well together.' (shared compounds), 'These have contrasting profiles — an adventurous combination.' (no significant overlap), 'The flavors of these might compete on the palate.' (known clash).",
+      "parameters": [
+        {
+          "name": "ingredient_name_1",
+          "type": "string",
+          "description": "First ingredient.",
+          "default": null
+        },
+        {
+          "name": "ingredient_name_2",
+          "type": "string",
+          "description": "Second ingredient.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "record_note",
+      "description": "Appends free-text to the kitchen notes list. Not interpreted by any tool. Always succeeds. Returns 'Note recorded.'",
+      "parameters": [
+        {
+          "name": "note_text",
+          "type": "string",
+          "description": "Text to record.",
+          "default": null
+        }
+      ]
+    }
+  ]
+}

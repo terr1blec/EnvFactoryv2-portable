@@ -37,29 +37,62 @@ class ToolParser(ABC):
         """"Format tool responses."""
         raise NotImplementedError
 
+    @staticmethod
+    def _normalize_responses(responses: list) -> list:
+        """Normalize tool responses to result strings."""
+        return [r.get("result", "") if isinstance(r, dict) else r for r in responses]
+
+    def strip_tool_calls(self, text: str) -> str:
+        """Remove tool-call markup from text, keeping only the natural-language content."""
+        if not text:
+            return ""
+        pattern = re.escape(self.tool_call_start_token) + r".*?" + re.escape(self.tool_call_end_token)
+        return re.sub(pattern, "", text, flags=re.DOTALL).strip()
+
+    def count_tool_call_attempts(self, text: str) -> int:
+        """Count tool-call attempts in text, parseable or not."""
+        return text.count(self.tool_call_start_token)
+
     def reconstruct_trajectory(self, text: str, tools: list = None) -> list:
         """Reconstruct the tool-calling trajectory from text."""
         start, end = self.tool_response_start_token, self.tool_response_end_token
+        response_regex = None
         if start and end:
-            parts = re.split(re.escape(start) + r"(.*?)" + re.escape(end), text, flags=re.DOTALL)
-        else:
-            parts = [text]
+            opener = re.escape(start[:-1]) + r"([^>]*)>" if start.endswith(">") else re.escape(start) + r"()"
+            response_regex = re.compile(opener + r"(.*?)" + re.escape(end), re.DOTALL)
 
         trajectory = []
-        for index, part in enumerate(parts):
-            segment = part.strip()
-            if index % 2:  # tool-response payload
-                if trajectory and trajectory[-1]["role"] == "tool_response":
-                    trajectory[-1]["content"].append(segment)
-                else:
-                    trajectory.append({"role": "tool_response", "content": [segment]})
-            elif segment:  # assistant / tool_call text
-                calls = self.extract_tool_calls(segment, tools)
-                if calls:
-                    content = [{"name": c.name, "arguments": c.arguments} for c in calls]
-                    trajectory.append({"role": "tool_call", "content": content})
-                else:
-                    trajectory.append({"role": "assistant", "content": segment})
+
+        def append_assistant(segment: str) -> None:
+            segment = segment.strip()
+            if not segment:
+                return
+            calls = self.extract_tool_calls(segment, tools)
+            trajectory.append({
+                "role": "assistant",
+                "content": self.strip_tool_calls(segment) if calls else segment,
+                "reasoning_content": "",
+                "tools": [{"name": c.name, "arguments": c.arguments} for c in calls] or None,
+            })
+
+        pos = 0
+        for m in (response_regex.finditer(text) if response_regex else []):
+            append_assistant(text[pos:m.start()])
+            name = re.search(r'name="([^"]*)"', m.group(1) or "")
+            response = {"name": name.group(1) if name else "", "result": m.group(2).strip()}
+            if trajectory and trajectory[-1]["role"] == "tool":
+                trajectory[-1]["tools"].append(response)
+            else:
+                trajectory.append({"role": "tool", "content": "", "tools": [response]})
+            # The wire is name-blind: backfill the name positionally from the preceding
+            # assistant turn's calls (the name="..." attribute only appears in old logs)
+            if not response["name"] and len(trajectory) >= 2 and trajectory[-2]["role"] == "assistant":
+                calls = trajectory[-2].get("tools") or []
+                idx = len(trajectory[-1]["tools"]) - 1
+                if idx < len(calls):
+                    response["name"] = calls[idx].get("name", "")
+            pos = m.end()
+        append_assistant(text[pos:])
         return trajectory
 
     def is_tool_call_attempt(self, text: str) -> bool:
@@ -100,7 +133,10 @@ class Qwen3ToolParser(ToolParser):
         return tool_calls
 
     def format_tool_responses(self, responses: list) -> str:
-        return "\n".join(f"<tool_response>\n{r}\n</tool_response>" for r in responses)
+        return "\n".join(
+            f"<tool_response>\n{result}\n</tool_response>"
+            for result in self._normalize_responses(responses)
+        )
 
 
 class DeepSeek_V4ToolParser(ToolParser):
@@ -178,7 +214,19 @@ class DeepSeek_V4ToolParser(ToolParser):
         return tool_calls
 
     def format_tool_responses(self, responses: list) -> str:
-        return "\n".join(f"<tool_result>{r}</tool_result>" for r in responses)
+        return "\n".join(
+            f"<tool_result>{result}</tool_result>"
+            for result in self._normalize_responses(responses)
+        )
+
+    def strip_tool_calls(self, text: str) -> str:
+        # Also clean up bare <invoke> blocks and stray <tool_calls> tags outside a closed block
+        text = super().strip_tool_calls(text)
+        text = self.invoke_regex.sub("", text)
+        return re.sub(r"</?tool_calls>", "", text).strip()
+
+    def count_tool_call_attempts(self, text: str) -> int:
+        return len(re.findall(r"<invoke[\s>]", text))
 
     def is_tool_call_attempt(self, text: str) -> bool:
         return self.tool_call_start_token in text or 'invoke name="' in text
@@ -324,7 +372,13 @@ class Qwen35ToolParser(ToolParser):
         return tool_calls
 
     def format_tool_responses(self, responses: list) -> str:
-        return "\n".join(f"<tool_response>\n{r}\n</tool_response>" for r in responses)
+        return "\n".join(
+            f"<tool_response>\n{result}\n</tool_response>"
+            for result in self._normalize_responses(responses)
+        )
+
+    def count_tool_call_attempts(self, text: str) -> int:
+        return text.count("<function=")
 
 
 TOOL_PARSERS_MAPPING: dict[str, type[ToolParser]] = {

@@ -1,0 +1,506 @@
+{
+  "name": "PowerHub",
+  "description": "A smart-building energy management simulation over 7 days (168 hourly timesteps). The user manages a residential building with a 6 kW solar array, a 13.5 kWh battery, an air-source heat pump HVAC, an EV charger, and a grid connection under a time-of-use tariff. By probing meter readings, weather, and component status, the user must discover hidden rate structures, weather-dependent solar generation, battery degradation, building thermal inertia, HVAC COP variation, EV charging efficiency, and an EV owner satisfaction penalty — then operate the system to minimize total cost.",
+  "domain": "energy",
+  "entities": [
+    {
+      "name": "Building",
+      "fields": [
+        {
+          "name": "indoor_temperature",
+          "type": "float",
+          "description": "Current indoor air temperature (°C), initially 20.0. Changed each timestep by HVAC operation or natural drift toward outdoor temperature."
+        },
+        {
+          "name": "hvac_mode",
+          "type": "string",
+          "description": "HVAC operating mode: \"off\", \"heat\", or \"cool\". Set by set_thermostat."
+        },
+        {
+          "name": "hvac_setpoint",
+          "type": "float",
+          "description": "Target temperature for HVAC (°C), 16–28. Set by set_thermostat."
+        },
+        {
+          "name": "hvac_running",
+          "type": "boolean",
+          "description": "Whether the HVAC compressor is actively running this timestep. Computed from setpoint vs indoor temperature."
+        },
+        {
+          "name": "hvac_power_kw",
+          "type": "float",
+          "description": "Electrical power drawn by HVAC this timestep (kW), computed as rated_power / COP."
+        },
+        {
+          "name": "thermal_resistance",
+          "type": "float",
+          "description": "Building envelope thermal resistance in °C/kW. Fixed at 0.15. Hidden from user."
+        },
+        {
+          "name": "thermal_capacitance",
+          "type": "float",
+          "description": "Building thermal mass in kWh/°C. Fixed at 2.5. Hidden from user."
+        },
+        {
+          "name": "baseload_kw",
+          "type": "float",
+          "description": "Hourly baseload from lights and electronics (kW). Follows a hidden occupancy pattern. Visible indirectly through net import."
+        }
+      ]
+    },
+    {
+      "name": "SolarArray",
+      "fields": [
+        {
+          "name": "capacity_kw",
+          "type": "float",
+          "description": "Peak rated capacity (6.0 kW). Visible via inspect_component(\"solar\")."
+        },
+        {
+          "name": "generation_kw",
+          "type": "float",
+          "description": "Actual power output this hour (0–6 kW). Visible via get_solar_generation."
+        },
+        {
+          "name": "total_kwh_generated",
+          "type": "float",
+          "description": "Cumulative energy produced (kWh). Visible via get_solar_generation."
+        },
+        {
+          "name": "panel_tilt",
+          "type": "integer",
+          "description": "Panel tilt angle in degrees, fixed at 30."
+        },
+        {
+          "name": "panel_azimuth",
+          "type": "integer",
+          "description": "Panel azimuth (180=south-facing), fixed at 180."
+        }
+      ]
+    },
+    {
+      "name": "Battery",
+      "fields": [
+        {
+          "name": "nominal_capacity_kwh",
+          "type": "float",
+          "description": "Original capacity when new (13.5 kWh). Visible via inspect_component(\"battery\")."
+        },
+        {
+          "name": "current_capacity_kwh",
+          "type": "float",
+          "description": "Current usable capacity after degradation (kWh). Visible as the numerator in the get_battery_status string."
+        },
+        {
+          "name": "state_of_charge",
+          "type": "float",
+          "description": "Fraction of current capacity (0–1). Visible via get_battery_status."
+        },
+        {
+          "name": "soc_kwh",
+          "type": "float",
+          "description": "Absolute stored energy (kWh). Computed from state_of_charge × current_capacity."
+        },
+        {
+          "name": "charge_power_kw",
+          "type": "float",
+          "description": "Charge/discharge power set for the next timestep (positive=charging, negative=discharging). Set by set_battery_power."
+        },
+        {
+          "name": "total_cycles",
+          "type": "float",
+          "description": "Cumulative equivalent full cycles. Incremented each timestep as |discharge_kwh| / current_capacity × 0.5. Visible as integer via get_battery_status."
+        },
+        {
+          "name": "degradation_factor",
+          "type": "float",
+          "description": "Multiplier on capacity (0.6–1.0). Updated after each full cycle equivalent based on depth of discharge. Hidden."
+        },
+        {
+          "name": "round_trip_efficiency",
+          "type": "float",
+          "description": "Round-trip efficiency (0.90). Visible via inspect_component(\"battery\")."
+        },
+        {
+          "name": "max_charge_rate",
+          "type": "float",
+          "description": "Maximum charge power (5.0 kW). Visible via inspect_component(\"battery\")."
+        },
+        {
+          "name": "max_discharge_rate",
+          "type": "float",
+          "description": "Maximum discharge power (5.0 kW). Visible via inspect_component(\"battery\")."
+        }
+      ]
+    },
+    {
+      "name": "HVAC",
+      "fields": [
+        {
+          "name": "type",
+          "type": "string",
+          "description": "Type of HVAC system: \"heat_pump\". Visible via inspect_component(\"hvac\")."
+        },
+        {
+          "name": "rated_power_kw",
+          "type": "float",
+          "description": "Compressor rated electrical input (4.5 kW). Visible via inspect_component(\"hvac\")."
+        },
+        {
+          "name": "cop_heating",
+          "type": "float",
+          "description": "Coefficient of performance in heating mode. Computed from outdoor temperature (hidden formula). Hidden."
+        },
+        {
+          "name": "cop_cooling",
+          "type": "float",
+          "description": "Coefficient of performance in cooling mode. Computed from outdoor temperature (hidden formula). Hidden."
+        },
+        {
+          "name": "runtime_hours",
+          "type": "integer",
+          "description": "Cumulative runtime hours since last compressor-off cycle >30 min. Hidden. Used for COP degradation."
+        },
+        {
+          "name": "min_off_hours",
+          "type": "integer",
+          "description": "Minimum hours HVAC must remain off after cycling (compressor protection). Fixed at 1. Enforced by set_thermostat."
+        }
+      ]
+    },
+    {
+      "name": "EVCharger",
+      "fields": [
+        {
+          "name": "connected",
+          "type": "boolean",
+          "description": "Whether the EV is plugged in. Follows hidden occupancy schedule. Visible via get_ev_status."
+        },
+        {
+          "name": "charge_power_kw",
+          "type": "float",
+          "description": "Power drawn for EV charging (0–7.2 kW). Set by charge_ev. Visible via get_ev_status."
+        },
+        {
+          "name": "battery_size_kwh",
+          "type": "float",
+          "description": "EV battery capacity (60 kWh). Fixed."
+        },
+        {
+          "name": "ev_soc",
+          "type": "float",
+          "description": "EV state of charge fraction (0–1). Visible via get_ev_status."
+        },
+        {
+          "name": "charging_efficiency",
+          "type": "float",
+          "description": "Charging efficiency (hidden): 0.85 at 7.2 kW, 0.92 at 3.6 kW. Discoverable by comparing grid draw to SOC increase."
+        },
+        {
+          "name": "target_soc",
+          "type": "float",
+          "description": "Target SOC by departure (owner's preference, hidden). Departure below 80% triggers satisfaction penalty."
+        }
+      ]
+    },
+    {
+      "name": "GridConnection",
+      "fields": [
+        {
+          "name": "import_kwh",
+          "type": "float",
+          "description": "Cumulative energy imported from grid (kWh). Visible via get_meter_reading."
+        },
+        {
+          "name": "export_kwh",
+          "type": "float",
+          "description": "Cumulative energy exported to grid (kWh). Visible via get_meter_reading."
+        },
+        {
+          "name": "net_cost",
+          "type": "float",
+          "description": "Cumulative net cost from energy flows (import cost minus export credits). Visible via get_meter_reading."
+        },
+        {
+          "name": "demand_peak_kw",
+          "type": "float",
+          "description": "Highest single-hour net import observed so far (kW). Visible via get_meter_reading."
+        },
+        {
+          "name": "current_hour",
+          "type": "integer",
+          "description": "Current hour of day (0–23). Visible via get_building_status and advance_time summary."
+        },
+        {
+          "name": "current_day",
+          "type": "integer",
+          "description": "Current simulation day (1–7). Visible via get_building_status and advance_time summary."
+        },
+        {
+          "name": "season",
+          "type": "string",
+          "description": "Season (\"summer\" or \"winter\"). Fixed to \"summer\" for this simulation. Visible via get_building_status."
+        }
+      ]
+    },
+    {
+      "name": "UtilityRate",
+      "fields": [
+        {
+          "name": "peak_hours_start",
+          "type": "integer",
+          "description": "Start hour of peak period (16). Hidden."
+        },
+        {
+          "name": "peak_hours_end",
+          "type": "integer",
+          "description": "End hour of peak period (21). Hidden."
+        },
+        {
+          "name": "peak_rate_per_kwh",
+          "type": "float",
+          "description": "Import rate during peak hours ($0.52 in summer). Hidden."
+        },
+        {
+          "name": "offpeak_rate_per_kwh",
+          "type": "float",
+          "description": "Import rate during off-peak hours ($0.40 in summer). Hidden."
+        },
+        {
+          "name": "export_credit_rate",
+          "type": "float",
+          "description": "Credit per kWh exported ($0.35 in summer). Hidden."
+        },
+        {
+          "name": "critical_peak_hours",
+          "type": "list",
+          "description": "Hours of critical peak events (list of {day, start_hour, end_hour}) when triggered. Hidden."
+        },
+        {
+          "name": "demand_charge_per_kw",
+          "type": "float",
+          "description": "Monthly demand charge per kW of peak import ($15). Hidden."
+        },
+        {
+          "name": "current_period",
+          "type": "string",
+          "description": "Label of current rate period (\"peak\", \"off-peak\", or \"critical_peak\"). Visible via get_rate_info."
+        },
+        {
+          "name": "current_rate",
+          "type": "float",
+          "description": "Current per-kWh import rate. Visible via get_rate_info."
+        }
+      ]
+    },
+    {
+      "name": "Weather",
+      "fields": [
+        {
+          "name": "temperature",
+          "type": "float",
+          "description": "Outdoor temperature (°C). Visible via get_weather."
+        },
+        {
+          "name": "condition",
+          "type": "string",
+          "description": "Qualitative sky condition: \"clear\", \"partly_cloudy\", or \"overcast\". Visible via get_weather."
+        },
+        {
+          "name": "cloud_cover_pct",
+          "type": "integer",
+          "description": "Actual cloud cover percentage (0–100). Hidden; condition is derived from this."
+        },
+        {
+          "name": "forecast",
+          "type": "list",
+          "description": "6-hour forecast of {hour, temperature, condition}. Visible via get_weather."
+        }
+      ]
+    },
+    {
+      "name": "SmartMeter",
+      "fields": [
+        {
+          "name": "reading",
+          "type": "dict",
+          "description": "Current hour readings: {import_kwh, export_kwh, net_import_kwh, cost_incurred}. Returned by get_meter_reading."
+        },
+        {
+          "name": "hourly_log",
+          "type": "list",
+          "description": "Append-only history of hourly records: {day, hour, import, export, cost, solar_gen, hvac_kwh, battery_kwh, ev_kwh, baseload_kwh, indoor_temp, outdoor_temp}. Queryable via get_meter_history."
+        }
+      ]
+    },
+    {
+      "name": "PowerHub",
+      "fields": [
+        {
+          "name": "total_cost",
+          "type": "float",
+          "description": "Cumulative net cost (the metric to minimize). Visible via get_meter_reading."
+        },
+        {
+          "name": "demand_peak_kw",
+          "type": "float",
+          "description": "Highest hourly net import over the simulation. Used for demand charge at end."
+        },
+        {
+          "name": "ev_owner_satisfaction",
+          "type": "float",
+          "description": "Starts at 1.0. Drops by 0.2 each time EV departs with SOC < 80%. Affects final score."
+        },
+        {
+          "name": "operations_count",
+          "type": "integer",
+          "description": "Total state-changing operations performed. Not directly exposed."
+        },
+        {
+          "name": "score",
+          "type": "float",
+          "description": "Final score = -(total_cost + demand_charge) × ev_satisfaction_multiplier. Higher is better. Returned at end."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "get_building_status",
+      "description": "Returns the current building state: indoor_temperature, hvac_mode, hvac_setpoint, hvac_running, current_hour, current_day, season. No preconditions, no side effects.",
+      "parameters": []
+    },
+    {
+      "name": "get_meter_reading",
+      "description": "Returns a table of the last 24 hours (including current) with {hour, import_kwh, export_kwh, net_import_kwh, cost}. Also returns running_total_cost and demand_peak_kw. No side effects.",
+      "parameters": []
+    },
+    {
+      "name": "get_solar_generation",
+      "description": "Returns generation_kw for the current hour, total_kwh_generated cumulative, and a qualitative sky condition text. No side effects.",
+      "parameters": []
+    },
+    {
+      "name": "get_battery_status",
+      "description": "Returns state_of_charge (percentage), charge_power_kw, a string showing capacity (e.g., \"12.5 / 13.5 kWh\" where the numerator is actual usable capacity), and cumulative cycles estimate (integer). No side effects.",
+      "parameters": []
+    },
+    {
+      "name": "get_weather",
+      "description": "Returns outdoor_temperature, condition string, and a 6-hour forecast (temperature and condition). No side effects.",
+      "parameters": []
+    },
+    {
+      "name": "set_thermostat",
+      "description": "Sets hvac_mode and hvac_setpoint. Effect applies during next advance_time. If HVAC was running and turned off, a 1-hour compressor protection lock starts; turning it back on within that hour is refused with 'Compressor protection: heat pump cannot restart so soon. Please wait until next hour.'",
+      "parameters": [
+        {
+          "name": "mode",
+          "type": "string",
+          "description": "HVAC mode: \"off\", \"heat\", or \"cool\".",
+          "default": null
+        },
+        {
+          "name": "setpoint",
+          "type": "float",
+          "description": "Target indoor temperature in °C (16–28).",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "set_battery_power",
+      "description": "Sets the battery charge/discharge power for the next timestep. Positive = charging from grid/solar, negative = discharging to building loads. Refused if the requested power would cause SOC to exceed 95% or drop below 5%, with a message indicating the resulting SOC level.",
+      "parameters": [
+        {
+          "name": "power_kw",
+          "type": "float",
+          "description": "Charge/discharge power in kW, range -5.0 to 5.0.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "charge_ev",
+      "description": "Sets the EV charge rate for the next timestep. Only effective if the EV is connected. If not connected, returns a message 'EV is not connected. It will be available after [next_arrival_time].'",
+      "parameters": [
+        {
+          "name": "power_kw",
+          "type": "float",
+          "description": "EV charging power in kW, range 0.0 to 7.2.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "get_ev_status",
+      "description": "Returns whether the EV is connected, its current SOC (percentage), the next departure hour, and the current charging power. No side effects.",
+      "parameters": []
+    },
+    {
+      "name": "run_appliance",
+      "description": "Queues an appliance to run during the next timestep. Each appliance uses a fixed energy amount (dishwasher:1.5, washing_machine:0.8, dryer:2.5, water_heater:3.0 kWh). Each appliance can be run only once per day; repeated calls within the same day are refused with 'Appliance has already been run today.'",
+      "parameters": [
+        {
+          "name": "appliance",
+          "type": "string",
+          "description": "One of \"dishwasher\", \"washing_machine\", \"dryer\", \"water_heater\".",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "advance_time",
+      "description": "Advances the simulation by the given number of hours (1–24, default 1). For each intermediate hour, computes solar generation, building thermal dynamics, HVAC power, battery SOC, EV charging, net grid load, cost (based on current TOU rate period), and occupancy changes. Returns a narrative summary with key values. If a critical peak event is triggered, includes a utility alert. Also updates demand peak and EV connection status.",
+      "parameters": [
+        {
+          "name": "hours",
+          "type": "integer",
+          "description": "Number of hours to advance (1–24).",
+          "default": 1
+        }
+      ]
+    },
+    {
+      "name": "inspect_component",
+      "description": "Returns visible fields of the specified component. For 'solar': capacity_kw. For 'battery': type, nominal_capacity, max_charge_rate, max_discharge_rate, round_trip_efficiency (not current capacity or degradation). For 'hvac': type, rated_power, and a qualitative note about COP. For 'ev_charger': battery size and charging efficiency hint? Not specified. For 'grid': summary of connection. For 'building': qualitative insulation description.",
+      "parameters": [
+        {
+          "name": "component",
+          "type": "string",
+          "description": "One of 'solar', 'battery', 'hvac', 'ev_charger', 'grid', 'building'.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "get_rate_info",
+      "description": "Returns the current rate period label (\"peak\", \"off-peak\", or \"critical_peak\") and the current per-kWh import rate. Does not reveal future rates or historical rates. Calling at different hours reveals the schedule piece by piece.",
+      "parameters": []
+    },
+    {
+      "name": "get_meter_history",
+      "description": "Returns the last N hours of meter readings from the hourly_log. Each record includes day, hour, import, export, cost, solar_gen, hvac_kwh, battery_kwh, ev_kwh, baseload_kwh, indoor_temp, outdoor_temp. Default hours=24, max=168.",
+      "parameters": [
+        {
+          "name": "hours",
+          "type": "integer",
+          "description": "Number of past hours to return (1–168).",
+          "default": 24
+        }
+      ]
+    },
+    {
+      "name": "record_note",
+      "description": "Appends a free-text note to the simulation log. Not interpreted by the environment. Always succeeds.",
+      "parameters": [
+        {
+          "name": "note",
+          "type": "string",
+          "description": "Any free-form text.",
+          "default": null
+        }
+      ]
+    }
+  ]
+}

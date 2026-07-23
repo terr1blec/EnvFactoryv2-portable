@@ -1,0 +1,419 @@
+{
+  "name": "TheArbitrageDesk",
+  "description": "A multi-currency FX trading desk simulation where the agent must discover hidden market microstructure mechanics (market impact, iceberg liquidity, regime shifts, circuit breakers, margin calls) to maximize cumulative P&L through systematic trading experiments across 8 currency pairs.",
+  "domain": "finance",
+  "entities": [
+    {
+      "name": "TradingDesk",
+      "fields": [
+        {
+          "name": "desk_id",
+          "type": "string",
+          "description": "Fixed identifier always 'TheArbitrageDesk'."
+        },
+        {
+          "name": "trading_day",
+          "type": "integer",
+          "description": "Current trading day number (1–20). Incremented by advance_time()."
+        },
+        {
+          "name": "operations_today",
+          "type": "integer",
+          "description": "Number of state-changing operations performed today (max 15). Resets each day."
+        },
+        {
+          "name": "max_operations_per_day",
+          "type": "integer",
+          "description": "Fixed at 15. Once reached, most operations are refused until next day."
+        },
+        {
+          "name": "total_operations",
+          "type": "integer",
+          "description": "Cumulative count of all state-changing operations across all days."
+        },
+        {
+          "name": "market_regime",
+          "type": "string",
+          "description": "Hidden state: one of 'calm','volatile','trending','crisis'. Changes every 2-4 days or can be triggered early by extreme trading. Not returned directly."
+        },
+        {
+          "name": "halted",
+          "type": "boolean",
+          "description": "True when a circuit breaker is active. Blocks most trading operations."
+        },
+        {
+          "name": "halt_level",
+          "type": "integer",
+          "description": "1 (triggered at 7% drop), 2 (13%), or 3 (20%). Null when not halted."
+        },
+        {
+          "name": "halt_timer",
+          "type": "integer",
+          "description": "Remaining operations until halt lifts. Level1=3, Level2=5, Level3=permanent for the day."
+        },
+        {
+          "name": "daily_index_open",
+          "type": "float",
+          "description": "Market index value at today's open, set each advance_time()."
+        },
+        {
+          "name": "daily_index_current",
+          "type": "float",
+          "description": "Current market index value, updated by price impact of trades."
+        },
+        {
+          "name": "margin_used",
+          "type": "float",
+          "description": "Total USD value of borrowed funds currently deployed."
+        },
+        {
+          "name": "margin_call_active",
+          "type": "boolean",
+          "description": "True when equity drops below 30% of position maintenance margin. If not resolved in 2 ops, forced liquidation occurs."
+        }
+      ]
+    },
+    {
+      "name": "CurrencyPair",
+      "fields": [
+        {
+          "name": "symbol",
+          "type": "string",
+          "description": "Market convention symbol, e.g. 'EUR/USD'."
+        },
+        {
+          "name": "base",
+          "type": "string",
+          "description": "Base currency ISO code, e.g. 'EUR'."
+        },
+        {
+          "name": "quote",
+          "type": "string",
+          "description": "Quote currency ISO code, e.g. 'USD'."
+        },
+        {
+          "name": "bid",
+          "type": "float",
+          "description": "Current bid price (buy base, sell base? Actually bid is price market buys base at). Updated each operation and day advance. Visible via get_market_snapshot."
+        },
+        {
+          "name": "ask",
+          "type": "float",
+          "description": "Current ask price. Visible via get_market_snapshot."
+        },
+        {
+          "name": "spread_pips",
+          "type": "float",
+          "description": "(ask - bid) in pips. Visible via get_market_snapshot."
+        },
+        {
+          "name": "daily_open_bid",
+          "type": "float",
+          "description": "Bid at today's open. Set each advance_time()."
+        },
+        {
+          "name": "daily_low_bid",
+          "type": "float",
+          "description": "Lowest bid observed today."
+        },
+        {
+          "name": "daily_high_bid",
+          "type": "float",
+          "description": "Highest bid observed today."
+        },
+        {
+          "name": "volatility_factor",
+          "type": "float",
+          "description": "Multiplier on price movements. Changes with regime; not directly returned."
+        }
+      ]
+    },
+    {
+      "name": "Portfolio",
+      "fields": [
+        {
+          "name": "holdings",
+          "type": "dict",
+          "description": "Maps currency code (e.g. 'USD') to float amount held. Only USD starts at 1,000,000."
+        },
+        {
+          "name": "open_positions",
+          "type": "list",
+          "description": "List of Position objects currently held. Each Position has fields: position_id, pair, direction, volume, entry_price, entry_time, current_pnl, used_margin, stop_loss."
+        },
+        {
+          "name": "realized_pnl",
+          "type": "float",
+          "description": "Cumulative realized profit/loss in USD."
+        },
+        {
+          "name": "unrealized_pnl",
+          "type": "float",
+          "description": "Current unrealized P&L across all open positions in USD."
+        },
+        {
+          "name": "equity",
+          "type": "float",
+          "description": "Total account value: cash + position market value - margin_used."
+        },
+        {
+          "name": "max_drawdown",
+          "type": "float",
+          "description": "Peak-to-trough equity decline tracked across the session."
+        },
+        {
+          "name": "trade_log",
+          "type": "list",
+          "description": "Last 50 completed trades (pair, direction, volume, price, time, P&L)."
+        }
+      ]
+    },
+    {
+      "name": "Position",
+      "fields": [
+        {
+          "name": "position_id",
+          "type": "string",
+          "description": "Unique ID, e.g. 'POS-001'."
+        },
+        {
+          "name": "pair",
+          "type": "string",
+          "description": "Symbol of the currency pair, e.g. 'EUR/USD'."
+        },
+        {
+          "name": "direction",
+          "type": "string",
+          "description": "'long' (bought base) or 'short' (sold base)."
+        },
+        {
+          "name": "volume",
+          "type": "float",
+          "description": "Quantity in units of base currency."
+        },
+        {
+          "name": "entry_price",
+          "type": "float",
+          "description": "Price at which position was opened."
+        },
+        {
+          "name": "entry_time",
+          "type": "integer",
+          "description": "total_operations value at entry."
+        },
+        {
+          "name": "current_pnl",
+          "type": "float",
+          "description": "Current unrealized P&L for this position."
+        },
+        {
+          "name": "used_margin",
+          "type": "float",
+          "description": "USD margin locked for this position."
+        },
+        {
+          "name": "stop_loss",
+          "type": "float",
+          "description": "Optional stop-loss level, null if not set."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "get_market_snapshot",
+      "description": "Returns current bid, ask, spread_pips, daily price range, market condition label, halt status for each requested pair (or all 8 if omitted). The label is qualitative: 'normal'=calm, 'elevated volatility'=volatile, 'strong trends'=trending, 'extreme stress'=crisis. Does not consume operations or change state.",
+      "parameters": [
+        {
+          "name": "pairs",
+          "type": "list",
+          "description": "List of pair symbols (e.g. ['EUR/USD','GBP/USD']). If null/empty, returns all pairs.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "place_market_order",
+      "description": "Executes a market order immediately. Checks halt (refused if halted), daily operation budget (max 15). If insufficient funds (cash + margin), returns rejection message. Computes execution price from best bid/ask, applies slippage (regime-dependent fraction of trade size) and market impact (moves mid price adversely to trader after trade). If use_margin=true, only 50% of position value needed as cash; margin_used tracked, interest 0.01% per operation. Checks maintenance margin (30%): if equity/value_held < 30%, sets margin_call_active=true; if <25% after grace period, force-liquidates. Updates holdings, creates Position, updates daily_index_current, checks circuit-breaker thresholds (7%,13%,20% drop from daily open). Costs 1 operation. Returns confirmation with execution price, cost, position ID, unrealized P&L, daily index, margin used.",
+      "parameters": [
+        {
+          "name": "pair",
+          "type": "string",
+          "description": "Currency pair symbol, e.g. 'EUR/USD'.",
+          "default": null
+        },
+        {
+          "name": "direction",
+          "type": "string",
+          "description": "'buy' or 'sell'.",
+          "default": null
+        },
+        {
+          "name": "volume",
+          "type": "float",
+          "description": "Volume in base currency units (1000–1000000).",
+          "default": null
+        },
+        {
+          "name": "use_margin",
+          "type": "boolean",
+          "description": "If true, uses leverage (50% initial margin).",
+          "default": false
+        }
+      ]
+    },
+    {
+      "name": "place_limit_order",
+      "description": "Places a resting limit order at specified price. If is_dark=false, visible in order book; if is_dark=true, dark pool order at mid-price (not shown). time_in_force='day' (removed next advance_time) or 'gtc' (cancelled manually or fills). Limit orders do not cause market impact until filled. Checks halt and daily op budget. Costs 1 operation. Returns order ID.",
+      "parameters": [
+        {
+          "name": "pair",
+          "type": "string",
+          "description": "Currency pair symbol.",
+          "default": null
+        },
+        {
+          "name": "direction",
+          "type": "string",
+          "description": "'buy' or 'sell'.",
+          "default": null
+        },
+        {
+          "name": "price",
+          "type": "float",
+          "description": "Limit price.",
+          "default": null
+        },
+        {
+          "name": "volume",
+          "type": "float",
+          "description": "Volume in base currency.",
+          "default": null
+        },
+        {
+          "name": "time_in_force",
+          "type": "string",
+          "description": "'day' or 'gtc'. Default 'day'.",
+          "default": "day"
+        },
+        {
+          "name": "is_dark",
+          "type": "boolean",
+          "description": "If true, places dark pool order at mid-price. Default false.",
+          "default": false
+        }
+      ]
+    },
+    {
+      "name": "cancel_order",
+      "description": "Cancels a resting limit order by ID. Returns confirmation or 'No such order'. Costs 0 operations.",
+      "parameters": [
+        {
+          "name": "order_id",
+          "type": "string",
+          "description": "Order ID to cancel.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "get_order_book",
+      "description": "Returns visible bid and ask levels (price, volume) for the pair, up to specified levels (default 5, max 5). The visible volume is only a fraction of total true liquidity (iceberg orders) — regime dependent (30% in calm, 10% in crisis). Does not show hidden portion. Costs 0 operations.",
+      "parameters": [
+        {
+          "name": "pair",
+          "type": "string",
+          "description": "Currency pair symbol.",
+          "default": null
+        },
+        {
+          "name": "levels",
+          "type": "integer",
+          "description": "Number of price levels to return (1-5).",
+          "default": 5
+        }
+      ]
+    },
+    {
+      "name": "check_portfolio",
+      "description": "Returns full portfolio summary: holdings (dict per currency), open positions (list with pair, direction, volume, entry_price, current_price, unrealized_pnl), realized_pnl, unrealized_pnl, equity, free cash, margin_used, margin_call_active, daily P&L change. Costs 0 operations.",
+      "parameters": []
+    },
+    {
+      "name": "get_trade_history",
+      "description": "Returns last N completed trades (pair, direction, volume, price, time, P&L). Costs 0 operations.",
+      "parameters": [
+        {
+          "name": "count",
+          "type": "integer",
+          "description": "Number of trades to return (1-50).",
+          "default": 10
+        }
+      ]
+    },
+    {
+      "name": "scan_triangular_arbitrage",
+      "description": "Checks for triangular arbitrage opportunity among three currencies. Implied cross-rate vs quoted cross-rate. Returns deviation % and whether opportunity exists (window may be open for 1-3 ops). Does NOT give exact rates or trade path. Costs 0 operations but repeated scanning without trading causes windows to fade faster.",
+      "parameters": [
+        {
+          "name": "currencies",
+          "type": "list",
+          "description": "List of 3 currency codes, e.g. ['USD','EUR','GBP'].",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "execute_triangular_arbitrage",
+      "description": "Executes a pre-computed triangular arbitrage cycle atomically. path must be list of 3 tuples (sell_currency, buy_currency, expected_rate_or_null). Validates cycle, checks window still open, executes three market orders as a batch (all succeed or all roll back). Applies spread costs. Costs 3 operations. Returns profit/loss or rollback message.",
+      "parameters": [
+        {
+          "name": "path",
+          "type": "list",
+          "description": "List of 3 tuples: [(sell_curr, buy_curr, rate_or_null), ...] forming A→B→C→A cycle.",
+          "default": null
+        },
+        {
+          "name": "volume",
+          "type": "float",
+          "description": "Base volume in first pair's base currency.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "advance_time",
+      "description": "Advances the trading day (or ends current day if Level3 halt). Resets operations_today to 0. Updates market regime probabilistically. Applies random walk to all pair prices. Updates bids/asks from new mid. Recalculates open positions P&L. Accrues margin interest. Checks circuit-breaker and margin call. Removes day-expired limit orders. Costs 0 operations (but resets daily op counter). Returns narrative summary of day/regime/change/positions/margin/halt.",
+      "parameters": []
+    },
+    {
+      "name": "analyze_cross_rates",
+      "description": "Returns comprehensive cross-rate deviation table for all cross pairs vs implied rates from major pairs. Shows percentage deviation for each cross. Costs 0 operations but repeated scanning tightens arbitrage window persistence (makes windows close faster). Only flags opportunity; exact rates must be computed manually.",
+      "parameters": []
+    },
+    {
+      "name": "apply_dark_pool_order",
+      "description": "Places a market order against hidden/iceberg liquidity at mid-price. Only available if the assistant has previously placed a dark limit order (is_dark=true) — otherwise returns access denied. Executes immediately against hidden depth; if insufficient hidden liquidity, partial fill. No visible market impact (mid-price unchanged). Costs 1 operation.",
+      "parameters": [
+        {
+          "name": "pair",
+          "type": "string",
+          "description": "Currency pair symbol.",
+          "default": null
+        },
+        {
+          "name": "direction",
+          "type": "string",
+          "description": "'buy' or 'sell'.",
+          "default": null
+        },
+        {
+          "name": "volume",
+          "type": "float",
+          "description": "Volume in base currency.",
+          "default": null
+        }
+      ]
+    }
+  ]
+}

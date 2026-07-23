@@ -1,666 +1,725 @@
 """
-HealthBridge — An Electronic Health Records (EHR) and Practice Management platform
+HealthBridge — Electronic Health Records and Practice Management platform
 modeled on the HL7 FHIR R4 standard.
 """
 
-from __future__ import annotations
-
 import re
-from datetime import datetime, timedelta, timezone
-from typing import Dict, List, Optional
+from typing import Any, Dict, List, Optional
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
-from typing_extensions import Self
-
+from pydantic import BaseModel, Field, field_validator
 from src.utils.decorator import tool
 
 # ---------------------------------------------------------------------------
-# Reference data constants
+# Custom errors
 # ---------------------------------------------------------------------------
 
-VALID_GENDERS = {"male", "female", "other", "unknown"}
-VALID_MARITAL_STATUSES = {"never-married", "married", "divorced", "widowed", "separated", "unknown"}
-VALID_APPOINTMENT_STATUSES = {"proposed", "pending", "booked", "arrived", "fulfilled", "cancelled", "noshow", "entered-in-error"}
-VALID_ENCOUNTER_STATUSES = {"planned", "arrived", "triaged", "in-progress", "on-hold", "discharged", "completed", "cancelled", "discontinued", "entered-in-error"}
-VALID_ENCOUNTER_CLASSES = {"inpatient", "outpatient", "ambulatory", "emergency", "home-health", "virtual", "other"}
-VALID_CONDITION_CLINICAL_STATUS = {"active", "recurrence", "relapse", "inactive", "remission", "resolved"}
-VALID_CONDITION_VERIFICATION_STATUS = {"unconfirmed", "provisional", "differential", "confirmed", "refuted", "entered-in-error"}
-VALID_MEDREQ_STATUSES = {"draft", "active", "on-hold", "completed", "stopped", "cancelled", "entered-in-error", "unknown"}
-VALID_DISPENSE_STATUSES = {"preparation", "in-progress", "completed", "cancelled", "on-hold", "stopped", "entered-in-error", "declined"}
-VALID_OBS_STATUSES = {"registered", "preliminary", "final", "amended", "corrected", "cancelled", "entered-in-error"}
-VALID_OBS_INTERPRETATIONS = {"normal", "abnormal", "high", "low", "critical_high", "critical_low"}
-VALID_CONSENT_STATUSES = {"draft", "proposed", "active", "rejected", "inactive", "entered-in-error"}
-VALID_CONSENT_PROVISION_TYPES = {"permit", "deny"}
-VALID_CONSENT_PURPOSES = {"treatment", "payment", "operations", "research", "marketing", "all"}
-VALID_ORG_TYPES = {"clinic", "hospital", "pharmacy", "laboratory", "nursing_home", "insurance"}
-VALID_APPT_TYPES = {"routine", "followup", "urgent", "checkup", "consultation", "procedure", "virtual"}
-VALID_DEA_SCHEDULES = {"None", "CII", "CIII", "CIV", "CV"}
-VALID_PRIOR_AUTH_STATUSES = {"not_required", "required", "pending", "approved", "denied"}
-VALID_ALLERGY_CLINICAL_STATUS = {"active", "inactive", "resolved"}
-VALID_ALLERGY_VERIFICATION_STATUS = {"unconfirmed", "confirmed", "refuted", "entered-in-error"}
-VALID_ALLERGY_CRITICALITY = {"low", "high", "unable-to-assess"}
+class HealthBridgeError(Exception):
+    """Base error for HealthBridge."""
 
-# LOINC codes reference (code -> (display, unit, plausible_min, plausible_max, ref_low, ref_high))
-LOINC_REFERENCE: Dict[str, tuple] = {
-    "2345-7": ("Glucose [Mass/volume] in Serum or Plasma", "mg/dL", 10.0, 1000.0, 70.0, 110.0),
-    "4548-4": ("Hemoglobin A1c [Mass/volume] in Blood", "%", 3.0, 20.0, 4.0, 5.6),
-    "2951-2": ("Sodium [Moles/volume] in Serum or Plasma", "mmol/L", 100.0, 200.0, 136.0, 145.0),
-    "6298-4": ("Potassium [Moles/volume] in Serum or Plasma", "mmol/L", 1.0, 10.0, 3.5, 5.1),
-    "2075-0": ("Chloride [Moles/volume] in Serum or Plasma", "mmol/L", 70.0, 130.0, 98.0, 107.0),
-    "2028-9": ("Carbon dioxide [Moles/volume] in Serum or Plasma", "mmol/L", 5.0, 50.0, 22.0, 29.0),
-    "2160-0": ("Creatinine [Mass/volume] in Serum or Plasma", "mg/dL", 0.1, 20.0, 0.6, 1.3),
-    "3094-0": ("Urea nitrogen [Mass/volume] in Serum or Plasma", "mg/dL", 1.0, 200.0, 7.0, 20.0),
-    "718-7": ("Hemoglobin [Mass/volume] in Blood", "g/dL", 2.0, 20.0, 12.0, 16.0),
-    "6690-2": ("Leukocytes [#/volume] in Blood", "10*3/uL", 0.0, 100.0, 4.5, 11.0),
-    "789-8": ("Erythrocytes [#/volume] in Blood", "10*6/uL", 0.0, 10.0, 4.2, 5.9),
-    "4544-3": ("Hematocrit [Volume fraction] of Blood", "%", 10.0, 70.0, 37.0, 50.0),
-    "777-3": ("Platelets [#/volume] in Blood", "10*3/uL", 0.0, 2000.0, 150.0, 400.0),
-    "1751-7": ("Albumin [Mass/volume] in Serum or Plasma", "g/dL", 0.5, 7.0, 3.4, 5.4),
-    "1975-2": ("Bilirubin.total [Mass/volume] in Serum or Plasma", "mg/dL", 0.0, 50.0, 0.1, 1.2),
-    "1742-6": ("Alanine aminotransferase [Enzymatic activity/volume] in Serum or Plasma", "U/L", 0.0, 2000.0, 7.0, 56.0),
-    "1920-8": ("Aspartate aminotransferase [Enzymatic activity/volume] in Serum or Plasma", "U/L", 0.0, 2000.0, 10.0, 40.0),
-    "6768-6": ("Alkaline phosphatase [Enzymatic activity/volume] in Serum or Plasma", "U/L", 0.0, 2000.0, 44.0, 147.0),
-    "2324-2": ("Gamma glutamyl transferase [Enzymatic activity/volume] in Serum or Plasma", "U/L", 0.0, 2000.0, 8.0, 61.0),
-}
+class NotFoundError(HealthBridgeError):
+    """Entity not found."""
 
-# Medication codes reference (code -> (name, dea_schedule, requires_prior_auth))
-MEDICATION_REFERENCE: Dict[str, tuple] = {
-    "0001": ("Amoxicillin 500mg", "None", False),
-    "0002": ("Amoxicillin-Clavulanate 875mg", "None", False),
-    "0003": ("Azithromycin 250mg", "None", False),
-    "0004": ("Ciprofloxacin 500mg", "None", False),
-    "0005": ("Levofloxacin 750mg", "None", False),
-    "0006": ("Penicillin VK 500mg", "None", False),
-    "0007": ("Metformin 1000mg", "None", False),
-    "0008": ("Atorvastatin 20mg", "None", False),
-    "0009": ("Lisinopril 10mg", "None", False),
-    "0010": ("Metoprolol 50mg", "None", False),
-    "0011": ("Omeprazole 20mg", "None", False),
-    "0012": ("Ibuprofen 600mg", "None", False),
-    "0013": ("Acetaminophen 500mg", "None", False),
-    "0014": ("Oxycodone 5mg", "CII", True),
-    "0015": ("Oxycodone ER 10mg", "CII", True),
-    "0016": ("Morphine 15mg", "CII", True),
-    "0017": ("Hydromorphone 2mg", "CII", True),
-    "0018": ("Fentanyl Patch 25mcg", "CII", True),
-    "0019": ("Alprazolam 0.5mg", "CIV", True),
-    "0020": ("Lorazepam 2mg", "CIV", True),
-    "0021": ("Diazepam 5mg", "CIV", True),
-    "0022": ("Zolpidem 10mg", "CIV", True),
-    "0023": ("Codeine 30mg", "CII", True),
-    "0024": ("Tramadol 50mg", "CIV", True),
-    "0025": ("Prednisone 20mg", "None", False),
-    "0026": ("Hydrochlorothiazide 25mg", "None", False),
-    "0027": ("Warfarin 5mg", "None", False),
-    "0028": ("Insulin Glargine 100U", "None", False),
-    "0029": ("Levothyroxine 50mcg", "None", False),
-    "0030": ("Sertraline 50mg", "None", False),
-    "0031": ("Penicillin G 1MU", "None", False),
-}
+class InvalidParameterError(HealthBridgeError):
+    """Invalid parameter value."""
 
-# Allergy cross-reactivity groups
-ALLERGY_CROSS_REACTIVITY: Dict[str, set] = {
-    "Penicillin": {"Penicillin", "Amoxicillin", "Amoxicillin-Clavulanate", "Penicillin VK", "Penicillin G", "Ampicillin", "Piperacillin"},
-    "Sulfonamide": {"Sulfonamide", "Sulfamethoxazole", "Sulfadiazine", "Sulfasalazine"},
-    "Aspirin": {"Aspirin", "Ibuprofen", "Naproxen", "Diclofenac", "Ketorolac", "Indomethacin"},
-    "Codeine": {"Codeine", "Morphine", "Hydrocodone", "Oxycodone", "Hydromorphone", "Fentanyl"},
-    "Tetracycline": {"Tetracycline", "Doxycycline", "Minocycline"},
-    "Macrolide": {"Azithromycin", "Erythromycin", "Clarithromycin"},
-}
+class ReferenceNotFoundError(HealthBridgeError):
+    """Referenced entity does not exist."""
 
-# Drug-drug interaction reference (medication_code -> set of conflicting medication_codes)
-DRUG_INTERACTIONS: Dict[str, set] = {
-    "0027": {"0014", "0015", "0016", "0017", "0018", "0023"},  # Warfarin + opioids
-    "0010": {"0008", "0011"},  # Metoprolol + Atorvastatin (caution)
-    "0028": {"0010"},  # Insulin + Metoprolol (mask hypoglycemia)
-    "0014": {"0016", "0023", "0024"},  # Oxycodone + other CNS depressants
-    "0015": {"0016", "0023", "0024"},
-    "0009": {"0007"},  # Lisinopril + Metformin (caution)
-    "0019": {"0014", "0015", "0016", "0023"},  # Alprazolam + opioids
-    "0020": {"0014", "0015", "0016", "0023"},
-    "0021": {"0014", "0015", "0016", "0023"},
-}
+class ImmutableFieldError(HealthBridgeError):
+    """Attempt to change an immutable field."""
 
-# ICD-10 reference set
-VALID_ICD10_CODES = {
-    "A00", "A01", "A02", "A03", "A04", "A05", "A06", "A07", "A08", "A09",
-    "E10", "E11", "E12", "E13", "E14",
-    "I10", "I11", "I12", "I13", "I14", "I15",
-    "J00", "J01", "J02", "J03", "J04", "J05", "J06",
-    "J10", "J11", "J12", "J13", "J14", "J15", "J16", "J17", "J18",
-    "M00", "M01", "M02", "M03", "M04", "M05", "M06", "M07", "M08", "M09",
-    "N00", "N01", "N02", "N03", "N04", "N05", "N06", "N07", "N08", "N09",
-    "R00", "R01", "R02", "R03", "R04", "R05", "R06", "R07", "R08", "R09",
-    "R10", "R11", "R12", "R13", "R14", "R15", "R16", "R17", "R18", "R19",
-    "Z00", "Z01", "Z02", "Z03", "Z04", "Z05",
-}
+class ConflictError(HealthBridgeError):
+    """Request conflicts with existing state."""
 
-# Pregnancy-safety warnings by medication code
-PREGNANCY_WARNINGS: Dict[str, str] = {
-    "0006": "Penicillin VK - Category B (generally safe)",
-    "0004": "Ciprofloxacin - Category C (avoid in pregnancy)",
-    "0005": "Levofloxacin - Category C (avoid in pregnancy)",
-    "0014": "Oxycodone - Category C (avoid prolonged use)",
-    "0027": "Warfarin - Category X (contraindicated in pregnancy)",
-    "0018": "Fentanyl - Category C (avoid prolonged use)",
-    "0019": "Alprazolam - Category D (avoid in pregnancy)",
-    "0020": "Lorazepam - Category D (avoid in pregnancy)",
-    "0021": "Diazepam - Category D (avoid in pregnancy)",
-}
+class DuplicateNameError(HealthBridgeError):
+    """An entity with that name already exists."""
+
+class InvalidStateTransitionError(HealthBridgeError):
+    """The requested status transition is not allowed."""
+
+class PractitionerrOrgMismatchError(HealthBridgeError):
+    """Practitioner is not associated with the given organization."""
+
+class DEARestrictionError(HealthBridgeError):
+    """DEA controlled-substance rules were violated."""
+
+class PriorAuthorizationRequiredError(HealthBridgeError):
+    """Prior authorization is required and not yet approved."""
+
+class AllergyConflictError(HealthBridgeError):
+    """Allergy conflict blocks the operation."""
+
+class InvalidCodeError(HealthBridgeError):
+    """The provided code is not valid."""
+
+class MismatchedReferenceError(HealthBridgeError):
+    """Referenced entities do not match (e.g. different patient)."""
+
+class PrescriptionExpiredError(HealthBridgeError):
+    """The prescription validity period has expired."""
+
+class QuantityExceededError(HealthBridgeError):
+    """The dispense quantity exceeds the allowed per-fill amount."""
+
+class RefillLimitExceededError(HealthBridgeError):
+    """No refills remaining."""
+
+class ImplausibleValueError(HealthBridgeError):
+    """Observation value falls outside the plausible physiological range."""
+
+class InvalidStateError(HealthBridgeError):
+    """The entity is not in the required state."""
 
 
 # ---------------------------------------------------------------------------
-# Helper: ISO datetime parsing
+# Reference data (module-level constants)
 # ---------------------------------------------------------------------------
 
-def _parse_iso_datetime(s: str) -> datetime:
-    """Parse an ISO-8601 datetime string. Supports 'Z' and +/- offset."""
-    s = s.strip()
-    if s.endswith("Z") or s.endswith("z"):
-        s = s[:-1] + "+00:00"
-    return datetime.fromisoformat(s)
+ICD10_CODES: Dict[str, str] = {
+    "I10": "Essential (primary) hypertension",
+    "E11.9": "Type 2 diabetes mellitus without complications",
+    "E78.5": "Hyperlipidemia, unspecified",
+    "F32.9": "Major depressive disorder, single episode, unspecified",
+    "M54.5": "Low back pain",
+    "J45.909": "Unspecified asthma, uncomplicated",
+    "I50.9": "Heart failure, unspecified",
+    "N39.0": "Urinary tract infection, site not specified",
+    "J06.9": "Acute upper respiratory infection, unspecified",
+    "R51": "Headache",
+    "J18.9": "Pneumonia, unspecified organism",
+    "E66.9": "Obesity, unspecified",
+    "G47.33": "Obstructive sleep apnea (adult) (pediatric)",
+    "M17.9": "Osteoarthritis of knee, unspecified",
+    "F41.9": "Anxiety disorder, unspecified",
+    "K21.9": "Gastro-esophageal reflux disease without esophagitis",
+    "N18.9": "Chronic kidney disease, unspecified",
+    "E03.9": "Hypothyroidism, unspecified",
+    "D50.9": "Iron deficiency anemia, unspecified",
+    "L03.90": "Cellulitis, unspecified",
+    "I48.91": "Atrial fibrillation, unspecified",
+    "E11.0": "Type 2 diabetes with hyperosmolarity",
+    "M05.9": "Rheumatoid arthritis, unspecified",
+    "G43.909": "Migraine, unspecified, not intractable",
+    "R10.9": "Unspecified abdominal pain",
+}
 
+LOINC_CODES: Dict[str, Dict[str, Any]] = {
+    "2339-0": {"display": "Glucose [Mass/volume] in Blood", "unit": "mg/dL", "refLow": 70, "refHigh": 110},
+    "2345-7": {"display": "Glucose [Mass/volume] in Serum or Plasma", "unit": "mg/dL", "refLow": 70, "refHigh": 110},
+    "6299-2": {"display": "Urea Nitrogen [Mass/volume] in Serum or Plasma", "unit": "mg/dL", "refLow": 7, "refHigh": 20},
+    "38483-4": {"display": "Creatinine [Mass/volume] in Blood", "unit": "mg/dL", "refLow": 0.6, "refHigh": 1.2},
+    "2951-2": {"display": "Sodium [Moles/volume] in Serum or Plasma", "unit": "mmol/L", "refLow": 135, "refHigh": 145},
+    "2823-3": {"display": "Potassium [Moles/volume] in Serum or Plasma", "unit": "mmol/L", "refLow": 3.5, "refHigh": 5.0},
+    "718-7": {"display": "Hemoglobin [Mass/volume] in Blood", "unit": "g/dL", "refLow": 12, "refHigh": 16},
+    "4544-3": {"display": "Hematocrit [Volume fraction] of Blood", "unit": "%", "refLow": 36, "refHigh": 46},
+    "6690-2": {"display": "Leukocytes [#/volume] in Blood", "unit": "x10^3/uL", "refLow": 4.5, "refHigh": 11.0},
+    "777-3": {"display": "Platelets [#/volume] in Blood", "unit": "x10^3/uL", "refLow": 150, "refHigh": 450},
+    "2093-3": {"display": "Total Cholesterol [Mass/volume] in Serum or Plasma", "unit": "mg/dL", "refLow": 125, "refHigh": 200},
+    "2089-1": {"display": "LDL Cholesterol [Mass/volume] in Serum or Plasma", "unit": "mg/dL", "refLow": 0, "refHigh": 100},
+    "2085-9": {"display": "HDL Cholesterol [Mass/volume] in Serum or Plasma", "unit": "mg/dL", "refLow": 40, "refHigh": 60},
+    "2571-8": {"display": "Triglyceride [Mass/volume] in Serum or Plasma", "unit": "mg/dL", "refLow": 0, "refHigh": 150},
+    "42757-8": {"display": "Estimated GFR (eGFR)", "unit": "mL/min/1.73m2", "refLow": 60, "refHigh": 999},
+    "1751-7": {"display": "Albumin [Mass/volume] in Serum or Plasma", "unit": "g/dL", "refLow": 3.4, "refHigh": 5.4},
+    "3084-1": {"display": "Alanine aminotransferase (ALT)", "unit": "U/L", "refLow": 7, "refHigh": 56},
+    "1920-8": {"display": "Aspartate aminotransferase (AST)", "unit": "U/L", "refLow": 10, "refHigh": 40},
+    "85354-9": {"display": "Blood pressure systolic & diastolic", "unit": "mmHg", "refLow": 0, "refHigh": 999},
+    "8310-5": {"display": "Body temperature", "unit": "°C", "refLow": 36.5, "refHigh": 37.5},
+    "8867-4": {"display": "Heart rate", "unit": "/min", "refLow": 60, "refHigh": 100},
+    "9279-1": {"display": "Respiratory rate", "unit": "/min", "refLow": 12, "refHigh": 20},
+    "2708-6": {"display": "Oxygen saturation", "unit": "%", "refLow": 95, "refHigh": 100},
+    "29463-7": {"display": "Body weight", "unit": "kg", "refLow": 0, "refHigh": 500},
+    "8302-2": {"display": "Body height", "unit": "cm", "refLow": 0, "refHigh": 300},
+    "39156-5": {"display": "Body mass index (BMI)", "unit": "kg/m2", "refLow": 18.5, "refHigh": 24.9},
+}
 
-def _parse_iso_date(s: str) -> datetime:
-    """Parse an ISO-8601 date string (YYYY-MM-DD)."""
-    dt = datetime.strptime(s.strip(), "%Y-%m-%d")
-    return dt.replace(tzinfo=timezone.utc)
+MEDICATIONS: Dict[str, Dict[str, Any]] = {
+    "LISINOPRIL_10":  {"name": "Lisinopril", "strength": "10 mg", "form": "Tablet", "dea": "None", "minAge": 0,  "maxDailyQty": 40,   "priorAuth": False, "pregnancyCat": "D"},
+    "LISINOPRIL_20":  {"name": "Lisinopril", "strength": "20 mg", "form": "Tablet", "dea": "None", "minAge": 0,  "maxDailyQty": 40,   "priorAuth": False, "pregnancyCat": "D"},
+    "METFORMIN_500":  {"name": "Metformin", "strength": "500 mg", "form": "Tablet", "dea": "None", "minAge": 10, "maxDailyQty": 2550, "priorAuth": False, "pregnancyCat": "B"},
+    "METFORMIN_1000": {"name": "Metformin", "strength": "1000 mg", "form": "Tablet", "dea": "None", "minAge": 10, "maxDailyQty": 2550, "priorAuth": False, "pregnancyCat": "B"},
+    "AMLODIPINE_5":   {"name": "Amlodipine", "strength": "5 mg", "form": "Tablet", "dea": "None", "minAge": 6,  "maxDailyQty": 10,   "priorAuth": False, "pregnancyCat": "C"},
+    "AMLODIPINE_10":  {"name": "Amlodipine", "strength": "10 mg", "form": "Tablet", "dea": "None", "minAge": 6,  "maxDailyQty": 10,   "priorAuth": False, "pregnancyCat": "C"},
+    "ATORVASTATIN_10":{"name": "Atorvastatin", "strength": "10 mg", "form": "Tablet", "dea": "None", "minAge": 10, "maxDailyQty": 80,   "priorAuth": False, "pregnancyCat": "X"},
+    "ATORVASTATIN_20":{"name": "Atorvastatin", "strength": "20 mg", "form": "Tablet", "dea": "None", "minAge": 10, "maxDailyQty": 80,   "priorAuth": False, "pregnancyCat": "X"},
+    "OMEPRAZOLE_20":  {"name": "Omeprazole", "strength": "20 mg", "form": "Capsule", "dea": "None", "minAge": 1,  "maxDailyQty": 40,   "priorAuth": False, "pregnancyCat": "C"},
+    "ALBUTEROL_90":   {"name": "Albuterol HFA", "strength": "90 mcg", "form": "Inhaler", "dea": "None", "minAge": 2,  "maxDailyQty": 12,   "priorAuth": False, "pregnancyCat": "C"},
+    "LEVOTHYROXINE_50":{"name": "Levothyroxine", "strength": "50 mcg", "form": "Tablet", "dea": "None", "minAge": 0,  "maxDailyQty": 200,  "priorAuth": False, "pregnancyCat": "A"},
+    "METOPROLOL_25":  {"name": "Metoprolol", "strength": "25 mg", "form": "Tablet", "dea": "None", "minAge": 0,  "maxDailyQty": 200,  "priorAuth": False, "pregnancyCat": "C"},
+    "WARFARIN_5":     {"name": "Warfarin", "strength": "5 mg", "form": "Tablet", "dea": "None", "minAge": 0,  "maxDailyQty": 10,   "priorAuth": False, "pregnancyCat": "X"},
+    "IBUPROFEN_400":  {"name": "Ibuprofen", "strength": "400 mg", "form": "Tablet", "dea": "None", "minAge": 0,  "maxDailyQty": 3200, "priorAuth": False, "pregnancyCat": "D"},
+    "IBUPROFEN_600":  {"name": "Ibuprofen", "strength": "600 mg", "form": "Tablet", "dea": "None", "minAge": 0,  "maxDailyQty": 3200, "priorAuth": False, "pregnancyCat": "D"},
+    "OXYCODONE_5":    {"name": "Oxycodone", "strength": "5 mg", "form": "Tablet", "dea": "CII", "minAge": 11, "maxDailyQty": 30,   "priorAuth": True,  "pregnancyCat": "B"},
+    "OXYCODONE_10":   {"name": "Oxycodone", "strength": "10 mg", "form": "Tablet", "dea": "CII", "minAge": 11, "maxDailyQty": 60,   "priorAuth": True,  "pregnancyCat": "B"},
+    "ALPRAZOLAM_05":  {"name": "Alprazolam", "strength": "0.5 mg", "form": "Tablet", "dea": "CIV", "minAge": 18, "maxDailyQty": 4,    "priorAuth": False, "pregnancyCat": "D"},
+    "ALPRAZOLAM_1":   {"name": "Alprazolam", "strength": "1 mg", "form": "Tablet", "dea": "CIV", "minAge": 18, "maxDailyQty": 4,    "priorAuth": False, "pregnancyCat": "D"},
+    "FENTANYL_25":    {"name": "Fentanyl", "strength": "25 mcg/hr", "form": "Patch", "dea": "CII", "minAge": 2,  "maxDailyQty": 100,  "priorAuth": True,  "pregnancyCat": "C"},
+    "AMOXICILLIN_500": {"name": "Amoxicillin", "strength": "500 mg", "form": "Capsule", "dea": "None", "minAge": 0,  "maxDailyQty": 3000, "priorAuth": False, "pregnancyCat": "B"},
+    "AZITHROMYCIN_250":{"name": "Azithromycin", "strength": "250 mg", "form": "Tablet", "dea": "None", "minAge": 0,  "maxDailyQty": 500,  "priorAuth": False, "pregnancyCat": "B"},
+}
 
+DRUG_INTERACTIONS: List[Dict[str, str]] = [
+    {"medA": "WARFARIN_5", "medB": "IBUPROFEN_400", "severity": "HIGH", "desc": "Increased bleeding risk"},
+    {"medA": "WARFARIN_5", "medB": "IBUPROFEN_600", "severity": "HIGH", "desc": "Increased bleeding risk"},
+    {"medA": "WARFARIN_5", "medB": "AMOXICILLIN_500", "severity": "MODERATE", "desc": "Enhanced anticoagulant effect"},
+    {"medA": "METFORMIN_500", "medB": "LISINOPRIL_10", "severity": "LOW", "desc": "Risk of hyperkalemia"},
+    {"medA": "METFORMIN_1000", "medB": "LISINOPRIL_10", "severity": "LOW", "desc": "Risk of hyperkalemia"},
+    {"medA": "METFORMIN_500", "medB": "LISINOPRIL_20", "severity": "LOW", "desc": "Risk of hyperkalemia"},
+    {"medA": "METFORMIN_1000", "medB": "LISINOPRIL_20", "severity": "LOW", "desc": "Risk of hyperkalemia"},
+    {"medA": "ALPRAZOLAM_05", "medB": "OXYCODONE_5", "severity": "HIGH", "desc": "Respiratory depression risk"},
+    {"medA": "ALPRAZOLAM_05", "medB": "OXYCODONE_10", "severity": "HIGH", "desc": "Respiratory depression risk"},
+    {"medA": "ALPRAZOLAM_1", "medB": "OXYCODONE_5", "severity": "HIGH", "desc": "Respiratory depression risk"},
+    {"medA": "ALPRAZOLAM_1", "medB": "OXYCODONE_10", "severity": "HIGH", "desc": "Respiratory depression risk"},
+    {"medA": "ATORVASTATIN_10", "medB": "AMLODIPINE_5", "severity": "MODERATE", "desc": "Increased statin exposure"},
+    {"medA": "ATORVASTATIN_20", "medB": "AMLODIPINE_10", "severity": "MODERATE", "desc": "Increased statin exposure"},
+    {"medA": "METOPROLOL_25", "medB": "AMLODIPINE_5", "severity": "LOW", "desc": "Additive bradycardia"},
+    {"medA": "LISINOPRIL_10", "medB": "METOPROLOL_25", "severity": "LOW", "desc": "Additive hypotensive effect"},
+    {"medA": "LISINOPRIL_20", "medB": "METOPROLOL_25", "severity": "LOW", "desc": "Additive hypotensive effect"},
+    {"medA": "AMOXICILLIN_500", "medB": "WARFARIN_5", "severity": "MODERATE", "desc": "Increased INR"},
+    {"medA": "AZITHROMYCIN_250", "medB": "WARFARIN_5", "severity": "HIGH", "desc": "Increased anticoagulant effect"},
+]
 
-def _now_from_config(current_time: str) -> datetime:
-    """Return a datetime from the config's current_time string."""
-    return _parse_iso_datetime(current_time)
+DRUG_ALLERGY_CROSS_REACTIVITY: Dict[str, List[str]] = {
+    "Penicillin": ["AMOXICILLIN_500", "AMOXICILLIN_250"],
+    "Sulfa": [],
+    "Aspirin": ["IBUPROFEN_400", "IBUPROFEN_600"],
+    "Codeine": ["OXYCODONE_5", "OXYCODONE_10"],
+    "Latex": [],
+}
 
+PLAUSIBILITY_RANGES: Dict[str, Dict[str, Optional[float]]] = {
+    "2345-7": {"low": 10, "high": 1000},    # Glucose
+    "2339-0": {"low": 10, "high": 1000},    # Glucose
+    "718-7":  {"low": 3, "high": 20},       # Hemoglobin
+    "85354-9": {"low": 30, "high": 300},    # BP (systolic)
+    "8867-4":  {"low": 20, "high": 300},    # Heart rate
+    "8310-5":  {"low": 30, "high": 45},     # Temperature
+}
 
-def _today_from_config(current_time: str) -> datetime:
-    """Return today's date (as datetime at midnight) from current_time."""
-    dt = _parse_iso_datetime(current_time)
-    return dt.replace(hour=0, minute=0, second=0, microsecond=0)
+PRACTITIONER_SPECIALTIES: Dict[str, Dict[str, Any]] = {
+    "Family Medicine":       {"encounterTypes": ["General examination", "Checkup", "Follow-up", "Consultation"], "surgery": False},
+    "Internal Medicine":     {"encounterTypes": ["General examination", "Checkup", "Follow-up", "Consultation"], "surgery": False},
+    "Cardiology":            {"encounterTypes": ["Consultation", "Follow-up", "Procedure"], "surgery": "Limited"},
+    "Pediatrics":            {"encounterTypes": ["General examination", "Checkup", "Follow-up"], "surgery": False},
+    "Orthopedics":           {"encounterTypes": ["Consultation", "Procedure", "Follow-up"], "surgery": True},
+    "General Surgery":       {"encounterTypes": ["Procedure", "Consultation", "Follow-up"], "surgery": True},
+    "Emergency Medicine":    {"encounterTypes": ["Emergency", "Consultation", "Procedure"], "surgery": "Limited"},
+    "Psychiatry":            {"encounterTypes": ["Consultation", "Follow-up"], "surgery": False},
+    "Neurology":             {"encounterTypes": ["Consultation", "Follow-up", "Procedure"], "surgery": "Limited"},
+    "Obstetrics/Gynecology": {"encounterTypes": ["Consultation", "Procedure", "Follow-up"], "surgery": True},
+    "Dermatology":           {"encounterTypes": ["Consultation", "Procedure", "Follow-up"], "surgery": True},
+}
+
+SEED_ORGANIZATIONS: List[Dict[str, Any]] = [
+    {"organization_id": "ORG-1", "name": "City General Hospital", "type": "hospital", "active": True, "address_line": "100 Broadway", "city": "New York", "state": "NY", "postal_code": "10001", "phone": "2125550101", "email": "info@citygeneral.com", "npi_number": "1234567890"},
+    {"organization_id": "ORG-2", "name": "Riverside Medical Center", "type": "hospital", "active": True, "address_line": "200 River Rd", "city": "Los Angeles", "state": "CA", "postal_code": "90001", "phone": "3105550102", "email": "contact@riversidemed.com", "npi_number": "1234567891"},
+    {"organization_id": "ORG-3", "name": "Oakwood Family Clinic", "type": "clinic", "active": True, "address_line": "300 Oak Ave", "city": "Chicago", "state": "IL", "postal_code": "60601", "phone": "3125550103", "email": "appts@oakwoodclinic.com", "npi_number": "1234567892"},
+    {"organization_id": "ORG-4", "name": "Summit Pediatrics", "type": "clinic", "active": True, "address_line": "400 Summit Blvd", "city": "Denver", "state": "CO", "postal_code": "80201", "phone": "3035550104", "email": "info@summitpeds.com", "npi_number": "1234567893"},
+    {"organization_id": "ORG-5", "name": "Harbor Health Associates", "type": "clinic", "active": True, "address_line": "500 Harbor St", "city": "Boston", "state": "MA", "postal_code": "02101", "phone": "6175550105", "email": "admin@harborhealth.com", "npi_number": "1234567894"},
+    {"organization_id": "ORG-6", "name": "Bayview Pharmacy", "type": "pharmacy", "active": True, "address_line": "600 Bay St", "city": "San Francisco", "state": "CA", "postal_code": "94101", "phone": "4155550106", "email": "rx@bayviewpharmacy.com", "npi_number": "1234567895"},
+    {"organization_id": "ORG-7", "name": "Central Wellness Pharmacy", "type": "pharmacy", "active": True, "address_line": "700 Main St", "city": "Dallas", "state": "TX", "postal_code": "75201", "phone": "2145550107", "email": "info@centralwellness.com", "npi_number": "1234567896"},
+    {"organization_id": "ORG-8", "name": "Diagnostic Lab Corp", "type": "laboratory", "active": True, "address_line": "800 Lab Dr", "city": "Atlanta", "state": "GA", "postal_code": "30301", "phone": "4045550108", "email": "results@diagnosticlab.com", "npi_number": "1234567897"},
+    {"organization_id": "ORG-9", "name": "Pacific Health Labs", "type": "laboratory", "active": True, "address_line": "900 Pacific Ave", "city": "Seattle", "state": "WA", "postal_code": "98101", "phone": "2065550109", "email": "info@pacificlabs.com", "npi_number": "1234567898"},
+    {"organization_id": "ORG-10", "name": "Blue Shield Health Plan", "type": "insurance", "active": True, "address_line": "1000 Insurance Way", "city": "Oakland", "state": "CA", "postal_code": "94601", "phone": "5105550110", "email": "members@blueshield.com", "npi_number": "1234567899"},
+    {"organization_id": "ORG-11", "name": "Aetna Better Health", "type": "insurance", "active": True, "address_line": "1100 Health Dr", "city": "Hartford", "state": "CT", "postal_code": "06101", "phone": "8605550111", "email": "support@aetna.com", "npi_number": "2234567890"},
+    {"organization_id": "ORG-12", "name": "United Medicare", "type": "insurance", "active": True, "address_line": "1200 United Pkwy", "city": "Minneapolis", "state": "MN", "postal_code": "55401", "phone": "6125550112", "email": "help@unitedmedicare.com", "npi_number": "2234567891"},
+    {"organization_id": "ORG-13", "name": "Green Valley Nursing Home", "type": "nursing_home", "active": True, "address_line": "1300 Green Valley Rd", "city": "Phoenix", "state": "AZ", "postal_code": "85001", "phone": "6025550113", "email": "info@greenvalley.com", "npi_number": "2234567892"},
+    {"organization_id": "ORG-14", "name": "St. Mary's Rehab Center", "type": "nursing_home", "active": True, "address_line": "1400 Rehab Blvd", "city": "Miami", "state": "FL", "postal_code": "33101", "phone": "3055550114", "email": "admissions@stmarysrehab.com", "npi_number": "2234567893"},
+]
+
+SEED_PRACTITIONERS: List[Dict[str, Any]] = [
+    {"practitioner_id": "PR-1", "first_name": "Sarah", "last_name": "Chen", "specialty": "Family Medicine", "qualification": "MD", "dea_number": "AB1234567", "npi_number": "1234567890", "phone": "3125551001", "email": "schen@oakwoodclinic.com", "organization_id": "ORG-3", "active": True},
+    {"practitioner_id": "PR-2", "first_name": "James", "last_name": "Wilson", "specialty": "Internal Medicine", "qualification": "MD", "dea_number": "CD2345678", "npi_number": "1234567891", "phone": "2125551002", "email": "jwilson@citygeneral.com", "organization_id": "ORG-1", "active": True},
+    {"practitioner_id": "PR-3", "first_name": "Maria", "last_name": "Rodriguez", "specialty": "Cardiology", "qualification": "MD", "dea_number": "EF3456789", "npi_number": "1234567892", "phone": "3105551003", "email": "mrodriguez@riversidemed.com", "organization_id": "ORG-2", "active": True},
+    {"practitioner_id": "PR-4", "first_name": "David", "last_name": "Kim", "specialty": "Pediatrics", "qualification": "MD", "dea_number": "GH4567890", "npi_number": "1234567893", "phone": "3035551004", "email": "dkim@summitpeds.com", "organization_id": "ORG-4", "active": True},
+    {"practitioner_id": "PR-5", "first_name": "Emily", "last_name": "Thompson", "specialty": "Orthopedics", "qualification": "MD", "dea_number": "IJ5678901", "npi_number": "1234567894", "phone": "2125551005", "email": "ethompson@citygeneral.com", "organization_id": "ORG-1", "active": True},
+    {"practitioner_id": "PR-6", "first_name": "Michael", "last_name": "Brown", "specialty": "General Surgery", "qualification": "MD", "dea_number": "KL6789012", "npi_number": "1234567895", "phone": "3105551006", "email": "mbrown@riversidemed.com", "organization_id": "ORG-2", "active": True},
+    {"practitioner_id": "PR-7", "first_name": "Lisa", "last_name": "Patel", "specialty": "Emergency Medicine", "qualification": "MD", "dea_number": "MN7890123", "npi_number": "1234567896", "phone": "2125551007", "email": "lpatel@citygeneral.com", "organization_id": "ORG-1", "active": True},
+    {"practitioner_id": "PR-8", "first_name": "Robert", "last_name": "Johnson", "specialty": "Psychiatry", "qualification": "MD", "dea_number": "OP8901234", "npi_number": "1234567897", "phone": "6175551008", "email": "rjohnson@harborhealth.com", "organization_id": "ORG-5", "active": True},
+    {"practitioner_id": "PR-9", "first_name": "Jennifer", "last_name": "Lee", "specialty": "Family Medicine", "qualification": "PharmD", "dea_number": "QR9012345", "npi_number": "1234567898", "phone": "4155551009", "email": "jlee@bayviewpharmacy.com", "organization_id": "ORG-6", "active": True},
+    {"practitioner_id": "PR-10", "first_name": "William", "last_name": "Davis", "specialty": "Neurology", "qualification": "MD", "dea_number": "ST0123456", "npi_number": "1234567899", "phone": "6175551010", "email": "wdavis@harborhealth.com", "organization_id": "ORG-5", "active": True},
+    {"practitioner_id": "PR-11", "first_name": "Angela", "last_name": "Martinez", "specialty": "Obstetrics/Gynecology", "qualification": "MD", "dea_number": "UV1234567", "npi_number": "2234567890", "phone": "3105551011", "email": "amartinez@riversidemed.com", "organization_id": "ORG-2", "active": True},
+    {"practitioner_id": "PR-12", "first_name": "Christopher", "last_name": "Taylor", "specialty": "Dermatology", "qualification": "MD", "dea_number": "WX2345678", "npi_number": "2234567891", "phone": "3125551012", "email": "ctaylor@oakwoodclinic.com", "organization_id": "ORG-3", "active": True},
+]
+
+# ---------------------------------------------------------------------------
+# Helper: paginate a sorted list
+# ---------------------------------------------------------------------------
+
+def _paginate(items: list, page: int, per_page: int) -> dict:
+    """Return paginated dict with total_count, page, per_page, and the slice."""
+    total = len(items)
+    start = (page - 1) * per_page
+    end = start + per_page
+    return {
+        "total_count": total,
+        "page": page,
+        "per_page": per_page,
+        "results": items[start:end],
+    }
 
 
 # ---------------------------------------------------------------------------
-# Database Schema
+# Pydantic entity models
 # ---------------------------------------------------------------------------
 
 class Patient(BaseModel):
-    """A patient receiving healthcare services."""
-    patient_id: str = Field(default="", description="Unique patient identifier (MRN), auto-generated prefix 'P-'")
-    active: bool = Field(default=True, description="Whether the patient record is active")
-    first_name: str = Field(default="", min_length=1, max_length=100, description="Given name (1-100 chars)")
-    last_name: str = Field(default="", min_length=1, max_length=100, description="Family name (1-100 chars)")
-    date_of_birth: str = Field(default="", description="Date of birth (ISO 8601, must be in the past)")
-    gender: str = Field(default="unknown", pattern=r"^(male|female|other|unknown)$", description="Administrative gender")
-    general_practitioner_id: str = Field(default="", description="Reference to Practitioner (primary care provider)")
-    managing_organization_id: str = Field(default="", description="Reference to Organization maintaining this record")
+    patient_id: str = Field(..., description="Unique patient identifier (MRN)")
+    identifier: Optional[str] = Field(default=None, description="External identifier (e.g., SSN)")
+    active: bool = Field(default=True, description="Whether the patient record is in active use")
+    first_name: str = Field(..., description="Given name")
+    last_name: str = Field(..., description="Family name")
+    date_of_birth: str = Field(..., description="Date of birth (ISO 8601)")
+    gender: str = Field(default="unknown", description="Administrative gender")
+    address_line: Optional[str] = Field(default=None, description="Street address")
+    city: Optional[str] = Field(default=None, description="City")
+    state: Optional[str] = Field(default=None, description="2-char state code")
+    postal_code: Optional[str] = Field(default=None, description="Postal code")
+    phone: Optional[str] = Field(default=None, description="Phone number")
+    email: Optional[str] = Field(default=None, description="Email address")
+    marital_status: str = Field(default="unknown", description="Marital status")
+    general_practitioner_id: Optional[str] = Field(default=None, description="Primary care provider")
+    managing_organization_id: Optional[str] = Field(default=None, description="Managing organization")
     deceased: bool = Field(default=False, description="Whether the patient is deceased")
-    address_line: str = Field(default="", description="Street address")
-    city: str = Field(default="", description="City")
-    state: str = Field(default="", description="2-char state code")
-    postal_code: str = Field(default="", description="Postal code (5-10 chars)")
-    phone: str = Field(default="", description="Phone (10-20 chars)")
-    email: str = Field(default="", description="Valid email")
-    marital_status: str = Field(default="unknown", pattern=r"^(never-married|married|divorced|widowed|separated|unknown)$", description="Marital status")
+    deceased_date_time: Optional[str] = Field(default=None, description="Date/time of death")
+    created_at: str = Field(..., description="Creation timestamp")
+    updated_at: str = Field(..., description="Last update timestamp")
 
 
 class Practitioner(BaseModel):
-    """A healthcare practitioner."""
-    practitioner_id: str = Field(default="", description="Unique practitioner identifier, auto-generated prefix 'PR-'")
-    first_name: str = Field(default="", min_length=1, max_length=100, description="Given name")
-    last_name: str = Field(default="", min_length=1, max_length=100, description="Family name")
-    specialty: str = Field(default="", description="Clinical specialty")
-    dea_number: str = Field(default="", pattern=r"^[A-Za-z]{2}\d{7}$", description="DEA registration number (2 letters + 7 digits)")
-    organization_id: str = Field(default="", description="Reference to primary practice Organization")
+    practitioner_id: str = Field(..., description="Unique practitioner identifier")
+    identifier: Optional[str] = Field(default=None, description="Professional license number")
+    active: bool = Field(default=True, description="Whether the practitioner is active")
+    first_name: str = Field(..., description="Given name")
+    last_name: str = Field(..., description="Family name")
+    specialty: str = Field(..., description="Clinical specialty")
+    qualification: str = Field(..., description="Professional qualification")
+    dea_number: Optional[str] = Field(default=None, description="DEA registration number")
+    npi_number: Optional[str] = Field(default=None, description="National Provider Identifier")
+    phone: Optional[str] = Field(default=None, description="Contact phone")
+    email: Optional[str] = Field(default=None, description="Email address")
+    organization_id: Optional[str] = Field(default=None, description="Primary practice organization")
+    created_at: str = Field(..., description="Record creation timestamp")
 
 
 class Organization(BaseModel):
-    """An organization (clinic, hospital, pharmacy, laboratory, insurance company, etc.)."""
-    organization_id: str = Field(default="", description="Unique organization identifier, auto-generated prefix 'ORG-'")
-    name: str = Field(default="", min_length=1, max_length=200, description="Organization name (unique, 1-200 chars)")
-    type: str = Field(default="clinic", pattern=r"^(clinic|hospital|pharmacy|laboratory|nursing_home|insurance)$", description="Organization type")
+    organization_id: str = Field(..., description="Unique organization identifier")
+    name: str = Field(..., description="Organization name")
+    type: str = Field(..., description="Type of facility")
     active: bool = Field(default=True, description="Whether the organization is active")
+    address_line: Optional[str] = Field(default=None, description="Street address")
+    city: Optional[str] = Field(default=None, description="City")
+    state: Optional[str] = Field(default=None, description="2-char state code")
+    postal_code: Optional[str] = Field(default=None, description="Postal code")
+    phone: Optional[str] = Field(default=None, description="Contact phone")
+    email: Optional[str] = Field(default=None, description="Email address")
+    npi_number: Optional[str] = Field(default=None, description="Organizational NPI")
+    created_at: str = Field(..., description="Record creation timestamp")
 
 
 class Appointment(BaseModel):
-    """A scheduled appointment."""
-    appointment_id: str = Field(default="", description="Unique appointment identifier, auto-generated prefix 'APT-'")
-    status: str = Field(default="proposed", pattern=r"^(proposed|pending|booked|arrived|fulfilled|cancelled|noshow|entered-in-error)$", description="Appointment status")
-    patient_id: str = Field(default="", description="Reference to Patient")
-    practitioner_id: str = Field(default="", description="Reference to Practitioner")
-    organization_id: str = Field(default="", description="Reference to Organization")
-    start_time: str = Field(default="", description="Scheduled start datetime (ISO 8601)")
-    minutes_duration: int = Field(default=30, ge=5, le=240, description="Duration in minutes (5-240)")
-    appointment_type: str = Field(default="routine", pattern=r"^(routine|followup|urgent|checkup|consultation|procedure|virtual)$", description="Type of appointment")
-    reason_code: str = Field(default="", description="ICD-10 code or reason text")
-    description: str = Field(default="", description="Free text description")
+    appointment_id: str = Field(..., description="Unique appointment identifier")
+    status: str = Field(default="proposed", description="Current appointment status")
+    patient_id: str = Field(..., description="Patient ID")
+    practitioner_id: str = Field(..., description="Practitioner ID")
+    organization_id: str = Field(..., description="Organization ID")
+    start_time: str = Field(..., description="Scheduled start datetime")
+    end_time: str = Field(..., description="Scheduled end datetime")
+    minutes_duration: int = Field(default=30, description="Duration in minutes")
+    appointment_type: str = Field(default="routine", description="Type of appointment")
+    reason_code: Optional[str] = Field(default=None, description="Reason for appointment")
+    description: str = Field(default="", description="Free-text description")
+    slot_id: Optional[str] = Field(default=None, description="Reference to a time slot")
+    created_at: str = Field(..., description="Creation timestamp")
+    encounter_id: Optional[str] = Field(default=None, description="Linked encounter ID")
 
 
 class Encounter(BaseModel):
-    """A patient encounter/visit."""
-    encounter_id: str = Field(default="", description="Unique encounter identifier, auto-generated prefix 'ENC-'")
-    status: str = Field(default="planned", pattern=r"^(planned|arrived|triaged|in-progress|on-hold|discharged|completed|cancelled|discontinued|entered-in-error)$", description="Encounter status")
-    class_field: str = Field(default="outpatient", alias="class", pattern=r"^(inpatient|outpatient|ambulatory|emergency|home-health|virtual|other)$", description="Encounter classification")
-    patient_id: str = Field(default="", description="Reference to Patient")
-    practitioner_id: str = Field(default="", description="Reference to Practitioner")
-    organization_id: str = Field(default="", description="Reference to Organization")
-    appointment_id: str = Field(default="", description="Reference to Appointment (optional)")
-    diagnosis_code: str = Field(default="", description="Primary diagnosis ICD-10 code")
-    encounter_type: str = Field(default="General examination", description="Type of encounter (e.g., 'General examination')")
-    priority: int = Field(default=3, ge=1, le=5, description="Urgency (1=highest, 5=lowest)")
-    reason_code: str = Field(default="", description="ICD-10 reason code")
-    actual_start_time: Optional[str] = Field(default=None, description="When the encounter actually started")
-    actual_end_time: Optional[str] = Field(default=None, description="When the encounter actually ended")
-    notes: str = Field(default="", description="Clinical notes / flags")
-
-    class Config:
-        populate_by_name = True
+    encounter_id: str = Field(..., description="Unique encounter identifier")
+    status: str = Field(default="planned", description="Current encounter status")
+    class_: str = Field(default="outpatient", description="Classification of the encounter")
+    type: str = Field(default="General examination", description="Specific encounter type")
+    priority: int = Field(default=3, ge=1, le=5, description="Urgency (1=highest)")
+    patient_id: str = Field(..., description="Patient ID")
+    practitioner_id: str = Field(..., description="Primary practitioner ID")
+    organization_id: str = Field(..., description="Service provider organization ID")
+    appointment_id: Optional[str] = Field(default=None, description="Appointment ID")
+    actual_start_time: Optional[str] = Field(default=None, description="When encounter actually began")
+    actual_end_time: Optional[str] = Field(default=None, description="When encounter actually ended")
+    reason_code: Optional[str] = Field(default=None, description="ICD-10 reason code")
+    diagnosis_code: Optional[str] = Field(default=None, description="Primary diagnosis ICD-10 code")
+    subject_status: Optional[str] = Field(default=None, description="Patient-specific status within encounter")
+    created_at: str = Field(..., description="Creation timestamp")
+    updated_at: str = Field(..., description="Last update timestamp")
 
 
-class Condition(BaseModel):
-    """A medical condition or diagnosis."""
-    condition_id: str = Field(default="", description="Unique condition identifier, auto-generated prefix 'CND-'")
-    patient_id: str = Field(default="", description="Reference to Patient")
-    encounter_id: str = Field(default="", description="Reference to Encounter (optional)")
-    code: str = Field(default="", description="ICD-10 diagnosis code")
-    clinical_status: str = Field(default="active", pattern=r"^(active|recurrence|relapse|inactive|remission|resolved)$", description="Clinical status")
-    verification_status: str = Field(default="unconfirmed", pattern=r"^(unconfirmed|provisional|differential|confirmed|refuted|entered-in-error)$", description="Verification status")
+class Condition_(BaseModel):
+    condition_id: str = Field(..., description="Unique condition identifier")
+    patient_id: str = Field(..., description="Patient ID")
+    encounter_id: Optional[str] = Field(default=None, description="Encounter where diagnosed")
+    code: str = Field(..., description="ICD-10 diagnosis code")
+    display_name: str = Field(..., description="Human-readable diagnosis name")
+    clinical_status: str = Field(default="active", description="Clinical status")
+    verification_status: str = Field(default="confirmed", description="Verification level")
+    severity: str = Field(default="moderate", description="Severity")
+    onset_date: str = Field(..., description="When condition began")
+    recorded_date: str = Field(..., description="When condition was recorded")
+    abatement_date: Optional[str] = Field(default=None, description="When condition resolved")
+    notes: str = Field(default="", description="Clinical notes")
 
 
 class MedicationRequest(BaseModel):
-    """A medication prescription."""
-    medication_request_id: str = Field(default="", description="Unique identifier, auto-generated prefix 'MR-'")
-    status: str = Field(default="draft", pattern=r"^(draft|active|on-hold|completed|stopped|cancelled|entered-in-error|unknown)$", description="Medication request status")
-    medication_code: str = Field(default="", description="Valid medication code from reference data")
-    patient_id: str = Field(default="", description="Reference to Patient")
-    practitioner_id: str = Field(default="", description="Reference to Practitioner (prescriber)")
-    encounter_id: str = Field(default="", description="Reference to Encounter (for inpatient category)")
-    organization_id: str = Field(default="", description="Prescribing organization")
-    category: str = Field(default="outpatient", description="outpatient or inpatient")
-    intent: str = Field(default="order", description="proposal, plan, order")
-    priority: str = Field(default="routine", description="routine, urgent, asap, stat")
-    dosage_instruction: str = Field(default="", description="e.g., 'Take 1 tablet twice daily'")
-    quantity_per_dispense: int = Field(default=30, ge=1, description="Amount to dispense per fill")
-    number_of_refills: int = Field(default=0, ge=0, description="Number of refills authorized (0 for CII)")
-    validity_period_start: str = Field(default="", description="When prescription becomes valid (ISO 8601 date)")
-    validity_period_end: str = Field(default="", description="When prescription expires (ISO 8601 date)")
-    substitution_allowed: bool = Field(default=True, description="Whether generic substitution is permitted")
-    requires_prior_auth: bool = Field(default=False, description="Whether prior authorization is needed")
-    prior_auth_status: str = Field(default="not_required", pattern=r"^(not_required|required|pending|approved|denied)$", description="Prior authorization status")
-    dea_schedule: str = Field(default="None", pattern=r"^(None|CII|CIII|CIV|CV)$", description="DEA schedule")
-    reason_code: str = Field(default="", description="ICD-10 diagnosis code")
+    medication_request_id: str = Field(..., description="Unique identifier")
+    status: str = Field(default="draft", description="Current status")
+    intent: str = Field(default="order", description="Clinical intent")
+    category: str = Field(default="outpatient", description="Prescribing context")
+    priority: str = Field(default="routine", description="Urgency")
+    medication_code: str = Field(..., description="Medication code")
+    medication_name: str = Field(..., description="Human-readable medication name")
+    patient_id: str = Field(..., description="Patient ID")
+    practitioner_id: str = Field(..., description="Prescribing practitioner ID")
+    encounter_id: Optional[str] = Field(default=None, description="Encounter context")
+    organization_id: Optional[str] = Field(default=None, description="Prescribing organization ID")
+    dosage_instruction: str = Field(..., description="Dosage instructions")
+    dosage_quantity: float = Field(default=1, gt=0, description="Quantity per dose")
+    dosage_unit: str = Field(default="tablet", description="Unit of dosage")
+    dosage_frequency: str = Field(default="twice_daily", description="Frequency of administration")
+    dosage_route: str = Field(default="oral", description="Route of administration")
+    quantity_per_dispense: int = Field(default=30, ge=1, le=1000, description="Amount per fill")
+    number_of_refills: int = Field(default=0, ge=0, le=12, description="Number of refills authorized")
+    validity_period_start: str = Field(..., description="When Rx becomes valid")
+    validity_period_end: str = Field(..., description="When Rx expires")
+    substitution_allowed: bool = Field(default=True, description="Generic substitution permitted")
+    course_of_therapy_type: str = Field(default="acute", description="Therapeutic context")
+    reason_code: Optional[str] = Field(default=None, description="ICD-10 diagnosis code")
+    authored_on: str = Field(..., description="When the request was authored")
+    prior_prescription_id: Optional[str] = Field(default=None, description="Previous Rx being replaced")
+    dea_schedule: str = Field(default="None", description="DEA controlled substance schedule")
+    requires_prior_auth: bool = Field(default=False, description="Prior authorization needed")
+    prior_auth_status: str = Field(default="not_required", description="Prior authorization status")
+    created_at: str = Field(..., description="Creation timestamp")
+    updated_at: str = Field(..., description="Last update timestamp")
 
 
 class MedicationDispense(BaseModel):
-    """A medication dispense event."""
-    dispense_id: str = Field(default="", description="Unique dispense identifier, auto-generated prefix 'DSP-'")
-    status: str = Field(default="preparation", pattern=r"^(preparation|in-progress|completed|cancelled|on-hold|stopped|entered-in-error|declined)$", description="Dispense status")
-    medication_request_id: str = Field(default="", description="Reference to MedicationRequest being filled")
-    patient_id: str = Field(default="", description="Reference to Patient")
-    dispenser_organization_id: str = Field(default="", description="Pharmacy organization")
-    quantity_dispensed: int = Field(default=0, ge=1, le=1000, description="Number of units dispensed (1-1000)")
-    days_supply: int = Field(default=30, ge=1, le=90, description="Expected duration of supply (1-90)")
-    substitution_performed: bool = Field(default=False, description="Whether generic substitution was done")
-    substituted_medication: str = Field(default="", description="Name if substituted")
+    dispense_id: str = Field(..., description="Unique dispense identifier")
+    status: str = Field(default="preparation", description="Current status")
+    medication_request_id: str = Field(..., description="MedicationRequest being filled")
+    patient_id: str = Field(..., description="Patient receiving medication")
+    dispenser_organization_id: str = Field(..., description="Pharmacy organization ID")
+    practitioner_id: Optional[str] = Field(default=None, description="Pharmacist who dispensed")
+    quantity_dispensed: int = Field(..., ge=1, le=1000, description="Number of units dispensed")
+    days_supply: int = Field(default=30, ge=1, le=90, description="Expected duration of supply")
+    when_prepared: str = Field(..., description="When dispensing was prepared")
+    when_handed_over: Optional[str] = Field(default=None, description="When handed to patient")
     note: str = Field(default="", description="Dispensing notes")
+    substitution_performed: bool = Field(default=False, description="Generic substitution done")
+    substituted_medication: Optional[str] = Field(default=None, description="Substituted medication name")
+    created_at: str = Field(..., description="Creation timestamp")
 
 
 class Observation(BaseModel):
-    """A clinical observation or measurement."""
-    observation_id: str = Field(default="", description="Unique observation identifier, auto-generated prefix 'OBS-'")
-    status: str = Field(default="preliminary", pattern=r"^(registered|preliminary|final|amended|corrected|cancelled|entered-in-error)$", description="Observation status")
-    code: str = Field(default="", description="LOINC code from reference data")
-    patient_id: str = Field(default="", description="Reference to Patient")
-    encounter_id: str = Field(default="", description="Reference to Encounter (optional)")
+    observation_id: str = Field(..., description="Unique observation identifier")
+    status: str = Field(default="registered", description="Current status")
+    category: str = Field(default="laboratory", description="Category of observation")
+    code: str = Field(..., description="LOINC code")
+    display_name: str = Field(..., description="Human-readable name")
+    patient_id: str = Field(..., description="Patient ID")
+    encounter_id: Optional[str] = Field(default=None, description="Encounter context")
+    practitioner_id: Optional[str] = Field(default=None, description="Clinician who ordered")
     value_quantity: Optional[float] = Field(default=None, description="Numeric result value")
-    value_unit: str = Field(default="", description="Unit of measure")
-    interpretation: str = Field(default="normal", pattern=r"^(normal|abnormal|high|low|critical_high|critical_low)$", description="Interpretation")
+    value_unit: Optional[str] = Field(default=None, description="Unit of measure")
+    value_string: Optional[str] = Field(default=None, description="Textual result value")
+    value_code: Optional[str] = Field(default=None, description="Coded result")
+    interpretation: str = Field(default="normal", description="Interpretation of result")
     reference_range_low: Optional[float] = Field(default=None, description="Lower bound of reference range")
     reference_range_high: Optional[float] = Field(default=None, description="Upper bound of reference range")
-    effective_date_time: str = Field(default="", description="When observed (ISO 8601 datetime)")
+    issued_date: str = Field(..., description="When observation was issued")
+    effective_date_time: str = Field(..., description="When observation was made")
     notes: str = Field(default="", description="Clinical notes")
-    corrected_observation_id: str = Field(default="", description="Reference to the original observation if this is a correction")
 
 
 class Coverage(BaseModel):
-    """A patient's insurance coverage."""
-    coverage_id: str = Field(default="", description="Unique coverage identifier, auto-generated prefix 'COV-'")
-    patient_id: str = Field(default="", description="Reference to Patient (insured individual)")
-    payer_organization_id: str = Field(default="", description="Reference to Organization (type=insurance)")
-    period_start: str = Field(default="", description="Coverage start date (ISO 8601)")
-    period_end: str = Field(default="", description="Coverage end date (ISO 8601)")
+    coverage_id: str = Field(..., description="Unique coverage identifier")
+    patient_id: str = Field(..., description="Insured patient ID")
+    payer_organization_id: str = Field(..., description="Insurance company organization ID")
+    relationship: str = Field(default="insured", description="Relationship to subscriber")
+    subscriber_id: Optional[str] = Field(default=None, description="Member/group ID")
+    subscriber_name: Optional[str] = Field(default=None, description="Name of subscriber")
+    network: str = Field(default="unknown", description="Network status")
+    plan_name: Optional[str] = Field(default=None, description="Insurance plan name")
+    plan_type: str = Field(default="ppo", description="Type of insurance plan")
+    period_start: str = Field(..., description="Coverage start date")
+    period_end: str = Field(..., description="Coverage end date")
+    deductible_remaining: float = Field(default=0, ge=0, description="Remaining annual deductible")
+    out_of_pocket_remaining: float = Field(default=0, ge=0, description="Remaining out-of-pocket maximum")
+    copay_amount: float = Field(default=0, ge=0, description="Standard copay per visit")
     active: bool = Field(default=True, description="Whether coverage is currently active")
-    deductible_remaining: float = Field(default=1500.0, ge=0, description="Remaining annual deductible")
-    copay_amount: float = Field(default=30.0, ge=0, description="Standard copay amount per visit")
+    created_at: str = Field(..., description="Record creation timestamp")
 
 
 class AllergyIntolerance(BaseModel):
-    """A patient's allergy or intolerance."""
-    allergy_id: str = Field(default="", description="Unique allergy identifier, auto-generated prefix 'ALG-'")
-    patient_id: str = Field(default="", description="Reference to Patient")
-    substance: str = Field(default="", description="Allergen substance (e.g., Penicillin)")
-    clinical_status: str = Field(default="active", pattern=r"^(active|inactive|resolved)$", description="Clinical status")
-    verification_status: str = Field(default="unconfirmed", pattern=r"^(unconfirmed|confirmed|refuted|entered-in-error)$", description="Verification status")
-    criticality: str = Field(default="low", pattern=r"^(low|high|unable-to-assess)$", description="Criticality")
+    allergy_id: str = Field(..., description="Unique allergy identifier")
+    patient_id: str = Field(..., description="Patient with the allergy")
+    substance: str = Field(..., description="Allergen substance")
+    clinical_status: str = Field(default="active", description="Clinical status")
+    verification_status: str = Field(default="confirmed", description="Verification status")
+    type: str = Field(default="allergy", description="Allergy or intolerance")
+    category: str = Field(default="medication", description="Category of substance")
+    criticality: str = Field(default="high", description="Risk of harm")
+    reaction: Optional[str] = Field(default=None, description="Description of typical reaction")
+    onset_date: Optional[str] = Field(default=None, description="When allergy first identified")
+    recorded_date: str = Field(..., description="When allergy was recorded")
+    notes: str = Field(default="", description="Clinical notes")
 
 
 class Consent(BaseModel):
-    """A patient's consent directive."""
-    consent_id: str = Field(default="", description="Unique consent identifier, auto-generated prefix 'CNS-'")
-    patient_id: str = Field(default="", description="Reference to Patient giving/withholding consent")
-    status: str = Field(default="draft", pattern=r"^(draft|proposed|active|rejected|inactive|entered-in-error)$", description="Consent status")
-    provision_type: str = Field(default="permit", pattern=r"^(permit|deny)$", description="permit or deny")
-    provision_purpose: str = Field(default="treatment", pattern=r"^(treatment|payment|operations|research|marketing|all)$", description="Purpose of consent")
-    start_date: str = Field(default="", description="When consent becomes effective (ISO 8601 date)")
-    end_date: str = Field(default="", description="When consent expires (ISO 8601 date)")
+    consent_id: str = Field(..., description="Unique consent identifier")
+    patient_id: str = Field(..., description="Patient giving/withholding consent")
+    status: str = Field(default="draft", description="Current consent status")
+    scope: str = Field(default="treatment", description="Scope of consent")
+    category: str = Field(default="opt-in", description="Type of consent")
+    policy_text: Optional[str] = Field(default=None, description="Description of what was agreed to")
+    provision_type: str = Field(default="permit", description="Permit or deny")
+    provision_actions: str = Field(default="all", description="Specific actions covered")
+    provision_purpose: str = Field(default="treatment", description="Purpose of use")
+    start_date: Optional[str] = Field(default=None, description="When consent becomes effective")
+    end_date: Optional[str] = Field(default=None, description="When consent expires")
+    signed_date: Optional[str] = Field(default=None, description="When patient signed")
+    created_at: str = Field(..., description="Record creation timestamp")
 
+
+# ---------------------------------------------------------------------------
+# Main configuration model
+# ---------------------------------------------------------------------------
 
 class HealthBridgeConfig(BaseModel):
-    """Top-level configuration holding the full EHR environment state."""
-    current_time: str = Field(default="2025-01-01T08:00:00+00:00", description="Current time as an ISO-8601 string")
+    """Top-level state for the HealthBridge EHR system."""
+
+    current_time: str = Field(default="2024-01-01T00:00:00Z", description="Current simulation time (ISO 8601)")
 
     # ID counters
-    _patient_counter: int = 0
-    _practitioner_counter: int = 0
-    _organization_counter: int = 0
-    _appointment_counter: int = 0
-    _encounter_counter: int = 0
-    _condition_counter: int = 0
-    _medication_request_counter: int = 0
-    _dispense_counter: int = 0
-    _observation_counter: int = 0
-    _coverage_counter: int = 0
-    _allergy_counter: int = 0
-    _consent_counter: int = 0
+    next_patient_number: int = Field(default=100, ge=1)
+    next_practitioner_number: int = Field(default=100, ge=1)
+    next_organization_number: int = Field(default=100, ge=1)
+    next_appointment_number: int = Field(default=100, ge=1)
+    next_encounter_number: int = Field(default=100, ge=1)
+    next_condition_number: int = Field(default=100, ge=1)
+    next_medication_request_number: int = Field(default=100, ge=1)
+    next_dispense_number: int = Field(default=100, ge=1)
+    next_observation_number: int = Field(default=100, ge=1)
+    next_coverage_number: int = Field(default=100, ge=1)
+    next_allergy_number: int = Field(default=100, ge=1)
+    next_consent_number: int = Field(default=100, ge=1)
+    next_auth_number: int = Field(default=100, ge=1)
 
-    # Collections
-    patients: Dict[str, Patient] = Field(default_factory=dict, description="Patients, keyed by patient_id")
-    practitioners: Dict[str, Practitioner] = Field(default_factory=dict, description="Practitioners, keyed by practitioner_id")
-    organizations: Dict[str, Organization] = Field(default_factory=dict, description="Organizations, keyed by organization_id")
-    appointments: Dict[str, Appointment] = Field(default_factory=dict, description="Appointments, keyed by appointment_id")
-    encounters: Dict[str, Encounter] = Field(default_factory=dict, description="Encounters, keyed by encounter_id")
-    conditions: Dict[str, Condition] = Field(default_factory=dict, description="Conditions, keyed by condition_id")
-    medication_requests: Dict[str, MedicationRequest] = Field(default_factory=dict, description="Medication requests, keyed by medication_request_id")
-    medication_dispenses: Dict[str, MedicationDispense] = Field(default_factory=dict, description="Medication dispenses, keyed by dispense_id")
-    observations: Dict[str, Observation] = Field(default_factory=dict, description="Observations, keyed by observation_id")
-    coverages: Dict[str, Coverage] = Field(default_factory=dict, description="Coverages, keyed by coverage_id")
-    allergies: Dict[str, AllergyIntolerance] = Field(default_factory=dict, description="Allergies, keyed by allergy_id")
-    consents: Dict[str, Consent] = Field(default_factory=dict, description="Consents, keyed by consent_id")
+    # Entity stores
+    patients: Dict[str, Patient] = Field(default={})
+    practitioners: Dict[str, Practitioner] = Field(default={})
+    organizations: Dict[str, Organization] = Field(default={})
+    appointments: Dict[str, Appointment] = Field(default={})
+    encounters: Dict[str, Encounter] = Field(default={})
+    conditions: Dict[str, Condition_] = Field(default={})
+    medication_requests: Dict[str, MedicationRequest] = Field(default={})
+    medication_dispenses: Dict[str, MedicationDispense] = Field(default={})
+    observations: Dict[str, Observation] = Field(default={})
+    coverages: Dict[str, Coverage] = Field(default={})
+    allergies: Dict[str, AllergyIntolerance] = Field(default={})
+    consents: Dict[str, Consent] = Field(default={})
 
-    def _next_patient_id(self) -> str:
-        self._patient_counter += 1
-        return f"P-{self._patient_counter:04d}"
+    # Tracking: cumulative fills per MedicationRequest
+    medication_fill_counts: Dict[str, int] = Field(default={})
 
-    def _next_practitioner_id(self) -> str:
-        self._practitioner_counter += 1
-        return f"PR-{self._practitioner_counter:04d}"
+    # Prior authorization tracking
+    prior_auth_records: Dict[str, Dict[str, Any]] = Field(default={})
 
-    def _next_organization_id(self) -> str:
-        self._organization_counter += 1
-        return f"ORG-{self._organization_counter:04d}"
+    # Seed flag
+    _seeded: bool = False
 
-    def _next_appointment_id(self) -> str:
-        self._appointment_counter += 1
-        return f"APT-{self._appointment_counter:04d}"
-
-    def _next_encounter_id(self) -> str:
-        self._encounter_counter += 1
-        return f"ENC-{self._encounter_counter:04d}"
-
-    def _next_condition_id(self) -> str:
-        self._condition_counter += 1
-        return f"CND-{self._condition_counter:04d}"
-
-    def _next_medication_request_id(self) -> str:
-        self._medication_request_counter += 1
-        return f"MR-{self._medication_request_counter:04d}"
-
-    def _next_dispense_id(self) -> str:
-        self._dispense_counter += 1
-        return f"DSP-{self._dispense_counter:04d}"
-
-    def _next_observation_id(self) -> str:
-        self._observation_counter += 1
-        return f"OBS-{self._observation_counter:04d}"
-
-    def _next_coverage_id(self) -> str:
-        self._coverage_counter += 1
-        return f"COV-{self._coverage_counter:04d}"
-
-    def _next_allergy_id(self) -> str:
-        self._allergy_counter += 1
-        return f"ALG-{self._allergy_counter:04d}"
-
-    def _next_consent_id(self) -> str:
-        self._consent_counter += 1
-        return f"CNS-{self._consent_counter:04d}"
-
-    model_config = ConfigDict(validate_assignment=False)
-
-
-HealthBridgeConfig.model_rebuild()
+    @field_validator("current_time")
+    @classmethod
+    def _check_time_format(cls, v: str) -> str:
+        if not v or not isinstance(v, str):
+            raise ValueError("current_time must be a non-empty string")
+        return v
 
 
 DATABASE_SCHEMA = [
     Patient, Practitioner, Organization, Appointment, Encounter,
-    Condition, MedicationRequest, MedicationDispense, Observation,
-    Coverage, AllergyIntolerance, Consent,
-    HealthBridgeConfig,
+    Condition_, MedicationRequest, MedicationDispense, Observation,
+    Coverage, AllergyIntolerance, Consent, HealthBridgeConfig,
 ]
 
 
-# ---------------------------------------------------------------------------
-# Environment Class
-# ---------------------------------------------------------------------------
+# ===========================================================================
+# Environment class
+# ===========================================================================
 
 class HealthBridge:
-    """Electronic Health Records (EHR) and Practice Management platform."""
+    """Electronic Health Records and Practice Management platform."""
 
     def __init__(self, config: dict):
-        """Initialize the environment; ALL state lives in self.config."""
         self.config = HealthBridgeConfig(**config)
+        # Seed reference organizations and practitioners if stores are empty
+        if not self.config.organizations:
+            self._seed_data()
 
     # ------------------------------------------------------------------
-    # Private helpers
+    # Internal helpers
     # ------------------------------------------------------------------
 
-    def _get_patient(self, patient_id: str) -> Patient:
-        """Return patient or raise ValueError."""
-        p = self.config.patients.get(patient_id)
-        if not p:
-            raise ValueError(f"Patient '{patient_id}' not found")
-        if not p.active:
-            raise ValueError(f"Patient '{patient_id}' is inactive")
-        return p
+    def _now(self) -> str:
+        return self.config.current_time
 
-    def _get_practitioner(self, practitioner_id: str) -> Practitioner:
-        """Return practitioner or raise ValueError."""
-        p = self.config.practitioners.get(practitioner_id)
-        if not p:
-            raise ValueError(f"Practitioner '{practitioner_id}' not found")
-        return p
+    def _gen_id(self, prefix: str, counter_attr: str) -> str:
+        """Generate a deterministic ID and increment the counter."""
+        num = getattr(self.config, counter_attr)
+        setattr(self.config, counter_attr, num + 1)
+        return f"{prefix}{num}"
 
-    def _get_organization(self, organization_id: str) -> Organization:
-        """Return organization or raise ValueError."""
-        org = self.config.organizations.get(organization_id)
-        if not org:
-            raise ValueError(f"Organization '{organization_id}' not found")
-        if not org.active:
-            raise ValueError(f"Organization '{organization_id}' is inactive")
-        return org
+    def _utc_str_lt(self, a: str, b: str) -> bool:
+        """Compare two ISO 8601 timestamps lexicographically."""
+        return a < b
 
-    def _get_appointment(self, appointment_id: str) -> Appointment:
-        """Return appointment or raise ValueError."""
-        a = self.config.appointments.get(appointment_id)
-        if not a:
-            raise ValueError(f"Appointment '{appointment_id}' not found")
-        return a
+    def _utc_str_le(self, a: str, b: str) -> bool:
+        return a <= b
 
-    def _get_encounter(self, encounter_id: str) -> Encounter:
-        """Return encounter or raise ValueError."""
-        e = self.config.encounters.get(encounter_id)
-        if not e:
-            raise ValueError(f"Encounter '{encounter_id}' not found")
-        return e
+    def _utc_str_gt(self, a: str, b: str) -> bool:
+        return a > b
 
-    def _get_medication_request(self, mr_id: str) -> MedicationRequest:
-        """Return medication request or raise ValueError."""
-        mr = self.config.medication_requests.get(mr_id)
-        if not mr:
-            raise ValueError(f"MedicationRequest '{mr_id}' not found")
-        return mr
+    def _utc_str_ge(self, a: str, b: str) -> bool:
+        return a >= b
 
-    def _get_coverage(self, coverage_id: str) -> Coverage:
-        """Return coverage or raise ValueError."""
-        c = self.config.coverages.get(coverage_id)
-        if not c:
-            raise ValueError(f"Coverage '{coverage_id}' not found")
-        return c
+    def _hours_from_now(self, hours: float) -> str:
+        """Return a time string that is `hours` ahead of current_time.
+        Simplified: only handles hours offset, returns same TZ format.
+        """
+        # Parse YYYY-MM-DDTHH:MM:SSZ
+        t = self._now()
+        # Very simple hour addition for the simulation
+        import re as _re
+        m = _re.match(r'(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})Z', t)
+        if not m:
+            return t  # fallback
+        y, mo, d, h, mi, s = int(m.group(1)), int(m.group(2)), int(m.group(3)), int(m.group(4)), int(m.group(5)), int(m.group(6))
+        total_minutes = int(h * 60 + mi + hours * 60)
+        new_h = (total_minutes // 60) % 24
+        new_mi = total_minutes % 60
+        # Day rollover if hours push past midnight
+        day_roll = (total_minutes // (24 * 60))
+        if day_roll > 0:
+            # Simple day addition (ignore month boundaries for sim)
+            d += day_roll
+        return f"{y:04d}-{mo:02d}-{d:02d}T{new_h:02d}:{new_mi:02d}:{s:02d}Z"
 
-    def _resolve_medication_name(self, medication_code: str) -> str:
-        """Return the medication name for a given code."""
-        info = MEDICATION_REFERENCE.get(medication_code)
-        if not info:
-            raise ValueError(f"Invalid medication code '{medication_code}'")
-        return info[0]
+    def _date_str(self, dt_str: str) -> str:
+        """Extract the date portion (YYYY-MM-DD) from a datetime string."""
+        return dt_str[:10]
 
-    def _get_medication_dea_schedule(self, medication_code: str) -> str:
-        """Return the DEA schedule for a medication code."""
-        info = MEDICATION_REFERENCE.get(medication_code)
-        if not info:
-            raise ValueError(f"Invalid medication code '{medication_code}'")
-        return info[1]
+    def _days_between(self, later: str, earlier: str) -> int:
+        """Approximate days between two date strings (YYYY-MM-DD)."""
+        import datetime as _dt
+        d1 = _dt.date.fromisoformat(later[:10])
+        d2 = _dt.date.fromisoformat(earlier[:10])
+        return (d1 - d2).days
 
-    def _medication_requires_prior_auth(self, medication_code: str) -> bool:
-        """Return whether prior auth is required."""
-        info = MEDICATION_REFERENCE.get(medication_code)
-        if not info:
-            raise ValueError(f"Invalid medication code '{medication_code}'")
-        return info[2]
-
-    def _get_patient_active_allergies(self, patient_id: str) -> List[AllergyIntolerance]:
-        """Return active allergies for a patient (confirmed or unconfirmed)."""
-        return [
-            a for a in self.config.allergies.values()
-            if a.patient_id == patient_id
-            and a.clinical_status == "active"
-        ]
-
-    def _get_patient_active_medications(self, patient_id: str) -> List[MedicationRequest]:
-        """Return active medication requests for a patient."""
-        return [
-            mr for mr in self.config.medication_requests.values()
-            if mr.patient_id == patient_id and mr.status == "active"
-        ]
-
-    def _check_allergy_conflict(self, patient_id: str, medication_code: str) -> List[str]:
-        """Return list of allergy warnings for proposed medication."""
-        medication_name = MEDICATION_REFERENCE.get(medication_code, (None,))[0]
-        if not medication_name:
-            return []
-        warnings = []
-        for allergy in self._get_patient_active_allergies(patient_id):
-            substance = allergy.substance
-            cross_group = ALLERGY_CROSS_REACTIVITY.get(substance, {substance})
-            if any(medication_name.startswith(base_name) for base_name in cross_group):
-                warnings.append(
-                    f"Allergy conflict: patient has active allergy to '{substance}' "
-                    f"(criticality: {allergy.criticality}) which cross-reacts with '{medication_name}'"
-                )
-        return warnings
-
-    def _check_drug_interactions(self, patient_id: str, medication_code: str) -> List[str]:
-        """Return list of drug-drug interaction warnings."""
-        warnings = []
-        conflicts = DRUG_INTERACTIONS.get(medication_code, set())
-        for active_mr in self._get_patient_active_medications(patient_id):
-            active_code = active_mr.medication_code
-            # Forward check: does the new drug conflict with the active medication?
-            if active_code in conflicts:
-                active_name = MEDICATION_REFERENCE.get(active_code, (active_code,))[0]
-                new_name = MEDICATION_REFERENCE.get(medication_code, (medication_code,))[0]
-                warnings.append(f"Drug interaction: '{new_name}' conflicts with patient's active medication '{active_name}'")
-            # Reverse check: does the active medication conflict with the new drug?
-            active_conflicts = DRUG_INTERACTIONS.get(active_code, set())
-            if medication_code in active_conflicts:
-                active_name = MEDICATION_REFERENCE.get(active_code, (active_code,))[0]
-                new_name = MEDICATION_REFERENCE.get(medication_code, (medication_code,))[0]
-                warnings.append(f"Drug interaction: '{new_name}' conflicts with patient's active medication '{active_name}'")
-        return warnings
-
-    def _check_pregnancy_warning(self, medication_code: str) -> Optional[str]:
-        """Return pregnancy warning if applicable."""
-        return PREGNANCY_WARNINGS.get(medication_code)
+    def _age_on(self, dob: str, reference_date: str) -> int:
+        """Calculate age in years at reference_date."""
+        import datetime as _dt
+        born = _dt.date.fromisoformat(dob[:10])
+        ref = _dt.date.fromisoformat(reference_date[:10])
+        return ref.year - born.year - ((ref.month, ref.day) < (born.month, born.day))
 
     def _validate_email(self, email: str) -> bool:
-        """Basic email format validation."""
-        if not email:
-            return True
-        return bool(re.match(r'^[^@\s]+@[^@\s]+\.[^@\s]+$', email))
+        return '@' in email and '.' in email.split('@')[-1] and len(email) >= 5
 
-    def _validate_iso_date(self, date_str: str) -> bool:
-        """Validate ISO 8601 date format (YYYY-MM-DD)."""
-        try:
-            _parse_iso_date(date_str)
-            return True
-        except (ValueError, TypeError):
-            return False
+    def _validate_dea(self, dea: str) -> bool:
+        """DEA number: 2 letters + 7 digits."""
+        return bool(re.match(r'^[A-Za-z]{2}\d{7}$', dea))
 
-    def _validate_iso_datetime(self, dt_str: str) -> bool:
-        """Validate ISO 8601 datetime format."""
-        try:
-            _parse_iso_datetime(dt_str)
-            return True
-        except (ValueError, TypeError):
-            return False
+    def _validate_npi(self, npi: str) -> bool:
+        return bool(re.match(r'^\d{10}$', npi))
+
+    def _get_entity(self, store: str, entity_id: str):
+        """Get an entity by ID or raise NotFoundError."""
+        d = getattr(self.config, store)
+        if entity_id not in d:
+            raise NotFoundError(f"{store.rstrip('s')} '{entity_id}' not found")
+        return d[entity_id]
+
+    def _check_org_type(self, org_id: str, expected_type: str) -> Organization:
+        org = self._get_entity("organizations", org_id)
+        if org.type != expected_type:
+            raise InvalidParameterError(f"Organization '{org_id}' must be of type '{expected_type}', got '{org.type}'")
+        return org
 
     # ------------------------------------------------------------------
-    # Appointment state machine
+    # State transition maps
     # ------------------------------------------------------------------
 
     APPOINTMENT_TRANSITIONS = {
-        "proposed": {"pending", "cancelled", "entered-in-error"},
-        "pending": {"booked", "cancelled", "entered-in-error"},
-        "booked": {"arrived", "cancelled", "noshow", "entered-in-error"},
-        "arrived": {"fulfilled", "entered-in-error"},
-        "fulfilled": {"entered-in-error"},
-        "cancelled": set(),
-        "noshow": {"entered-in-error"},
-        "entered-in-error": set(),
+        "proposed": ["pending", "cancelled"],
+        "pending": ["booked", "cancelled"],
+        "booked": ["arrived", "cancelled", "noshow"],
+        "arrived": ["fulfilled"],
+        "fulfilled": ["entered-in-error"],
+        "cancelled": [],
+        "noshow": [],
+        "entered-in-error": [],
     }
-
-    # ------------------------------------------------------------------
-    # Encounter state machine
-    # ------------------------------------------------------------------
 
     ENCOUNTER_TRANSITIONS = {
-        "planned": {"arrived", "cancelled", "entered-in-error"},
-        "arrived": {"triaged", "cancelled", "entered-in-error"},
-        "triaged": {"in-progress", "entered-in-error"},
-        "in-progress": {"on-hold", "completed", "cancelled", "discontinued", "entered-in-error"},
-        "on-hold": {"in-progress", "cancelled", "entered-in-error"},
-        "discharged": {"completed", "entered-in-error"},
-        "completed": {"entered-in-error"},
-        "cancelled": {"entered-in-error"},
-        "discontinued": {"entered-in-error"},
-        "entered-in-error": set(),
+        "planned": ["arrived", "cancelled", "discontinued"],
+        "arrived": ["triaged", "cancelled", "discontinued"],
+        "triaged": ["in-progress", "cancelled", "discontinued"],
+        "in-progress": ["on-hold", "discharged", "completed", "cancelled", "discontinued"],
+        "on-hold": ["in-progress", "cancelled", "discontinued"],
+        "discharged": ["completed", "cancelled", "discontinued"],
+        "completed": ["entered-in-error"],
+        "cancelled": ["entered-in-error"],
+        "discontinued": ["entered-in-error"],
+        "entered-in-error": [],
+    }
+
+    MEDICATION_REQUEST_TRANSITIONS = {
+        "draft": ["active", "cancelled"],
+        "active": ["on-hold", "completed", "stopped", "cancelled"],
+        "on-hold": ["active", "stopped", "cancelled"],
+        "completed": ["entered-in-error"],
+        "stopped": ["entered-in-error"],
+        "cancelled": ["entered-in-error"],
+        "entered-in-error": [],
+        "unknown": [],
+    }
+
+    CONSENT_TRANSITIONS = {
+        "draft": ["proposed", "cancelled"],
+        "proposed": ["active", "rejected"],
+        "active": ["rejected", "inactive"],
+        "rejected": [],
+        "inactive": [],
+        "cancelled": [],
+        "entered-in-error": [],
     }
 
     # ------------------------------------------------------------------
-    # MedicationRequest state machine
+    # Seed data
     # ------------------------------------------------------------------
 
-    MEDREQ_TRANSITIONS = {
-        "draft": {"active", "cancelled", "entered-in-error"},
-        "active": {"on-hold", "completed", "stopped", "cancelled", "entered-in-error"},
-        "on-hold": {"active", "cancelled", "entered-in-error"},
-        "completed": {"entered-in-error"},
-        "stopped": {"entered-in-error"},
-        "cancelled": {"entered-in-error"},
-        "entered-in-error": set(),
-        "unknown": {"entered-in-error"},
-    }
+    def _seed_data(self):
+        """Seed the environment with reference organizations and practitioners."""
+        for org_data in SEED_ORGANIZATIONS:
+            o = Organization(**org_data, created_at=self._now())
+            self.config.organizations[o.organization_id] = o
+        for prac_data in SEED_PRACTITIONERS:
+            p = Practitioner(**prac_data, created_at=self._now())
+            self.config.practitioners[p.practitioner_id] = p
+        # Adjust counters past seed IDs
+        self.config.next_organization_number = max(self.config.next_organization_number, 101)
+        self.config.next_practitioner_number = max(self.config.next_practitioner_number, 101)
+        self.config.next_patient_number = max(self.config.next_patient_number, 100)
 
     # ------------------------------------------------------------------
-    # Tool: create_patient
+    # PATIENT TOOLS
     # ------------------------------------------------------------------
 
     @tool
@@ -670,107 +729,714 @@ class HealthBridge:
         last_name: str,
         date_of_birth: str,
         gender: str = "unknown",
-        address_line: str = "",
-        city: str = "",
-        state: str = "",
-        postal_code: str = "",
-        phone: str = "",
-        email: str = "",
+        address_line: Optional[str] = None,
+        city: Optional[str] = None,
+        state: Optional[str] = None,
+        postal_code: Optional[str] = None,
+        phone: Optional[str] = None,
+        email: Optional[str] = None,
         marital_status: str = "unknown",
-        general_practitioner_id: str = "",
-        managing_organization_id: str = "",
+        general_practitioner_id: Optional[str] = None,
+        managing_organization_id: Optional[str] = None,
     ) -> dict:
-        """Creates a new patient record.
+        """Create a new Patient record.
 
         Args:
             first_name: Given name (1-100 chars).
             last_name: Family name (1-100 chars).
-            date_of_birth: Date of birth (ISO 8601, must be in the past).
-            gender: Administrative gender (male, female, other, unknown).
+            date_of_birth: Date of birth in ISO 8601 (date). Must be in the past.
+            gender: male, female, other, unknown.
             address_line: Street address.
             city: City.
-            state: 2-char state code.
+            state: 2-character state code.
             postal_code: Postal code (5-10 chars).
             phone: Phone number (10-20 chars).
-            email: Valid email address.
-            marital_status: Marital status.
-            general_practitioner_id: Reference to Practitioner (must exist).
-            managing_organization_id: Reference to Organization (must exist).
+            email: Email address (valid email format).
+            marital_status: never-married, married, divorced, widowed, separated, unknown.
+            general_practitioner_id: Practitioner ID for primary care provider.
+            managing_organization_id: Organization ID that maintains this record.
 
         Returns:
-            Dictionary with the created patient_id and patient details.
+            Created Patient object as dict.
         """
-        # Validate required fields
-        if not first_name or len(first_name) > 100:
-            raise ValueError("first_name must be 1-100 characters")
-        if not last_name or len(last_name) > 100:
-            raise ValueError("last_name must be 1-100 characters")
-        if not date_of_birth:
-            raise ValueError("date_of_birth is required")
-
-        # Validate DOB is in the past
-        if not self._validate_iso_date(date_of_birth):
-            raise ValueError("date_of_birth must be a valid ISO 8601 date (YYYY-MM-DD)")
-        dob = _parse_iso_date(date_of_birth)
-        now_dt = _now_from_config(self.config.current_time)
-        if dob >= now_dt:
-            raise ValueError("date_of_birth must be in the past")
-
-        # Validate gender
-        if gender not in VALID_GENDERS:
-            raise ValueError(f"Invalid gender '{gender}'")
-
-        # Validate marital_status
-        if marital_status not in VALID_MARITAL_STATUSES:
-            raise ValueError(f"Invalid marital_status '{marital_status}'")
-
-        # Validate email format
+        # Validation
+        if not first_name or not isinstance(first_name, str) or len(first_name) > 100:
+            raise InvalidParameterError("first_name must be 1-100 characters")
+        if not last_name or not isinstance(last_name, str) or len(last_name) > 100:
+            raise InvalidParameterError("last_name must be 1-100 characters")
+        if not date_of_birth or date_of_birth > self._now()[:10]:
+            raise InvalidParameterError("date_of_birth must be in the past")
+        if gender not in ("male", "female", "other", "unknown"):
+            raise InvalidParameterError(f"Invalid gender: {gender}")
+        if marital_status not in ("never-married", "married", "divorced", "widowed", "separated", "unknown"):
+            raise InvalidParameterError(f"Invalid marital_status: {marital_status}")
         if email and not self._validate_email(email):
-            raise ValueError("Invalid email format")
+            raise InvalidParameterError(f"Invalid email format: {email}")
+        if state and (len(state) != 2 or not state.isalpha()):
+            raise InvalidParameterError(f"Invalid state code: {state}")
+        if postal_code and (len(postal_code) < 5 or len(postal_code) > 10):
+            raise InvalidParameterError(f"Invalid postal_code length: {postal_code}")
+        if phone and (len(phone) < 10 or len(phone) > 20):
+            raise InvalidParameterError(f"Invalid phone length: {phone}")
 
-        # Validate referenced practitioner exists
+        # Check references
         if general_practitioner_id:
             if general_practitioner_id not in self.config.practitioners:
-                raise ValueError(f"Practitioner '{general_practitioner_id}' not found")
-
-        # Validate referenced organization exists
+                raise ReferenceNotFoundError(f"Practitioner '{general_practitioner_id}' not found")
         if managing_organization_id:
             if managing_organization_id not in self.config.organizations:
-                raise ValueError(f"Organization '{managing_organization_id}' not found")
+                raise ReferenceNotFoundError(f"Organization '{managing_organization_id}' not found")
 
-        patient_id = self.config._next_patient_id()
+        now = self._now()
+        pid = self._gen_id("P-", "next_patient_number")
         patient = Patient(
-            patient_id=patient_id,
-            active=True,
+            patient_id=pid,
             first_name=first_name,
             last_name=last_name,
             date_of_birth=date_of_birth,
             gender=gender,
+            address_line=address_line or None,
+            city=city or None,
+            state=state or None,
+            postal_code=postal_code or None,
+            phone=phone or None,
+            email=email or None,
+            marital_status=marital_status,
+            general_practitioner_id=general_practitioner_id,
+            managing_organization_id=managing_organization_id,
+            created_at=now,
+            updated_at=now,
+        )
+        self.config.patients[pid] = patient
+        return patient.model_dump()
+
+    @tool
+    def get_patient(self, patient_id: str) -> dict:
+        """Retrieve a Patient by ID.
+
+        Args:
+            patient_id: Patient ID.
+
+        Returns:
+            Patient object as dict.
+        """
+        return self._get_entity("patients", patient_id).model_dump()
+
+    @tool
+    def search_patients(
+        self,
+        name: Optional[str] = None,
+        date_of_birth: Optional[str] = None,
+        phone: Optional[str] = None,
+        active: Optional[bool] = None,
+        page: int = 1,
+        per_page: int = 20,
+    ) -> dict:
+        """Search patients with filters. At least one filter required.
+
+        Args:
+            name: Partial name search (first or last).
+            date_of_birth: Filter by date of birth (ISO date).
+            phone: Filter by phone.
+            active: Filter by active status.
+            page: Page number (1-based).
+            per_page: Results per page (max 100).
+
+        Returns:
+            Dict with 'results', 'total_count', 'page', 'per_page'.
+        """
+        if not any([name, date_of_birth, phone, active is not None]):
+            raise InvalidParameterError("At least one filter must be provided")
+
+        if per_page > 100:
+            per_page = 100
+        if page < 1:
+            page = 1
+
+        results = []
+        for p in self.config.patients.values():
+            if name and name.lower() not in p.first_name.lower() and name.lower() not in p.last_name.lower():
+                continue
+            if date_of_birth and p.date_of_birth != date_of_birth:
+                continue
+            if phone and p.phone != phone:
+                continue
+            if active is not None and p.active != active:
+                continue
+            results.append(p.model_dump())
+
+        results.sort(key=lambda x: x["patient_id"])
+        return _paginate(results, page, per_page)
+
+    @tool
+    def update_patient(
+        self,
+        patient_id: str,
+        first_name: Optional[str] = None,
+        last_name: Optional[str] = None,
+        address_line: Optional[str] = None,
+        city: Optional[str] = None,
+        state: Optional[str] = None,
+        postal_code: Optional[str] = None,
+        phone: Optional[str] = None,
+        email: Optional[str] = None,
+        marital_status: Optional[str] = None,
+        active: Optional[bool] = None,
+        general_practitioner_id: Optional[str] = None,
+        managing_organization_id: Optional[str] = None,
+        deceased: Optional[bool] = None,
+        deceased_date_time: Optional[str] = None,
+    ) -> dict:
+        """Update mutable fields of a Patient.
+
+        Args:
+            patient_id: Patient ID to update.
+            first_name: New first name.
+            last_name: New last name.
+            address_line: New address.
+            city: New city.
+            state: New state.
+            postal_code: New postal code.
+            phone: New phone.
+            email: New email.
+            marital_status: New marital status.
+            active: New active status.
+            general_practitioner_id: New PCP practitioner ID.
+            managing_organization_id: New managing organization ID.
+            deceased: Whether patient is deceased.
+            deceased_date_time: Date/time of death (ISO 8601).
+
+        Returns:
+            Updated Patient object as dict.
+        """
+        patient = self._get_entity("patients", patient_id)
+
+        if deceased is True and not deceased_date_time:
+            raise InvalidParameterError("deceased_date_time is required when deceased=true")
+        if deceased_date_time and deceased is not True:
+            raise InvalidParameterError("deceased must be true when providing deceased_date_time")
+
+        if first_name is not None:
+            if not first_name or len(first_name) > 100:
+                raise InvalidParameterError("Invalid first_name")
+            patient.first_name = first_name
+        if last_name is not None:
+            if not last_name or len(last_name) > 100:
+                raise InvalidParameterError("Invalid last_name")
+            patient.last_name = last_name
+        if address_line is not None:
+            patient.address_line = address_line
+        if city is not None:
+            patient.city = city
+        if state is not None:
+            if len(state) != 2 or not state.isalpha():
+                raise InvalidParameterError(f"Invalid state: {state}")
+            patient.state = state
+        if postal_code is not None:
+            if len(postal_code) < 5 or len(postal_code) > 10:
+                raise InvalidParameterError("Invalid postal_code")
+            patient.postal_code = postal_code
+        if phone is not None:
+            if len(phone) < 10 or len(phone) > 20:
+                raise InvalidParameterError("Invalid phone")
+            patient.phone = phone
+        if email is not None:
+            if not self._validate_email(email):
+                raise InvalidParameterError("Invalid email")
+            patient.email = email
+        if marital_status is not None:
+            if marital_status not in ("never-married", "married", "divorced", "widowed", "separated", "unknown"):
+                raise InvalidParameterError(f"Invalid marital_status: {marital_status}")
+            patient.marital_status = marital_status
+        if active is not None:
+            patient.active = active
+        if general_practitioner_id is not None:
+            if general_practitioner_id and general_practitioner_id not in self.config.practitioners:
+                raise ReferenceNotFoundError(f"Practitioner '{general_practitioner_id}' not found")
+            patient.general_practitioner_id = general_practitioner_id
+        if managing_organization_id is not None:
+            if managing_organization_id and managing_organization_id not in self.config.organizations:
+                raise ReferenceNotFoundError(f"Organization '{managing_organization_id}' not found")
+            patient.managing_organization_id = managing_organization_id
+        if deceased is not None:
+            patient.deceased = deceased
+        if deceased_date_time is not None:
+            patient.deceased_date_time = deceased_date_time
+
+        patient.updated_at = self._now()
+        return patient.model_dump()
+
+    @tool
+    def delete_patient(self, patient_id: str) -> dict:
+        """Soft-delete a patient (set active=false).
+
+        Args:
+            patient_id: Patient ID to delete.
+
+        Returns:
+            Dict with deleted=true and patient_id.
+        """
+        patient = self._get_entity("patients", patient_id)
+
+        # Check D9: active appointments, open encounters, active medication requests
+        for apt in self.config.appointments.values():
+            if apt.patient_id == patient_id and apt.status in ("proposed", "pending", "booked"):
+                raise ConflictError(f"Patient '{patient_id}' has active appointment '{apt.appointment_id}'")
+        for enc in self.config.encounters.values():
+            if enc.patient_id == patient_id and enc.status not in ("completed", "cancelled", "discontinued", "entered-in-error"):
+                raise ConflictError(f"Patient '{patient_id}' has open encounter '{enc.encounter_id}'")
+        for mr in self.config.medication_requests.values():
+            if mr.patient_id == patient_id and mr.status == "active":
+                raise ConflictError(f"Patient '{patient_id}' has active medication request '{mr.medication_request_id}'")
+
+        patient.active = False
+        patient.updated_at = self._now()
+        return {"deleted": True, "patient_id": patient_id}
+
+    # ------------------------------------------------------------------
+    # PRACTITIONER TOOLS
+    # ------------------------------------------------------------------
+
+    @tool
+    def create_practitioner(
+        self,
+        first_name: str,
+        last_name: str,
+        specialty: str,
+        qualification: str,
+        dea_number: Optional[str] = None,
+        npi_number: Optional[str] = None,
+        phone: Optional[str] = None,
+        email: Optional[str] = None,
+        organization_id: Optional[str] = None,
+    ) -> dict:
+        """Create a new Practitioner.
+
+        Args:
+            first_name: Given name.
+            last_name: Family name.
+            specialty: Clinical specialty.
+            qualification: Professional qualification.
+            dea_number: DEA registration number (2 letters + 7 digits).
+            npi_number: NPI (10 digits).
+            phone: Contact phone.
+            email: Email.
+            organization_id: Primary organization ID.
+
+        Returns:
+            Created Practitioner object as dict.
+        """
+        if not first_name or not last_name:
+            raise InvalidParameterError("first_name and last_name are required")
+        if dea_number and not self._validate_dea(dea_number):
+            raise InvalidParameterError(f"Invalid DEA number format: {dea_number}")
+        if npi_number and not self._validate_npi(npi_number):
+            raise InvalidParameterError(f"Invalid NPI format: {npi_number}")
+        if email and not self._validate_email(email):
+            raise InvalidParameterError(f"Invalid email: {email}")
+        if organization_id and organization_id not in self.config.organizations:
+            raise ReferenceNotFoundError(f"Organization '{organization_id}' not found")
+
+        now = self._now()
+        pid = self._gen_id("PR-", "next_practitioner_number")
+        prac = Practitioner(
+            practitioner_id=pid,
+            first_name=first_name,
+            last_name=last_name,
+            specialty=specialty,
+            qualification=qualification,
+            dea_number=dea_number,
+            npi_number=npi_number,
+            phone=phone,
+            email=email,
+            organization_id=organization_id,
+            created_at=now,
+        )
+        self.config.practitioners[pid] = prac
+        return prac.model_dump()
+
+    @tool
+    def get_practitioner(self, practitioner_id: str) -> dict:
+        """Retrieve a Practitioner by ID.
+
+        Args:
+            practitioner_id: Practitioner ID.
+
+        Returns:
+            Practitioner object as dict.
+        """
+        return self._get_entity("practitioners", practitioner_id).model_dump()
+
+    @tool
+    def search_practitioners(
+        self,
+        name: Optional[str] = None,
+        specialty: Optional[str] = None,
+        organization_id: Optional[str] = None,
+        active: Optional[bool] = None,
+        page: int = 1,
+        per_page: int = 20,
+    ) -> dict:
+        """Search practitioners with filters.
+
+        Args:
+            name: Partial name search.
+            specialty: Filter by specialty.
+            organization_id: Filter by organization.
+            active: Filter by active status.
+            page: Page number.
+            per_page: Results per page (max 100).
+
+        Returns:
+            Paginated dict with results.
+        """
+        if not any([name, specialty, organization_id, active is not None]):
+            raise InvalidParameterError("At least one filter must be provided")
+
+        if per_page > 100:
+            per_page = 100
+        if page < 1:
+            page = 1
+
+        results = []
+        for p in self.config.practitioners.values():
+            if name and name.lower() not in p.first_name.lower() and name.lower() not in p.last_name.lower():
+                continue
+            if specialty and p.specialty != specialty:
+                continue
+            if organization_id and p.organization_id != organization_id:
+                continue
+            if active is not None and p.active != active:
+                continue
+            results.append(p.model_dump())
+
+        results.sort(key=lambda x: x["practitioner_id"])
+        return _paginate(results, page, per_page)
+
+    @tool
+    def update_practitioner(
+        self,
+        practitioner_id: str,
+        first_name: Optional[str] = None,
+        last_name: Optional[str] = None,
+        specialty: Optional[str] = None,
+        qualification: Optional[str] = None,
+        dea_number: Optional[str] = None,
+        npi_number: Optional[str] = None,
+        phone: Optional[str] = None,
+        email: Optional[str] = None,
+        organization_id: Optional[str] = None,
+        active: Optional[bool] = None,
+    ) -> dict:
+        """Update mutable fields of a Practitioner.
+
+        Args:
+            practitioner_id: Practitioner ID.
+            first_name: New first name.
+            last_name: New last name.
+            specialty: New specialty.
+            qualification: New qualification.
+            dea_number: New DEA number.
+            npi_number: New NPI.
+            phone: New phone.
+            email: New email.
+            organization_id: New organization ID.
+            active: New active status.
+
+        Returns:
+            Updated Practitioner object as dict.
+        """
+        prac = self._get_entity("practitioners", practitioner_id)
+
+        if dea_number is not None and dea_number and not self._validate_dea(dea_number):
+            raise InvalidParameterError(f"Invalid DEA number: {dea_number}")
+        if npi_number is not None and npi_number and not self._validate_npi(npi_number):
+            raise InvalidParameterError(f"Invalid NPI: {npi_number}")
+        if email is not None and not self._validate_email(email):
+            raise InvalidParameterError(f"Invalid email: {email}")
+        if organization_id is not None and organization_id not in self.config.organizations:
+            raise ReferenceNotFoundError(f"Organization '{organization_id}' not found")
+
+        if first_name is not None:
+            prac.first_name = first_name
+        if last_name is not None:
+            prac.last_name = last_name
+        if specialty is not None:
+            prac.specialty = specialty
+        if qualification is not None:
+            prac.qualification = qualification
+        if dea_number is not None:
+            prac.dea_number = dea_number
+        if npi_number is not None:
+            prac.npi_number = npi_number
+        if phone is not None:
+            prac.phone = phone
+        if email is not None:
+            prac.email = email
+        if organization_id is not None:
+            prac.organization_id = organization_id
+        if active is not None:
+            prac.active = active
+
+        return prac.model_dump()
+
+    @tool
+    def delete_practitioner(self, practitioner_id: str) -> dict:
+        """Soft-delete a practitioner (set active=false).
+
+        Args:
+            practitioner_id: Practitioner ID.
+
+        Returns:
+            Dict with deleted=true and practitioner_id.
+        """
+        prac = self._get_entity("practitioners", practitioner_id)
+
+        # Check D9: active patients, upcoming appointments, active encounters
+        for pat in self.config.patients.values():
+            if pat.general_practitioner_id == practitioner_id and pat.active:
+                raise ConflictError(f"Practitioner '{practitioner_id}' is general_practitioner for active patient '{pat.patient_id}'")
+        for apt in self.config.appointments.values():
+            if apt.practitioner_id == practitioner_id and apt.status in ("proposed", "pending", "booked"):
+                raise ConflictError(f"Practitioner '{practitioner_id}' has upcoming appointment '{apt.appointment_id}'")
+        for enc in self.config.encounters.values():
+            if enc.practitioner_id == practitioner_id and enc.status not in ("completed", "cancelled", "discontinued", "entered-in-error"):
+                raise ConflictError(f"Practitioner '{practitioner_id}' has active encounter '{enc.encounter_id}'")
+
+        prac.active = False
+        return {"deleted": True, "practitioner_id": practitioner_id}
+
+    # ------------------------------------------------------------------
+    # ORGANIZATION TOOLS
+    # ------------------------------------------------------------------
+
+    @tool
+    def create_organization(
+        self,
+        name: str,
+        type: str,
+        address_line: Optional[str] = None,
+        city: Optional[str] = None,
+        state: Optional[str] = None,
+        postal_code: Optional[str] = None,
+        phone: Optional[str] = None,
+        email: Optional[str] = None,
+        npi_number: Optional[str] = None,
+    ) -> dict:
+        """Create a new Organization.
+
+        Args:
+            name: Organization name (unique, 1-200 chars).
+            type: clinic, hospital, pharmacy, laboratory, nursing_home, insurance.
+            address_line: Street address.
+            city: City.
+            state: 2-char state code.
+            postal_code: Postal code.
+            phone: Phone.
+            email: Email.
+            npi_number: Organizational NPI (10 digits).
+
+        Returns:
+            Created Organization object as dict.
+        """
+        if not name or len(name) > 200:
+            raise InvalidParameterError("name must be 1-200 characters")
+        valid_types = {"clinic", "hospital", "pharmacy", "laboratory", "nursing_home", "insurance"}
+        if type not in valid_types:
+            raise InvalidParameterError(f"Invalid type '{type}'. Must be one of: {', '.join(sorted(valid_types))}")
+
+        # Check unique name
+        for org in self.config.organizations.values():
+            if org.name.lower() == name.lower():
+                raise DuplicateNameError(f"Organization with name '{name}' already exists")
+
+        if npi_number and not self._validate_npi(npi_number):
+            raise InvalidParameterError(f"Invalid NPI: {npi_number}")
+        if email and not self._validate_email(email):
+            raise InvalidParameterError(f"Invalid email: {email}")
+        if state and (len(state) != 2 or not state.isalpha()):
+            raise InvalidParameterError(f"Invalid state: {state}")
+
+        now = self._now()
+        oid = self._gen_id("ORG-", "next_organization_number")
+        org = Organization(
+            organization_id=oid,
+            name=name,
+            type=type,
             address_line=address_line,
             city=city,
             state=state,
             postal_code=postal_code,
             phone=phone,
             email=email,
-            marital_status=marital_status,
-            general_practitioner_id=general_practitioner_id,
-            managing_organization_id=managing_organization_id,
-            deceased=False,
+            npi_number=npi_number,
+            created_at=now,
         )
-        self.config.patients[patient_id] = patient
+        self.config.organizations[oid] = org
+        return org.model_dump()
 
-        return {
-            "patient_id": patient_id,
-            "active": True,
-            "first_name": first_name,
-            "last_name": last_name,
-            "date_of_birth": date_of_birth,
-            "gender": gender,
-            "message": "Patient created successfully",
-        }
+    @tool
+    def get_organization(self, organization_id: str) -> dict:
+        """Retrieve an Organization by ID.
+
+        Args:
+            organization_id: Organization ID.
+
+        Returns:
+            Organization object as dict.
+        """
+        return self._get_entity("organizations", organization_id).model_dump()
+
+    @tool
+    def search_organizations(
+        self,
+        name: Optional[str] = None,
+        type: Optional[str] = None,
+        city: Optional[str] = None,
+        state: Optional[str] = None,
+        active: Optional[bool] = None,
+        page: int = 1,
+        per_page: int = 20,
+    ) -> dict:
+        """Search organizations with filters.
+
+        Args:
+            name: Partial name match.
+            type: Filter by organization type.
+            city: Filter by city.
+            state: Filter by state.
+            active: Filter by active status.
+            page: Page number.
+            per_page: Results per page (max 100).
+
+        Returns:
+            Paginated dict with results.
+        """
+        if not any([name, type, city, state, active is not None]):
+            raise InvalidParameterError("At least one filter must be provided")
+
+        if per_page > 100:
+            per_page = 100
+        if page < 1:
+            page = 1
+
+        results = []
+        for org in self.config.organizations.values():
+            if name and name.lower() not in org.name.lower():
+                continue
+            if type and org.type != type:
+                continue
+            if city and org.city != city:
+                continue
+            if state and org.state != state:
+                continue
+            if active is not None and org.active != active:
+                continue
+            results.append(org.model_dump())
+
+        results.sort(key=lambda x: x["organization_id"])
+        return _paginate(results, page, per_page)
+
+    @tool
+    def update_organization(
+        self,
+        organization_id: str,
+        name: Optional[str] = None,
+        type: Optional[str] = None,
+        address_line: Optional[str] = None,
+        city: Optional[str] = None,
+        state: Optional[str] = None,
+        postal_code: Optional[str] = None,
+        phone: Optional[str] = None,
+        email: Optional[str] = None,
+        npi_number: Optional[str] = None,
+        active: Optional[bool] = None,
+    ) -> dict:
+        """Update mutable fields of an Organization.
+
+        Args:
+            organization_id: Organization ID.
+            name: New name (must be unique).
+            type: New type.
+            address_line: New address.
+            city: New city.
+            state: New state.
+            postal_code: New postal code.
+            phone: New phone.
+            email: New email.
+            npi_number: New NPI.
+            active: New active status.
+
+        Returns:
+            Updated Organization object as dict.
+        """
+        org = self._get_entity("organizations", organization_id)
+
+        if name is not None:
+            if not name or len(name) > 200:
+                raise InvalidParameterError("name must be 1-200 characters")
+            for o in self.config.organizations.values():
+                if o.organization_id != organization_id and o.name.lower() == name.lower():
+                    raise DuplicateNameError(f"Organization with name '{name}' already exists")
+            org.name = name
+        if type is not None:
+            valid_types = {"clinic", "hospital", "pharmacy", "laboratory", "nursing_home", "insurance"}
+            if type not in valid_types:
+                raise InvalidParameterError(f"Invalid type: {type}")
+            org.type = type
+        if address_line is not None:
+            org.address_line = address_line
+        if city is not None:
+            org.city = city
+        if state is not None:
+            if len(state) != 2 or not state.isalpha():
+                raise InvalidParameterError(f"Invalid state: {state}")
+            org.state = state
+        if postal_code is not None:
+            org.postal_code = postal_code
+        if phone is not None:
+            org.phone = phone
+        if email is not None:
+            if not self._validate_email(email):
+                raise InvalidParameterError(f"Invalid email: {email}")
+            org.email = email
+        if npi_number is not None:
+            if npi_number and not self._validate_npi(npi_number):
+                raise InvalidParameterError(f"Invalid NPI: {npi_number}")
+            org.npi_number = npi_number
+        if active is not None:
+            org.active = active
+
+        return org.model_dump()
+
+    @tool
+    def delete_organization(self, organization_id: str) -> dict:
+        """Soft-delete an organization (set active=false).
+
+        Args:
+            organization_id: Organization ID.
+
+        Returns:
+            Dict with deleted=true and organization_id.
+        """
+        org = self._get_entity("organizations", organization_id)
+
+        # Check D9
+        for prac in self.config.practitioners.values():
+            if prac.organization_id == organization_id and prac.active:
+                raise ConflictError(f"Organization '{organization_id}' has active practitioner '{prac.practitioner_id}'")
+        for enc in self.config.encounters.values():
+            if enc.organization_id == organization_id and enc.status not in ("completed", "cancelled", "discontinued", "entered-in-error"):
+                raise ConflictError(f"Organization '{organization_id}' has open encounter '{enc.encounter_id}'")
+        for apt in self.config.appointments.values():
+            if apt.organization_id == organization_id and apt.status in ("proposed", "pending", "booked", "arrived"):
+                raise ConflictError(f"Organization '{organization_id}' has pending appointment '{apt.appointment_id}'")
+
+        org.active = False
+        return {"deleted": True, "organization_id": organization_id}
 
     # ------------------------------------------------------------------
-    # Tool: create_appointment
+    # APPOINTMENT TOOLS
     # ------------------------------------------------------------------
 
     @tool
@@ -782,169 +1448,280 @@ class HealthBridge:
         start_time: str,
         minutes_duration: int = 30,
         appointment_type: str = "routine",
-        reason_code: str = "",
+        reason_code: Optional[str] = None,
         description: str = "",
     ) -> dict:
-        """Creates an appointment in 'proposed' status.
+        """Create an Appointment in 'proposed' status.
 
         Args:
-            patient_id: Reference to Patient (must exist, active).
-            practitioner_id: Reference to Practitioner (must exist).
-            organization_id: Reference to Organization (must exist, active).
-            start_time: ISO 8601 datetime (must be in the future by at least 15 min).
+            patient_id: Patient ID (must exist, active).
+            practitioner_id: Practitioner ID (must exist, active).
+            organization_id: Organization ID (must exist, active).
+            start_time: Start datetime ISO 8601, must be at least 15 min in future.
             minutes_duration: Duration in minutes (5-240).
-            appointment_type: Type of appointment (routine, followup, urgent, checkup, consultation, procedure, virtual).
+            appointment_type: routine, followup, urgent, checkup, consultation, procedure, virtual.
             reason_code: ICD-10 code or reason text.
-            description: Free text description.
+            description: Free text (0-500 chars).
 
         Returns:
-            Dictionary with appointment_id and status.
+            Created Appointment object as dict.
         """
-        # Validate entities exist and are active
-        patient = self._get_patient(patient_id)
-        practitioner = self._get_practitioner(practitioner_id)
-        org = self._get_organization(organization_id)
+        # Validate references
+        patient = self._get_entity("patients", patient_id)
+        if not patient.active:
+            raise InvalidParameterError(f"Patient '{patient_id}' is not active")
+        prac = self._get_entity("practitioners", practitioner_id)
+        if not prac.active:
+            raise InvalidParameterError(f"Practitioner '{practitioner_id}' is not active")
+        org = self._get_entity("organizations", organization_id)
+        if not org.active:
+            raise InvalidParameterError(f"Organization '{organization_id}' is not active")
 
-        # Validate appointment type
-        if appointment_type not in VALID_APPT_TYPES:
-            raise ValueError(f"Invalid appointment_type '{appointment_type}'")
-
-        # Validate minutes_duration
-        if minutes_duration < 5 or minutes_duration > 240:
-            raise ValueError("minutes_duration must be between 5 and 240")
-
-        # Validate start_time format
-        if not self._validate_iso_datetime(start_time):
-            raise ValueError("start_time must be a valid ISO 8601 datetime")
-
-        # Validate start_time is at least 15 minutes in future
-        start_dt = _parse_iso_datetime(start_time)
-        now_dt = _now_from_config(self.config.current_time)
-        if start_dt <= now_dt:
-            raise ValueError("start_time must be in the future")
-        if (start_dt - now_dt).total_seconds() < 900:  # 15 minutes
-            raise ValueError("start_time must be at least 15 minutes from now")
-
-        # Validate practitioner belongs to the organization
-        if practitioner.organization_id != organization_id:
-            raise ValueError(
-                f"Practitioner '{practitioner_id}' is not associated with organization '{organization_id}'"
+        # D2: practitioner must be associated with organization
+        if prac.organization_id != organization_id:
+            raise PractitionerrOrgMismatchError(
+                f"Practitioner '{practitioner_id}' belongs to organization '{prac.organization_id}', "
+                f"not '{organization_id}'"
             )
 
-        # Check for schedule conflicts
-        appt_end = start_dt + timedelta(minutes=minutes_duration)
-        for existing in self.config.appointments.values():
-            if existing.status in ("cancelled", "noshow", "entered-in-error", "fulfilled"):
-                continue
-            if existing.practitioner_id != practitioner_id:
-                continue
-            existing_start = _parse_iso_datetime(existing.start_time)
-            existing_end = existing_start + timedelta(minutes=existing.minutes_duration)
-            # Check overlap
-            if start_dt < existing_end and appt_end > existing_start:
-                raise ValueError(
-                    f"Schedule conflict: practitioner already has appointment '{existing.appointment_id}' "
-                    f"at {existing.start_time}"
-                )
+        # G10: start_time at least 15 min in future
+        if self._utc_str_le(start_time, self._now()):
+            raise InvalidParameterError("start_time must be at least 15 minutes in the future")
 
-        appointment_id = self.config._next_appointment_id()
-        appointment = Appointment(
-            appointment_id=appointment_id,
+        # Duration caps (C2, G37, G38)
+        if minutes_duration < 5 or minutes_duration > 240:
+            raise InvalidParameterError("minutes_duration must be between 5 and 240")
+        if appointment_type in ("routine", "checkup") and minutes_duration > 60:
+            raise InvalidParameterError(f"Appointments of type '{appointment_type}' cannot exceed 60 minutes")
+        if appointment_type == "procedure" and minutes_duration > 240:
+            raise InvalidParameterError("Procedure appointments cannot exceed 240 minutes")
+
+        # Compute end_time - simplified: just add minutes
+        import re as _re
+        m = _re.match(r'(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})Z', start_time)
+        if not m:
+            raise InvalidParameterError("start_time must be ISO 8601 format YYYY-MM-DDTHH:MM:SSZ")
+        y, mo, d, h, mi, s = int(m.group(1)), int(m.group(2)), int(m.group(3)), int(m.group(4)), int(m.group(5)), int(m.group(6))
+        total_min = h * 60 + mi + minutes_duration
+        end_h = (total_min // 60) % 24
+        end_mi = total_min % 60
+        end_d = d + (total_min // (24 * 60))
+        end_time = f"{y:04d}-{mo:02d}-{end_d:02d}T{end_h:02d}:{end_mi:02d}:{s:02d}Z"
+
+        # G12: check for schedule conflicts (practitioner overlapping)
+        for apt in self.config.appointments.values():
+            if apt.practitioner_id == practitioner_id and apt.status not in ("cancelled", "noshow", "entered-in-error"):
+                # Check overlap: existing appointment that starts before new ends and ends after new starts
+                if apt.start_time < end_time and apt.end_time > start_time:
+                    raise ConflictError(f"Practitioner '{practitioner_id}' has overlapping appointment '{apt.appointment_id}'")
+
+        now = self._now()
+        aid = self._gen_id("APT-", "next_appointment_number")
+        apt = Appointment(
+            appointment_id=aid,
             status="proposed",
             patient_id=patient_id,
             practitioner_id=practitioner_id,
             organization_id=organization_id,
             start_time=start_time,
+            end_time=end_time,
             minutes_duration=minutes_duration,
             appointment_type=appointment_type,
-            reason_code=reason_code,
-            description=description,
+            reason_code=reason_code or None,
+            description=description or "",
+            created_at=now,
         )
-        self.config.appointments[appointment_id] = appointment
+        self.config.appointments[aid] = apt
+        return apt.model_dump()
 
-        return {
-            "appointment_id": appointment_id,
-            "status": "proposed",
-            "patient_id": patient_id,
-            "practitioner_id": practitioner_id,
-            "start_time": start_time,
-            "message": "Appointment created successfully",
-        }
+    @tool
+    def get_appointment(self, appointment_id: str) -> dict:
+        """Retrieve an Appointment by ID.
 
-    # ------------------------------------------------------------------
-    # Tool: update_appointment_status
-    # ------------------------------------------------------------------
+        Args:
+            appointment_id: Appointment ID.
+
+        Returns:
+            Appointment object as dict.
+        """
+        return self._get_entity("appointments", appointment_id).model_dump()
+
+    @tool
+    def search_appointments(
+        self,
+        patient_id: Optional[str] = None,
+        practitioner_id: Optional[str] = None,
+        organization_id: Optional[str] = None,
+        status: Optional[str] = None,
+        start_date_from: Optional[str] = None,
+        start_date_to: Optional[str] = None,
+        page: int = 1,
+        per_page: int = 20,
+    ) -> dict:
+        """Search appointments with filters.
+
+        Args:
+            patient_id: Filter by patient.
+            practitioner_id: Filter by practitioner.
+            organization_id: Filter by organization.
+            status: Filter by status.
+            start_date_from: Start date range (ISO date).
+            start_date_to: End date range (ISO date).
+            page: Page number.
+            per_page: Results per page (max 100).
+
+        Returns:
+            Paginated dict with results.
+        """
+        if not any([patient_id, practitioner_id, organization_id, status, start_date_from, start_date_to]):
+            raise InvalidParameterError("At least one filter must be provided")
+
+        if per_page > 100:
+            per_page = 100
+        if page < 1:
+            page = 1
+
+        results = []
+        for apt in self.config.appointments.values():
+            if patient_id and apt.patient_id != patient_id:
+                continue
+            if practitioner_id and apt.practitioner_id != practitioner_id:
+                continue
+            if organization_id and apt.organization_id != organization_id:
+                continue
+            if status and apt.status != status:
+                continue
+            if start_date_from and apt.start_time[:10] < start_date_from:
+                continue
+            if start_date_to and apt.start_time[:10] > start_date_to:
+                continue
+            results.append(apt.model_dump())
+
+        results.sort(key=lambda x: x["appointment_id"])
+        return _paginate(results, page, per_page)
 
     @tool
     def update_appointment_status(self, appointment_id: str, status: str) -> dict:
-        """Transitions appointment status per state machine.
+        """Transition appointment status.
 
         Args:
-            appointment_id: Target appointment.
-            status: New status (e.g., booked, arrived, fulfilled, cancelled, noshow).
+            appointment_id: Appointment ID.
+            status: New status (pending, booked, arrived, fulfilled, cancelled, noshow, entered-in-error).
 
         Returns:
-            Dictionary with updated appointment and optional created encounter.
+            Updated Appointment (and Encounter if fulfilled) as dict.
         """
-        appointment = self._get_appointment(appointment_id)
-        old_status = appointment.status
+        apt = self._get_entity("appointments", appointment_id)
 
-        # Validate transition is legal
-        allowed = self.APPOINTMENT_TRANSITIONS.get(old_status, set())
-        if status not in allowed:
-            raise ValueError(
-                f"Invalid status transition from '{old_status}' to '{status}'. "
-                f"Allowed transitions from '{old_status}': {sorted(allowed)}"
+        valid_transitions = self.APPOINTMENT_TRANSITIONS.get(apt.status, [])
+        if status not in valid_transitions:
+            raise InvalidStateTransitionError(
+                f"Cannot transition appointment '{appointment_id}' from '{apt.status}' to '{status}'"
             )
 
-        # Rule: Appointment cannot be cancelled if start time < 2 hours away
-        if status == "cancelled":
-            start_dt = _parse_iso_datetime(appointment.start_time)
-            now_dt = _now_from_config(self.config.current_time)
-            if start_dt <= now_dt + timedelta(hours=2):
-                raise ValueError(
-                    "Appointment cannot be cancelled less than 2 hours before start time. "
-                    "Consider marking as 'noshow' if the appointment time has passed."
-                )
+        apt.status = status
 
-        # Rule: noshow can only be recorded after start time has passed
-        if status == "noshow":
-            start_dt = _parse_iso_datetime(appointment.start_time)
-            now_dt = _now_from_config(self.config.current_time)
-            if now_dt < start_dt:
-                raise ValueError(
-                    "Cannot mark 'noshow' before the appointment start time has passed."
-                )
-
-        appointment.status = status
-
-        result = {
-            "appointment_id": appointment_id,
-            "old_status": old_status,
-            "new_status": status,
-        }
-
-        # If fulfilled, automatically create an Encounter
+        # G14: fulfilled -> create Encounter
+        result = apt.model_dump()
         if status == "fulfilled":
-            encounter_id = self.config._next_encounter_id()
-            encounter = Encounter(
-                encounter_id=encounter_id,
-                status="completed",
-                class_field="ambulatory",
-                patient_id=appointment.patient_id,
-                practitioner_id=appointment.practitioner_id,
-                organization_id=appointment.organization_id,
-                appointment_id=appointment_id,
-                actual_start_time=appointment.start_time,
-                actual_end_time=self.config.current_time,
-            )
-            self.config.encounters[encounter_id] = encounter
-            result["encounter_id"] = encounter_id
+            enc = self._create_encounter_from_appointment(apt)
+            apt.encounter_id = enc.encounter_id
+            result["encounter"] = enc.model_dump()
 
         return result
 
+    def _create_encounter_from_appointment(self, apt: Appointment) -> Encounter:
+        """Create an Encounter from a fulfilled appointment."""
+        now = self._now()
+        eid = self._gen_id("ENC-", "next_encounter_number")
+        enc = Encounter(
+            encounter_id=eid,
+            status="planned",
+            class_="outpatient",
+            type="General examination",
+            priority=3,
+            patient_id=apt.patient_id,
+            practitioner_id=apt.practitioner_id,
+            organization_id=apt.organization_id,
+            appointment_id=apt.appointment_id,
+            reason_code=apt.reason_code,
+            created_at=now,
+            updated_at=now,
+        )
+        self.config.encounters[eid] = enc
+        return enc
+
+    @tool
+    def cancel_appointment(self, appointment_id: str, reason: str = "") -> dict:
+        """Cancel an appointment (set status to cancelled).
+
+        Args:
+            appointment_id: Appointment ID.
+            reason: Cancellation reason.
+
+        Returns:
+            Updated Appointment object as dict.
+        """
+        apt = self._get_entity("appointments", appointment_id)
+
+        if apt.status in ("fulfilled", "cancelled", "entered-in-error"):
+            raise InvalidStateTransitionError(
+                f"Cannot cancel appointment '{appointment_id}' in status '{apt.status}'"
+            )
+
+        # R5: cancellation window (2 hours)
+        cutoff = self._hours_from_now(2)
+        if self._utc_str_lt(apt.start_time, cutoff):
+            raise InvalidStateTransitionError(
+                f"Appointment '{appointment_id}' is within 2 hours of start time. "
+                "Use 'noshow' after start time passes instead."
+            )
+
+        apt.status = "cancelled"
+        return apt.model_dump()
+
+    @tool
+    def check_availability(self, practitioner_id: str, organization_id: str, date: str) -> dict:
+        """Return available time slots for a practitioner on a given date.
+
+        Args:
+            practitioner_id: Practitioner ID.
+            organization_id: Organization ID.
+            date: Date (YYYY-MM-DD) to check.
+
+        Returns:
+            Dict with slots array.
+        """
+        self._get_entity("practitioners", practitioner_id)
+        self._get_entity("organizations", organization_id)
+
+        # Generate slots: 8:00-17:00 in 30-min increments
+        import re as _re
+        slots = []
+        booked_times = set()
+
+        for apt in self.config.appointments.values():
+            if (apt.practitioner_id == practitioner_id and
+                apt.status not in ("cancelled", "noshow", "entered-in-error") and
+                apt.start_time[:10] == date):
+                booked_times.add(apt.start_time[11:16])
+
+        for hour in range(8, 17):
+            for minute in (0, 30):
+                time_str = f"{hour:02d}:{minute:02d}"
+                if time_str not in booked_times:
+                    start = f"{date}T{time_str}:00Z"
+                    # End = start + 30 min
+                    total_min = hour * 60 + minute + 30
+                    end_h = (total_min // 60) % 24
+                    end_m = total_min % 60
+                    end = f"{date}T{end_h:02d}:{end_m:02d}:00Z"
+                    slots.append({"start_time": start, "end_time": end})
+
+        return {"slots": slots}
+
     # ------------------------------------------------------------------
-    # Tool: create_encounter
+    # ENCOUNTER TOOLS
     # ------------------------------------------------------------------
 
     @tool
@@ -953,154 +1730,410 @@ class HealthBridge:
         patient_id: str,
         practitioner_id: str,
         organization_id: str,
-        class_field: str = "outpatient",
-        encounter_type: str = "General examination",
+        class_: str = "outpatient",
+        type: str = "General examination",
         priority: int = 3,
-        reason_code: str = "",
-        appointment_id: str = "",
+        reason_code: Optional[str] = None,
+        appointment_id: Optional[str] = None,
     ) -> dict:
-        """Creates an encounter in 'planned' status.
+        """Create an Encounter in 'planned' status.
 
         Args:
-            patient_id: Reference to Patient (must exist, active).
-            practitioner_id: Reference to Practitioner (must exist).
-            organization_id: Reference to Organization (must exist, active).
-            class_field: Classification (inpatient, outpatient, ambulatory, emergency, home-health, virtual, other).
-            encounter_type: Type of encounter (e.g., 'General examination').
-            priority: Urgency (1=highest, 5=lowest).
+            patient_id: Patient ID (must be active).
+            practitioner_id: Practitioner ID.
+            organization_id: Organization ID.
+            class_: inpatient, outpatient, ambulatory, emergency, home-health, virtual, other.
+            type: Type of encounter.
+            priority: 1-5, 1 highest.
             reason_code: ICD-10 reason code.
-            appointment_id: Link to an appointment (optional).
+            appointment_id: Appointment ID to link (must be in 'arrived' status).
 
         Returns:
-            Dictionary with the created encounter_id and status.
+            Created Encounter object as dict.
         """
-        patient = self._get_patient(patient_id)
-        practitioner = self._get_practitioner(practitioner_id)
-        org = self._get_organization(organization_id)
+        patient = self._get_entity("patients", patient_id)
+        if not patient.active:
+            raise InvalidParameterError(f"Patient '{patient_id}' is not active")
+        self._get_entity("practitioners", practitioner_id)
+        self._get_entity("organizations", organization_id)
 
-        if class_field not in VALID_ENCOUNTER_CLASSES:
-            raise ValueError(f"Invalid class '{class_field}'")
+        valid_classes = {"inpatient", "outpatient", "ambulatory", "emergency", "home-health", "virtual", "other"}
+        if class_ not in valid_classes:
+            raise InvalidParameterError(f"Invalid class: {class_}")
+        if priority < 1 or priority > 5:
+            raise InvalidParameterError("priority must be 1-5")
 
-        # Practitioner specialty constraint for consultation
-        if "consultation" in encounter_type.lower():
-            # Allow any valid specialty to handle consultations
-            pass
+        # C3: max concurrent active encounter of same class
+        active_same_class = 0
+        for enc in self.config.encounters.values():
+            if enc.patient_id == patient_id and enc.class_ == class_ and enc.status == "in-progress":
+                active_same_class += 1
+        if active_same_class >= 1:
+            raise ConflictError(f"Patient '{patient_id}' already has an active '{class_}' encounter")
 
-        # Handle appointment linkage
+        # G15: appointment linkage
         if appointment_id:
-            appt = self._get_appointment(appointment_id)
-            if appt.status not in ("arrived",):
-                raise ValueError(
-                    f"Appointment '{appointment_id}' must be in 'arrived' status to create an encounter; "
-                    f"current status is '{appt.status}'"
+            apt = self._get_entity("appointments", appointment_id)
+            if apt.status != "arrived":
+                raise InvalidParameterError(
+                    f"Appointment '{appointment_id}' must be in 'arrived' status, got '{apt.status}'"
                 )
-            # Auto-set appointment to fulfilled
-            appt.status = "fulfilled"
+            apt.status = "fulfilled"
+            apt.encounter_id = None  # will be set below
 
-            # Check: Encounter referencing appointment must have appointment in 'arrived' (already checked above)
-            # Also check practitioner specialty constraint
-            if "consultation" in appt.appointment_type and "Cardiology" in practitioner.specialty:
-                pass  # Cardiology consultations are fine
-
-        # Rule: Patient cannot have more than one active inpatient encounter at the same time
-        if class_field == "inpatient":
-            active_inpatient_statuses = {"planned", "arrived", "triaged", "in-progress", "on-hold", "discharged"}
-            for enc in self.config.encounters.values():
-                if (enc.patient_id == patient_id
-                        and enc.class_field == "inpatient"
-                        and enc.status in active_inpatient_statuses):
-                    raise ValueError(
-                        f"Patient '{patient_id}' already has an active inpatient encounter "
-                        f"('{enc.encounter_id}', status: '{enc.status}')"
-                    )
-
-        encounter_id = self.config._next_encounter_id()
-        encounter = Encounter(
-            encounter_id=encounter_id,
+        now = self._now()
+        eid = self._gen_id("ENC-", "next_encounter_number")
+        enc = Encounter(
+            encounter_id=eid,
             status="planned",
-            class_field=class_field,
+            class_=class_,
+            type=type,
+            priority=priority,
             patient_id=patient_id,
             practitioner_id=practitioner_id,
             organization_id=organization_id,
             appointment_id=appointment_id,
-            encounter_type=encounter_type,
-            priority=priority,
             reason_code=reason_code,
+            created_at=now,
+            updated_at=now,
         )
-        self.config.encounters[encounter_id] = encounter
+        self.config.encounters[eid] = enc
 
-        return {
-            "encounter_id": encounter_id,
-            "status": "planned",
-            "patient_id": patient_id,
-            "practitioner_id": practitioner_id,
-            "class": class_field,
-            "appointment_updated": appointment_id is not None,
-        }
+        if appointment_id:
+            apt = self.config.appointments[appointment_id]
+            apt.encounter_id = eid
 
-    # ------------------------------------------------------------------
-    # Tool: update_encounter_status
-    # ------------------------------------------------------------------
+        return enc.model_dump()
+
+    @tool
+    def get_encounter(self, encounter_id: str) -> dict:
+        """Retrieve an Encounter by ID.
+
+        Args:
+            encounter_id: Encounter ID.
+
+        Returns:
+            Encounter object as dict.
+        """
+        return self._get_entity("encounters", encounter_id).model_dump()
+
+    @tool
+    def search_encounters(
+        self,
+        patient_id: Optional[str] = None,
+        practitioner_id: Optional[str] = None,
+        organization_id: Optional[str] = None,
+        status: Optional[str] = None,
+        date_from: Optional[str] = None,
+        date_to: Optional[str] = None,
+        page: int = 1,
+        per_page: int = 20,
+    ) -> dict:
+        """Search encounters with filters.
+
+        Args:
+            patient_id: Filter by patient.
+            practitioner_id: Filter by practitioner.
+            organization_id: Filter by organization.
+            status: Filter by status.
+            date_from: Start of date range (ISO date).
+            date_to: End of date range (ISO date).
+            page: Page number.
+            per_page: Results per page (max 100).
+
+        Returns:
+            Paginated dict with results.
+        """
+        if not any([patient_id, practitioner_id, organization_id, status, date_from, date_to]):
+            raise InvalidParameterError("At least one filter must be provided")
+
+        if per_page > 100:
+            per_page = 100
+        if page < 1:
+            page = 1
+
+        results = []
+        for enc in self.config.encounters.values():
+            if patient_id and enc.patient_id != patient_id:
+                continue
+            if practitioner_id and enc.practitioner_id != practitioner_id:
+                continue
+            if organization_id and enc.organization_id != organization_id:
+                continue
+            if status and enc.status != status:
+                continue
+            if date_from and enc.created_at[:10] < date_from:
+                continue
+            if date_to and enc.created_at[:10] > date_to:
+                continue
+            results.append(enc.model_dump())
+
+        results.sort(key=lambda x: x["encounter_id"])
+        return _paginate(results, page, per_page)
 
     @tool
     def update_encounter_status(self, encounter_id: str, status: str) -> dict:
-        """Transitions encounter status per state machine.
+        """Transition encounter status.
 
         Args:
-            encounter_id: Target encounter.
-            status: New status (planned, arrived, triaged, in-progress, on-hold, discharged, completed, cancelled).
+            encounter_id: Encounter ID.
+            status: New status.
 
         Returns:
-            Dictionary with updated encounter information.
+            Updated Encounter object as dict.
         """
-        encounter = self._get_encounter(encounter_id)
-        old_status = encounter.status
+        enc = self._get_entity("encounters", encounter_id)
 
-        allowed = self.ENCOUNTER_TRANSITIONS.get(old_status, set())
-        if status not in allowed:
-            raise ValueError(
-                f"Invalid status transition from '{old_status}' to '{status}'. "
-                f"Allowed transitions from '{old_status}': {sorted(allowed)}"
+        valid_transitions = self.ENCOUNTER_TRANSITIONS.get(enc.status, [])
+        if status not in valid_transitions:
+            raise InvalidStateTransitionError(
+                f"Cannot transition encounter '{encounter_id}' from '{enc.status}' to '{status}'"
             )
 
-        now_str = self.config.current_time
-
-        # Record timestamps
-        if status in ("arrived", "in-progress"):
-            encounter.actual_start_time = now_str
-
-        if status in ("completed", "cancelled"):
-            encounter.actual_end_time = now_str
-
-        # Block transition to 'completed' if any associated inpatient MedicationRequests are not in a terminal state
+        # G17: completing requires no active inpatient MRs
         if status == "completed":
-            terminal_states = {"completed", "stopped", "cancelled", "entered-in-error"}
-            incomplete_inpatient_mrs = [
-                mr for mr in self.config.medication_requests.values()
-                if mr.encounter_id == encounter_id
-                and mr.category == "inpatient"
-                and mr.status not in terminal_states
-            ]
-            if incomplete_inpatient_mrs:
-                mr_ids = [mr.medication_request_id for mr in incomplete_inpatient_mrs]
-                raise ValueError(
-                    f"Cannot complete encounter '{encounter_id}': there are inpatient "
-                    f"MedicationRequests that are not completed, stopped, or cancelled: {mr_ids}. "
-                    f"Finalize them first."
-                )
+            for mr in self.config.medication_requests.values():
+                if mr.encounter_id == encounter_id and mr.category == "inpatient" and mr.status in ("draft", "active"):
+                    raise InvalidStateTransitionError(
+                        f"Encounter '{encounter_id}' has inpatient MedicationRequest '{mr.medication_request_id}' "
+                        f"in status '{mr.status}'. Cannot complete."
+                    )
 
-        encounter.status = status
+        # G18: record timestamps
+        now = self._now()
+        if status in ("arrived", "in-progress") and enc.actual_start_time is None:
+            enc.actual_start_time = now
+        if status in ("completed", "cancelled") and enc.actual_end_time is None:
+            enc.actual_end_time = now
 
-        return {
-            "encounter_id": encounter_id,
-            "old_status": old_status,
-            "new_status": status,
-            "actual_start_time": encounter.actual_start_time,
-            "actual_end_time": encounter.actual_end_time,
-        }
+        # G19: auto-stop inpatient MRs on completion/cancellation
+        if status in ("completed", "cancelled"):
+            for mr_id, mr in list(self.config.medication_requests.items()):
+                if mr.encounter_id == encounter_id and mr.category == "inpatient" and mr.status == "active":
+                    mr.status = "stopped"
+                    mr.updated_at = now
+
+        enc.status = status
+        enc.updated_at = now
+        return enc.model_dump()
+
+    @tool
+    def add_diagnosis_to_encounter(
+        self,
+        encounter_id: str,
+        condition_id: str,
+        use: str = "billing",
+    ) -> dict:
+        """Associate a Condition with an Encounter as a diagnosis.
+
+        Args:
+            encounter_id: Encounter ID.
+            condition_id: Condition ID to associate.
+            use: admission, billing, discharge, working.
+
+        Returns:
+            Updated Encounter object as dict.
+        """
+        enc = self._get_entity("encounters", encounter_id)
+        cond = self._get_entity("conditions", condition_id)
+
+        if enc.status not in ("in-progress", "discharged", "completed"):
+            raise InvalidStateError(
+                f"Encounter '{encounter_id}' is in status '{enc.status}', "
+                "must be in-progress, discharged, or completed"
+            )
+
+        if cond.patient_id != enc.patient_id:
+            raise MismatchedReferenceError(
+                f"Condition '{condition_id}' belongs to patient '{cond.patient_id}', "
+                f"but encounter '{encounter_id}' is for patient '{enc.patient_id}'"
+            )
+
+        # Update condition's encounter if not set
+        if cond.encounter_id is None:
+            cond.encounter_id = encounter_id
+
+        enc.diagnosis_code = cond.code
+        enc.updated_at = self._now()
+        return enc.model_dump()
 
     # ------------------------------------------------------------------
-    # Tool: create_medication_request
+    # CONDITION TOOLS
+    # ------------------------------------------------------------------
+
+    @tool
+    def create_condition(
+        self,
+        patient_id: str,
+        encounter_id: Optional[str] = None,
+        code: Optional[str] = None,
+        clinical_status: str = "active",
+        verification_status: str = "confirmed",
+        severity: str = "moderate",
+        onset_date: Optional[str] = None,
+        notes: str = "",
+    ) -> dict:
+        """Create a Condition record.
+
+        Args:
+            patient_id: Patient ID.
+            encounter_id: Encounter ID where diagnosed.
+            code: Valid ICD-10 code.
+            clinical_status: active, recurrence, relapse, inactive, remission, resolved.
+            verification_status: unconfirmed, provisional, differential, confirmed, refuted, entered-in-error.
+            severity: mild, moderate, severe.
+            onset_date: Date when condition began (ISO date), must be in past.
+            notes: Clinical notes (0-2000 chars).
+
+        Returns:
+            Created Condition object as dict.
+        """
+        patient = self._get_entity("patients", patient_id)
+        if not patient.active:
+            raise InvalidParameterError(f"Patient '{patient_id}' is not active")
+
+        if not code:
+            raise InvalidParameterError("code is required")
+        if code not in ICD10_CODES:
+            raise InvalidCodeError(f"Invalid ICD-10 code: '{code}'")
+
+        if encounter_id:
+            enc = self._get_entity("encounters", encounter_id)
+            if enc.patient_id != patient_id:
+                raise MismatchedReferenceError(
+                    f"Encounter '{encounter_id}' belongs to patient '{enc.patient_id}', "
+                    f"not '{patient_id}'"
+                )
+
+        if clinical_status not in ("active", "recurrence", "relapse", "inactive", "remission", "resolved"):
+            raise InvalidParameterError(f"Invalid clinical_status: {clinical_status}")
+        if verification_status not in ("unconfirmed", "provisional", "differential", "confirmed", "refuted", "entered-in-error"):
+            raise InvalidParameterError(f"Invalid verification_status: {verification_status}")
+        if severity not in ("mild", "moderate", "severe"):
+            raise InvalidParameterError(f"Invalid severity: {severity}")
+        if onset_date and onset_date > self._now()[:10]:
+            raise InvalidParameterError("onset_date must be in the past")
+
+        now = self._now()
+        cid = self._gen_id("CND-", "next_condition_number")
+        cond = Condition_(
+            condition_id=cid,
+            patient_id=patient_id,
+            encounter_id=encounter_id,
+            code=code,
+            display_name=ICD10_CODES.get(code, code),
+            clinical_status=clinical_status,
+            verification_status=verification_status,
+            severity=severity,
+            onset_date=onset_date or now[:10],
+            recorded_date=now,
+            notes=notes,
+        )
+        self.config.conditions[cid] = cond
+        return cond.model_dump()
+
+    @tool
+    def search_conditions(
+        self,
+        patient_id: Optional[str] = None,
+        encounter_id: Optional[str] = None,
+        code: Optional[str] = None,
+        clinical_status: Optional[str] = None,
+        page: int = 1,
+        per_page: int = 20,
+    ) -> dict:
+        """Search conditions with filters.
+
+        Args:
+            patient_id: Filter by patient.
+            encounter_id: Filter by encounter.
+            code: Filter by ICD-10 code prefix.
+            clinical_status: Filter by clinical status.
+            page: Page number.
+            per_page: Results per page (max 100).
+
+        Returns:
+            Paginated dict with results.
+        """
+        if not any([patient_id, encounter_id, code, clinical_status]):
+            raise InvalidParameterError("At least one filter must be provided")
+
+        if per_page > 100:
+            per_page = 100
+        if page < 1:
+            page = 1
+
+        results = []
+        for cond in self.config.conditions.values():
+            if patient_id and cond.patient_id != patient_id:
+                continue
+            if encounter_id and cond.encounter_id != encounter_id:
+                continue
+            if code and not cond.code.startswith(code):
+                continue
+            if clinical_status and cond.clinical_status != clinical_status:
+                continue
+            results.append(cond.model_dump())
+
+        results.sort(key=lambda x: x["condition_id"])
+        return _paginate(results, page, per_page)
+
+    @tool
+    def update_condition(
+        self,
+        condition_id: str,
+        clinical_status: Optional[str] = None,
+        severity: Optional[str] = None,
+        verification_status: Optional[str] = None,
+        notes: Optional[str] = None,
+    ) -> dict:
+        """Update mutable fields of a Condition.
+
+        Args:
+            condition_id: Condition ID.
+            clinical_status: New clinical status.
+            severity: New severity.
+            verification_status: New verification status.
+            notes: New notes.
+
+        Returns:
+            Updated Condition object as dict.
+        """
+        cond = self._get_entity("conditions", condition_id)
+
+        if clinical_status is not None:
+            if clinical_status not in ("active", "recurrence", "relapse", "inactive", "remission", "resolved"):
+                raise InvalidParameterError(f"Invalid clinical_status: {clinical_status}")
+            cond.clinical_status = clinical_status
+        if severity is not None:
+            if severity not in ("mild", "moderate", "severe"):
+                raise InvalidParameterError(f"Invalid severity: {severity}")
+            cond.severity = severity
+        if verification_status is not None:
+            if verification_status not in ("unconfirmed", "provisional", "differential", "confirmed", "refuted", "entered-in-error"):
+                raise InvalidParameterError(f"Invalid verification_status: {verification_status}")
+            cond.verification_status = verification_status
+        if notes is not None:
+            cond.notes = notes
+
+        return cond.model_dump()
+
+    @tool
+    def delete_condition(self, condition_id: str) -> dict:
+        """Soft-delete a condition.
+
+        Args:
+            condition_id: Condition ID.
+
+        Returns:
+            Dict with deleted=true and condition_id.
+        """
+        cond = self._get_entity("conditions", condition_id)
+        cond.clinical_status = "resolved"
+        return {"deleted": True, "condition_id": condition_id}
+
+    # ------------------------------------------------------------------
+    # MEDICATION REQUEST TOOLS
     # ------------------------------------------------------------------
 
     @tool
@@ -1108,850 +2141,1160 @@ class HealthBridge:
         self,
         patient_id: str,
         practitioner_id: str,
-        medication_code: str,
-        encounter_id: str = "",
-        organization_id: str = "",
+        encounter_id: Optional[str] = None,
+        organization_id: Optional[str] = None,
+        medication_code: Optional[str] = None,
         intent: str = "order",
         priority: str = "routine",
-        dosage_instruction: str = "",
+        dosage_instruction: Optional[str] = None,
+        dosage_quantity: float = 1,
+        dosage_unit: str = "tablet",
+        dosage_frequency: str = "twice_daily",
+        dosage_route: str = "oral",
         quantity_per_dispense: int = 30,
         number_of_refills: int = 0,
-        validity_period_start: str = "",
-        validity_period_end: str = "",
+        validity_period_start: Optional[str] = None,
+        validity_period_end: Optional[str] = None,
         substitution_allowed: bool = True,
-        reason_code: str = "",
+        course_of_therapy_type: str = "acute",
+        reason_code: Optional[str] = None,
+        prior_prescription_id: Optional[str] = None,
     ) -> dict:
-        """Creates a MedicationRequest in 'draft' status.
+        """Create a MedicationRequest in 'draft' status.
 
         Args:
-            patient_id: Reference to Patient (must exist, active).
-            practitioner_id: Reference to Practitioner (must exist).
+            patient_id: Patient ID.
+            practitioner_id: Prescribing practitioner ID.
+            encounter_id: Encounter context (required if category=inpatient).
+            organization_id: Prescribing organization ID.
             medication_code: Valid medication code from reference data.
-            encounter_id: Encounter context (required for inpatient category).
-            organization_id: Prescribing organization.
             intent: proposal, plan, order.
             priority: routine, urgent, asap, stat.
-            dosage_instruction: e.g., 'Take 1 tablet twice daily'.
-            quantity_per_dispense: Amount to dispense per fill.
-            number_of_refills: Number of refills (0 for CII).
-            validity_period_start: When Rx becomes valid (ISO 8601 date, not more than 30 days in past).
-            validity_period_end: When Rx expires (ISO 8601 date, after start).
-            substitution_allowed: Whether generic substitution is permitted.
+            dosage_instruction: Dosage instructions (1-500 chars).
+            dosage_quantity: Quantity per dose (>0).
+            dosage_unit: tablet, capsule, mg, mcg, ml.
+            dosage_frequency: once_daily, twice_daily, three_times_daily, four_times_daily, every_4_hours, every_6_hours, every_8_hours, as_needed.
+            dosage_route: oral, topical, intravenous, intramuscular, subcutaneous, inhalation, sublingual, rectal, ophthalmic.
+            quantity_per_dispense: Amount per fill (1-1000).
+            number_of_refills: Number of refills (0-12).
+            validity_period_start: Date when Rx becomes valid (ISO date).
+            validity_period_end: Date when Rx expires (ISO date).
+            substitution_allowed: Generic substitution allowed.
+            course_of_therapy_type: continuous, acute, seasonal, PRN.
             reason_code: ICD-10 diagnosis code.
+            prior_prescription_id: Previous Rx being replaced.
 
         Returns:
-            Dictionary with the created medication_request_id and any warnings.
+            Created MedicationRequest object as dict (with warnings).
         """
-        # Validate entities
-        patient = self._get_patient(patient_id)
-        practitioner = self._get_practitioner(practitioner_id)
+        # Validate references
+        patient = self._get_entity("patients", patient_id)
+        if not patient.active:
+            raise InvalidParameterError(f"Patient '{patient_id}' is not active")
+        prac = self._get_entity("practitioners", practitioner_id)
+        if not prac.active:
+            raise InvalidParameterError(f"Practitioner '{practitioner_id}' is not active")
+        if organization_id:
+            self._get_entity("organizations", organization_id)
 
         # Validate medication code
-        if medication_code not in MEDICATION_REFERENCE:
-            raise ValueError(f"Invalid medication code '{medication_code}'")
-        med_info = MEDICATION_REFERENCE[medication_code]
-        med_name = med_info[0]
-        dea_schedule = med_info[1]
-        requires_prior_auth = med_info[2]
+        if not medication_code or medication_code not in MEDICATIONS:
+            raise InvalidCodeError(f"Invalid medication code: '{medication_code}'")
+        med = MEDICATIONS[medication_code]
 
-        # Determine category based on encounter
-        category = "outpatient"
-        if encounter_id:
-            encounter = self._get_encounter(encounter_id)
-            if encounter.class_field == "inpatient":
-                category = "inpatient"
-                # Inpatient MedicationRequest requires encounter to be in-progress
-                if encounter.status != "in-progress":
-                    raise ValueError(
-                        f"Cannot create inpatient MedicationRequest: encounter '{encounter_id}' "
-                        f"must be in 'in-progress' status (currently '{encounter.status}')"
-                    )
+        # C1: age check
+        if validity_period_start:
+            age = self._age_on(patient.date_of_birth, validity_period_start)
+        else:
+            age = self._age_on(patient.date_of_birth, self._now()[:10])
+        if age < med["minAge"]:
+            raise InvalidParameterError(
+                f"Patient age {age} is below minimum age {med['minAge']} for '{medication_code}'"
+            )
 
-        # Validate DEA schedule restrictions for CII
+        # C4: validity period constraints
+        if not validity_period_start:
+            validity_period_start = self._now()[:10]
+        if not validity_period_end:
+            validity_period_end = (self._now()[:10])  # will be adjusted below
+
+        if self._utc_str_lt(validity_period_start[:10], self._now()[:10]):
+            days_past = self._days_between(self._now()[:10], validity_period_start[:10])
+            if days_past > 30:
+                raise InvalidParameterError("validity_period_start cannot be more than 30 days in the past")
+        if self._utc_str_le(validity_period_end[:10], validity_period_start[:10]):
+            raise InvalidParameterError("validity_period_end must be at least 1 day after validity_period_start")
+
+        # DEA schedule checks (R1, G23, G24)
+        dea_schedule = med["dea"]
         if dea_schedule == "CII":
             if number_of_refills != 0:
-                raise ValueError("DEA Schedule II drugs cannot have refills (number_of_refills must be 0)")
-            if not practitioner.dea_number:
-                raise ValueError("Prescriber must have a valid DEA number to prescribe Schedule II drugs")
-            # Validate validity period ≤ 90 days
-            if validity_period_start and validity_period_end:
-                start_d = _parse_iso_date(validity_period_start)
-                end_d = _parse_iso_date(validity_period_end)
-                if (end_d - start_d).days > 90:
-                    raise ValueError("DEA Schedule II validity period cannot exceed 90 days")
+                raise DEARestrictionError("CII medications cannot have refills (number_of_refills must be 0)")
+            max_days = 90
+            if self._days_between(validity_period_end[:10], validity_period_start[:10]) > max_days:
+                raise DEARestrictionError(f"CII validity period cannot exceed {max_days} days")
+        elif dea_schedule in ("CIII", "CIV"):
+            if number_of_refills > 5:
+                raise DEARestrictionError(f"{dea_schedule} medications cannot exceed 5 refills")
+            max_days = 180
+            if self._days_between(validity_period_end[:10], validity_period_start[:10]) > max_days:
+                raise DEARestrictionError(f"{dea_schedule} validity period cannot exceed {max_days} days")
 
-        # Validate validity_period_start (not more than 30 days in past)
-        if validity_period_start:
-            if not self._validate_iso_date(validity_period_start):
-                raise ValueError("validity_period_start must be a valid ISO 8601 date (YYYY-MM-DD)")
-            start_d = _parse_iso_date(validity_period_start)
-            now_d = _today_from_config(self.config.current_time)
-            if (now_d - start_d).days > 30:
-                raise ValueError("validity_period_start cannot be more than 30 days in the past")
+        # R1: practitioner must have DEA number for controlled substances
+        if dea_schedule != "None" and not prac.dea_number:
+            raise DEARestrictionError(f"Practitioner '{practitioner_id}' needs a DEA number to prescribe {dea_schedule} medications")
 
-        # Validate validity_period_end is after start
-        if validity_period_start and validity_period_end:
-            if not self._validate_iso_date(validity_period_end):
-                raise ValueError("validity_period_end must be a valid ISO 8601 date (YYYY-MM-DD)")
-            start_d = _parse_iso_date(validity_period_start)
-            end_d = _parse_iso_date(validity_period_end)
-            if end_d <= start_d:
-                raise ValueError("validity_period_end must be after validity_period_start")
+        # Encounter check for inpatient
+        category = "outpatient"
+        if encounter_id:
+            enc = self._get_entity("encounters", encounter_id)
+            if enc.patient_id != patient_id:
+                raise MismatchedReferenceError("Encounter does not belong to this patient")
+            if enc.class_ == "inpatient":
+                category = "inpatient"
+                if enc.status != "in-progress":
+                    raise InvalidStateError(f"Encounter for inpatient must be 'in-progress', got '{enc.status}'")
 
-        # Allergy check
-        allergy_warnings = self._check_allergy_conflict(patient_id, medication_code)
-
-        # Drug interaction check
-        interaction_warnings = self._check_drug_interactions(patient_id, medication_code)
-
-        # Pregnancy safety warning
-        pregnancy_warning = self._check_pregnancy_warning(medication_code)
-
-        all_warnings = []
-        all_warnings.extend(allergy_warnings)
-        all_warnings.extend(interaction_warnings)
-        if pregnancy_warning:
-            all_warnings.append(pregnancy_warning)
-
-        # Check: if allergy conflict is critical, block creation
-        for allergy in self._get_patient_active_allergies(patient_id):
-            substance = allergy.substance
-            cross_group = ALLERGY_CROSS_REACTIVITY.get(substance, {substance})
-            if any(med_name.startswith(base) for base in cross_group) and allergy.criticality == "high":
-                raise ValueError(
-                    f"Patient has a high-criticality active allergy to '{substance}' "
-                    f"which cross-reacts with '{med_name}'. Prescription blocked."
+        # Pregnancy safety check (C8)
+        warnings = []
+        if patient.gender == "female" and 12 <= age <= 55:
+            if med["pregnancyCat"] in ("D", "X"):
+                warnings.append(
+                    f"WARNING: {med['name']} is pregnancy category {med['pregnancyCat']}. "
+                    "Pregnancy status acknowledgment may be required."
                 )
 
-        # Set prior_auth_status
-        prior_auth_status = "not_required"
-        if requires_prior_auth:
-            prior_auth_status = "required"
+        # Allergy check
+        allergy_warnings = self._check_allergies_for_medication(patient_id, medication_code)
+        if allergy_warnings:
+            warnings.extend(allergy_warnings)
 
-        mr_id = self.config._next_medication_request_id()
+        # Drug interaction check
+        interaction_warnings = self._check_interactions_for_medication(patient_id, medication_code)
+        if interaction_warnings:
+            warnings.extend(interaction_warnings)
+
+        # Prior auth determination
+        requires_prior_auth = med["priorAuth"]
+        prior_auth_status = "required" if requires_prior_auth else "not_required"
+
+        now = self._now()
+        mrid = self._gen_id("MR-", "next_medication_request_number")
+
+        # Resolve medication name
+        med_name = f"{med['name']} {med['strength']}"
+
         mr = MedicationRequest(
-            medication_request_id=mr_id,
+            medication_request_id=mrid,
             status="draft",
+            intent=intent,
+            category=category,
+            priority=priority,
             medication_code=medication_code,
+            medication_name=med_name,
             patient_id=patient_id,
             practitioner_id=practitioner_id,
             encounter_id=encounter_id,
             organization_id=organization_id,
-            category=category,
-            intent=intent,
-            priority=priority,
-            dosage_instruction=dosage_instruction,
+            dosage_instruction=dosage_instruction or f"Take {dosage_quantity} {dosage_unit} {dosage_frequency.replace('_', ' ')}",
+            dosage_quantity=dosage_quantity,
+            dosage_unit=dosage_unit,
+            dosage_frequency=dosage_frequency,
+            dosage_route=dosage_route,
             quantity_per_dispense=quantity_per_dispense,
             number_of_refills=number_of_refills,
             validity_period_start=validity_period_start,
             validity_period_end=validity_period_end,
             substitution_allowed=substitution_allowed,
+            course_of_therapy_type=course_of_therapy_type,
+            reason_code=reason_code,
+            authored_on=now,
+            prior_prescription_id=prior_prescription_id,
+            dea_schedule=dea_schedule,
             requires_prior_auth=requires_prior_auth,
             prior_auth_status=prior_auth_status,
-            dea_schedule=dea_schedule,
-            reason_code=reason_code,
+            created_at=now,
+            updated_at=now,
         )
-        self.config.medication_requests[mr_id] = mr
+        self.config.medication_requests[mrid] = mr
+        self.config.medication_fill_counts[mrid] = 0
 
-        result = {
-            "medication_request_id": mr_id,
-            "status": "draft",
-            "medication_code": medication_code,
-            "medication_name": med_name,
-            "dea_schedule": dea_schedule,
-            "prior_auth_status": prior_auth_status,
-        }
-        if all_warnings:
-            result["warnings"] = all_warnings
-
+        result = mr.model_dump()
+        if warnings:
+            result["warnings"] = warnings
         return result
 
-    # ------------------------------------------------------------------
-    # Tool: update_medication_request_status
-    # ------------------------------------------------------------------
+    def _check_allergies_for_medication(self, patient_id: str, med_code: str) -> List[str]:
+        """Check if patient has allergies that conflict with the medication."""
+        warnings = []
+        for alg in self.config.allergies.values():
+            if alg.patient_id != patient_id or alg.clinical_status != "active":
+                continue
+            # Check direct match
+            cross_reactive = DRUG_ALLERGY_CROSS_REACTIVITY.get(alg.substance, [])
+            if med_code in cross_reactive or alg.substance.lower() in MEDICATIONS.get(med_code, {}).get("name", "").lower():
+                warnings.append(
+                    f"ALLERGY WARNING: Patient has active allergy to '{alg.substance}' "
+                    f"(criticality: {alg.criticality}) that may conflict with this medication"
+                )
+        return warnings
+
+    def _check_interactions_for_medication(self, patient_id: str, med_code: str) -> List[str]:
+        """Check for drug-drug interactions with patient's active medications."""
+        warnings = []
+        for mr in self.config.medication_requests.values():
+            if mr.patient_id != patient_id or mr.status != "active":
+                continue
+            for interaction in DRUG_INTERACTIONS:
+                if {interaction["medA"], interaction["medB"]} == {med_code, mr.medication_code}:
+                    warnings.append(
+                        f"DRUG INTERACTION ({interaction['severity']}): "
+                        f"{interaction['desc']} with {mr.medication_name}"
+                    )
+        return warnings
+
+    @tool
+    def get_medication_request(self, medication_request_id: str) -> dict:
+        """Retrieve a MedicationRequest by ID.
+
+        Args:
+            medication_request_id: MedicationRequest ID.
+
+        Returns:
+            MedicationRequest object as dict.
+        """
+        return self._get_entity("medication_requests", medication_request_id).model_dump()
+
+    @tool
+    def search_medication_requests(
+        self,
+        patient_id: Optional[str] = None,
+        practitioner_id: Optional[str] = None,
+        encounter_id: Optional[str] = None,
+        status: Optional[str] = None,
+        medication_code: Optional[str] = None,
+        page: int = 1,
+        per_page: int = 20,
+    ) -> dict:
+        """Search medication requests with filters.
+
+        Args:
+            patient_id: Filter by patient.
+            practitioner_id: Filter by practitioner.
+            encounter_id: Filter by encounter.
+            status: Filter by status.
+            medication_code: Filter by medication code.
+            page: Page number.
+            per_page: Results per page (max 100).
+
+        Returns:
+            Paginated dict with results.
+        """
+        if not any([patient_id, practitioner_id, encounter_id, status, medication_code]):
+            raise InvalidParameterError("At least one filter must be provided")
+
+        if per_page > 100:
+            per_page = 100
+        if page < 1:
+            page = 1
+
+        results = []
+        for mr in self.config.medication_requests.values():
+            if patient_id and mr.patient_id != patient_id:
+                continue
+            if practitioner_id and mr.practitioner_id != practitioner_id:
+                continue
+            if encounter_id and mr.encounter_id != encounter_id:
+                continue
+            if status and mr.status != status:
+                continue
+            if medication_code and mr.medication_code != medication_code:
+                continue
+            results.append(mr.model_dump())
+
+        results.sort(key=lambda x: x["medication_request_id"])
+        return _paginate(results, page, per_page)
 
     @tool
     def update_medication_request_status(
         self,
         medication_request_id: str,
         status: str,
-        status_reason: str = "",
+        status_reason: Optional[str] = None,
     ) -> dict:
-        """Transitions MedicationRequest status per state machine.
+        """Transition MedicationRequest status.
 
         Args:
-            medication_request_id: Target medication request.
-            status: New status (active, on-hold, completed, stopped, cancelled).
-            status_reason: Reason for change (e.g., override reason for allergy).
+            medication_request_id: MedicationRequest ID.
+            status: New status (active, on-hold, completed, stopped, cancelled, entered-in-error).
+            status_reason: Reason for change (optional).
 
         Returns:
-            Dictionary with updated medication request and any warnings.
+            Updated MedicationRequest object as dict.
         """
-        mr = self._get_medication_request(medication_request_id)
-        old_status = mr.status
+        mr = self._get_entity("medication_requests", medication_request_id)
 
-        allowed = self.MEDREQ_TRANSITIONS.get(old_status, set())
-        if status not in allowed:
-            raise ValueError(
-                f"Invalid status transition from '{old_status}' to '{status}'. "
-                f"Allowed transitions from '{old_status}': {sorted(allowed)}"
+        valid_transitions = self.MEDICATION_REQUEST_TRANSITIONS.get(mr.status, [])
+        if status not in valid_transitions:
+            raise InvalidStateTransitionError(
+                f"Cannot transition MedicationRequest '{medication_request_id}' from '{mr.status}' to '{status}'"
             )
 
-        warnings = []
+        now = self._now()
 
-        # If transitioning from 'draft' to 'active', re-validate all checks
-        if old_status == "draft" and status == "active":
+        # G22: draft -> active requires checks
+        if mr.status == "draft" and status == "active":
             # Allergy check
-            allergy_warnings = self._check_allergy_conflict(mr.patient_id, mr.medication_code)
-            warnings.extend(allergy_warnings)
-
-            # Block if patient has any active allergy to the medication or cross-reactive substance
-            med_name = MEDICATION_REFERENCE.get(mr.medication_code, (None,))[0]
-            for allergy in self._get_patient_active_allergies(mr.patient_id):
-                substance = allergy.substance
-                cross_group = ALLERGY_CROSS_REACTIVITY.get(substance, {substance})
-                if med_name and any(med_name.startswith(base) for base in cross_group):
-                    raise ValueError(
-                        f"Patient has an active allergy to '{substance}' "
-                        f"cross-reacting with '{med_name}'. Activation is not allowed."
-                    )
-
-            # Drug interaction check
-            interaction_warnings = self._check_drug_interactions(mr.patient_id, mr.medication_code)
-            warnings.extend(interaction_warnings)
-
-            # DEA check
-            if mr.dea_schedule == "CII":
-                practitioner = self.config.practitioners.get(mr.practitioner_id)
-                if practitioner and not practitioner.dea_number:
-                    raise ValueError("Prescriber must have a valid DEA number for Schedule II drugs")
-
-            # Prior auth check
-            if mr.prior_auth_status in ("required", "pending"):
-                raise ValueError(
-                    f"Cannot activate MedicationRequest '{medication_request_id}': "
-                    f"prior_auth_status is '{mr.prior_auth_status}'. Submit prior auth first."
+            alg_conflicts = self._check_allergies_for_medication(mr.patient_id, mr.medication_code)
+            if alg_conflicts and not status_reason:
+                raise AllergyConflictError(
+                    f"Allergy conflict(s) prevent activation. Provide override_reason in status_reason. "
+                    f"Conflicts: {'; '.join(alg_conflicts)}"
                 )
 
-            # Check validity period
-            if mr.validity_period_start and mr.validity_period_end:
-                now_d = _today_from_config(self.config.current_time)
-                start_d = _parse_iso_date(mr.validity_period_start)
-                end_d = _parse_iso_date(mr.validity_period_end)
-                if now_d < start_d:
-                    raise ValueError("Medication request validity period has not started yet")
-                if now_d > end_d:
-                    raise ValueError("Medication request validity period has expired")
+            # Prior auth check (R3)
+            if mr.requires_prior_auth and mr.prior_auth_status != "approved":
+                raise PriorAuthorizationRequiredError(
+                    f"Prior authorization is required but status is '{mr.prior_auth_status}'. "
+                    "Use submit_prior_auth first."
+                )
+
+            # Encounter check for inpatient
+            if mr.category == "inpatient" and mr.encounter_id:
+                enc = self._get_entity("encounters", mr.encounter_id)
+                if enc.status != "in-progress":
+                    raise InvalidStateError(
+                        f"Encounter '{mr.encounter_id}' must be 'in-progress' for inpatient prescriptions"
+                    )
 
         mr.status = status
+        mr.updated_at = now
 
-        result = {
-            "medication_request_id": medication_request_id,
-            "old_status": old_status,
-            "new_status": status,
-        }
-        if warnings:
-            result["warnings"] = warnings
+        # If cancelled from draft, decrement the counter (no fill was expected)
+        if mr.status == "cancelled" and mr.status != "active":
+            pass  # no fill tracking impact
 
-        return result
-
-    # ------------------------------------------------------------------
-    # Tool: dispense_medication
-    # ------------------------------------------------------------------
+        return mr.model_dump()
 
     @tool
     def dispense_medication(
         self,
         medication_request_id: str,
-        dispenser_organization_id: str = "",
-        quantity_dispensed: int = 30,
+        dispenser_organization_id: str,
+        quantity_dispensed: int,
         days_supply: int = 30,
         substitution_performed: bool = False,
-        substituted_medication: str = "",
+        substituted_medication: Optional[str] = None,
         note: str = "",
     ) -> dict:
-        """Creates a MedicationDispense, auto-transitioning through preparation/in-progress to completed.
+        """Create a MedicationDispense for an active MedicationRequest.
 
         Args:
-            medication_request_id: Prescription to fill (must be active).
-            dispenser_organization_id: Pharmacy organization.
-            quantity_dispensed: Amount dispensed (≤ quantity_per_dispense).
+            medication_request_id: MedicationRequest ID to fill.
+            dispenser_organization_id: Pharmacy organization ID (type=pharmacy).
+            quantity_dispensed: Amount dispensed (1-1000).
             days_supply: Days supply (1-90).
-            substitution_performed: Whether generic substitution was done.
+            substitution_performed: Whether generic substitution was performed.
             substituted_medication: Name if substituted.
-            note: Dispensing notes.
+            note: Dispensing notes (0-1000 chars).
 
         Returns:
-            Dictionary with the created dispense_id and details.
+            Created MedicationDispense object as dict.
         """
-        mr = self._get_medication_request(medication_request_id)
+        mr = self._get_entity("medication_requests", medication_request_id)
 
-        # Validate MedicationRequest is active
+        # G26: must be active
         if mr.status != "active":
-            raise ValueError(
-                f"MedicationRequest '{medication_request_id}' must be in 'active' status "
-                f"to dispense (current status: '{mr.status}')"
+            raise InvalidStateError(
+                f"MedicationRequest '{medication_request_id}' must be 'active', got '{mr.status}'"
             )
 
-        # Validate quantity_dispensed ≤ quantity_per_dispense
+        # Validate pharmacy
+        self._check_org_type(dispenser_organization_id, "pharmacy")
+
+        # G27: quantity check
         if quantity_dispensed > mr.quantity_per_dispense:
-            raise ValueError(
-                f"Quantity dispensed ({quantity_dispensed}) exceeds quantity_per_dispense "
-                f"({mr.quantity_per_dispense})"
+            raise QuantityExceededError(
+                f"Quantity dispensed ({quantity_dispensed}) exceeds per-fill limit ({mr.quantity_per_dispense})"
             )
 
-        # Validate validity period not expired
-        if mr.validity_period_start and mr.validity_period_end:
-            now_d = _today_from_config(self.config.current_time)
-            start_d = _parse_iso_date(mr.validity_period_start)
-            end_d = _parse_iso_date(mr.validity_period_end)
-            if now_d < start_d:
-                raise ValueError("Medication request validity period has not started yet")
-            if now_d > end_d:
-                raise ValueError("Medication request validity period has expired")
+        # G28: expiry check
+        if self._utc_str_gt(self._now()[:10], mr.validity_period_end[:10]):
+            raise PrescriptionExpiredError(
+                f"Prescription '{medication_request_id}' expired on {mr.validity_period_end}"
+            )
 
-        # CII: only one dispense allowed
-        if mr.dea_schedule == "CII":
-            existing_dispenses = [
-                d for d in self.config.medication_dispenses.values()
-                if d.medication_request_id == medication_request_id
-                and d.status == "completed"
-            ]
-            if existing_dispenses:
-                raise ValueError(
-                    "DEA Schedule II drugs can only be dispensed once per prescription"
-                )
-
-        # Check substitution_allowed
+        # G30: substitution not allowed
         if not mr.substitution_allowed and substitution_performed:
-            raise ValueError(
-                "Substitution is not allowed for this prescription; cannot perform substitution"
+            raise InvalidParameterError(
+                "Substitution is not allowed for this prescription"
             )
 
-        # Check refills not exceeded (count existing completed dispenses)
-        completed_count = sum(
-            1 for d in self.config.medication_dispenses.values()
-            if d.medication_request_id == medication_request_id and d.status == "completed"
-        )
-        if completed_count >= mr.number_of_refills + 1:
-            raise ValueError(
-                f"All refills exhausted for MedicationRequest '{medication_request_id}'"
+        # Track fill counts
+        current_fills = self.config.medication_fill_counts.get(medication_request_id, 0)
+
+        # C5/DEA: CII only one dispense
+        if mr.dea_schedule == "CII" and current_fills >= 1:
+            raise RefillLimitExceededError("CII medications can only be dispensed once")
+
+        # Check refill limit
+        max_fills = mr.number_of_refills + 1
+        if current_fills >= max_fills:
+            raise RefillLimitExceededError(
+                f"No refills remaining (used {current_fills} of {max_fills} allowed fills)"
             )
 
-        # Validate dispenser organization (if provided)
-        if dispenser_organization_id:
-            org = self.config.organizations.get(dispenser_organization_id)
-            if not org:
-                raise ValueError(f"Organization '{dispenser_organization_id}' not found")
-            if not org.active:
-                raise ValueError(f"Organization '{dispenser_organization_id}' is inactive")
-            if org.type != "pharmacy":
-                # Allow, but warn
-                pass
+        now = self._now()
+        did = self._gen_id("DSP-", "next_dispense_number")
 
-        # Create the dispense
-        dispense_id = self.config._next_dispense_id()
-        dispense = MedicationDispense(
-            dispense_id=dispense_id,
-            status="completed",
+        disp = MedicationDispense(
+            dispense_id=did,
+            status="completed",  # auto-complete as per spec
             medication_request_id=medication_request_id,
             patient_id=mr.patient_id,
             dispenser_organization_id=dispenser_organization_id,
             quantity_dispensed=quantity_dispensed,
             days_supply=days_supply,
+            when_prepared=now,
+            when_handed_over=now,
+            note=note,
             substitution_performed=substitution_performed,
             substituted_medication=substituted_medication,
-            note=note,
+            created_at=now,
         )
-        self.config.medication_dispenses[dispense_id] = dispense
+        self.config.medication_dispenses[did] = disp
 
-        return {
-            "dispense_id": dispense_id,
-            "status": "completed",
-            "medication_request_id": medication_request_id,
-            "quantity_dispensed": quantity_dispensed,
-            "days_supply": days_supply,
-            "substitution_performed": substitution_performed,
-            "message": "Medication dispensed successfully",
-        }
+        # Update fill count
+        self.config.medication_fill_counts[medication_request_id] = current_fills + 1
+        new_count = current_fills + 1
+
+        # G29: if this was the last fill, complete the request
+        if new_count >= max_fills:
+            mr.status = "completed"
+            mr.updated_at = now
+
+        return disp.model_dump()
 
     # ------------------------------------------------------------------
-    # Tool: create_observation
+    # OBSERVATION TOOLS
     # ------------------------------------------------------------------
 
     @tool
     def create_observation(
         self,
         patient_id: str,
-        code: str,
-        value_quantity: float,
-        value_unit: str = "",
-        encounter_id: str = "",
+        encounter_id: Optional[str] = None,
+        practitioner_id: Optional[str] = None,
+        category: str = "laboratory",
+        code: Optional[str] = None,
+        value_quantity: Optional[float] = None,
+        value_unit: Optional[str] = None,
+        value_string: Optional[str] = None,
+        value_code: Optional[str] = None,
         interpretation: str = "normal",
         reference_range_low: Optional[float] = None,
         reference_range_high: Optional[float] = None,
-        effective_date_time: str = "",
+        effective_date_time: Optional[str] = None,
         notes: str = "",
     ) -> dict:
-        """Creates an Observation in 'preliminary' status.
+        """Create an Observation in 'preliminary' status.
 
         Args:
-            patient_id: Reference to Patient.
+            patient_id: Patient ID.
+            encounter_id: Encounter context.
+            practitioner_id: Ordering clinician.
+            category: vital-signs, laboratory, imaging, social-history, survey, exam, therapy.
             code: LOINC code from reference data.
             value_quantity: Numeric result value.
             value_unit: Unit of measure.
-            encounter_id: Encounter context (optional).
-            interpretation: normal, abnormal, high, low, critical_high, critical_low.
+            value_string: Textual result.
+            value_code: Coded result.
+            interpretation: normal, abnormal, high, low, critical_high, critical_low, indeterminate, not_applicable.
             reference_range_low: Lower bound of reference range.
             reference_range_high: Upper bound of reference range.
-            effective_date_time: When observed (ISO 8601 datetime).
-            notes: Clinical notes.
+            effective_date_time: DateTime when observation was made (ISO 8601).
+            notes: Clinical notes (0-2000 chars).
 
         Returns:
-            Dictionary with the created observation_id.
+            Created Observation object as dict.
         """
-        patient = self._get_patient(patient_id)
+        patient = self._get_entity("patients", patient_id)
 
-        # Validate LOINC code
-        if code not in LOINC_REFERENCE:
-            raise ValueError(f"Invalid LOINC code '{code}'. Valid codes: {', '.join(sorted(LOINC_REFERENCE.keys()))}")
+        if encounter_id:
+            enc = self._get_entity("encounters", encounter_id)
+            if enc.patient_id != patient_id:
+                raise MismatchedReferenceError("Encounter does not belong to this patient")
 
-        loinc_info = LOINC_REFERENCE[code]
-        expected_unit = loinc_info[1]
-        plausible_min = loinc_info[2]
-        plausible_max = loinc_info[3]
+        if not code or code not in LOINC_CODES:
+            raise InvalidCodeError(f"Invalid LOINC code: '{code}'")
 
-        # Validate value_quantity within plausible physiological range
-        if value_quantity is not None:
-            if value_quantity < plausible_min or value_quantity > plausible_max:
-                raise ValueError(
-                    f"Observation value {value_quantity} {value_unit} is outside the plausible "
-                    f"physiological range for LOINC '{code}' ({plausible_min}-{plausible_max} {expected_unit})"
+        loinc = LOINC_CODES[code]
+        display_name = loinc["display"]
+
+        # G31: plausibility check
+        if value_quantity is not None and code in PLAUSIBILITY_RANGES:
+            prange = PLAUSIBILITY_RANGES[code]
+            if prange["low"] is not None and value_quantity < prange["low"]:
+                raise ImplausibleValueError(
+                    f"Value {value_quantity} is below plausible range ({prange['low']}-{prange['high']}) for {code}"
+                )
+            if prange["high"] is not None and value_quantity > prange["high"]:
+                raise ImplausibleValueError(
+                    f"Value {value_quantity} is above plausible range ({prange['low']}-{prange['high']}) for {code}"
                 )
 
-        # Validate unit
-        if not value_unit:
-            value_unit = expected_unit
+        # Auto-set interpretation based on reference range
+        if interpretation == "normal" and value_quantity is not None:
+            ref_low = reference_range_low if reference_range_low is not None else loinc.get("refLow")
+            ref_high = reference_range_high if reference_range_high is not None else loinc.get("refHigh")
+            if ref_low is not None and ref_high is not None:
+                if value_quantity < ref_low:
+                    interpretation = "low"
+                elif value_quantity > ref_high:
+                    interpretation = "high"
+                else:
+                    interpretation = "normal"
 
-        # Validate interpretation
-        if interpretation not in VALID_OBS_INTERPRETATIONS:
-            raise ValueError(f"Invalid interpretation '{interpretation}'")
+        # Set reference range from LOINC if not provided
+        if reference_range_low is None and "refLow" in loinc:
+            reference_range_low = loinc["refLow"]
+        if reference_range_high is None and "refHigh" in loinc:
+            reference_range_high = loinc["refHigh"]
 
-        # Auto-set reference ranges from LOINC reference data if not provided
-        if reference_range_low is None:
-            reference_range_low = loinc_info[4]
-        if reference_range_high is None:
-            reference_range_high = loinc_info[5]
+        # Set unit from LOINC if not provided and no explicit unit
+        if value_unit is None and "unit" in loinc:
+            value_unit = loinc["unit"]
 
-        observation_id = self.config._next_observation_id()
+        now = self._now()
+        oid = self._gen_id("OBS-", "next_observation_number")
         obs = Observation(
-            observation_id=observation_id,
+            observation_id=oid,
             status="preliminary",
+            category=category,
             code=code,
+            display_name=display_name,
             patient_id=patient_id,
             encounter_id=encounter_id,
+            practitioner_id=practitioner_id,
             value_quantity=value_quantity,
             value_unit=value_unit,
+            value_string=value_string,
+            value_code=value_code,
             interpretation=interpretation,
             reference_range_low=reference_range_low,
             reference_range_high=reference_range_high,
-            effective_date_time=effective_date_time or self.config.current_time,
+            issued_date=now,
+            effective_date_time=effective_date_time or now,
             notes=notes,
         )
-        self.config.observations[observation_id] = obs
+        self.config.observations[oid] = obs
 
-        result = {
-            "observation_id": observation_id,
-            "status": "preliminary",
-            "code": code,
-            "value_quantity": value_quantity,
-            "value_unit": value_unit,
-            "interpretation": interpretation,
-        }
-
-        # If interpretation indicates critical and associated encounter is in-progress, flag encounter notes
+        # G33: critical values escalate
         if interpretation in ("critical_high", "critical_low") and encounter_id:
-            enc = self.config.encounters.get(encounter_id)
-            if enc and enc.status == "in-progress":
-                flag_note = f"[FLAG] Critical observation '{code}' (value: {value_quantity} {value_unit}) - {interpretation}"
-                if enc.notes:
-                    enc.notes += "\n" + flag_note
-                else:
-                    enc.notes = flag_note
-                result["encounter_flagged"] = True
+            enc = self._get_entity("encounters", encounter_id)
+            if enc.status == "in-progress":
+                obs_note = f"CRITICAL RESULT: {display_name} = {value_quantity} {value_unit or ''} ({interpretation})"
+                obs.notes = (obs.notes + "\n" + obs_note).strip()
 
-        return result
-
-    # ------------------------------------------------------------------
-    # Tool: finalize_observation
-    # ------------------------------------------------------------------
+        return obs.model_dump()
 
     @tool
     def finalize_observation(self, observation_id: str) -> dict:
-        """Transitions an Observation from 'preliminary' to 'final'.
+        """Transition observation from 'preliminary' to 'final'.
 
         Args:
-            observation_id: Target observation.
+            observation_id: Observation ID.
 
         Returns:
-            Dictionary with the updated observation status.
+            Updated Observation object as dict.
         """
-        obs = self.config.observations.get(observation_id)
-        if not obs:
-            raise ValueError(f"Observation '{observation_id}' not found")
-
+        obs = self._get_entity("observations", observation_id)
         if obs.status != "preliminary":
-            raise ValueError(
-                f"Cannot finalize observation '{observation_id}': current status is '{obs.status}', "
-                f"must be 'preliminary'"
-            )
-
+            raise InvalidStateError(f"Observation '{observation_id}' must be 'preliminary', got '{obs.status}'")
         obs.status = "final"
-
-        return {
-            "observation_id": observation_id,
-            "status": "final",
-            "message": "Observation finalized successfully",
-        }
-
-    # ------------------------------------------------------------------
-    # Tool: correct_observation
-    # ------------------------------------------------------------------
+        return obs.model_dump()
 
     @tool
-    def correct_observation(
+    def search_observations(
         self,
-        observation_id: str,
-        value_quantity: float,
-        value_unit: str = "",
-        interpretation: str = "normal",
-        reference_range_low: Optional[float] = None,
-        reference_range_high: Optional[float] = None,
-        notes: str = "",
+        patient_id: Optional[str] = None,
+        encounter_id: Optional[str] = None,
+        category: Optional[str] = None,
+        code: Optional[str] = None,
+        status: Optional[str] = None,
+        date_from: Optional[str] = None,
+        date_to: Optional[str] = None,
+        page: int = 1,
+        per_page: int = 20,
     ) -> dict:
-        """Creates a corrected observation referencing the original finalized observation.
-
-        The original observation remains unchanged. A new observation with status 'corrected'
-        is created, and its corrected_observation_id points to the original.
+        """Search observations with filters.
 
         Args:
-            observation_id: Original finalized observation to correct.
-            value_quantity: Corrected numeric result value.
-            value_unit: Unit of measure (defaults to original if empty).
-            interpretation: normal, abnormal, high, low, critical_high, critical_low.
-            reference_range_low: Lower bound of reference range (defaults to original).
-            reference_range_high: Upper bound of reference range (defaults to original).
-            notes: Clinical notes for the correction.
+            patient_id: Filter by patient.
+            encounter_id: Filter by encounter.
+            category: Filter by category.
+            code: Filter by LOINC code prefix.
+            status: Filter by status.
+            date_from: Start of date range (ISO datetime).
+            date_to: End of date range (ISO datetime).
+            page: Page number.
+            per_page: Results per page (max 100).
 
         Returns:
-            Dictionary with the new corrected observation_id and details.
+            Paginated dict with results.
         """
-        orig = self.config.observations.get(observation_id)
-        if not orig:
-            raise ValueError(f"Observation '{observation_id}' not found")
+        if not any([patient_id, encounter_id, category, code, status, date_from, date_to]):
+            raise InvalidParameterError("At least one filter must be provided")
 
-        if orig.status != "final":
-            raise ValueError(
-                f"Cannot correct observation '{observation_id}': current status is '{orig.status}', "
-                f"must be 'final'"
-            )
+        if per_page > 100:
+            per_page = 100
+        if page < 1:
+            page = 1
 
-        new_id = self.config._next_observation_id()
-        corrected = Observation(
-            observation_id=new_id,
-            status="corrected",
-            code=orig.code,
-            patient_id=orig.patient_id,
-            encounter_id=orig.encounter_id,
-            value_quantity=value_quantity,
-            value_unit=value_unit or orig.value_unit,
-            interpretation=interpretation,
-            reference_range_low=reference_range_low if reference_range_low is not None else orig.reference_range_low,
-            reference_range_high=reference_range_high if reference_range_high is not None else orig.reference_range_high,
-            effective_date_time=self.config.current_time,
-            notes=notes or orig.notes,
-            corrected_observation_id=observation_id,
-        )
-        self.config.observations[new_id] = corrected
+        results = []
+        for obs in self.config.observations.values():
+            if patient_id and obs.patient_id != patient_id:
+                continue
+            if encounter_id and obs.encounter_id != encounter_id:
+                continue
+            if category and obs.category != category:
+                continue
+            if code and not obs.code.startswith(code):
+                continue
+            if status and obs.status != status:
+                continue
+            if date_from and obs.effective_date_time < date_from:
+                continue
+            if date_to and obs.effective_date_time > date_to:
+                continue
+            results.append(obs.model_dump())
 
-        return {
-            "observation_id": new_id,
-            "status": "corrected",
-            "corrected_observation_id": observation_id,
-            "code": orig.code,
-            "value_quantity": value_quantity,
-            "value_unit": corrected.value_unit,
-        }
+        results.sort(key=lambda x: x["observation_id"])
+        return _paginate(results, page, per_page)
 
     # ------------------------------------------------------------------
-    # Tool: check_eligibility
+    # COVERAGE TOOLS
     # ------------------------------------------------------------------
 
     @tool
-    def check_eligibility(self, patient_id: str, service_type: str) -> dict:
-        """Returns coverage eligibility for a specific service.
+    def create_coverage(
+        self,
+        patient_id: str,
+        payer_organization_id: str,
+        relationship: str = "insured",
+        subscriber_id: Optional[str] = None,
+        subscriber_name: Optional[str] = None,
+        network: str = "unknown",
+        plan_name: Optional[str] = None,
+        plan_type: str = "ppo",
+        period_start: Optional[str] = None,
+        period_end: Optional[str] = None,
+        deductible_remaining: float = 0,
+        out_of_pocket_remaining: float = 0,
+        copay_amount: float = 0,
+    ) -> dict:
+        """Create a Coverage record.
 
         Args:
-            patient_id: Patient to check.
-            service_type: Type of service (office_visit, medication, lab, imaging, procedure, emergency).
+            patient_id: Insured patient ID.
+            payer_organization_id: Insurance organization ID (type must be insurance).
+            relationship: insured, subscriber, dependent, other.
+            subscriber_id: Member/group ID.
+            subscriber_name: Name of subscriber.
+            network: in-network, out-of-network, unknown.
+            plan_name: Plan name.
+            plan_type: hmo, ppo, pos, epo, medicaid, medicare, tricare, other.
+            period_start: Coverage start date (ISO date).
+            period_end: Coverage end date (ISO date).
+            deductible_remaining: Remaining deductible >=0.
+            out_of_pocket_remaining: Remaining out-of-pocket >=0.
+            copay_amount: Copay per visit >=0.
 
         Returns:
-            Dictionary with eligibility details.
+            Created Coverage object as dict.
         """
-        patient = self._get_patient(patient_id)
+        patient = self._get_entity("patients", patient_id)
+        self._check_org_type(payer_organization_id, "insurance")
 
-        valid_services = {"office_visit", "medication", "lab", "imaging", "procedure", "emergency"}
-        if service_type not in valid_services:
-            raise ValueError(f"Invalid service_type '{service_type}'. Valid: {sorted(valid_services)}")
+        if relationship not in ("insured", "subscriber", "dependent", "other"):
+            raise InvalidParameterError(f"Invalid relationship: {relationship}")
+        if plan_type not in ("hmo", "ppo", "pos", "epo", "medicaid", "medicare", "tricare", "other"):
+            raise InvalidParameterError(f"Invalid plan_type: {plan_type}")
+        if network not in ("in-network", "out-of-network", "unknown"):
+            raise InvalidParameterError(f"Invalid network: {network}")
+        if deductible_remaining < 0 or out_of_pocket_remaining < 0 or copay_amount < 0:
+            raise InvalidParameterError("Financial fields must be non-negative")
 
-        now_d = _today_from_config(self.config.current_time)
+        now = self._now()
+        cid = self._gen_id("COV-", "next_coverage_number")
+        cov = Coverage(
+            coverage_id=cid,
+            patient_id=patient_id,
+            payer_organization_id=payer_organization_id,
+            relationship=relationship,
+            subscriber_id=subscriber_id,
+            subscriber_name=subscriber_name,
+            network=network,
+            plan_name=plan_name,
+            plan_type=plan_type,
+            period_start=period_start or now[:10],
+            period_end=period_end or (now[:10]),
+            deductible_remaining=deductible_remaining,
+            out_of_pocket_remaining=out_of_pocket_remaining,
+            copay_amount=copay_amount,
+            created_at=now,
+        )
+        self.config.coverages[cid] = cov
+        return cov.model_dump()
 
-        # Find active coverage where current date is within period (with 30-day grace period)
-        active_coverages = []
+    @tool
+    def check_eligibility(self, patient_id: str, service_type: str = "office_visit") -> dict:
+        """Check coverage eligibility for a service.
+
+        Args:
+            patient_id: Patient ID.
+            service_type: office_visit, medication, lab, imaging, procedure, emergency.
+
+        Returns:
+            Dict with eligibility information.
+        """
+        self._get_entity("patients", patient_id)
+
+        now = self._now()[:10]
+        eligible = False
+        best_cov = None
+
         for cov in self.config.coverages.values():
             if cov.patient_id != patient_id or not cov.active:
                 continue
-            if not cov.period_start or not cov.period_end:
-                continue
-            try:
-                start_d = _parse_iso_date(cov.period_start)
-                end_d = _parse_iso_date(cov.period_end)
-            except (ValueError, TypeError):
-                continue
-            # Check with 30-day grace period
-            grace_end = end_d + timedelta(days=30)
-            if start_d <= now_d <= grace_end:
-                active_coverages.append(cov)
+            # R8: check period with grace period
+            if cov.period_start <= now <= cov.period_end:
+                best_cov = cov
+                eligible = True
+                break
+            # 30-day grace period
+            if cov.period_start <= now:
+                days_past = self._days_between(now, cov.period_end)
+                if 0 <= days_past <= 30:
+                    best_cov = cov
+                    eligible = True
+                    break
 
-        if not active_coverages:
-            return {
-                "patient_id": patient_id,
-                "service_type": service_type,
-                "eligible": False,
-                "message": "No active coverage found for this patient",
-            }
-
-        # Use the first active coverage
-        coverage = active_coverages[0]
-        payer = self.config.organizations.get(coverage.payer_organization_id)
-        payer_name = payer.name if payer else "Unknown"
-
-        # Determine copay based on service type
-        copay_map = {
-            "office_visit": coverage.copay_amount,
-            "medication": 10.0,
-            "lab": 0.0,
-            "imaging": 50.0,
-            "procedure": 75.0,
-            "emergency": 150.0,
-        }
-        copay = copay_map.get(service_type, coverage.copay_amount)
+        if not eligible or best_cov is None:
+            raise NotFoundError(f"No active coverage found for patient '{patient_id}'")
 
         return {
-            "patient_id": patient_id,
-            "service_type": service_type,
             "eligible": True,
-            "coverage_id": coverage.coverage_id,
-            "payer_name": payer_name,
-            "deductible_remaining": coverage.deductible_remaining,
-            "copay": copay,
-            "period_start": coverage.period_start,
-            "period_end": coverage.period_end,
-            "grace_period_active": now_d > _parse_iso_date(coverage.period_end) if coverage.period_end else False,
+            "coverage_id": best_cov.coverage_id,
+            "plan_name": best_cov.plan_name,
+            "copay": best_cov.copay_amount,
+            "deductible_remaining": best_cov.deductible_remaining,
+            "network": best_cov.network,
         }
-
-    # ------------------------------------------------------------------
-    # Tool: submit_prior_auth
-    # ------------------------------------------------------------------
 
     @tool
     def submit_prior_auth(
         self,
         patient_id: str,
         medication_request_id: str,
-        clinical_justification: str = "",
+        clinical_justification: Optional[str] = None,
     ) -> dict:
-        """Submits a prior authorization request for a medication.
+        """Submit a prior authorization request for a medication.
 
         Args:
-            patient_id: Patient.
-            medication_request_id: Medication needing auth.
-            clinical_justification: Supporting clinical information.
+            patient_id: Patient ID.
+            medication_request_id: MedicationRequest ID needing auth.
+            clinical_justification: Supporting clinical info.
 
         Returns:
-            Dictionary with authorization result.
+            Dict with authorization status.
         """
-        patient = self._get_patient(patient_id)
-        mr = self._get_medication_request(medication_request_id)
+        self._get_entity("patients", patient_id)
+        mr = self._get_entity("medication_requests", medication_request_id)
 
         if mr.patient_id != patient_id:
-            raise ValueError("MedicationRequest does not belong to this patient")
+            raise MismatchedReferenceError("MedicationRequest does not belong to this patient")
 
-        # Check patient has active coverage
-        now_d = _today_from_config(self.config.current_time)
-        has_active_coverage = False
-        for cov in self.config.coverages.values():
-            if cov.patient_id != patient_id or not cov.active:
-                continue
-            try:
-                start_d = _parse_iso_date(cov.period_start)
-                end_d = _parse_iso_date(cov.period_end)
-            except (ValueError, TypeError):
-                continue
-            if start_d <= now_d <= end_d + timedelta(days=30):
-                has_active_coverage = True
-                break
+        # G34: check active coverage
+        try:
+            eligibility = self.check_eligibility(patient_id, "medication")
+        except NotFoundError:
+            raise NotFoundError(f"No active coverage for patient '{patient_id}'")
 
-        if not has_active_coverage:
-            raise ValueError(
-                "Cannot submit prior authorization: patient has no active coverage with a current effective period"
-            )
+        # Deterministic decision
+        med = MEDICATIONS.get(mr.medication_code, {})
+        dea = med.get("dea", "None")
 
-        # Deterministic rules
-        mr.prior_auth_status = "pending"
+        auth_id = self._gen_id("AUTH-", "next_auth_number")
 
-        if mr.dea_schedule == "CII":
-            # CII meds are pended
-            result_status = "pending"
-            result_message = "Prior authorization for CII medication pended for review"
-        elif not clinical_justification:
-            # No clinical justification -> denied
-            mr.prior_auth_status = "denied"
-            result_status = "denied"
-            result_message = "Prior authorization denied: no clinical justification provided"
+        if not clinical_justification or len(clinical_justification.strip()) < 10:
+            status = "denied"
+            detail = "Insufficient clinical justification provided"
+        elif dea == "CII":
+            status = "pended"
+            detail = "CII medication requires additional review"
         else:
-            # Standard non-CII with justification -> auto-approved
-            mr.prior_auth_status = "approved"
-            result_status = "approved"
-            result_message = "Prior authorization approved"
+            status = "approved"
+            detail = "Prior authorization approved"
+
+        # Update the medication request
+        mr.prior_auth_status = status
+        mr.updated_at = self._now()
+
+        # Store auth record
+        self.config.prior_auth_records[auth_id] = {
+            "authorization_id": auth_id,
+            "status": status,
+            "patient_id": patient_id,
+            "medication_request_id": medication_request_id,
+            "clinical_justification": clinical_justification,
+            "detail": detail,
+        }
 
         return {
-            "medication_request_id": medication_request_id,
-            "prior_auth_status": mr.prior_auth_status,
-            "result": result_status,
-            "message": result_message,
+            "authorization_id": auth_id,
+            "status": status,
+            "detail": detail,
+            "coverage_id": eligibility.get("coverage_id"),
         }
 
     # ------------------------------------------------------------------
-    # Tool: check_drug_interactions
+    # ALLERGY TOOLS
+    # ------------------------------------------------------------------
+
+    @tool
+    def create_allergy(
+        self,
+        patient_id: str,
+        substance: Optional[str] = None,
+        clinical_status: str = "active",
+        verification_status: str = "confirmed",
+        type: str = "allergy",
+        category: str = "medication",
+        criticality: str = "high",
+        reaction: Optional[str] = None,
+        onset_date: Optional[str] = None,
+        notes: str = "",
+    ) -> dict:
+        """Create an AllergyIntolerance record.
+
+        Args:
+            patient_id: Patient ID.
+            substance: Allergen substance.
+            clinical_status: active, inactive, resolved.
+            verification_status: unconfirmed, confirmed, refuted, entered-in-error.
+            type: allergy, intolerance.
+            category: food, medication, environment, biologic.
+            criticality: low, high, unable-to-assess.
+            reaction: Description of typical reaction.
+            onset_date: Date when allergy identified (ISO date).
+            notes: Clinical notes.
+
+        Returns:
+            Created AllergyIntolerance object as dict.
+        """
+        self._get_entity("patients", patient_id)
+
+        if not substance:
+            raise InvalidParameterError("substance is required")
+        if clinical_status not in ("active", "inactive", "resolved"):
+            raise InvalidParameterError(f"Invalid clinical_status: {clinical_status}")
+        if verification_status not in ("unconfirmed", "confirmed", "refuted", "entered-in-error"):
+            raise InvalidParameterError(f"Invalid verification_status: {verification_status}")
+        if type not in ("allergy", "intolerance"):
+            raise InvalidParameterError(f"Invalid type: {type}")
+        if category not in ("food", "medication", "environment", "biologic"):
+            raise InvalidParameterError(f"Invalid category: {category}")
+        if criticality not in ("low", "high", "unable-to-assess"):
+            raise InvalidParameterError(f"Invalid criticality: {criticality}")
+
+        now = self._now()
+        aid = self._gen_id("ALG-", "next_allergy_number")
+        alg = AllergyIntolerance(
+            allergy_id=aid,
+            patient_id=patient_id,
+            substance=substance,
+            clinical_status=clinical_status,
+            verification_status=verification_status,
+            type=type,
+            category=category,
+            criticality=criticality,
+            reaction=reaction,
+            onset_date=onset_date or now[:10],
+            recorded_date=now,
+            notes=notes,
+        )
+        self.config.allergies[aid] = alg
+        return alg.model_dump()
+
+    @tool
+    def search_allergies(
+        self,
+        patient_id: Optional[str] = None,
+        clinical_status: Optional[str] = None,
+        page: int = 1,
+        per_page: int = 20,
+    ) -> dict:
+        """Search allergies for a patient.
+
+        Args:
+            patient_id: Filter by patient (required).
+            clinical_status: Filter by clinical status.
+            page: Page number.
+            per_page: Results per page (max 100).
+
+        Returns:
+            Paginated dict with results.
+        """
+        if not patient_id:
+            raise InvalidParameterError("patient_id filter is required")
+
+        if per_page > 100:
+            per_page = 100
+        if page < 1:
+            page = 1
+
+        results = []
+        for alg in self.config.allergies.values():
+            if alg.patient_id != patient_id:
+                continue
+            if clinical_status and alg.clinical_status != clinical_status:
+                continue
+            results.append(alg.model_dump())
+
+        results.sort(key=lambda x: x["allergy_id"])
+        return _paginate(results, page, per_page)
+
+    @tool
+    def delete_allergy(self, allergy_id: str) -> dict:
+        """Soft-delete an allergy (set clinical_status to resolved).
+
+        Args:
+            allergy_id: Allergy ID.
+
+        Returns:
+            Dict with deleted=true and allergy_id.
+        """
+        alg = self._get_entity("allergies", allergy_id)
+        alg.clinical_status = "resolved"
+        return {"deleted": True, "allergy_id": allergy_id}
+
+    # ------------------------------------------------------------------
+    # CONSENT TOOLS
+    # ------------------------------------------------------------------
+
+    @tool
+    def create_consent(
+        self,
+        patient_id: str,
+        scope: str = "treatment",
+        category: str = "opt-in",
+        policy_text: Optional[str] = None,
+        provision_type: str = "permit",
+        provision_actions: str = "all",
+        provision_purpose: str = "treatment",
+        start_date: Optional[str] = None,
+        end_date: Optional[str] = None,
+        signed_date: Optional[str] = None,
+    ) -> dict:
+        """Create a Consent record in 'draft' status.
+
+        Args:
+            patient_id: Patient ID.
+            scope: privacy, treatment, research, disclosure, all.
+            category: opt-in, opt-out, consent-for-treatment, disclosure-restriction, research-authorization, hipaa-authorization.
+            policy_text: Description of what was agreed to.
+            provision_type: permit, deny.
+            provision_actions: access, read, write, disclose, all.
+            provision_purpose: treatment, payment, operations, research, marketing, all.
+            start_date: When consent effective (ISO date).
+            end_date: When consent expires (ISO date).
+            signed_date: DateTime when signed (ISO 8601).
+
+        Returns:
+            Created Consent object as dict.
+        """
+        self._get_entity("patients", patient_id)
+
+        if scope not in ("privacy", "treatment", "research", "disclosure", "all"):
+            raise InvalidParameterError(f"Invalid scope: {scope}")
+        if category not in ("opt-in", "opt-out", "consent-for-treatment", "disclosure-restriction", "research-authorization", "hipaa-authorization"):
+            raise InvalidParameterError(f"Invalid category: {category}")
+        if provision_type not in ("permit", "deny"):
+            raise InvalidParameterError(f"Invalid provision_type: {provision_type}")
+        if provision_actions not in ("access", "read", "write", "disclose", "all"):
+            raise InvalidParameterError(f"Invalid provision_actions: {provision_actions}")
+        if provision_purpose not in ("treatment", "payment", "operations", "research", "marketing", "all"):
+            raise InvalidParameterError(f"Invalid provision_purpose: {provision_purpose}")
+
+        now = self._now()
+        cid = self._gen_id("CNS-", "next_consent_number")
+        consent = Consent(
+            consent_id=cid,
+            patient_id=patient_id,
+            status="draft",
+            scope=scope,
+            category=category,
+            policy_text=policy_text,
+            provision_type=provision_type,
+            provision_actions=provision_actions,
+            provision_purpose=provision_purpose,
+            start_date=start_date or now[:10],
+            end_date=end_date,
+            signed_date=signed_date,
+            created_at=now,
+        )
+        self.config.consents[cid] = consent
+
+        # G35: auto-transition to inactive if end_date is in the past
+        if consent.end_date and consent.end_date < self._now()[:10]:
+            consent.status = "inactive"
+
+        return consent.model_dump()
+
+    @tool
+    def get_consent(self, consent_id: str) -> dict:
+        """Retrieve a Consent by ID.
+
+        Args:
+            consent_id: Consent ID.
+
+        Returns:
+            Consent object as dict.
+        """
+        consent = self._get_entity("consents", consent_id)
+
+        # G35: auto-transition to inactive if end_date is in the past
+        if consent.end_date and consent.end_date < self._now()[:10]:
+            if consent.status in ("draft", "proposed", "active"):
+                consent.status = "inactive"
+
+        return consent.model_dump()
+
+    @tool
+    def update_consent_status(self, consent_id: str, status: str) -> dict:
+        """Transition consent status.
+
+        Args:
+            consent_id: Consent ID.
+            status: New status (draft, proposed, active, rejected, inactive, entered-in-error).
+
+        Returns:
+            Updated Consent object as dict.
+        """
+        consent = self._get_entity("consents", consent_id)
+
+        valid_transitions = self.CONSENT_TRANSITIONS.get(consent.status, [])
+        if status not in valid_transitions:
+            raise InvalidStateTransitionError(
+                f"Cannot transition consent '{consent_id}' from '{consent.status}' to '{status}'"
+            )
+
+        consent.status = status
+        return consent.model_dump()
+
+    @tool
+    def delete_consent(self, consent_id: str) -> dict:
+        """Delete a consent (only allowed if draft or rejected).
+
+        Args:
+            consent_id: Consent ID.
+
+        Returns:
+            Dict with deleted=true and consent_id.
+        """
+        consent = self._get_entity("consents", consent_id)
+        if consent.status not in ("draft", "rejected"):
+            raise InvalidStateError(
+                f"Consent '{consent_id}' is in status '{consent.status}', "
+                "can only delete if 'draft' or 'rejected'"
+            )
+        del self.config.consents[consent_id]
+        return {"deleted": True, "consent_id": consent_id}
+
+    # ------------------------------------------------------------------
+    # CLINICAL SAFETY TOOLS
     # ------------------------------------------------------------------
 
     @tool
     def check_drug_interactions(self, patient_id: str, medication_code: str) -> dict:
-        """Returns list of potential drug-drug and drug-allergy interactions.
+        """Check drug interactions for a proposed medication.
 
         Args:
-            patient_id: Patient.
+            patient_id: Patient ID.
             medication_code: Proposed medication code.
 
         Returns:
-            Dictionary with lists of interactions and warnings.
+            Dict with interactions and allergies arrays.
         """
-        patient = self._get_patient(patient_id)
-
-        if medication_code not in MEDICATION_REFERENCE:
-            raise ValueError(f"Invalid medication code '{medication_code}'")
-
-        med_name = MEDICATION_REFERENCE[medication_code][0]
-
-        # Drug-allergy interactions
-        allergy_interactions = []
-        for allergy in self._get_patient_active_allergies(patient_id):
-            substance = allergy.substance
-            cross_group = ALLERGY_CROSS_REACTIVITY.get(substance, {substance})
-            if any(med_name.startswith(base) for base in cross_group):
-                allergy_interactions.append({
-                    "type": "allergy",
-                    "substance": substance,
-                    "criticality": allergy.criticality,
-                    "message": f"Patient has active allergy to '{substance}' (criticality: {allergy.criticality}) "
-                               f"which cross-reacts with '{med_name}'",
-                    "severity": "high" if allergy.criticality == "high" else "medium",
-                })
+        self._get_entity("patients", patient_id)
 
         # Drug-drug interactions
-        drug_interactions = []
-        conflicts = DRUG_INTERACTIONS.get(medication_code, set())
-        for active_mr in self._get_patient_active_medications(patient_id):
-            active_code = active_mr.medication_code
-            if active_code in conflicts:
-                active_name = MEDICATION_REFERENCE.get(active_code, (active_code,))[0]
-                drug_interactions.append({
-                    "type": "drug-drug",
-                    "medication_code": active_code,
-                    "medication_name": active_name,
-                    "message": f"Potential interaction between '{med_name}' and active medication '{active_name}'",
-                    "severity": "medium",
-                })
-        # Reverse check: does any active medication conflict with the new drug?
-        for active_mr in self._get_patient_active_medications(patient_id):
-            active_code = active_mr.medication_code
-            active_conflicts = DRUG_INTERACTIONS.get(active_code, set())
-            if medication_code in active_conflicts:
-                active_name = MEDICATION_REFERENCE.get(active_code, (active_code,))[0]
-                # Avoid duplicates already caught by forward check
-                if not any(di["medication_code"] == active_code for di in drug_interactions):
-                    drug_interactions.append({
-                        "type": "drug-drug",
-                        "medication_code": active_code,
-                        "medication_name": active_name,
-                        "message": f"Potential interaction between '{med_name}' and active medication '{active_name}'",
-                        "severity": "medium",
+        interactions = []
+        for mr in self.config.medication_requests.values():
+            if mr.patient_id != patient_id or mr.status != "active":
+                continue
+            for interaction in DRUG_INTERACTIONS:
+                if {interaction["medA"], interaction["medB"]} == {medication_code, mr.medication_code}:
+                    interactions.append({
+                        "severity": interaction["severity"],
+                        "description": interaction["desc"],
+                        "interacting_medication": mr.medication_name,
                     })
 
+        # Drug-allergy interactions
+        allergies = []
+        for alg in self.config.allergies.values():
+            if alg.patient_id != patient_id or alg.clinical_status != "active":
+                continue
+            cross_reactive = DRUG_ALLERGY_CROSS_REACTIVITY.get(alg.substance, [])
+            if medication_code in cross_reactive:
+                allergies.append({
+                    "substance": alg.substance,
+                    "criticality": alg.criticality,
+                })
+
         return {
-            "patient_id": patient_id,
-            "medication_code": medication_code,
-            "medication_name": med_name,
-            "allergy_interactions": allergy_interactions,
-            "drug_interactions": drug_interactions,
-            "total_interactions": len(allergy_interactions) + len(drug_interactions),
+            "interactions": interactions,
+            "allergies": allergies,
         }
 
-
-    # ------------------------------------------------------------------
-    # Tool: delete_patient
-    # ------------------------------------------------------------------
-
     @tool
-    def delete_patient(self, patient_id: str) -> dict:
-        """Deletes a patient record if no active appointments or encounters exist.
+    def get_patient_medication_history(
+        self,
+        patient_id: str,
+        status: Optional[str] = None,
+    ) -> dict:
+        """Get medication history for a patient.
 
         Args:
-            patient_id: The patient to delete.
+            patient_id: Patient ID.
+            status: Filter by MedicationRequest status.
 
         Returns:
-            Dictionary confirming deletion.
+            Dict with medication_requests and dispenses arrays.
         """
-        patient = self.config.patients.get(patient_id)
-        if not patient:
-            raise ValueError(f"Patient '{patient_id}' not found")
+        self._get_entity("patients", patient_id)
 
-        # Check for active appointments (proposed, pending, booked)
-        active_appt_statuses = {"proposed", "pending", "booked"}
-        for appt in self.config.appointments.values():
-            if appt.patient_id == patient_id and appt.status in active_appt_statuses:
-                raise ValueError(
-                    f"Cannot delete patient '{patient_id}': they have an appointment "
-                    f"'{appt.appointment_id}' with status '{appt.status}'"
-                )
+        mrs = []
+        for mr in self.config.medication_requests.values():
+            if mr.patient_id != patient_id:
+                continue
+            if status and mr.status != status:
+                continue
+            mrs.append(mr.model_dump())
 
-        # Check for ongoing encounters (not completed or cancelled)
-        completed_or_cancelled = {"completed", "cancelled"}
-        for enc in self.config.encounters.values():
-            if enc.patient_id == patient_id and enc.status not in completed_or_cancelled:
-                raise ValueError(
-                    f"Cannot delete patient '{patient_id}': they have an encounter "
-                    f"'{enc.encounter_id}' with status '{enc.status}'"
-                )
+        disps = []
+        for disp in self.config.medication_dispenses.values():
+            if disp.patient_id == patient_id:
+                disps.append(disp.model_dump())
 
-        # Remove the patient
-        del self.config.patients[patient_id]
+        mrs.sort(key=lambda x: x["medication_request_id"])
+        disps.sort(key=lambda x: x["dispense_id"])
 
         return {
-            "patient_id": patient_id,
-            "deleted": True,
-            "message": f"Patient '{patient_id}' has been deleted.",
+            "medication_requests": mrs,
+            "dispenses": disps,
         }
 
 

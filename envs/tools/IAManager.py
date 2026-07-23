@@ -1,1698 +1,1734 @@
+"""
+IAManager — Simulated AWS Identity and Access Management (IAM) environment.
+
+Manages Users, Groups, Roles, Policies, Access Keys, and provides a policy
+evaluation engine that models explicit-deny-overrides-all, permissions boundaries,
+SCP intersection, and condition matching.
+"""
+
+import copy
 import json
 import re
-import copy
-import uuid
-from typing import Dict, List, Optional, Any, Tuple
-from datetime import datetime, timezone
+import string
+from typing import Dict, List, Optional, Union, Any
 
-from pydantic import BaseModel, Field, field_validator, model_validator
-from typing_extensions import Self
+from pydantic import BaseModel, Field
 
 from src.utils.decorator import tool
+
+# ---------------------------------------------------------------------------
+# Constants
+# ---------------------------------------------------------------------------
+
+ACCOUNT_ID = "123456789012"
+AWS_POLICIES = {
+    "arn:aws:iam::aws:policy/AdministratorAccess": {
+        "policy_name": "AdministratorAccess",
+        "policy_document": json.dumps({
+            "Version": "2012-10-17",
+            "Statement": {
+                "Effect": "Allow",
+                "Action": "*",
+                "Resource": "*"
+            }
+        })
+    },
+    "arn:aws:iam::aws:policy/PowerUserAccess": {
+        "policy_name": "PowerUserAccess",
+        "policy_document": json.dumps({
+            "Version": "2012-10-17",
+            "Statement": {
+                "Effect": "Allow",
+                "NotAction": ["iam:*", "organizations:*"],
+                "Resource": "*"
+            }
+        })
+    },
+    "arn:aws:iam::aws:policy/ReadOnlyAccess": {
+        "policy_name": "ReadOnlyAccess",
+        "policy_document": json.dumps({
+            "Version": "2012-10-17",
+            "Statement": {
+                "Effect": "Allow",
+                "Action": ["*:Get*", "*:List*", "*:Describe*", "*:View*", "*:BatchGet*"],
+                "Resource": "*"
+            }
+        })
+    },
+    "arn:aws:iam::aws:policy/AmazonS3FullAccess": {
+        "policy_name": "AmazonS3FullAccess",
+        "policy_document": json.dumps({
+            "Version": "2012-10-17",
+            "Statement": {
+                "Effect": "Allow",
+                "Action": "s3:*",
+                "Resource": "*"
+            }
+        })
+    },
+    "arn:aws:iam::aws:policy/AmazonS3ReadOnlyAccess": {
+        "policy_name": "AmazonS3ReadOnlyAccess",
+        "policy_document": json.dumps({
+            "Version": "2012-10-17",
+            "Statement": {
+                "Effect": "Allow",
+                "Action": ["s3:GetObject", "s3:ListBucket", "s3:GetBucketLocation"],
+                "Resource": "*"
+            }
+        })
+    },
+    "arn:aws:iam::aws:policy/AmazonEC2FullAccess": {
+        "policy_name": "AmazonEC2FullAccess",
+        "policy_document": json.dumps({
+            "Version": "2012-10-17",
+            "Statement": {
+                "Effect": "Allow",
+                "Action": "ec2:*",
+                "Resource": "*"
+            }
+        })
+    },
+    "arn:aws:iam::aws:policy/AmazonEC2ReadOnlyAccess": {
+        "policy_name": "AmazonEC2ReadOnlyAccess",
+        "policy_document": json.dumps({
+            "Version": "2012-10-17",
+            "Statement": {
+                "Effect": "Allow",
+                "Action": ["ec2:Describe*", "ec2:Get*", "ec2:List*"],
+                "Resource": "*"
+            }
+        })
+    },
+    "arn:aws:iam::aws:policy/IAMFullAccess": {
+        "policy_name": "IAMFullAccess",
+        "policy_document": json.dumps({
+            "Version": "2012-10-17",
+            "Statement": {
+                "Effect": "Allow",
+                "Action": "iam:*",
+                "Resource": "*"
+            }
+        })
+    },
+    "arn:aws:iam::aws:policy/IAMReadOnlyAccess": {
+        "policy_name": "IAMReadOnlyAccess",
+        "policy_document": json.dumps({
+            "Version": "2012-10-17",
+            "Statement": {
+                "Effect": "Allow",
+                "Action": ["iam:Get*", "iam:List*"],
+                "Resource": "*"
+            }
+        })
+    },
+    "arn:aws:iam::aws:policy/AmazonDynamoDBFullAccess": {
+        "policy_name": "AmazonDynamoDBFullAccess",
+        "policy_document": json.dumps({
+            "Version": "2012-10-17",
+            "Statement": {
+                "Effect": "Allow",
+                "Action": "dynamodb:*",
+                "Resource": "*"
+            }
+        })
+    },
+    "arn:aws:iam::aws:policy/CloudWatchFullAccess": {
+        "policy_name": "CloudWatchFullAccess",
+        "policy_document": json.dumps({
+            "Version": "2012-10-17",
+            "Statement": {
+                "Effect": "Allow",
+                "Action": "cloudwatch:*",
+                "Resource": "*"
+            }
+        })
+    },
+    "arn:aws:iam::aws:policy/AWSLambdaFullAccess": {
+        "policy_name": "AWSLambdaFullAccess",
+        "policy_document": json.dumps({
+            "Version": "2012-10-17",
+            "Statement": {
+                "Effect": "Allow",
+                "Action": "lambda:*",
+                "Resource": "*"
+            }
+        })
+    },
+    "arn:aws:iam::aws:policy/job-function/Billing": {
+        "policy_name": "Billing",
+        "policy_document": json.dumps({
+            "Version": "2012-10-17",
+            "Statement": {
+                "Effect": "Allow",
+                "Action": ["aws-portal:*", "awsbillingconsole:*", "budgets:*", "cur:*", "pricing:*", "consolidatedbilling:*", "freetier:*", "tax:*", "invoicing:*", "payments:*"],
+                "Resource": "*"
+            }
+        })
+    },
+    "arn:aws:iam::aws:policy/job-function/DatabaseAdministrator": {
+        "policy_name": "DatabaseAdministrator",
+        "policy_document": json.dumps({
+            "Version": "2012-10-17",
+            "Statement": {
+                "Effect": "Allow",
+                "Action": ["rds:*", "dynamodb:*", "elasticache:*", "redshift:*", "neptune-db:*", "docdb-elastic:*"],
+                "Resource": "*"
+            }
+        })
+    },
+    "arn:aws:iam::aws:policy/job-function/NetworkAdministrator": {
+        "policy_name": "NetworkAdministrator",
+        "policy_document": json.dumps({
+            "Version": "2012-10-17",
+            "Statement": {
+                "Effect": "Allow",
+                "Action": ["ec2:*", "vpc:*", "directconnect:*", "route53:*", "cloudfront:*", "elasticloadbalancing:*"],
+                "Resource": "*"
+            }
+        })
+    },
+    "arn:aws:iam::aws:policy/SecurityAudit": {
+        "policy_name": "SecurityAudit",
+        "policy_document": json.dumps({
+            "Version": "2012-10-17",
+            "Statement": {
+                "Effect": "Allow",
+                "Action": ["*:Get*", "*:List*", "*:Describe*", "iam:GenerateCredentialReport", "iam:GenerateServiceLastAccessedDetails"],
+                "Resource": "*"
+            }
+        })
+    },
+    "arn:aws:iam::aws:policy/AWSSupportAccess": {
+        "policy_name": "AWSSupportAccess",
+        "policy_document": json.dumps({
+            "Version": "2012-10-17",
+            "Statement": {
+                "Effect": "Allow",
+                "Action": ["support:*", "cases:*", "trustedadvisor:*"],
+                "Resource": "*"
+            }
+        })
+    },
+}
 
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
 
-def _now() -> str:
-    """Return ISO-8601 UTC timestamp."""
-    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+def _make_id(prefix: str, counter: int) -> str:
+    """Deterministic ID generator using a counter."""
+    return prefix + str(counter).rjust(16, "0")
 
+def _make_arn(account: str, resource_type: str, path: str, name: str) -> str:
+    """Build an IAM ARN."""
+    path_clean = path if path.endswith("/") else path + "/"
+    path_part = path_clean.lstrip("/")
+    return f"arn:aws:iam::{account}:{resource_type}/{path_part}{name}"
 
-def _generate_id(prefix: str) -> str:
-    """Generate a unique resource ID with the given prefix."""
-    return prefix + uuid.uuid4().hex[:20].upper()
+def _effective_len(s: str) -> int:
+    """Return the length of a string excluding whitespace chars."""
+    return len(s) - sum(1 for c in s if c.isspace())
 
+def _normalize_name(name: str) -> str:
+    """Lowercase for case-insensitive comparisons."""
+    return name.lower()
 
-def _make_arn(partition: str, service: str, region: str, account_id: str,
-              resource_type: str, resource_name: str) -> str:
-    """Build a standard AWS ARN."""
-    return f"arn:{partition}:{service}:{region}:{account_id}:{resource_type}/{resource_name}"
-
-
-def _effective_chars(text: str) -> int:
-    """Count non-whitespace characters (effective character count)."""
-    return len(re.sub(r'\s+', '', text))
-
-
-def _validate_iam_path(path: str) -> str:
-    """Validate and return an IAM path."""
-    if path == "/":
-        return path
-    if not path.startswith("/") or not path.endswith("/"):
-        raise ValueError("Path must start and end with '/'")
-    # Must contain only alphanumeric, . @ + - _ =
-    middle = path[1:-1]
-    if not re.match(r'^[\w.@+-_=]*$', middle):
-        raise ValueError("Path contains invalid characters")
-    return path
-
-
-def _validate_name(name: str, max_len: int, label: str):
-    """Validate an IAM name."""
+def _validate_name(name: str, max_len: int, field: str = "name") -> Optional[str]:
+    """Validate an IAM resource name. Returns an error message or None."""
     if not name or len(name) > max_len:
-        raise ValueError(f"{label} must be 1-{max_len} characters")
+        return f"InvalidInput: {field} must be 1-{max_len} characters"
     if not re.match(r'^[\w+=,.@-]+$', name):
-        raise ValueError(f"{label} must match [\\w+=,.@-]+")
+        return f"InvalidInput: {field} must match [\\w+=,.@-]+"
+    return None
 
+def _validate_path(path: str) -> Optional[str]:
+    """Validate an IAM path. Returns an error message or None."""
+    if not path:
+        return "InvalidInput: path cannot be empty"
+    if len(path) > 512:
+        return "InvalidInput: path must be at most 512 characters"
+    if path == "/":
+        return None
+    if not path.startswith("/") or not path.endswith("/"):
+        return "InvalidInput: path must start and end with '/'"
+    if not re.match(r'^/([A-Za-z0-9.,+@=_-]+/)*$', path):
+        return "InvalidInput: invalid path format"
+    return None
 
-def _validate_json_policy(doc: str) -> dict:
-    """Parse and basic-validate an IAM policy JSON document."""
+def _validate_tags(tags: list) -> Optional[str]:
+    """Validate tags list. Returns error or None."""
+    if len(tags) > 50:
+        return "LimitExceeded: tags cannot exceed 50"
+    for t in tags:
+        if not isinstance(t, dict):
+            return "InvalidInput: each tag must be a dict with 'key' and 'value'"
+        key = t.get("key", "")
+        val = t.get("value", "")
+        if not isinstance(key, str) or not (1 <= len(key) <= 128):
+            return "InvalidInput: tag key must be 1-128 chars"
+        if not isinstance(val, str) or len(val) > 256:
+            return "InvalidInput: tag value must be 0-256 chars"
+    return None
+
+def _validate_policy_document(doc: str) -> Optional[str]:
+    """Validate a JSON IAM policy document. Returns error or None."""
     try:
         parsed = json.loads(doc)
-    except json.JSONDecodeError as e:
-        raise ValueError(f"Invalid JSON policy document: {e}")
+    except json.JSONDecodeError:
+        return "MalformedPolicyDocument: invalid JSON"
     if not isinstance(parsed, dict):
-        raise ValueError("Policy document must be a JSON object")
+        return "MalformedPolicyDocument: must be a JSON object"
     if parsed.get("Version") not in ("2012-10-17",):
-        # Some policies may not have version, but IAM requires it
-        # We'll be lenient for inline policies but strict for managed
-        pass
+        return "MalformedPolicyDocument: Version must be '2012-10-17'"
     statements = parsed.get("Statement")
-    if not statements:
-        raise ValueError("Policy document must contain at least one Statement")
-    if not isinstance(statements, list):
+    if statements is None:
+        return "MalformedPolicyDocument: must contain Statement"
+    stmts = statements if isinstance(statements, list) else [statements]
+    for i, stmt in enumerate(stmts):
+        if not isinstance(stmt, dict):
+            return f"MalformedPolicyDocument: Statement[{i}] must be an object"
+        if stmt.get("Effect") not in ("Allow", "Deny"):
+            return f"MalformedPolicyDocument: Statement[{i}] must have Effect of 'Allow' or 'Deny'"
+        if "Action" not in stmt and "NotAction" not in stmt:
+            return f"MalformedPolicyDocument: Statement[{i}] must have Action or NotAction"
+        if "Resource" not in stmt and "NotResource" not in stmt:
+            return f"MalformedPolicyDocument: Statement[{i}] must have Resource or NotResource"
+    return None
+
+def _validate_has_principal(doc: str) -> Optional[str]:
+    """Validate a trust policy has Principal element."""
+    try:
+        parsed = json.loads(doc)
+    except json.JSONDecodeError:
+        return "MalformedPolicyDocument: invalid JSON"
+    statements = parsed.get("Statement")
+    stmts = statements if isinstance(statements, list) else [statements]
+    for i, stmt in enumerate(stmts):
+        if "Principal" not in stmt and "NotPrincipal" not in stmt:
+            return f"MalformedPolicyDocument: Statement[{i}] must have Principal or NotPrincipal for trust policy"
+    return None
+
+
+def _match_action(pattern: str, action: str) -> bool:
+    """Check if an action matches a pattern (supports wildcard *)."""
+    if pattern == "*":
+        return True
+    if "*" not in pattern:
+        return action == pattern
+    # Simple glob: service:Action* or service:*
+    parts = pattern.split("*", 1)
+    if action.startswith(parts[0]) and (len(parts) == 1 or action.endswith(parts[1]) or parts[1] == ""):
+        return True
+    # More general: split on *
+    idx = 0
+    for i, part in enumerate(pattern.split("*")):
+        if part == "":
+            continue
+        if i == 0:
+            if not action.startswith(part):
+                return False
+            idx = len(part)
+        elif i == len(pattern.split("*")) - 1:
+            if not action.endswith(part):
+                return False
+        else:
+            found = action.find(part, idx)
+            if found == -1:
+                return False
+            idx = found + len(part)
+    return True
+
+
+def _match_resource(pattern: str, resource: str) -> bool:
+    """Check if a resource matches a pattern (supports wildcard *)."""
+    return _match_action(pattern, resource)
+
+
+def _evaluate_statement(stmt: dict, action: str, resource: str,
+                        context_entries: Optional[Dict[str, List[str]]] = None) -> Optional[bool]:
+    """
+    Evaluate a single policy statement against an action/resource pair.
+    Returns True if explicitly allowed, False if explicitly denied, None if no match.
+    """
+    effect = stmt.get("Effect")
+    actions = stmt.get("Action", [])
+    not_actions = stmt.get("NotAction", [])
+    resources = stmt.get("Resource", [])
+    not_resources = stmt.get("NotResource", [])
+
+    # Normalize
+    if isinstance(actions, str):
+        actions = [actions]
+    if isinstance(not_actions, str):
+        not_actions = [not_actions] if not_actions else []
+    if isinstance(resources, str):
+        resources = [resources]
+    if isinstance(not_resources, str):
+        not_resources = [not_resources] if not_resources else []
+
+    # Action matching
+    action_matched = False
+    if actions:
+        for a in actions:
+            if _match_action(a, action):
+                action_matched = True
+                break
+    if not_actions:
+        action_matched = True
+        for na in not_actions:
+            if _match_action(na, action):
+                action_matched = False
+                break
+
+    if not action_matched:
+        return None
+
+    # Resource matching
+    resource_matched = False
+    if resources:
+        for r in resources:
+            if _match_resource(r, resource):
+                resource_matched = True
+                break
+    if not_resources:
+        resource_matched = True
+        for nr in not_resources:
+            if _match_resource(nr, resource):
+                resource_matched = False
+                break
+
+    if not resource_matched:
+        return None
+
+    # Condition matching
+    condition = stmt.get("Condition")
+    if condition:
+        if not _evaluate_conditions(condition, context_entries or {}):
+            return None  # Condition not satisfied, statement doesn't apply
+
+    if effect == "Allow":
+        return True
+    elif effect == "Deny":
+        return False
+    return None
+
+
+def _evaluate_conditions(condition: dict, context_entries: Dict[str, List[str]]) -> bool:
+    """
+    Evaluate condition block. Returns True if conditions are satisfied.
+    Context entries are matched case-sensitively.
+    """
+    for condition_operator, condition_block in condition.items():
+        # condition_operator like "StringEquals", "BoolIfExists", etc.
+        for key, value in condition_block.items():
+            # value can be string or list
+            if isinstance(value, str):
+                values = [value]
+            else:
+                values = list(value)
+
+            # Check if context has this key (case-sensitive)
+            if key not in context_entries:
+                return False  # Missing context value means condition not met
+
+            context_values = context_entries[key]
+
+            # Handle BoolIfExists specially
+            if condition_operator.startswith("Bool") or condition_operator.startswith("BoolIfExists"):
+                expected = values[0].lower() if isinstance(values[0], str) else str(values[0]).lower()
+                actual = context_values[0].lower() if context_values else "false"
+                if expected != actual:
+                    return False
+            elif condition_operator == "StringEquals":
+                if not any(cv in values for cv in context_values):
+                    return False
+            elif condition_operator == "StringNotEquals":
+                if any(cv in values for cv in context_values):
+                    return False
+            elif condition_operator == "StringLike":
+                matched = False
+                for cv in context_values:
+                    for v in values:
+                        if _match_action(v, cv):
+                            matched = True
+                            break
+                if not matched:
+                    return False
+            elif condition_operator == "ArnEquals":
+                if not any(cv in values for cv in context_values):
+                    return False
+            elif condition_operator == "ArnLike":
+                matched = False
+                for cv in context_values:
+                    for v in values:
+                        if _match_resource(v, cv):
+                            matched = True
+                            break
+                if not matched:
+                    return False
+            elif condition_operator == "IpAddress":
+                # Simplified IP check
+                pass
+            elif condition_operator == "NotIpAddress":
+                pass
+            else:
+                # For unknown operators, we consider condition not satisfied (safe default)
+                return False
+    return True
+
+
+def _get_context_keys_from_policy(policy_doc: str) -> List[str]:
+    """Extract context key names from a policy document."""
+    keys = []
+    try:
+        parsed = json.loads(policy_doc)
+    except (json.JSONDecodeError, TypeError):
+        return []
+    statements = parsed.get("Statement", [])
+    if isinstance(statements, dict):
         statements = [statements]
     for stmt in statements:
-        if not isinstance(stmt, dict):
-            raise ValueError("Each Statement must be a JSON object")
-        if stmt.get("Effect") not in ("Allow", "Deny"):
-            raise ValueError(f"Each Statement must have Effect 'Allow' or 'Deny', got: {stmt.get('Effect')}")
-        # Must have Action/NotAction and Resource/NotResource
-        has_action = "Action" in stmt or "NotAction" in stmt
-        has_resource = "Resource" in stmt or "NotResource" in stmt
-        if not has_action:
-            raise ValueError("Each Statement must have an Action or NotAction")
-        if not has_resource:
-            raise ValueError("Each Statement must have a Resource or NotResource")
-    return parsed
-
-
-def _find_policy_by_arn(policies: Dict[str, 'ManagedPolicyData'], arn: str) -> Optional['ManagedPolicyData']:
-    """Find a managed policy by ARN."""
-    # Check both full ARN and as a key
-    if arn in policies:
-        return policies[arn]
-    for p in policies.values():
-        if p.arn == arn:
-            return p
-    return None
-
-
-def _find_policy_by_name(policies: Dict[str, 'ManagedPolicyData'], name: str) -> Optional['ManagedPolicyData']:
-    """Find a managed policy by name (case-insensitive)."""
-    name_lower = name.lower()
-    for p in policies.values():
-        if p.policy_name.lower() == name_lower:
-            return p
-    return None
-
-
-def _find_user(users: Dict[str, 'UserData'], name: str) -> Optional['UserData']:
-    """Find a user by name (case-insensitive)."""
-    name_lower = name.lower()
-    for u in users.values():
-        if u.user_name.lower() == name_lower and not u.is_deleted:
-            return u
-    return None
-
-
-def _find_group(groups: Dict[str, 'GroupData'], name: str) -> Optional['GroupData']:
-    """Find a group by name (case-insensitive)."""
-    name_lower = name.lower()
-    for g in groups.values():
-        if g.group_name.lower() == name_lower:
-            return g
-    return None
-
-
-def _find_role(roles: Dict[str, 'RoleData'], name: str) -> Optional['RoleData']:
-    """Find a role by name (case-insensitive)."""
-    name_lower = name.lower()
-    for r in roles.values():
-        if r.role_name.lower() == name_lower:
-            return r
-    return None
-
-
-def _build_entity_arn(account_id: str, entity_type: str, entity_name: str, path: str) -> str:
-    """Build an IAM entity ARN."""
-    if path == "/":
-        path_part = "/"
-    else:
-        path_part = path
-    return f"arn:aws:iam::{account_id}:{entity_type}{path_part}{entity_name}"
-
-
-def _paginate(items: list, marker: Optional[str], max_items: int) -> dict:
-    """Apply pagination to a list of items."""
-    if marker is not None:
-        try:
-            start_idx = int(marker)
-        except (ValueError, TypeError):
-            start_idx = 0
-    else:
-        start_idx = 0
-
-    end_idx = start_idx + max_items
-    page = items[start_idx:end_idx]
-    is_truncated = end_idx < len(items)
-    next_marker = str(end_idx) if is_truncated else None
-
-    return {
-        "items": page,
-        "is_truncated": is_truncated,
-        "marker": next_marker,
-    }
-
-
-def _match_path_prefix(path: str, path_prefix: str) -> bool:
-    """Check if path starts with the given prefix."""
-    if not path_prefix:
-        return True
-    return path.startswith(path_prefix)
-
-
-def _strip_whitespace(s: str) -> str:
-    """Remove all whitespace from a string."""
-    return re.sub(r'\s+', '', s)
+        condition = stmt.get("Condition", {})
+        for operator, block in condition.items():
+            for key in block.keys():
+                if key not in keys:
+                    keys.append(key)
+    return keys
 
 
 # ---------------------------------------------------------------------------
-# Pydantic models for internal data storage
+# Pydantic Models
 # ---------------------------------------------------------------------------
 
 class Tag(BaseModel):
     """A key-value tag."""
-    key: str = Field(..., description="Tag key")
-    value: str = Field(..., description="Tag value")
+    key: str = Field(..., description="Tag key, 1-128 chars")
+    value: str = Field(..., description="Tag value, 0-256 chars")
 
 
-class UserData(BaseModel):
-    """Internal IAM User representation."""
-    user_id: str = Field(..., description="Auto-generated unique identifier (prefix AIDA)")
-    user_name: str = Field(..., description="Friendly name (1-64 chars, case-insensitive unique)")
-    path: str = Field(default="/", description="Namespace path; must start and end with '/'")
+class BoundaryRef(BaseModel):
+    """Reference to a permissions boundary policy."""
+    policy_arn: str = Field(..., description="ARN of the policy")
+    policy_name: str = Field(..., description="Name of the policy")
+
+
+class User(BaseModel):
+    """Represents a person or application identity."""
+    user_id: str = Field(..., description="Stable unique identifier, prefix AIDA + 16+ alphanumeric")
+    user_name: str = Field(..., description="Friendly name, 1-64 chars")
+    path: str = Field(default="/", description="Hierarchical path")
     arn: str = Field(..., description="Amazon Resource Name")
     create_date: str = Field(..., description="ISO 8601 creation timestamp")
-    password_last_used: Optional[str] = Field(default=None, description="ISO 8601 last console sign-in, or null")
-    permissions_boundary: Optional[dict] = Field(default=None, description="Managed policy used as a permissions ceiling; null if none")
-    tags: List[Tag] = Field(default=[], description="Up to 50 key-value metadata pairs")
-    is_deleted: bool = Field(default=False, description="Soft-delete flag (read-only)")
-
-    def to_api_dict(self) -> dict:
-        """Return API-facing dict (matches AWS IAM response)."""
-        d = {
-            "user_id": self.user_id,
-            "user_name": self.user_name,
-            "path": self.path,
-            "arn": self.arn,
-            "create_date": self.create_date,
-            "password_last_used": self.password_last_used,
-            "permissions_boundary": self.permissions_boundary,
-            "tags": [{"key": t.key, "value": t.value} for t in self.tags],
-            "is_deleted": self.is_deleted,
-        }
-        return d
+    password_last_used: Optional[str] = Field(default=None, description="Last console sign-in")
+    permissions_boundary: Optional[BoundaryRef] = Field(default=None, description="Permissions boundary reference")
+    tags: List[Tag] = Field(default=[], description="Key-value metadata, max 50")
+    is_deleted: bool = Field(default=False, description="Soft-delete flag")
 
 
-class GroupData(BaseModel):
-    """Internal IAM Group representation."""
-    group_id: str = Field(..., description="Auto-generated unique identifier (prefix AGPA)")
-    group_name: str = Field(..., description="Friendly name (1-128 chars, case-insensitive unique)")
-    path: str = Field(default="/", description="Namespace path; must start and end with '/'")
+class Group(BaseModel):
+    """A collection of users with attached policies."""
+    group_id: str = Field(..., description="Stable unique identifier, prefix AGPA + 16+ alphanumeric")
+    group_name: str = Field(..., description="Friendly name, 1-128 chars")
+    path: str = Field(default="/", description="Hierarchical path")
     arn: str = Field(..., description="Amazon Resource Name")
     create_date: str = Field(..., description="ISO 8601 creation timestamp")
-    tags: List[Tag] = Field(default=[], description="Up to 50 key-value metadata pairs")
-
-    def to_api_dict(self) -> dict:
-        return {
-            "group_id": self.group_id,
-            "group_name": self.group_name,
-            "path": self.path,
-            "arn": self.arn,
-            "create_date": self.create_date,
-            "tags": [{"key": t.key, "value": t.value} for t in self.tags],
-        }
+    tags: List[Tag] = Field(default=[], description="Key-value metadata, max 50")
 
 
-class RoleData(BaseModel):
-    """Internal IAM Role representation."""
-    role_id: str = Field(..., description="Auto-generated unique identifier (prefix AROA)")
-    role_name: str = Field(..., description="Friendly name (1-64 chars, case-insensitive unique)")
-    path: str = Field(default="/", description="Namespace path; must start and end with '/'")
+class Role(BaseModel):
+    """An identity with permissions that can be assumed by trusted entities."""
+    role_id: str = Field(..., description="Stable unique identifier, prefix AROA + 16+ alphanumeric")
+    role_name: str = Field(..., description="Friendly name, 1-64 chars")
+    path: str = Field(default="/", description="Hierarchical path")
     arn: str = Field(..., description="Amazon Resource Name")
     create_date: str = Field(..., description="ISO 8601 creation timestamp")
-    assume_role_policy_document: str = Field(..., description="JSON trust policy defining who can assume the role")
-    description: str = Field(default="", description="Human-readable description (max 1000 chars)")
-    max_session_duration: int = Field(default=3600, ge=3600, le=43200, description="Max session length in seconds (3600-43200)")
-    permissions_boundary: Optional[dict] = Field(default=None, description="Managed policy used as a permissions ceiling; null if none")
-    tags: List[Tag] = Field(default=[], description="Up to 50 key-value metadata pairs")
-
-    def to_api_dict(self) -> dict:
-        return {
-            "role_id": self.role_id,
-            "role_name": self.role_name,
-            "path": self.path,
-            "arn": self.arn,
-            "create_date": self.create_date,
-            "assume_role_policy_document": self.assume_role_policy_document,
-            "description": self.description,
-            "max_session_duration": self.max_session_duration,
-            "permissions_boundary": self.permissions_boundary,
-            "tags": [{"key": t.key, "value": t.value} for t in self.tags],
-        }
+    assume_role_policy_document: str = Field(..., description="Trust policy JSON")
+    description: str = Field(default="", description="Human-readable description, 0-1000 chars")
+    max_session_duration: int = Field(default=3600, ge=3600, le=43200, description="Max session length in seconds")
+    permissions_boundary: Optional[BoundaryRef] = Field(default=None, description="Permissions boundary reference")
+    tags: List[Tag] = Field(default=[], description="Key-value metadata, max 50")
 
 
-class ManagedPolicyData(BaseModel):
-    """Internal Managed Policy representation."""
-    policy_id: str = Field(..., description="Auto-generated unique identifier (prefix ANPA)")
-    policy_name: str = Field(..., description="Friendly name (1-128 chars, case-insensitive unique)")
-    path: str = Field(default="/", description="Namespace path; must start and end with '/'")
+class PolicyVersion(BaseModel):
+    """A versioned snapshot of a managed policy document."""
+    version_id: str = Field(..., description="Version identifier, v1-v5")
+    document: str = Field(..., description="Full JSON policy document")
+    is_default_version: bool = Field(default=False, description="Whether this is the active default version")
+    create_date: str = Field(..., description="ISO 8601 timestamp of version creation")
+
+
+class ManagedPolicy(BaseModel):
+    """A standalone, reusable policy document."""
+    policy_id: str = Field(..., description="Stable unique identifier, prefix ANPA + 16+ alphanumeric")
+    policy_name: str = Field(..., description="Friendly name, 1-128 chars")
+    path: str = Field(default="/", description="Hierarchical path")
     arn: str = Field(..., description="Amazon Resource Name")
-    description: str = Field(default="", description="Human-readable summary; immutable after creation")
-    policy_document: str = Field(..., description="JSON policy document of the default version")
-    default_version_id: str = Field(default="v1", description="Active policy version identifier")
-    attachment_count: int = Field(default=0, ge=0, description="Number of entities this policy is directly attached to (read-only)")
-    permissions_boundary_usage_count: int = Field(default=0, ge=0, description="Number of entities that use this policy as their permissions boundary (read-only)")
-    is_attachable: bool = Field(default=True, description="Whether the policy can be attached to entities (read-only)")
+    description: str = Field(default="", description="Immutable description, 0-1000 chars")
+    policy_document: str = Field(..., description="JSON policy document for the default version")
+    default_version_id: str = Field(default="v1", description="Default version identifier")
+    attachment_count: int = Field(default=0, ge=0, description="Number of entities this policy is attached to")
+    permissions_boundary_usage_count: int = Field(default=0, ge=0, description="Number of entities using this as boundary")
+    is_attachable: bool = Field(default=True, description="Whether policy can be attached")
     create_date: str = Field(..., description="ISO 8601 creation timestamp")
     update_date: str = Field(..., description="ISO 8601 last modification timestamp")
-    tags: List[Tag] = Field(default=[], description="Up to 50 key-value metadata pairs")
-
-    def to_api_dict(self, include_document: bool = False) -> dict:
-        d = {
-            "policy_id": self.policy_id,
-            "policy_name": self.policy_name,
-            "path": self.path,
-            "arn": self.arn,
-            "description": self.description,
-            "default_version_id": self.default_version_id,
-            "attachment_count": self.attachment_count,
-            "permissions_boundary_usage_count": self.permissions_boundary_usage_count,
-            "is_attachable": self.is_attachable,
-            "create_date": self.create_date,
-            "update_date": self.update_date,
-            "tags": [{"key": t.key, "value": t.value} for t in self.tags],
-        }
-        if include_document:
-            d["policy_document"] = self.policy_document
-        return d
+    tags: List[Tag] = Field(default=[], description="Key-value metadata, max 50")
+    versions: List[PolicyVersion] = Field(default=[], description="Version history (max 5)")
 
 
-class PolicyVersionData(BaseModel):
-    """A version of a managed policy."""
-    policy_id: str = Field(..., description="Parent managed policy identifier")
-    version_id: str = Field(..., description="Version identifier (v1 through v5)")
-    document: str = Field(..., description="JSON policy document (max 6144 effective chars)")
-    is_default_version: bool = Field(default=False, description="Whether this version is currently active")
+class AccessKey(BaseModel):
+    """Long-term credentials for programmatic API access."""
+    access_key_id: str = Field(..., description="Auto-generated identifier, prefix AKIA")
+    secret_access_key: str = Field(..., description="Secret key, returned only on creation")
+    user_name: str = Field(..., description="User this key belongs to")
+    status: str = Field(default="Active", pattern=r"^(Active|Inactive)$", description="Active or Inactive")
     create_date: str = Field(..., description="ISO 8601 creation timestamp")
 
 
-class AccessKeyData(BaseModel):
-    """An IAM access key."""
-    access_key_id: str = Field(..., description="Unique key identifier (prefix AKIA)")
-    secret_access_key: str = Field(..., description="Secret key material (returned only on creation)")
-    user_name: str = Field(..., description="Owning user name")
-    status: str = Field(default="Active", description="'Active' or 'Inactive'")
-    create_date: str = Field(..., description="ISO 8601 creation timestamp")
-
-    def to_api_dict(self, include_secret: bool = False) -> dict:
-        d = {
-            "access_key_id": self.access_key_id,
-            "user_name": self.user_name,
-            "status": self.status,
-            "create_date": self.create_date,
-        }
-        if include_secret:
-            d["secret_access_key"] = self.secret_access_key
-        return d
+class InlinePolicy(BaseModel):
+    """A policy embedded directly in a single user, group, or role."""
+    policy_name: str = Field(..., description="Name of the inline policy, 1-128 chars")
+    parent_type: str = Field(..., pattern=r"^(user|group|role)$", description="Type of parent entity")
+    parent_name: str = Field(..., description="Name of the parent entity")
+    policy_document: str = Field(..., description="JSON policy document")
 
 
-class InlinePolicyData(BaseModel):
-    """An inline policy attached to a user, group, or role."""
-    policy_name: str = Field(..., description="Unique name within the parent entity")
-    parent_type: str = Field(..., description="'user', 'group', or 'role'")
-    parent_name: str = Field(..., description="User name, group name, or role name owning this policy")
-    policy_document: str = Field(..., description="JSON policy document; size limit depends on parent type")
+class MatchedStatement(BaseModel):
+    """A matched policy statement in simulation results."""
+    source_policy_id: str = Field(default="", description="ID of the source policy")
+    source_policy_type: str = Field(default="", description="Type of source policy")
+    start_position: int = Field(default=0, description="Start position in document")
+    end_position: int = Field(default=0, description="End position in document")
+
+
+class PermissionsBoundaryDecision(BaseModel):
+    """Permissions boundary effect in simulation."""
+    allowed_by_permissions_boundary: bool = Field(default=False, description="Whether the boundary allows the action")
+
+
+class OrganizationsDecision(BaseModel):
+    """SCP effect in simulation."""
+    allowed_by_organizations: bool = Field(default=True, description="Whether SCPs allow the action")
 
 
 class SimulationResult(BaseModel):
-    """Result of a single action–resource pair simulation."""
-    eval_action_name: str = Field(..., description="Action under test")
-    eval_resource_name: str = Field(..., description="Resource ARN under test")
-    eval_decision: str = Field(..., description="'allowed', 'explicitDeny', or 'implicitDeny'")
-    eval_decision_details: dict = Field(default={}, description="Per-policy-type breakdown of the decision")
-    matched_statements: list = Field(default=[], description="Policy statements that contributed to the decision")
-    missing_context_values: list = Field(default=[], description="Condition keys required but not provided")
-    permissions_boundary_decision: dict = Field(default={}, description="Whether the permissions boundary allows the action")
-    organizations_decision: dict = Field(default={}, description="Whether the SCP allows the action")
-    resource_specific_results: list = Field(default=[], description="Per-resource detailed results")
+    """The outcome of a policy simulation for a single action+resource pair."""
+    eval_action_name: str = Field(..., description="API operation tested")
+    eval_resource_name: str = Field(..., description="ARN of the resource")
+    eval_decision: str = Field(..., pattern=r"^(allowed|explicitDeny|implicitDeny)$",
+                                description="Final authorization decision")
+    eval_decision_details: dict = Field(default={}, description="Per-policy-type decision breakdown")
+    matched_statements: List[dict] = Field(default=[], description="Which policy statements matched")
+    missing_context_values: List[str] = Field(default=[], description="Condition keys required but not supplied")
+    permissions_boundary_decision: dict = Field(default={}, description="Effect of permissions boundary")
+    organizations_decision: dict = Field(default={}, description="Effect of SCPs")
+    resource_specific_results: List[dict] = Field(default=[], description="Per-resource breakdown")
 
 
-# ---------------------------------------------------------------------------
-# Internal storage structures
-
-class UserGroups(BaseModel):
-    """Tracks which groups a user belongs to."""
-    user_name: str = Field(..., description="User name")
-    group_names: List[str] = Field(default=[], description="List of group names the user belongs to")
+class ContextEntry(BaseModel):
+    """A context entry for simulation condition evaluation."""
+    context_key_name: str = Field(..., description="The context key name")
+    context_key_values: List[str] = Field(..., description="Values for the context key")
+    context_key_type: str = Field(default="string", description="Type of context key")
 
 
-class GroupMembers(BaseModel):
-    """Tracks which users belong to a group."""
-    group_name: str = Field(..., description="Group name")
-    user_names: List[str] = Field(default=[], description="List of user names in the group")
+class IAMConfig(BaseModel):
+    """Top-level configuration holding all state."""
+    # Configuration
+    account_id: str = Field(default=ACCOUNT_ID, description="AWS account ID for this environment")
+    current_time: str = Field(default="2024-06-15T12:00:00Z", description="Current time as ISO 8601 string")
+    counter: int = Field(default=0, description="Monotonically increasing counter for deterministic ID generation")
 
+    # Entities
+    users: Dict[str, User] = Field(default={}, description="Users keyed by normalized user_name")
+    groups: Dict[str, Group] = Field(default={}, description="Groups keyed by normalized group_name")
+    roles: Dict[str, Role] = Field(default={}, description="Roles keyed by normalized role_name")
+    policies: Dict[str, ManagedPolicy] = Field(default={}, description="Managed policies keyed by policy ARN")
+    access_keys: Dict[str, List[AccessKey]] = Field(default={}, description="Access keys keyed by normalized user_name")
+    inline_policies: List[InlinePolicy] = Field(default=[], description="All inline policies")
 
-class EntityAttachedPolicies(BaseModel):
-    """Tracks managed policies attached to an entity."""
-    entity_type: str = Field(..., description="'user', 'group', or 'role'")
-    entity_name: str = Field(..., description="Entity name")
-    policy_arns: List[str] = Field(default=[], description="List of attached policy ARNs")
+    # Group memberships: normalized user_name -> List[normalized group_name]
+    group_memberships: Dict[str, List[str]] = Field(default={}, description="User membership in groups")
+    # Group members reverse: normalized group_name -> List[normalized user_name]
+    group_members: Dict[str, List[str]] = Field(default={}, description="Users in each group")
 
+    # Attached managed policies: entity key -> List[policy_arn]
+    user_attached_policies: Dict[str, List[str]] = Field(default={}, description="Policies attached to users")
+    group_attached_policies: Dict[str, List[str]] = Field(default={}, description="Policies attached to groups")
+    role_attached_policies: Dict[str, List[str]] = Field(default={}, description="Policies attached to roles")
 
-class AccountSummary(BaseModel):
-    """Account-level summary and quotas."""
-    users: int = Field(default=0, description="Current number of users")
-    users_quota: int = Field(default=5000, description="Maximum number of users")
-    groups: int = Field(default=0, description="Current number of groups")
-    groups_quota: int = Field(default=300, description="Maximum number of groups")
-    roles: int = Field(default=0, description="Current number of roles")
-    roles_quota: int = Field(default=1000, description="Maximum number of roles")
-    policies: int = Field(default=0, description="Current number of managed policies")
-    policies_quota: int = Field(default=1500, description="Maximum number of managed policies")
-    policies_size_quota: int = Field(default=6144, description="Maximum effective characters per managed policy")
-    access_keys: int = Field(default=0, description="Current number of access keys")
-    access_keys_quota: int = Field(default=2, description="Maximum access keys per user")
-    groups_per_user_quota: int = Field(default=10, description="Maximum groups a user can belong to")
-    policy_size_quota_per_user: int = Field(default=2048, description="Effective char limit for user inline policy")
-    policy_size_quota_per_group: int = Field(default=5120, description="Effective char limit for group inline policy")
-    policy_size_quota_per_role: int = Field(default=10240, description="Effective char limit for role inline policy")
-    attached_policies_per_user_quota: int = Field(default=10, description="Max managed policies attached to a user")
-    attached_policies_per_group_quota: int = Field(default=10, description="Max managed policies attached to a group")
-    attached_policies_per_role_quota: int = Field(default=10, description="Max managed policies attached to a role")
-
-
-# ---------------------------------------------------------------------------
-# Main scenario model
-
-class IAMScenario(BaseModel):
-    """Top-level scenario model holding the full IAM state."""
-    current_time: str = Field(default_factory=_now, description="Current time as an ISO-8601 string")
-    account_id: str = Field(default="123456789012", description="AWS account ID")
-    partition: str = Field(default="aws", description="ARN partition")
-    region: str = Field(default="us-east-1", description="Default AWS region")
-
-    # Core entities
-    users: Dict[str, UserData] = Field(default={}, description="Users keyed by user_id")
-    groups: Dict[str, GroupData] = Field(default={}, description="Groups keyed by group_id")
-    roles: Dict[str, RoleData] = Field(default={}, description="Roles keyed by role_id")
-    policies: Dict[str, ManagedPolicyData] = Field(default={}, description="Managed policies keyed by policy ARN")
-
-    # Policy versions
-    policy_versions: Dict[str, List[PolicyVersionData]] = Field(default={}, description="Policy versions keyed by policy ARN")
-
-    # Access keys
-    access_keys: Dict[str, AccessKeyData] = Field(default={}, description="Access keys keyed by access_key_id")
-
-    # Inline policies - stored by (parent_type, parent_name) -> {policy_name: InlinePolicyData}
-    inline_policies: Dict[str, Dict[str, InlinePolicyData]] = Field(default={}, description="Inline policies")
-
-    # Group membership tracking
-    user_groups: Dict[str, UserGroups] = Field(default={}, description="User -> groups mapping (keyed by user_name)")
-    group_members: Dict[str, GroupMembers] = Field(default={}, description="Group -> users mapping (keyed by group_name)")
-
-    # Entity-policy attachments
-    user_policies: Dict[str, EntityAttachedPolicies] = Field(default={}, description="Managed policies attached to users (keyed by user_name)")
-    group_policies: Dict[str, EntityAttachedPolicies] = Field(default={}, description="Managed policies attached to groups (keyed by group_name)")
-    role_policies: Dict[str, EntityAttachedPolicies] = Field(default={}, description="Managed policies attached to roles (keyed by role_name)")
-
-    # Permissions boundaries on entities
-    user_boundaries: Dict[str, str] = Field(default={}, description="User name -> policy ARN of permissions boundary")
-    role_boundaries: Dict[str, str] = Field(default={}, description="Role name -> policy ARN of permissions boundary")
-
-    # Service Control Policies (SCPs) for Organizations simulation
-    scps: List[str] = Field(default=[], description="Service Control Policies (JSON strings)")
-
-    # Soft-deleted users (kept for reference but not returned in list_users)
-    deleted_users: Dict[str, UserData] = Field(default={}, description="Soft-deleted users")
-
-    def model_post_init(self, __context):
-        """Ensure default policies are loaded."""
-        super().model_post_init(__context)
+    # AWS managed policies (read-only)
+    aws_policies: Dict[str, ManagedPolicy] = Field(default={}, description="Pre-configured AWS managed policies")
 
 
 DATABASE_SCHEMA = [
-    Tag,
-    UserData,
-    GroupData,
-    RoleData,
-    ManagedPolicyData,
-    PolicyVersionData,
-    AccessKeyData,
-    InlinePolicyData,
-    SimulationResult,
-    UserGroups,
-    GroupMembers,
-    EntityAttachedPolicies,
-    AccountSummary,
-    IAMScenario,
+    Tag, BoundaryRef, User, Group, Role, ManagedPolicy, PolicyVersion,
+    AccessKey, InlinePolicy, MatchedStatement, PermissionsBoundaryDecision,
+    OrganizationsDecision, SimulationResult, ContextEntry, IAMConfig
 ]
 
 
-# ---------------------------------------------------------------------------
-# Environment Class
-# ---------------------------------------------------------------------------
+# ===================================================================
+# IAManager Environment
+# ===================================================================
 
 class IAManager:
-    """Simulated AWS Identity and Access Management (IAM) environment."""
+    """Simulated AWS Identity and Access Management environment."""
 
     def __init__(self, config: dict):
         """Initialize the environment; ALL state lives in self.config."""
-        self.config = IAMScenario(**config)
+        self.config = IAMConfig(**config)
+        # Initialize AWS managed policies if not already present
+        if not self.config.aws_policies:
+            self._init_aws_policies()
+
+    def _init_aws_policies(self) -> None:
+        """Populate the aws_policies dict with read-only AWS managed policies."""
+        aws_polices_map = {}
+        p_counter = 0
+        for arn, data in AWS_POLICIES.items():
+            p_counter += 1
+            pol = ManagedPolicy(
+                policy_id=_make_id("ANPA", p_counter + 1000000),
+                policy_name=data["policy_name"],
+                path="/",
+                arn=arn,
+                description=f"AWS managed policy: {data['policy_name']}",
+                policy_document=data["policy_document"],
+                default_version_id="v1",
+                create_date="2024-01-01T00:00:00Z",
+                update_date="2024-01-01T00:00:00Z",
+                versions=[PolicyVersion(
+                    version_id="v1",
+                    document=data["policy_document"],
+                    is_default_version=True,
+                    create_date="2024-01-01T00:00:00Z"
+                )]
+            )
+            aws_polices_map[arn] = pol
+        self.config.aws_policies = aws_polices_map
 
     # ------------------------------------------------------------------
-    # Internal helpers
+    # Helpers
     # ------------------------------------------------------------------
 
-    def _resolve_arn_to_entity(self, arn: str) -> Optional[Tuple[str, str]]:
-        """Resolve an ARN to (entity_type, entity_name). Returns None if not found."""
-        # Parse the ARN: arn:partition:service:region:account:resource-type/resource-name
-        parts = arn.split(":", 5)
-        if len(parts) < 6:
-            return None
-        resource_part = parts[5]  # e.g., "user/Bob" or "group/Developers" or "role/Admin"
-        if "/" not in resource_part:
-            return None
-        resource_type, resource_name = resource_part.split("/", 1)
+    def _next_counter(self) -> int:
+        self.config.counter += 1
+        return self.config.counter
 
-        # Handle path-containing ARNs - the resource_name might have path parts
-        # Actually the standard ARN format is: arn:aws:iam::account:entity-type/path/entity-name
-        # But for simplicity, we store it as the resource part being the full path + name
-        # Let's try to find it in our entities
+    def _now(self) -> str:
+        return self.config.current_time
 
-        entity_type_map = {
-            "user": "user",
-            "group": "group",
-            "role": "role",
-        }
+    def _get_user(self, user_name: str) -> User:
+        key = _normalize_name(user_name)
+        user = self.config.users.get(key)
+        if not user or user.is_deleted:
+            raise LookupError(f"NoSuchEntity: user {user_name} not found")
+        return user
 
-        if resource_type not in entity_type_map:
-            return None
+    def _get_group(self, group_name: str) -> Group:
+        key = _normalize_name(group_name)
+        group = self.config.groups.get(key)
+        if not group:
+            raise LookupError(f"NoSuchEntity: group {group_name} not found")
+        return group
 
-        # Extract just the name (last part after last /)
-        entity_name = resource_name.split("/")[-1]
+    def _get_role(self, role_name: str) -> Role:
+        key = _normalize_name(role_name)
+        role = self.config.roles.get(key)
+        if not role:
+            raise LookupError(f"NoSuchEntity: role {role_name} not found")
+        return role
 
-        return (resource_type, entity_name)
+    def _get_policy_by_arn(self, policy_arn: str) -> ManagedPolicy:
+        if policy_arn in self.config.aws_policies:
+            return self.config.aws_policies[policy_arn]
+        policy = self.config.policies.get(policy_arn)
+        if not policy:
+            raise LookupError(f"NoSuchEntity: policy {policy_arn} not found")
+        return policy
 
-    def _get_entity_by_arn(self, arn: str) -> Optional[Any]:
-        """Get entity data object by ARN."""
-        resolved = self._resolve_arn_to_entity(arn)
-        if not resolved:
-            return None
-        entity_type, entity_name = resolved
-
-        if entity_type == "user":
-            user = _find_user(self.config.users, entity_name)
-            if user and not user.is_deleted:
-                return ("user", user)
-            return None
-        elif entity_type == "group":
-            group = _find_group(self.config.groups, entity_name)
-            if group:
-                return ("group", group)
-            return None
-        elif entity_type == "role":
-            role = _find_role(self.config.roles, entity_name)
-            if role:
-                return ("role", role)
-            return None
+    def _get_policy_by_name(self, policy_name: str) -> Optional[ManagedPolicy]:
+        """Find a customer-managed policy by name (case-insensitive)."""
+        norm = _normalize_name(policy_name)
+        for arn, pol in self.config.policies.items():
+            if _normalize_name(pol.policy_name) == norm:
+                return pol
         return None
 
-    def _get_inline_policy_key(self, parent_type: str, parent_name: str) -> str:
-        """Get the storage key for inline policies of a given parent."""
-        return f"{parent_type}:{parent_name}"
-
-    def _get_inline_policies(self, parent_type: str, parent_name: str) -> Dict[str, InlinePolicyData]:
-        """Get all inline policies for a parent entity."""
-        key = self._get_inline_policy_key(parent_type, parent_name)
-        return self.config.inline_policies.get(key, {})
-
-    def _set_inline_policy(self, parent_type: str, parent_name: str, policy: InlinePolicyData):
-        """Set an inline policy for a parent entity."""
-        key = self._get_inline_policy_key(parent_type, parent_name)
-        if key not in self.config.inline_policies:
-            self.config.inline_policies[key] = {}
-        self.config.inline_policies[key][policy.policy_name] = policy
-
-    def _delete_inline_policy(self, parent_type: str, parent_name: str, policy_name: str) -> bool:
-        """Delete an inline policy. Returns True if deleted."""
-        key = self._get_inline_policy_key(parent_type, parent_name)
-        policies = self.config.inline_policies.get(key, {})
-        if policy_name in policies:
-            del policies[policy_name]
-            return True
-        return False
-
-    def _get_user_policy_arns(self, user_name: str) -> List[str]:
-        """Get list of managed policy ARNs attached to a user."""
-        entry = self.config.user_policies.get(user_name)
-        if entry:
-            return list(entry.policy_arns)
-        return []
-
-    def _get_group_policy_arns(self, group_name: str) -> List[str]:
-        """Get list of managed policy ARNs attached to a group."""
-        entry = self.config.group_policies.get(group_name)
-        if entry:
-            return list(entry.policy_arns)
-        return []
-
-    def _get_role_policy_arns(self, role_name: str) -> List[str]:
-        """Get list of managed policy ARNs attached to a role."""
-        entry = self.config.role_policies.get(role_name)
-        if entry:
-            return list(entry.policy_arns)
-        return []
-
-    def _attach_policy_to_entity(self, entity_type: str, entity_name: str, policy_arn: str, quota: int) -> None:
-        """Attach a managed policy to an entity, respecting the quota."""
-        # Check the policy exists
-        policy = _find_policy_by_arn(self.config.policies, policy_arn)
-        if not policy:
-            raise ValueError(f"Policy {policy_arn} not found")
-        if not policy.is_attachable:
-            raise ValueError(f"Policy {policy_arn} is not attachable")
-
-        store_map = {
-            "user": self.config.user_policies,
-            "group": self.config.group_policies,
-            "role": self.config.role_policies,
-        }
-
-        if entity_type not in store_map:
-            raise ValueError(f"Invalid entity type: {entity_type}")
-
-        store = store_map[entity_type]
-        entry = store.get(entity_name)
-        if not entry:
-            entry = EntityAttachedPolicies(
-                entity_type=entity_type,
-                entity_name=entity_name,
-                policy_arns=[]
-            )
-            store[entity_name] = entry
-
-        if policy_arn in entry.policy_arns:
-            raise ValueError(f"Policy {policy_arn} is already attached to {entity_type} {entity_name}")
-
-        if len(entry.policy_arns) >= quota:
-            raise ValueError(f"Entity {entity_name} has reached the maximum of {quota} attached managed policies")
-
-        entry.policy_arns.append(policy_arn)
-        policy.attachment_count += 1
-
-    def _detach_policy_from_entity(self, entity_type: str, entity_name: str, policy_arn: str) -> None:
-        """Detach a managed policy from an entity."""
-        store_map = {
-            "user": self.config.user_policies,
-            "group": self.config.group_policies,
-            "role": self.config.role_policies,
-        }
-
-        if entity_type not in store_map:
-            raise ValueError(f"Invalid entity type: {entity_type}")
-
-        store = store_map[entity_type]
-        entry = store.get(entity_name)
-        if not entry or policy_arn not in entry.policy_arns:
-            raise ValueError(f"Policy {policy_arn} is not attached to {entity_type} {entity_name}")
-
-        entry.policy_arns.remove(policy_arn)
-        policy = _find_policy_by_arn(self.config.policies, policy_arn)
-        if policy:
-            policy.attachment_count = max(0, policy.attachment_count - 1)
-
-    def _evaluate_policy_statements(self, policy_doc: str, action: str, resource: str,
-                                     context_entries: List[dict]) -> Tuple[Optional[str], List[dict], List[str]]:
+    def _resolve_entity_from_arn(self, arn: str) -> tuple:
+        """Resolve a policy_source_arn to (type, normalized_name, entity).
+        Returns (entity_type, norm_name, entity_object).
+        entity_type is 'user', 'group', 'role', or None.
+        Raises LookupError if not found.
         """
-        Evaluate a single policy document against an action and resource.
+        # ARN format: arn:aws:iam::<account>:<type>/<path><name>
+        for entity_type in ("user", "group", "role"):
+            pattern = rf"^arn:aws:iam::{self.config.account_id}:{entity_type}/.+$"
+            if re.match(pattern, arn):
+                # Extract name (last path segment)
+                name = arn.split("/")[-1]
+                norm = _normalize_name(name)
+                if entity_type == "user":
+                    user = self.config.users.get(norm)
+                    if user and not user.is_deleted:
+                        return ("user", norm, user)
+                elif entity_type == "group":
+                    group = self.config.groups.get(norm)
+                    if group:
+                        return ("group", norm, group)
+                elif entity_type == "role":
+                    role = self.config.roles.get(norm)
+                    if role:
+                        return ("role", norm, role)
+        raise LookupError(f"NoSuchEntity: {arn} not found")
 
-        Returns: (decision, matched_statements, missing_context_values)
-        decision: 'Allow', 'Deny', or None (no match)
-        """
-        try:
-            parsed = json.loads(policy_doc)
-        except (json.JSONDecodeError, TypeError):
-            return None, [], []
-
-        statements = parsed.get("Statement", [])
-        if not isinstance(statements, list):
-            statements = [statements]
-
-        # Build context map for condition evaluation
-        context_map = {}
-        for entry in context_entries:
-            key = entry.get("ContextKeyName", entry.get("context_key_name", ""))
-            values = entry.get("ContextKeyValues", entry.get("context_key_values", []))
-            context_map[key] = values
-
-        decision = None
-        matched_statements = []
-        missing_context_values = []
-
-        for stmt in statements:
-            if not isinstance(stmt, dict):
-                continue
-
-            effect = stmt.get("Effect")
-            if effect not in ("Allow", "Deny"):
-                continue
-
-            # Check action match
-            action_match = self._match_action(stmt, action)
-            if not action_match:
-                continue
-
-            # Check resource match
-            resource_match = self._match_resource(stmt, resource)
-            if not resource_match:
-                continue
-
-            # Check conditions
-            condition = stmt.get("Condition")
-            conditions_met, missing = self._evaluate_condition(condition, context_map)
-            if not conditions_met:
-                missing_context_values.extend(missing)
-                continue
-
-            # This statement matches
-            matched_statements.append(stmt)
-            if effect == "Deny":
-                return "Deny", matched_statements, missing_context_values
-            elif effect == "Allow" and decision is None:
-                decision = "Allow"
-
-        return decision, matched_statements, missing_context_values
-
-    def _match_action(self, stmt: dict, action: str) -> bool:
-        """Check if a statement's Action/NotAction matches the given action."""
-        # Get actions
-        actions = stmt.get("Action", [])
-        not_actions = stmt.get("NotAction", [])
-
-        if not isinstance(actions, list):
-            actions = [actions]
-        if not isinstance(not_actions, list):
-            not_actions = [not_actions]
-
-        # If Action is specified, check if action matches any
-        if actions:
-            for a in actions:
-                if self._wildcard_match(a, action):
-                    return True
-            return False
-
-        # If NotAction is specified, check if action does NOT match any
-        if not_actions:
-            for na in not_actions:
-                if self._wildcard_match(na, action):
-                    return False
-            return True
-
-        return False
-
-    def _match_resource(self, stmt: dict, resource: str) -> bool:
-        """Check if a statement's Resource/NotResource matches the given resource."""
-        resources = stmt.get("Resource", [])
-        not_resources = stmt.get("NotResource", [])
-
-        if not isinstance(resources, list):
-            resources = [resources]
-        if not isinstance(not_resources, list):
-            not_resources = [not_resources]
-
-        if resources:
-            for r in resources:
-                if r == "*":
-                    return True
-                if self._wildcard_match(r, resource):
-                    return True
-            return False
-
-        if not_resources:
-            for nr in not_resources:
-                if nr == "*":
-                    return False
-                if self._wildcard_match(nr, resource):
-                    return False
-            return True
-
-        return False
-
-    def _wildcard_match(self, pattern: str, value: str) -> bool:
-        """Simple wildcard matching (supports * and ?)."""
-        # Convert pattern to regex
-        regex_parts = []
-        i = 0
-        while i < len(pattern):
-            c = pattern[i]
-            if c == '*':
-                regex_parts.append('.*')
-            elif c == '?':
-                regex_parts.append('.')
-            elif c in '.^$+{}[]\\|()':
-                regex_parts.append('\\' + c)
-            else:
-                regex_parts.append(c)
-            i += 1
-
-        regex = '^' + ''.join(regex_parts) + '$'
-        return bool(re.match(regex, value))
-
-    def _evaluate_condition(self, condition: Optional[dict], context_map: dict) -> Tuple[bool, List[str]]:
-        """
-        Evaluate condition block against context entries.
-        Returns (is_met, missing_keys).
-        """
-        if not condition:
-            return True, []
-
-        missing = []
-
-        # Handle common condition operators
-        for condition_key, condition_value in condition.items():
-            # condition_key could be like "StringEquals", "StringLike", etc.
-            if not isinstance(condition_value, dict):
-                continue
-
-            for context_key, expected_values in condition_value.items():
-                # context_key like "aws:MultiFactorAuthPresent"
-                if not isinstance(expected_values, list):
-                    expected_values = [expected_values]
-
-                if context_key not in context_map:
-                    missing.append(context_key)
-                    continue
-
-                actual_values = context_map[context_key]
-                if not isinstance(actual_values, list):
-                    actual_values = [actual_values]
-
-                # Simple check - if the operator starts with "StringEquals" or "Bool"
-                if condition_key.startswith("StringEquals") or condition_key == "Bool":
-                    if set(actual_values) != set(expected_values):
-                        return False, missing
-                elif condition_key.startswith("StringNotEquals"):
-                    if set(actual_values) == set(expected_values):
-                        return False, missing
-                elif condition_key.startswith("StringLike"):
-                    match_found = False
-                    for ev in expected_values:
-                        for av in actual_values:
-                            if self._wildcard_match(ev, av):
-                                match_found = True
-                                break
-                        if match_found:
-                            break
-                    if not match_found:
-                        return False, missing
-                elif condition_key == "IpAddress":
-                    # Simplified - just check if we have the value
-                    pass
-                elif condition_key == "NotIpAddress":
-                    pass
-                else:
-                    # Unknown condition - skip
-                    pass
-
-        return True, missing
-
-    def _collect_identity_policies(self, entity_type: str, entity_name: str) -> List[Tuple[str, str, str]]:
-        """
-        Collect all identity-based policies applicable to an entity.
-        Returns list of (source, policy_name, policy_document) tuples.
-        """
+    def _get_identity_policies_for_user(self, user_name: str) -> List[dict]:
+        """Get all identity-based policies for a user (direct + group)."""
+        norm = _normalize_name(user_name)
         policies = []
 
-        if entity_type == "user":
-            user = _find_user(self.config.users, entity_name)
-            if not user:
-                return policies
+        # Direct inline policies
+        for ip in self.config.inline_policies:
+            if ip.parent_type == "user" and _normalize_name(ip.parent_name) == norm:
+                try:
+                    policies.append(json.loads(ip.policy_document))
+                except json.JSONDecodeError:
+                    pass
 
-            # User inline policies
-            inline = self._get_inline_policies("user", entity_name)
-            for pname, pdata in inline.items():
-                policies.append(("user_inline", pname, pdata.policy_document))
+        # Direct attached managed policies
+        for arn in self.config.user_attached_policies.get(norm, []):
+            try:
+                pol = self._get_policy_by_arn(arn)
+                policies.append(json.loads(pol.policy_document))
+            except (LookupError, json.JSONDecodeError):
+                pass
 
-            # User attached managed policies
-            for pa in self._get_user_policy_arns(entity_name):
-                mp = _find_policy_by_arn(self.config.policies, pa)
-                if mp:
-                    policies.append(("user_managed", mp.policy_name, mp.policy_document))
-
-            # Group policies
-            u_groups = self.config.user_groups.get(entity_name)
-            if u_groups:
-                for gname in u_groups.group_names:
-                    # Group inline policies
-                    g_inline = self._get_inline_policies("group", gname)
-                    for pname, pdata in g_inline.items():
-                        policies.append(("group_inline:" + gname, pname, pdata.policy_document))
-
-                    # Group attached managed policies
-                    for pa in self._get_group_policy_arns(gname):
-                        mp = _find_policy_by_arn(self.config.policies, pa)
-                        if mp:
-                            policies.append(("group_managed:" + gname, mp.policy_name, mp.policy_document))
-
-        elif entity_type == "group":
+        # Group policies
+        for gname in self.config.group_memberships.get(norm, []):
             # Group inline policies
-            inline = self._get_inline_policies("group", entity_name)
-            for pname, pdata in inline.items():
-                policies.append(("group_inline", pname, pdata.policy_document))
-
+            for ip in self.config.inline_policies:
+                if ip.parent_type == "group" and _normalize_name(ip.parent_name) == gname:
+                    try:
+                        policies.append(json.loads(ip.policy_document))
+                    except json.JSONDecodeError:
+                        pass
             # Group attached managed policies
-            for pa in self._get_group_policy_arns(entity_name):
-                mp = _find_policy_by_arn(self.config.policies, pa)
-                if mp:
-                    policies.append(("group_managed", mp.policy_name, mp.policy_document))
-
-        elif entity_type == "role":
-            # Role inline policies
-            inline = self._get_inline_policies("role", entity_name)
-            for pname, pdata in inline.items():
-                policies.append(("role_inline", pname, pdata.policy_document))
-
-            # Role attached managed policies
-            for pa in self._get_role_policy_arns(entity_name):
-                mp = _find_policy_by_arn(self.config.policies, pa)
-                if mp:
-                    policies.append(("role_managed", mp.policy_name, mp.policy_document))
+            for arn in self.config.group_attached_policies.get(gname, []):
+                try:
+                    pol = self._get_policy_by_arn(arn)
+                    policies.append(json.loads(pol.policy_document))
+                except (LookupError, json.JSONDecodeError):
+                    pass
 
         return policies
 
-    def _get_permissions_boundary(self, entity_type: str, entity_name: str) -> Optional[ManagedPolicyData]:
-        """Get the permissions boundary policy for an entity."""
-        if entity_type == "user":
-            pb_arn = self.config.user_boundaries.get(entity_name)
-        elif entity_type == "role":
-            pb_arn = self.config.role_boundaries.get(entity_name)
-        else:
-            return None
+    def _get_identity_policies_for_role(self, role_name: str) -> List[dict]:
+        """Get all identity-based policies for a role."""
+        norm = _normalize_name(role_name)
+        policies = []
 
-        if pb_arn:
-            return _find_policy_by_arn(self.config.policies, pb_arn)
+        # Inline policies
+        for ip in self.config.inline_policies:
+            if ip.parent_type == "role" and _normalize_name(ip.parent_name) == norm:
+                try:
+                    policies.append(json.loads(ip.policy_document))
+                except json.JSONDecodeError:
+                    pass
+
+        # Attached managed policies
+        for arn in self.config.role_attached_policies.get(norm, []):
+            try:
+                pol = self._get_policy_by_arn(arn)
+                policies.append(json.loads(pol.policy_document))
+            except (LookupError, json.JSONDecodeError):
+                pass
+
+        return policies
+
+    def _get_identity_policies_for_group(self, group_name: str) -> List[dict]:
+        """Get all identity-based policies for a group."""
+        norm = _normalize_name(group_name)
+        policies = []
+
+        # Inline policies
+        for ip in self.config.inline_policies:
+            if ip.parent_type == "group" and _normalize_name(ip.parent_name) == norm:
+                try:
+                    policies.append(json.loads(ip.policy_document))
+                except json.JSONDecodeError:
+                    pass
+
+        # Attached managed policies
+        for arn in self.config.group_attached_policies.get(norm, []):
+            try:
+                pol = self._get_policy_by_arn(arn)
+                policies.append(json.loads(pol.policy_document))
+            except (LookupError, json.JSONDecodeError):
+                pass
+
+        return policies
+
+    def _get_permissions_boundary_policy(self, entity_type: str, norm_name: str) -> Optional[dict]:
+        """Get the permissions boundary policy document for an entity, if set."""
+        if entity_type == "user":
+            user = self.config.users.get(norm_name)
+            if user and user.permissions_boundary:
+                try:
+                    pol = self._get_policy_by_arn(user.permissions_boundary.policy_arn)
+                    return json.loads(pol.policy_document)
+                except (LookupError, json.JSONDecodeError):
+                    pass
+        elif entity_type == "role":
+            role = self.config.roles.get(norm_name)
+            if role and role.permissions_boundary:
+                try:
+                    pol = self._get_policy_by_arn(role.permissions_boundary.policy_arn)
+                    return json.loads(pol.policy_document)
+                except (LookupError, json.JSONDecodeError):
+                    pass
         return None
 
-    def _simulate_single(self, action: str, resource: str, policies: List[Tuple[str, str, str]],
-                          boundary_policy: Optional[ManagedPolicyData],
-                          scps: List[str],
-                          resource_policy_doc: Optional[str],
-                          context_entries: List[dict],
-                          caller_arn: Optional[str] = None) -> SimulationResult:
+    def _build_context_map(self, context_entries: Optional[List[dict]]) -> Dict[str, List[str]]:
+        """Convert context entries list to a dict for evaluation."""
+        result = {}
+        if not context_entries:
+            return result
+        for entry in context_entries:
+            key = entry.get("context_key_name", "")
+            values = entry.get("context_key_values", [])
+            result[key] = values
+        return result
+
+    def _evaluate_action(self, action: str, resource: str,
+                         identity_policies: List[dict],
+                         resource_policy: Optional[dict] = None,
+                         permissions_boundary_policy: Optional[dict] = None,
+                         session_policies: Optional[List[dict]] = None,
+                         scp_policies: Optional[List[dict]] = None,
+                         context_map: Optional[Dict[str, List[str]]] = None) -> SimulationResult:
         """
-        Simulate a single action/resource pair against a set of policies.
-        Follows IAM evaluation logic:
-        1. If any policy has an explicit Deny -> explicitDeny
-        2. If an identity-based policy has an Allow AND boundary allows (if present) AND SCP allows -> allowed
-        3. Otherwise -> implicitDeny
+        Core evaluation logic for a single action+resource pair.
+        Returns a SimulationResult.
         """
+        ctx = context_map or {}
+        missing_ctx = set()
+
+        # Collect all context keys referenced
+        for pol in identity_policies:
+            for k in _get_context_keys_from_policy(json.dumps(pol)):
+                if k not in ctx:
+                    missing_ctx.add(k)
+
+        # Step 1: Check any explicit Deny across ALL policies
+        # (This implements R1 — The Trump Card Rule)
+        all_policies_to_check = list(identity_policies)
+        if resource_policy:
+            all_policies_to_check.append(resource_policy)
+        if permissions_boundary_policy:
+            all_policies_to_check.append(permissions_boundary_policy)
+        if session_policies:
+            all_policies_to_check.extend(session_policies)
+        if scp_policies:
+            all_policies_to_check.extend(scp_policies)
+
+        explicit_deny = False
+        identity_allow = False
+        resource_allow = False
+        boundary_allow = True  # Default is allowed (no boundary means no restriction)
+        scp_allow = True       # Default is allowed (no SCP means no restriction)
+        session_allow = True   # If no session policies, no restriction
+
+        matched_statements = []
         decision_details = {}
-        all_matched = []
-        all_missing = []
 
-        # Step 1: Check for explicit Deny in all policies
-        deny_found = False
-        deny_source = None
+        for pol_idx, pol in enumerate(all_policies_to_check):
+            stmts = pol.get("Statement", [])
+            if isinstance(stmts, dict):
+                stmts = [stmts]
+            for stmt_idx, stmt in enumerate(stmts):
+                result = _evaluate_statement(stmt, action, resource, ctx)
+                if result is False:  # Explicit Deny
+                    explicit_deny = True
+                    matched_statements.append({
+                        "source_policy_id": f"policy_{pol_idx}",
+                        "source_policy_type": "identity-based",
+                        "start_position": 0,
+                        "end_position": 0
+                    })
+                elif result is True:  # Explicit Allow
+                    matched_statements.append({
+                        "source_policy_id": f"policy_{pol_idx}",
+                        "source_policy_type": "identity-based",
+                        "start_position": 0,
+                        "end_position": 0
+                    })
 
-        # Check identity policies
-        for source, pname, pdoc in policies:
-            d, matched, missing = self._evaluate_policy_statements(pdoc, action, resource, context_entries)
-            all_missing.extend(missing)
-            if d == "Deny":
-                deny_found = True
-                deny_source = source
-                all_matched.extend(matched)
-                decision_details[source] = "deny"
-                break
-            elif d == "Allow":
-                all_matched.extend(matched)
-                decision_details[source] = "allow"
-            else:
-                decision_details[source] = "no_match"
+        # Determine which types of policies allow/deny
+        # Identity allow
+        for pol in identity_policies:
+            stmts = pol.get("Statement", [])
+            if isinstance(stmts, dict):
+                stmts = [stmts]
+            for stmt in stmts:
+                r = _evaluate_statement(stmt, action, resource, ctx)
+                if r is True:
+                    identity_allow = True
+                if r is False:
+                    explicit_deny = True
 
-        # Check resource-based policy
-        if resource_policy_doc:
-            rp_source = "resource_policy"
-            d, rp_matched, rp_missing = self._evaluate_policy_statements(
-                resource_policy_doc, action, resource, context_entries
-            )
-            all_missing.extend(rp_missing)
-            if d == "Deny":
-                deny_found = True
-                deny_source = rp_source
-                all_matched.extend(rp_matched)
-                decision_details[rp_source] = "deny"
-            elif d == "Allow":
-                all_matched.extend(rp_matched)
-                decision_details[rp_source] = "allow"
-            else:
-                decision_details[rp_source] = "no_match"
+        # Resource-based allow
+        if resource_policy:
+            stmts = resource_policy.get("Statement", [])
+            if isinstance(stmts, dict):
+                stmts = [stmts]
+            for stmt in stmts:
+                r = _evaluate_statement(stmt, action, resource, ctx)
+                if r is True:
+                    resource_allow = True
+                if r is False:
+                    explicit_deny = True
 
-        # Check SCPs
-        scp_decision = {"matched": False, "decision": "implicitDeny"}
-        if scps:
-            scp_allowed = False
-            scp_denied = False
-            for scp_doc in scps:
-                d, scp_matched, scp_missing = self._evaluate_policy_statements(
-                    scp_doc, action, resource, context_entries
-                )
-                all_missing.extend(scp_missing)
-                if d == "Deny":
-                    scp_denied = True
-                    all_matched.extend(scp_matched)
-                    decision_details["scp"] = "deny"
-                    break
-                elif d == "Allow":
-                    scp_allowed = True
-                    all_matched.extend(scp_matched)
+        # Permissions boundary allow (R2 — Permissions Boundary as Ceiling)
+        if permissions_boundary_policy:
+            boundary_allow = False
+            stmts = permissions_boundary_policy.get("Statement", [])
+            if isinstance(stmts, dict):
+                stmts = [stmts]
+            for stmt in stmts:
+                r = _evaluate_statement(stmt, action, resource, ctx)
+                if r is True:
+                    boundary_allow = True
+                if r is False:
+                    explicit_deny = True
 
-            if scp_denied:
-                scp_decision = {"matched": True, "decision": "explicitDeny"}
-            elif scp_allowed:
-                scp_decision = {"matched": True, "decision": "allow"}
-            else:
-                scp_decision = {"matched": False, "decision": "implicitDeny"}
+        # SCP allow (R3 — SCP as Organization Guardrail)
+        if scp_policies:
+            for scp in scp_policies:
+                stmts = scp.get("Statement", [])
+                if isinstance(stmts, dict):
+                    stmts = [stmts]
+                scp_allowed_here = False
+                for stmt in stmts:
+                    r = _evaluate_statement(stmt, action, resource, ctx)
+                    if r is True:
+                        scp_allowed_here = True
+                    if r is False:
+                        explicit_deny = True
+                        scp_allowed_here = False
+                if not scp_allowed_here:
+                    scp_allow = False
+
+        # Session policies (intersection)
+        if session_policies:
+            session_allow = False
+            for sp in session_policies:
+                stmts = sp.get("Statement", [])
+                if isinstance(stmts, dict):
+                    stmts = [stmts]
+                for stmt in stmts:
+                    r = _evaluate_statement(stmt, action, resource, ctx)
+                    if r is True:
+                        session_allow = True
+                    if r is False:
+                        explicit_deny = True
+                        session_allow = False
+
+        # Step 2: Determine decision
+        # R1: Explicit deny overrides all
+        if explicit_deny:
+            decision = "explicitDeny"
         else:
-            scp_decision = {"matched": False, "decision": "implicitDeny"}
-
-        # Check permissions boundary
-        boundary_decision = {"matched": False, "decision": "implicitDeny"}
-        if boundary_policy:
-            d, b_matched, b_missing = self._evaluate_policy_statements(
-                boundary_policy.policy_document, action, resource, context_entries
-            )
-            all_missing.extend(b_missing)
-            if d == "Deny":
-                boundary_decision = {"matched": True, "decision": "explicitDeny"}
-                deny_found = True
-                deny_source = "permissions_boundary"
-                all_matched.extend(b_matched)
-                decision_details["permissions_boundary"] = "deny"
-            elif d == "Allow":
-                boundary_decision = {"matched": True, "decision": "allow"}
-                all_matched.extend(b_matched)
-                decision_details["permissions_boundary"] = "allow"
+            # Check if identity allows (or resource allows for resource-based)
+            # For identity-based: need identity allow + boundary allow + scp allow + session allow
+            # Resource-based can allow directly (but boundary/SCP/session still apply)
+            if identity_allow and boundary_allow and scp_allow and session_allow:
+                decision = "allowed"
+            elif resource_allow and boundary_allow and scp_allow and session_allow:
+                decision = "allowed"
             else:
-                boundary_decision = {"matched": False, "decision": "implicitDeny"}
-                decision_details["permissions_boundary"] = "no_match"
+                decision = "implicitDeny"
+
+        # Build decision details
+        if decision == "explicitDeny":
+            decision_details["explicitDeny"] = "found"
         else:
-            # No boundary means no restrictions from boundary
-            boundary_decision = {"matched": False, "decision": "allow"}
-            decision_details["permissions_boundary"] = "not_applicable"
+            decision_details["identityBased"] = "allowed" if identity_allow else "implicitDeny"
+            decision_details["resourceBased"] = "allowed" if resource_allow else "implicitDeny"
 
-        # Cross-account check
-        if caller_arn is not None:
-            # In cross-account scenarios, both sides must allow
-            decision_details["cross_account"] = "needs_both_sides"
-
-        # Determine final decision
-        # 1. Explicit Deny wins
-        if deny_found:
-            final_decision = "explicitDeny"
-        else:
-            # 2. Check SCP - if SCP doesn't allow, implicitDeny
-            if scp_decision["decision"] != "allow" and scp_decision["decision"] != "implicitDeny":
-                final_decision = "explicitDeny"
-            elif scp_decision["decision"] == "implicitDeny" and scps:
-                # SCPs exist but none matched - this means no explicit allow, so implicitDeny
-                # Actually in real IAM, if SCPs exist but none match, it's implicitDeny
-                final_decision = "implicitDeny"
-            else:
-                # 3. Check if any identity-based policy allows
-                identity_allowed = any(
-                    v == "allow" for k, v in decision_details.items()
-                    if k not in ("permissions_boundary", "scp", "resource_policy", "cross_account")
-                )
-                resource_allowed = decision_details.get("resource_policy") == "allow"
-
-                if not identity_allowed and not resource_allowed:
-                    final_decision = "implicitDeny"
-                elif boundary_decision["decision"] != "allow":
-                    # Boundary didn't allow
-                    final_decision = "implicitDeny"
-                else:
-                    final_decision = "allowed"
-
-        # Check for cross-account: if caller_arn is set, resource policy must also allow
-        if caller_arn is not None and final_decision == "allowed":
-            if decision_details.get("resource_policy") != "allow":
-                final_decision = "implicitDeny"
-
-        # Deduplicate missing context values
-        unique_missing = list(set(all_missing))
+        pb_decision = PermissionsBoundaryDecision(
+            allowed_by_permissions_boundary=boundary_allow
+        )
+        org_decision = OrganizationsDecision(
+            allowed_by_organizations=scp_allow
+        )
 
         return SimulationResult(
             eval_action_name=action,
             eval_resource_name=resource,
-            eval_decision=final_decision,
+            eval_decision=decision,
             eval_decision_details=decision_details,
-            matched_statements=all_matched,
-            missing_context_values=unique_missing,
-            permissions_boundary_decision=boundary_decision,
-            organizations_decision=scp_decision,
-            resource_specific_results=[],
+            matched_statements=matched_statements,
+            missing_context_values=sorted(list(missing_ctx)),
+            permissions_boundary_decision=pb_decision.model_dump(),
+            organizations_decision=org_decision.model_dump(),
+            resource_specific_results=[]
         )
 
-    # ------------------------------------------------------------------
-    # User tools
-    # ------------------------------------------------------------------
+    def _paginate(self, items: list, max_items: int, marker: Optional[str]) -> dict:
+        """Apply pagination to a list of items."""
+        if marker is not None:
+            try:
+                start = int(marker)
+            except (ValueError, TypeError):
+                start = 0
+        else:
+            start = 0
+        end = start + max_items
+        page = items[start:end]
+        is_truncated = end < len(items)
+        next_marker = str(end) if is_truncated else None
+        return {"items": page, "is_truncated": is_truncated, "marker": next_marker}
+
+    # ==================================================================
+    # User Management
+    # ==================================================================
 
     @tool
-    def create_user(self, user_name: str, path: str = "/", permissions_boundary: Optional[str] = None,
-                    tags: Optional[list] = None) -> dict:
-        """Create a new IAM user.
+    def create_user(self, user_name: str, path: str = "/", tags: Optional[list] = None,
+                    permissions_boundary: Optional[str] = None) -> dict:
+        """Creates a new IAM User.
 
         Args:
-            user_name: Friendly name (1-64 chars, matching [\\w+=,.@-]+).
-            path: Path in IAM namespace (must start/end with '/').
-            permissions_boundary: ARN of a managed policy to serve as permissions ceiling.
-            tags: Up to 50 key-value pairs.
+            user_name: Friendly name, 1-64 chars, pattern [\\w+=,.@-]+.
+            path: Hierarchical path, must start and end with '/', default '/'.
+            tags: List of {'key','value'} pairs, max 50.
+            permissions_boundary: ARN of an existing ManagedPolicy to use as permissions boundary.
 
         Returns:
-            The created User object.
+            The created User object as a dictionary.
+
+        Raises:
+            EntityAlreadyExists (409): if user_name already exists (case-insensitive).
+            InvalidInput (400): if name format or path is invalid.
+            NoSuchEntity (404): if permissions_boundary policy not found.
+            LimitExceeded (409): if quota exceeded.
         """
-        if tags is None:
-            tags = []
+        # Validate name
+        name_err = _validate_name(user_name, 64, "user_name")
+        if name_err:
+            return {"error": name_err, "code": 400}
 
-        _validate_name(user_name, 64, "User name")
-        path = _validate_iam_path(path)
+        # Case-insensitive uniqueness
+        norm = _normalize_name(user_name)
+        existing = self.config.users.get(norm)
+        if existing and not existing.is_deleted:
+            return {"error": f"EntityAlreadyExists: user {user_name} already exists", "code": 409}
 
-        # Check case-insensitive uniqueness
-        existing = _find_user(self.config.users, user_name)
-        if existing:
-            raise ValueError(f"EntityAlreadyExists: User {user_name} already exists")
-
-        # Check quota
-        active_users = [u for u in self.config.users.values() if not u.is_deleted]
-        if len(active_users) >= 5000:
-            raise ValueError("LimitExceeded: Cannot exceed 5000 users")
-
-        # Validate permissions boundary
-        boundary_info = None
-        if permissions_boundary:
-            policy = _find_policy_by_arn(self.config.policies, permissions_boundary)
-            if not policy:
-                raise ValueError(f"NoSuchEntity: Policy {permissions_boundary} not found")
-            if not policy.is_attachable:
-                raise ValueError(f"InvalidInput: Policy {permissions_boundary} is not attachable")
-            boundary_info = {
-                "arn": policy.arn,
-                "policy_name": policy.policy_name,
-                "policy_id": policy.policy_id,
-            }
-            policy.permissions_boundary_usage_count += 1
+        # Validate path
+        path_err = _validate_path(path)
+        if path_err:
+            return {"error": path_err, "code": 400}
 
         # Validate tags
-        tag_objects = self._validate_tags(tags, 50)
+        tags_list = tags or []
+        tag_err = _validate_tags(tags_list)
+        if tag_err:
+            return {"error": tag_err, "code": 400}
 
-        user_id = _generate_id("AIDA")
-        arn = _build_entity_arn(self.config.account_id, "user", user_name, path)
-        now = _now()
+        # Check permissions_boundary
+        boundary_ref = None
+        if permissions_boundary:
+            try:
+                bp = self._get_policy_by_arn(permissions_boundary)
+                boundary_ref = BoundaryRef(policy_arn=permissions_boundary, policy_name=bp.policy_name)
+            except LookupError:
+                return {"error": f"NoSuchEntity: policy {permissions_boundary} not found", "code": 404}
 
-        user = UserData(
-            user_id=user_id,
+        # Build user
+        c = self._next_counter()
+        uid = _make_id("AIDA", c)
+        arn = _make_arn(self.config.account_id, "user", path, user_name)
+        now = self._now()
+
+        tag_models = [Tag(key=t["key"], value=t["value"]) for t in tags_list]
+
+        user = User(
+            user_id=uid,
             user_name=user_name,
             path=path,
             arn=arn,
             create_date=now,
-            tags=tag_objects,
-            permissions_boundary=boundary_info,
+            tags=tag_models,
+            permissions_boundary=boundary_ref
         )
 
-        self.config.users[user_id] = user
+        self.config.users[norm] = user
+        self.config.group_memberships[norm] = self.config.group_memberships.get(norm, [])
+        self.config.user_attached_policies[norm] = self.config.user_attached_policies.get(norm, [])
 
-        if permissions_boundary:
-            self.config.user_boundaries[user_name] = permissions_boundary
+        # Increment permissions_boundary_usage_count
+        if boundary_ref:
+            try:
+                bp = self._get_policy_by_arn(permissions_boundary)
+                bp.permissions_boundary_usage_count += 1
+            except LookupError:
+                pass
 
-        return user.to_api_dict()
+        return user.model_dump()
 
     @tool
     def get_user(self, user_name: str) -> dict:
-        """Return the User object for the given user_name.
+        """Retrieves a User by user_name.
 
         Args:
             user_name: Name of the user to retrieve.
 
         Returns:
-            The User object.
+            The User object as a dictionary.
         """
-        user = _find_user(self.config.users, user_name)
-        if not user:
-            raise ValueError(f"NoSuchEntity: User {user_name} not found")
-        return user.to_api_dict()
+        try:
+            user = self._get_user(user_name)
+            return user.model_dump()
+        except LookupError as e:
+            return {"error": str(e), "code": 404}
 
     @tool
     def update_user(self, user_name: str, new_user_name: Optional[str] = None,
                     new_path: Optional[str] = None) -> dict:
-        """Update mutable fields of a user.
+        """Updates mutable fields of a User.
 
         Args:
-            user_name: Current user name.
-            new_user_name: New user name (1-64 chars, case-insensitive unique).
-            new_path: New path (must start/end with '/').
+            user_name: Current name of the user.
+            new_user_name: New name, 1-64 chars.
+            new_path: New path.
 
         Returns:
-            The updated User object.
+            Updated User object.
         """
-        user = _find_user(self.config.users, user_name)
-        if not user:
-            raise ValueError(f"NoSuchEntity: User {user_name} not found")
+        try:
+            user = self._get_user(user_name)
+        except LookupError as e:
+            return {"error": str(e), "code": 404}
+
+        norm = _normalize_name(user_name)
 
         if new_user_name is not None:
-            _validate_name(new_user_name, 64, "New user name")
-            # Check uniqueness (excluding current user)
-            existing = _find_user(self.config.users, new_user_name)
-            if existing and existing.user_id != user.user_id:
-                raise ValueError(f"EntityAlreadyExists: User {new_user_name} already exists")
-
-            old_name = user.user_name
-            user.user_name = new_user_name
-            user.arn = _build_entity_arn(self.config.account_id, "user", new_user_name, user.path)
-
-            # Update related references
-            # Access keys
-            for ak in self.config.access_keys.values():
-                if ak.user_name.lower() == old_name.lower():
-                    ak.user_name = new_user_name
-
-            # Inline policies
-            old_key = self._get_inline_policy_key("user", old_name)
-            new_key = self._get_inline_policy_key("user", new_user_name)
-            if old_key in self.config.inline_policies:
-                self.config.inline_policies[new_key] = self.config.inline_policies.pop(old_key)
-                for p in self.config.inline_policies[new_key].values():
-                    p.parent_name = new_user_name
-
-            # User groups
-            if old_name in self.config.user_groups:
-                ug = self.config.user_groups.pop(old_name)
-                ug.user_name = new_user_name
-                self.config.user_groups[new_user_name] = ug
-                # Update group members
-                for gname in ug.group_names:
-                    gm = self.config.group_members.get(gname)
-                    if gm and old_name in gm.user_names:
-                        gm.user_names.remove(old_name)
-                        gm.user_names.append(new_user_name)
-
-            # User policies
-            if old_name in self.config.user_policies:
-                ep = self.config.user_policies.pop(old_name)
-                ep.entity_name = new_user_name
-                self.config.user_policies[new_user_name] = ep
-
-            # User boundary
-            if old_name in self.config.user_boundaries:
-                self.config.user_boundaries[new_user_name] = self.config.user_boundaries.pop(old_name)
+            name_err = _validate_name(new_user_name, 64, "user_name")
+            if name_err:
+                return {"error": name_err, "code": 400}
+            new_norm = _normalize_name(new_user_name)
+            if new_norm != norm:
+                existing = self.config.users.get(new_norm)
+                if existing and not existing.is_deleted:
+                    return {"error": f"EntityAlreadyExists: user {new_user_name} already exists", "code": 409}
+                # Update key
+                user.user_name = new_user_name
+                user.arn = _make_arn(self.config.account_id, "user", user.path, new_user_name)
+                del self.config.users[norm]
+                self.config.users[new_norm] = user
+                # Update group memberships key
+                self.config.group_memberships[new_norm] = self.config.group_memberships.pop(norm, [])
+                # Update access keys key
+                if norm in self.config.access_keys:
+                    self.config.access_keys[new_norm] = self.config.access_keys.pop(norm)
+                # Update attached policies key
+                if norm in self.config.user_attached_policies:
+                    self.config.user_attached_policies[new_norm] = self.config.user_attached_policies.pop(norm)
+                # Update inline policies
+                for ip in self.config.inline_policies:
+                    if ip.parent_type == "user" and _normalize_name(ip.parent_name) == norm:
+                        ip.parent_name = new_user_name
+                # Update group memberships (user names in groups)
+                for gname in self.config.group_memberships.get(new_norm, []):
+                    if gname in self.config.group_members:
+                        members = self.config.group_members[gname]
+                        for i, m in enumerate(members):
+                            if m == norm:
+                                members[i] = new_norm
+                norm = new_norm
 
         if new_path is not None:
-            new_path = _validate_iam_path(new_path)
+            path_err = _validate_path(new_path)
+            if path_err:
+                return {"error": path_err, "code": 400}
             user.path = new_path
-            user.arn = _build_entity_arn(self.config.account_id, "user", user.user_name, new_path)
+            user.arn = _make_arn(self.config.account_id, "user", new_path, user.user_name)
 
-        return user.to_api_dict()
+        return user.model_dump()
 
     @tool
     def delete_user(self, user_name: str) -> dict:
-        """Delete a user.
+        """Deletes a User.
+
+        Precondition: user has no access keys, inline policies, group memberships,
+        attached managed policies, or permissions boundary.
 
         Args:
             user_name: Name of the user to delete.
 
         Returns:
-            A confirmatory dict {deleted: true, user_name: ...}.
+            Confirmation dict.
         """
-        user = _find_user(self.config.users, user_name)
-        if not user:
-            raise ValueError(f"NoSuchEntity: User {user_name} not found")
+        try:
+            user = self._get_user(user_name)
+        except LookupError as e:
+            return {"error": str(e), "code": 404}
 
-        # Check for conflicts
-        # Access keys
-        user_keys = [ak for ak in self.config.access_keys.values()
-                     if ak.user_name.lower() == user_name.lower()]
-        if user_keys:
-            raise ValueError(f"DeleteConflict: User {user_name} still has {len(user_keys)} access key(s)")
+        norm = _normalize_name(user_name)
 
-        # Group memberships
-        ug = self.config.user_groups.get(user.user_name)
-        if ug and ug.group_names:
-            raise ValueError(f"DeleteConflict: User {user_name} still belongs to {len(ug.group_names)} group(s)")
+        # Check dependencies (G6-G10)
+        if self.config.access_keys.get(norm, []):
+            return {"error": "DeleteConflict: user has active access keys", "code": 409}
 
-        # Attached managed policies
-        attached = self._get_user_policy_arns(user.user_name)
-        if attached:
-            raise ValueError(f"DeleteConflict: User {user_name} still has {len(attached)} attached managed polic(ies)")
+        # Check inline policies
+        for ip in self.config.inline_policies:
+            if ip.parent_type == "user" and _normalize_name(ip.parent_name) == norm:
+                return {"error": "DeleteConflict: user has inline policies", "code": 409}
 
-        # Inline policies
-        inline = self._get_inline_policies("user", user.user_name)
-        if inline:
-            raise ValueError(f"DeleteConflict: User {user_name} still has {len(inline)} inline polic(ies)")
+        # Check group memberships
+        if self.config.group_memberships.get(norm, []):
+            return {"error": "DeleteConflict: user belongs to groups", "code": 409}
 
-        # Permissions boundary
-        if user.permissions_boundary is not None:
-            raise ValueError(f"DeleteConflict: User {user_name} still has a permissions boundary")
+        # Check attached managed policies
+        if self.config.user_attached_policies.get(norm, []):
+            return {"error": "DeleteConflict: user has attached managed policies", "code": 409}
 
-        # Soft delete
+        # Check permissions boundary
+        if user.permissions_boundary:
+            # Decrement boundary usage
+            try:
+                bp = self._get_policy_by_arn(user.permissions_boundary.policy_arn)
+                bp.permissions_boundary_usage_count = max(0, bp.permissions_boundary_usage_count - 1)
+            except LookupError:
+                pass
+            return {"error": "DeleteConflict: user has a permissions boundary", "code": 409}
+
         user.is_deleted = True
-        self.config.deleted_users[user.user_id] = user
+        # Remove group memberships
+        for gname in self.config.group_memberships.get(norm, []):
+            if gname in self.config.group_members:
+                self.config.group_members[gname] = [m for m in self.config.group_members[gname] if m != norm]
+        self.config.group_memberships[norm] = []
 
         return {"deleted": True, "user_name": user_name}
 
     @tool
     def list_users(self, path_prefix: str = "/", max_items: int = 100,
                    marker: Optional[str] = None) -> dict:
-        """List all users, with optional path prefix filtering and pagination.
+        """Lists Users with optional path_prefix filter.
 
         Args:
-            path_prefix: Only return users whose path starts with this.
-            max_items: Maximum results per page (1-1000).
-            marker: Pagination marker from a previous call.
+            path_prefix: Filter users whose path starts with this prefix.
+            max_items: Max items per page, 1-1000.
+            marker: Pagination marker from previous response.
 
         Returns:
-            Dict with users list, is_truncated, and marker.
+            Dict with 'users' list, 'is_truncated', and 'marker'.
         """
-        max_items = max(1, min(1000, max_items))
-
-        active_users = [u for u in self.config.users.values()
-                        if not u.is_deleted and _match_path_prefix(u.path, path_prefix)]
-
-        sorted_users = sorted(active_users, key=lambda u: u.create_date)
-
-        result = _paginate(sorted_users, marker, max_items)
-
+        users = [u for u in self.config.users.values()
+                 if not u.is_deleted and u.path.startswith(path_prefix)]
+        users_sorted = sorted(users, key=lambda u: u.user_name.lower())
+        result = self._paginate(users_sorted, max_items, marker)
         return {
-            "users": [u.to_api_dict() for u in result["items"]],
+            "users": [u.model_dump() for u in result["items"]],
             "is_truncated": result["is_truncated"],
-            "marker": result["marker"],
+            "marker": result["marker"]
         }
 
-    # ------------------------------------------------------------------
-    # Group tools
-    # ------------------------------------------------------------------
+    # ==================================================================
+    # Group Management
+    # ==================================================================
 
     @tool
-    def create_group(self, group_name: str, path: str = "/", tags: Optional[list] = None) -> dict:
-        """Create a new group.
+    def create_group(self, group_name: str, path: str = "/",
+                     tags: Optional[list] = None) -> dict:
+        """Creates a new IAM Group.
 
         Args:
-            group_name: Friendly name (1-128 chars, matching [\\w+=,.@-]+).
-            path: Path in IAM namespace.
-            tags: Up to 50 key-value pairs.
+            group_name: Friendly name, 1-128 chars.
+            path: Hierarchical path, default '/'.
+            tags: List of {'key','value'} pairs, max 50.
 
         Returns:
             The created Group object.
         """
-        if tags is None:
-            tags = []
+        name_err = _validate_name(group_name, 128, "group_name")
+        if name_err:
+            return {"error": name_err, "code": 400}
 
-        _validate_name(group_name, 128, "Group name")
-        path = _validate_iam_path(path)
+        norm = _normalize_name(group_name)
+        if norm in self.config.groups:
+            return {"error": f"EntityAlreadyExists: group {group_name} already exists", "code": 409}
 
-        existing = _find_group(self.config.groups, group_name)
-        if existing:
-            raise ValueError(f"EntityAlreadyExists: Group {group_name} already exists")
+        path_err = _validate_path(path)
+        if path_err:
+            return {"error": path_err, "code": 400}
 
+        tags_list = tags or []
+        tag_err = _validate_tags(tags_list)
+        if tag_err:
+            return {"error": tag_err, "code": 400}
+
+        # Check quota
         if len(self.config.groups) >= 300:
-            raise ValueError("LimitExceeded: Cannot exceed 300 groups")
+            return {"error": "LimitExceeded: group quota (300) exceeded", "code": 409}
 
-        tag_objects = self._validate_tags(tags, 50)
+        c = self._next_counter()
+        gid = _make_id("AGPA", c)
+        arn = _make_arn(self.config.account_id, "group", path, group_name)
+        now = self._now()
 
-        group_id = _generate_id("AGPA")
-        arn = _build_entity_arn(self.config.account_id, "group", group_name, path)
-        now = _now()
+        tag_models = [Tag(key=t["key"], value=t["value"]) for t in tags_list]
 
-        group = GroupData(
-            group_id=group_id,
+        group = Group(
+            group_id=gid,
             group_name=group_name,
             path=path,
             arn=arn,
             create_date=now,
-            tags=tag_objects,
+            tags=tag_models
         )
 
-        self.config.groups[group_id] = group
+        self.config.groups[norm] = group
+        self.config.group_members[norm] = []
+        self.config.group_attached_policies[norm] = []
 
-        return group.to_api_dict()
+        return group.model_dump()
 
     @tool
     def get_group(self, group_name: str) -> dict:
-        """Return the Group object along with the list of member user names.
+        """Retrieves a Group by group_name, including member users.
 
         Args:
-            group_name: Name of the group to retrieve.
+            group_name: Name of the group.
 
         Returns:
-            Dict with group info and member user names.
+            Dict with Group object and member users list.
         """
-        group = _find_group(self.config.groups, group_name)
-        if not group:
-            raise ValueError(f"NoSuchEntity: Group {group_name} not found")
+        try:
+            group = self._get_group(group_name)
+        except LookupError as e:
+            return {"error": str(e), "code": 404}
 
-        gm = self.config.group_members.get(group.group_name)
-        member_names = list(gm.user_names) if gm else []
+        norm = _normalize_name(group_name)
+        members = []
+        for mname in self.config.group_members.get(norm, []):
+            user = self.config.users.get(mname)
+            if user and not user.is_deleted:
+                members.append(user.model_dump())
 
         return {
-            "group": group.to_api_dict(),
-            "users": member_names,
+            "group": group.model_dump(),
+            "users": members
         }
 
     @tool
     def update_group(self, group_name: str, new_group_name: Optional[str] = None,
                      new_path: Optional[str] = None) -> dict:
-        """Update mutable fields of a group.
+        """Updates mutable fields of a Group.
 
         Args:
-            group_name: Current group name.
-            new_group_name: New group name (1-128 chars, case-insensitive unique).
-            new_path: New path (must start/end with '/').
+            group_name: Current name of the group.
+            new_group_name: New name, 1-128 chars.
+            new_path: New path.
 
         Returns:
-            The updated Group object.
+            Updated Group object.
         """
-        group = _find_group(self.config.groups, group_name)
-        if not group:
-            raise ValueError(f"NoSuchEntity: Group {group_name} not found")
+        try:
+            group = self._get_group(group_name)
+        except LookupError as e:
+            return {"error": str(e), "code": 404}
+
+        norm = _normalize_name(group_name)
 
         if new_group_name is not None:
-            _validate_name(new_group_name, 128, "New group name")
-            existing = _find_group(self.config.groups, new_group_name)
-            if existing and existing.group_id != group.group_id:
-                raise ValueError(f"EntityAlreadyExists: Group {new_group_name} already exists")
-
-            old_name = group.group_name
-            group.group_name = new_group_name
-            group.arn = _build_entity_arn(self.config.account_id, "group", new_group_name, group.path)
-
-            # Update related references
-            old_key = self._get_inline_policy_key("group", old_name)
-            new_key = self._get_inline_policy_key("group", new_group_name)
-            if old_key in self.config.inline_policies:
-                self.config.inline_policies[new_key] = self.config.inline_policies.pop(old_key)
-                for p in self.config.inline_policies[new_key].values():
-                    p.parent_name = new_group_name
-
-            # Group members
-            if old_name in self.config.group_members:
-                gm = self.config.group_members.pop(old_name)
-                gm.group_name = new_group_name
-                self.config.group_members[new_group_name] = gm
-                # Update user_groups references
-                for uname in gm.user_names:
-                    ug = self.config.user_groups.get(uname)
-                    if ug and old_name in ug.group_names:
-                        ug.group_names.remove(old_name)
-                        ug.group_names.append(new_group_name)
-
-            # Group policies
-            if old_name in self.config.group_policies:
-                ep = self.config.group_policies.pop(old_name)
-                ep.entity_name = new_group_name
-                self.config.group_policies[new_group_name] = ep
+            name_err = _validate_name(new_group_name, 128, "group_name")
+            if name_err:
+                return {"error": name_err, "code": 400}
+            new_norm = _normalize_name(new_group_name)
+            if new_norm != norm:
+                if new_norm in self.config.groups:
+                    return {"error": f"EntityAlreadyExists: group {new_group_name} already exists", "code": 409}
+                group.group_name = new_group_name
+                group.arn = _make_arn(self.config.account_id, "group", group.path, new_group_name)
+                del self.config.groups[norm]
+                self.config.groups[new_norm] = group
+                # Update members key
+                self.config.group_members[new_norm] = self.config.group_members.pop(norm, [])
+                self.config.group_attached_policies[new_norm] = self.config.group_attached_policies.pop(norm, [])
+                # Update user group memberships
+                for uname, groups in self.config.group_memberships.items():
+                    if norm in groups:
+                        groups[groups.index(norm)] = new_norm
+                # Update inline policies
+                for ip in self.config.inline_policies:
+                    if ip.parent_type == "group" and _normalize_name(ip.parent_name) == norm:
+                        ip.parent_name = new_group_name
+                norm = new_norm
 
         if new_path is not None:
-            new_path = _validate_iam_path(new_path)
+            path_err = _validate_path(new_path)
+            if path_err:
+                return {"error": path_err, "code": 400}
             group.path = new_path
-            group.arn = _build_entity_arn(self.config.account_id, "group", group.group_name, new_path)
+            group.arn = _make_arn(self.config.account_id, "group", new_path, group.group_name)
 
-        return group.to_api_dict()
+        return group.model_dump()
 
     @tool
     def delete_group(self, group_name: str) -> dict:
-        """Delete a group.
+        """Deletes a Group.
+
+        Precondition: group has no members and no inline policies.
 
         Args:
             group_name: Name of the group to delete.
 
         Returns:
-            A confirmatory dict {deleted: true, group_name: ...}.
+            Confirmation dict.
         """
-        group = _find_group(self.config.groups, group_name)
-        if not group:
-            raise ValueError(f"NoSuchEntity: Group {group_name} not found")
+        try:
+            group = self._get_group(group_name)
+        except LookupError as e:
+            return {"error": str(e), "code": 404}
 
-        # Check for conflicts
-        gm = self.config.group_members.get(group.group_name)
-        if gm and gm.user_names:
-            raise ValueError(f"DeleteConflict: Group {group_name} still has {len(gm.user_names)} member(s)")
+        norm = _normalize_name(group_name)
 
-        # Inline policies
-        inline = self._get_inline_policies("group", group.group_name)
-        if inline:
-            raise ValueError(f"DeleteConflict: Group {group_name} still has {len(inline)} inline polic(ies)")
+        # Check members
+        if self.config.group_members.get(norm, []):
+            return {"error": "DeleteConflict: group has members", "code": 409}
 
-        # Remove from storage
-        del self.config.groups[group.group_id]
-        if group.group_name in self.config.group_members:
-            del self.config.group_members[group.group_name]
-        key = self._get_inline_policy_key("group", group.group_name)
-        if key in self.config.inline_policies:
-            del self.config.inline_policies[key]
-        if group.group_name in self.config.group_policies:
-            del self.config.group_policies[group.group_name]
+        # Check inline policies
+        for ip in self.config.inline_policies:
+            if ip.parent_type == "group" and _normalize_name(ip.parent_name) == norm:
+                return {"error": "DeleteConflict: group has inline policies", "code": 409}
+
+        # Detach managed policies
+        for arn in list(self.config.group_attached_policies.get(norm, [])):
+            try:
+                pol = self._get_policy_by_arn(arn)
+                pol.attachment_count = max(0, pol.attachment_count - 1)
+            except LookupError:
+                pass
+        del self.config.groups[norm]
+        if norm in self.config.group_members:
+            del self.config.group_members[norm]
+        if norm in self.config.group_attached_policies:
+            del self.config.group_attached_policies[norm]
 
         return {"deleted": True, "group_name": group_name}
 
     @tool
     def list_groups(self, path_prefix: str = "/", max_items: int = 100,
                     marker: Optional[str] = None) -> dict:
-        """List all groups, with optional path prefix filtering and pagination.
+        """Lists Groups with optional path_prefix filter.
 
         Args:
-            path_prefix: Only return groups whose path starts with this.
-            max_items: Maximum results per page (1-1000).
+            path_prefix: Filter groups whose path starts with this prefix.
+            max_items: Max items per page.
             marker: Pagination marker.
 
         Returns:
-            Dict with groups list, is_truncated, and marker.
+            Dict with groups list, is_truncated, marker.
         """
-        max_items = max(1, min(1000, max_items))
-
-        filtered = [g for g in self.config.groups.values()
-                    if _match_path_prefix(g.path, path_prefix)]
-        sorted_groups = sorted(filtered, key=lambda g: g.create_date)
-
-        result = _paginate(sorted_groups, marker, max_items)
-
+        groups = [g for g in self.config.groups.values() if g.path.startswith(path_prefix)]
+        groups_sorted = sorted(groups, key=lambda g: g.group_name.lower())
+        result = self._paginate(groups_sorted, max_items, marker)
         return {
-            "groups": [g.to_api_dict() for g in result["items"]],
+            "groups": [g.model_dump() for g in result["items"]],
             "is_truncated": result["is_truncated"],
-            "marker": result["marker"],
+            "marker": result["marker"]
         }
-
-    # ------------------------------------------------------------------
-    # Group membership tools
-    # ------------------------------------------------------------------
 
     @tool
     def add_user_to_group(self, user_name: str, group_name: str) -> dict:
-        """Add a user to a group.
+        """Adds an existing User to an existing Group.
 
         Args:
-            user_name: User to add.
-            group_name: Target group.
+            user_name: Name of the user.
+            group_name: Name of the group.
 
         Returns:
-            A confirmatory dict.
+            Success dict.
         """
-        user = _find_user(self.config.users, user_name)
-        if not user:
-            raise ValueError(f"NoSuchEntity: User {user_name} not found")
+        try:
+            user = self._get_user(user_name)
+        except LookupError as e:
+            return {"error": str(e), "code": 404}
 
-        group = _find_group(self.config.groups, group_name)
-        if not group:
-            raise ValueError(f"NoSuchEntity: Group {group_name} not found")
+        try:
+            group = self._get_group(group_name)
+        except LookupError as e:
+            return {"error": str(e), "code": 404}
 
-        # Check if already a member
-        ug = self.config.user_groups.get(user.user_name)
-        if ug and group.group_name in ug.group_names:
-            raise ValueError(f"EntityAlreadyExists: User {user_name} is already in group {group_name}")
+        unorm = _normalize_name(user_name)
+        gnorm = _normalize_name(group_name)
 
-        # Check quota (max 10 groups per user)
-        if ug and len(ug.group_names) >= 10:
-            raise ValueError(f"LimitExceeded: User {user_name} is already in {len(ug.group_names)} group(s)")
+        # Check if already member (G25)
+        if gnorm in self.config.group_memberships.get(unorm, []):
+            return {"error": f"EntityAlreadyExists: user {user_name} is already in group {group_name}", "code": 409}
 
-        # Update user_groups
-        if not ug:
-            ug = UserGroups(user_name=user.user_name, group_names=[])
-            self.config.user_groups[user.user_name] = ug
-        ug.group_names.append(group.group_name)
+        # Check user's group count (G16)
+        if len(self.config.group_memberships.get(unorm, [])) >= 10:
+            return {"error": "LimitExceeded: user already belongs to 10 groups", "code": 409}
 
-        # Update group_members
-        gm = self.config.group_members.get(group.group_name)
-        if not gm:
-            gm = GroupMembers(group_name=group.group_name, user_names=[])
-            self.config.group_members[group.group_name] = gm
-        gm.user_names.append(user.user_name)
+        # Add membership
+        if unorm not in self.config.group_memberships:
+            self.config.group_memberships[unorm] = []
+        self.config.group_memberships[unorm].append(gnorm)
 
-        return {"user_name": user_name, "group_name": group_name, "status": "added"}
+        if gnorm not in self.config.group_members:
+            self.config.group_members[gnorm] = []
+        self.config.group_members[gnorm].append(unorm)
+
+        return {"success": True, "user_name": user_name, "group_name": group_name}
 
     @tool
     def remove_user_from_group(self, user_name: str, group_name: str) -> dict:
-        """Remove a user from a group.
+        """Removes a User from a Group.
 
         Args:
-            user_name: User to remove.
-            group_name: Group to remove from.
+            user_name: Name of the user.
+            group_name: Name of the group.
 
         Returns:
-            A confirmatory dict.
+            Success dict.
         """
-        user = _find_user(self.config.users, user_name)
-        if not user:
-            raise ValueError(f"NoSuchEntity: User {user_name} not found")
+        try:
+            user = self._get_user(user_name)
+        except LookupError as e:
+            return {"error": str(e), "code": 404}
 
-        group = _find_group(self.config.groups, group_name)
-        if not group:
-            raise ValueError(f"NoSuchEntity: Group {group_name} not found")
+        try:
+            group = self._get_group(group_name)
+        except LookupError as e:
+            return {"error": str(e), "code": 404}
 
-        ug = self.config.user_groups.get(user.user_name)
-        if not ug or group.group_name not in ug.group_names:
-            raise ValueError(f"NoSuchEntity: User {user_name} is not a member of group {group_name}")
+        unorm = _normalize_name(user_name)
+        gnorm = _normalize_name(group_name)
 
-        ug.group_names.remove(group.group_name)
+        if gnorm not in self.config.group_memberships.get(unorm, []):
+            return {"error": f"NoSuchEntity: user {user_name} is not a member of group {group_name}", "code": 404}
 
-        gm = self.config.group_members.get(group.group_name)
-        if gm and user.user_name in gm.user_names:
-            gm.user_names.remove(user.user_name)
+        self.config.group_memberships[unorm].remove(gnorm)
+        if gnorm in self.config.group_members:
+            self.config.group_members[gnorm] = [m for m in self.config.group_members[gnorm] if m != unorm]
 
-        return {"user_name": user_name, "group_name": group_name, "status": "removed"}
+        return {"success": True, "user_name": user_name, "group_name": group_name}
 
     @tool
     def list_groups_for_user(self, user_name: str, max_items: int = 100,
                              marker: Optional[str] = None) -> dict:
-        """Return all groups the given user belongs to, with pagination.
+        """Lists Groups that a User belongs to.
 
         Args:
-            user_name: User to query.
-            max_items: Maximum results per page.
+            user_name: Name of the user.
+            max_items: Max items per page.
             marker: Pagination marker.
 
         Returns:
-            Dict with groups list, is_truncated, and marker.
+            Dict with groups list.
         """
-        user = _find_user(self.config.users, user_name)
-        if not user:
-            raise ValueError(f"NoSuchEntity: User {user_name} not found")
+        try:
+            user = self._get_user(user_name)
+        except LookupError as e:
+            return {"error": str(e), "code": 404}
 
-        max_items = max(1, min(1000, max_items))
+        unorm = _normalize_name(user_name)
+        group_list = []
+        for gname in self.config.group_memberships.get(unorm, []):
+            group = self.config.groups.get(gname)
+            if group:
+                group_list.append(group)
 
-        ug = self.config.user_groups.get(user.user_name)
-        group_names = list(ug.group_names) if ug else []
-
-        # Get group objects for each name
-        groups = []
-        for gid, g in self.config.groups.items():
-            if g.group_name in group_names:
-                groups.append(g)
-
-        result = _paginate(groups, marker, max_items)
-
+        group_list_sorted = sorted(group_list, key=lambda g: g.group_name.lower())
+        result = self._paginate(group_list_sorted, max_items, marker)
         return {
-            "groups": [g.to_api_dict() for g in result["items"]],
+            "groups": [g.model_dump() for g in result["items"]],
             "is_truncated": result["is_truncated"],
-            "marker": result["marker"],
+            "marker": result["marker"]
         }
 
-    # ------------------------------------------------------------------
-    # Role tools
-    # ------------------------------------------------------------------
+    # ==================================================================
+    # Role Management
+    # ==================================================================
 
     @tool
-    def create_role(self, role_name: str, assume_role_policy_document: str, path: str = "/",
-                    description: str = "", max_session_duration: int = 3600,
+    def create_role(self, role_name: str, assume_role_policy_document: str,
+                    path: str = "/", description: str = "",
+                    max_session_duration: int = 3600,
                     permissions_boundary: Optional[str] = None,
                     tags: Optional[list] = None) -> dict:
-        """Create a new role.
+        """Creates a new IAM Role.
 
         Args:
-            role_name: Friendly name (1-64 chars).
-            assume_role_policy_document: JSON trust policy.
-            path: Path in IAM namespace.
-            description: Human-readable description (up to 1000 chars).
-            max_session_duration: Max session seconds (3600-43200).
-            permissions_boundary: ARN of permissions boundary policy.
-            tags: Up to 50 key-value pairs.
+            role_name: Friendly name, 1-64 chars.
+            assume_role_policy_document: JSON trust policy with Principal element.
+            path: Hierarchical path, default '/'.
+            description: Description, 0-1000 chars.
+            max_session_duration: Session length, 3600-43200 sec.
+            permissions_boundary: ARN of a ManagedPolicy for boundary.
+            tags: List of {'key','value'} pairs.
 
         Returns:
             The created Role object.
         """
-        if tags is None:
-            tags = []
+        name_err = _validate_name(role_name, 64, "role_name")
+        if name_err:
+            return {"error": name_err, "code": 400}
 
-        _validate_name(role_name, 64, "Role name")
-        path = _validate_iam_path(path)
+        norm = _normalize_name(role_name)
+        if norm in self.config.roles:
+            return {"error": f"EntityAlreadyExists: role {role_name} already exists", "code": 409}
+
+        path_err = _validate_path(path)
+        if path_err:
+            return {"error": path_err, "code": 400}
 
         if len(description) > 1000:
-            raise ValueError("Description must be at most 1000 characters")
+            return {"error": "InvalidInput: description must be 0-1000 chars", "code": 400}
 
         if max_session_duration < 3600 or max_session_duration > 43200:
-            raise ValueError("max_session_duration must be between 3600 and 43200")
+            return {"error": "InvalidInput: max_session_duration must be 3600-43200", "code": 400}
 
-        existing = _find_role(self.config.roles, role_name)
-        if existing:
-            raise ValueError(f"EntityAlreadyExists: Role {role_name} already exists")
+        tags_list = tags or []
+        tag_err = _validate_tags(tags_list)
+        if tag_err:
+            return {"error": tag_err, "code": 400}
 
+        # Validate trust policy document
+        doc_err = _validate_policy_document(assume_role_policy_document)
+        if doc_err:
+            return {"error": doc_err, "code": 400}
+
+        # Check Principal element (G20)
+        princ_err = _validate_has_principal(assume_role_policy_document)
+        if princ_err:
+            return {"error": princ_err, "code": 400}
+
+        # Check quota
         if len(self.config.roles) >= 1000:
-            raise ValueError("LimitExceeded: Cannot exceed 1000 roles")
+            return {"error": "LimitExceeded: role quota (1000) exceeded", "code": 409}
 
-        # Validate trust policy
-        try:
-            trust_json = json.loads(assume_role_policy_document)
-        except json.JSONDecodeError:
-            raise ValueError("assume_role_policy_document must be valid JSON")
-
-        if not isinstance(trust_json, dict) or "Statement" not in trust_json:
-            raise ValueError("assume_role_policy_document must contain a Statement")
-
-        statements = trust_json.get("Statement", [])
-        if not isinstance(statements, list):
-            statements = [statements]
-
-        has_principal = False
-        for stmt in statements:
-            if isinstance(stmt, dict) and "Principal" in stmt:
-                has_principal = True
-                break
-        if not has_principal:
-            raise ValueError("assume_role_policy_document must contain a Principal element")
-
-        tag_objects = self._validate_tags(tags, 50)
-
-        # Validate permissions boundary
-        boundary_info = None
+        # Check permissions_boundary
+        boundary_ref = None
         if permissions_boundary:
-            policy = _find_policy_by_arn(self.config.policies, permissions_boundary)
-            if not policy:
-                raise ValueError(f"NoSuchEntity: Policy {permissions_boundary} not found")
-            if not policy.is_attachable:
-                raise ValueError(f"InvalidInput: Policy {permissions_boundary} is not attachable")
-            boundary_info = {
-                "arn": policy.arn,
-                "policy_name": policy.policy_name,
-                "policy_id": policy.policy_id,
-            }
-            policy.permissions_boundary_usage_count += 1
+            try:
+                bp = self._get_policy_by_arn(permissions_boundary)
+                boundary_ref = BoundaryRef(policy_arn=permissions_boundary, policy_name=bp.policy_name)
+            except LookupError:
+                return {"error": f"NoSuchEntity: policy {permissions_boundary} not found", "code": 404}
 
-        role_id = _generate_id("AROA")
-        arn = _build_entity_arn(self.config.account_id, "role", role_name, path)
-        now = _now()
+        c = self._next_counter()
+        rid = _make_id("AROA", c)
+        arn = _make_arn(self.config.account_id, "role", path, role_name)
+        now = self._now()
 
-        role = RoleData(
-            role_id=role_id,
+        tag_models = [Tag(key=t["key"], value=t["value"]) for t in tags_list]
+
+        role = Role(
+            role_id=rid,
             role_name=role_name,
             path=path,
             arn=arn,
@@ -1700,20 +1736,25 @@ class IAManager:
             assume_role_policy_document=assume_role_policy_document,
             description=description,
             max_session_duration=max_session_duration,
-            permissions_boundary=boundary_info,
-            tags=tag_objects,
+            permissions_boundary=boundary_ref,
+            tags=tag_models
         )
 
-        self.config.roles[role_id] = role
+        self.config.roles[norm] = role
+        self.config.role_attached_policies[norm] = []
 
-        if permissions_boundary:
-            self.config.role_boundaries[role_name] = permissions_boundary
+        if boundary_ref:
+            try:
+                bp = self._get_policy_by_arn(permissions_boundary)
+                bp.permissions_boundary_usage_count += 1
+            except LookupError:
+                pass
 
-        return role.to_api_dict()
+        return role.model_dump()
 
     @tool
     def get_role(self, role_name: str) -> dict:
-        """Return the Role object for the given role_name.
+        """Retrieves a Role by role_name.
 
         Args:
             role_name: Name of the role.
@@ -1721,193 +1762,201 @@ class IAManager:
         Returns:
             The Role object.
         """
-        role = _find_role(self.config.roles, role_name)
-        if not role:
-            raise ValueError(f"NoSuchEntity: Role {role_name} not found")
-        return role.to_api_dict()
+        try:
+            role = self._get_role(role_name)
+            return role.model_dump()
+        except LookupError as e:
+            return {"error": str(e), "code": 404}
 
     @tool
     def update_role(self, role_name: str, description: Optional[str] = None,
                     max_session_duration: Optional[int] = None) -> dict:
-        """Update description or max_session_duration of a role.
+        """Updates mutable fields of a Role.
 
         Args:
-            role_name: Role to update.
-            description: New description (max 1000 chars).
-            max_session_duration: New max session duration (3600-43200).
+            role_name: Name of the role.
+            description: New description, 0-1000 chars.
+            max_session_duration: New session duration, 3600-43200.
 
         Returns:
-            The updated Role object.
+            Updated Role object.
         """
-        role = _find_role(self.config.roles, role_name)
-        if not role:
-            raise ValueError(f"NoSuchEntity: Role {role_name} not found")
+        try:
+            role = self._get_role(role_name)
+        except LookupError as e:
+            return {"error": str(e), "code": 404}
 
         if description is not None:
             if len(description) > 1000:
-                raise ValueError("Description must be at most 1000 characters")
+                return {"error": "InvalidInput: description must be 0-1000 chars", "code": 400}
             role.description = description
 
         if max_session_duration is not None:
             if max_session_duration < 3600 or max_session_duration > 43200:
-                raise ValueError("max_session_duration must be between 3600 and 43200")
+                return {"error": "InvalidInput: max_session_duration must be 3600-43200", "code": 400}
             role.max_session_duration = max_session_duration
 
-        return role.to_api_dict()
+        return role.model_dump()
 
     @tool
     def update_assume_role_policy(self, role_name: str, policy_document: str) -> dict:
-        """Replace the trust policy of an existing role.
+        """Replaces the trust policy of a Role.
 
         Args:
-            role_name: Target role.
-            policy_document: New JSON trust policy.
+            role_name: Name of the role.
+            policy_document: New trust policy JSON.
 
         Returns:
-            A confirmatory dict.
+            Success dict.
         """
-        role = _find_role(self.config.roles, role_name)
-        if not role:
-            raise ValueError(f"NoSuchEntity: Role {role_name} not found")
-
         try:
-            trust_json = json.loads(policy_document)
-        except json.JSONDecodeError:
-            raise ValueError("policy_document must be valid JSON")
+            role = self._get_role(role_name)
+        except LookupError as e:
+            return {"error": str(e), "code": 404}
 
-        if not isinstance(trust_json, dict) or "Statement" not in trust_json:
-            raise ValueError("policy_document must contain a Statement")
+        doc_err = _validate_policy_document(policy_document)
+        if doc_err:
+            return {"error": doc_err, "code": 400}
 
-        statements = trust_json.get("Statement", [])
-        if not isinstance(statements, list):
-            statements = [statements]
+        princ_err = _validate_has_principal(policy_document)
+        if princ_err:
+            return {"error": princ_err, "code": 400}
 
-        has_principal = False
-        for stmt in statements:
-            if isinstance(stmt, dict) and "Principal" in stmt:
-                has_principal = True
-                break
-        if not has_principal:
-            raise ValueError("policy_document must contain a Principal element")
+        if len(policy_document) > 131072:
+            return {"error": "LimitExceeded: policy document too large", "code": 409}
 
         role.assume_role_policy_document = policy_document
-        return {"role_name": role_name, "status": "updated"}
+        return {"success": True, "role_name": role_name}
 
     @tool
     def delete_role(self, role_name: str) -> dict:
-        """Delete a role.
+        """Deletes a Role.
+
+        Precondition: role has no inline policies, attached managed policies,
+        or permissions boundary.
 
         Args:
-            role_name: Role to delete.
+            role_name: Name of the role to delete.
 
         Returns:
-            A confirmatory dict {deleted: true, role_name: ...}.
+            Confirmation dict.
         """
-        role = _find_role(self.config.roles, role_name)
-        if not role:
-            raise ValueError(f"NoSuchEntity: Role {role_name} not found")
+        try:
+            role = self._get_role(role_name)
+        except LookupError as e:
+            return {"error": str(e), "code": 404}
 
-        # Check for conflicts
-        attached = self._get_role_policy_arns(role.role_name)
-        if attached:
-            raise ValueError(f"DeleteConflict: Role {role_name} still has {len(attached)} attached managed polic(ies)")
+        norm = _normalize_name(role_name)
 
-        inline = self._get_inline_policies("role", role.role_name)
-        if inline:
-            raise ValueError(f"DeleteConflict: Role {role_name} still has {len(inline)} inline polic(ies)")
+        # Check inline policies
+        for ip in self.config.inline_policies:
+            if ip.parent_type == "role" and _normalize_name(ip.parent_name) == norm:
+                return {"error": "DeleteConflict: role has inline policies", "code": 409}
 
-        if role.permissions_boundary is not None:
-            raise ValueError(f"DeleteConflict: Role {role_name} still has a permissions boundary")
+        # Check attached managed policies
+        if self.config.role_attached_policies.get(norm, []):
+            return {"error": "DeleteConflict: role has attached managed policies", "code": 409}
 
-        del self.config.roles[role.role_id]
-        key = self._get_inline_policy_key("role", role.role_name)
-        if key in self.config.inline_policies:
-            del self.config.inline_policies[key]
-        if role.role_name in self.config.role_policies:
-            del self.config.role_policies[role.role_name]
-        if role.role_name in self.config.role_boundaries:
-            del self.config.role_boundaries[role.role_name]
+        # Check permissions boundary
+        if role.permissions_boundary:
+            try:
+                bp = self._get_policy_by_arn(role.permissions_boundary.policy_arn)
+                bp.permissions_boundary_usage_count = max(0, bp.permissions_boundary_usage_count - 1)
+            except LookupError:
+                pass
+            return {"error": "DeleteConflict: role has a permissions boundary", "code": 409}
+
+        del self.config.roles[norm]
+        if norm in self.config.role_attached_policies:
+            del self.config.role_attached_policies[norm]
 
         return {"deleted": True, "role_name": role_name}
 
     @tool
     def list_roles(self, path_prefix: str = "/", max_items: int = 100,
                    marker: Optional[str] = None) -> dict:
-        """List all roles with optional path prefix and pagination.
+        """Lists Roles with optional path_prefix filter.
 
         Args:
-            path_prefix: Filter by path prefix.
-            max_items: Max results per page (1-1000).
+            path_prefix: Filter roles whose path starts with this prefix.
+            max_items: Max items per page.
             marker: Pagination marker.
 
         Returns:
-            Dict with roles list, is_truncated, and marker.
+            Dict with roles list, is_truncated, marker.
         """
-        max_items = max(1, min(1000, max_items))
-
-        filtered = [r for r in self.config.roles.values()
-                    if _match_path_prefix(r.path, path_prefix)]
-        sorted_roles = sorted(filtered, key=lambda r: r.create_date)
-
-        result = _paginate(sorted_roles, marker, max_items)
-
+        roles = [r for r in self.config.roles.values() if r.path.startswith(path_prefix)]
+        roles_sorted = sorted(roles, key=lambda r: r.role_name.lower())
+        result = self._paginate(roles_sorted, max_items, marker)
         return {
-            "roles": [r.to_api_dict() for r in result["items"]],
+            "roles": [r.model_dump() for r in result["items"]],
             "is_truncated": result["is_truncated"],
-            "marker": result["marker"],
+            "marker": result["marker"]
         }
 
-    # ------------------------------------------------------------------
-    # Managed Policy tools
-    # ------------------------------------------------------------------
+    # ==================================================================
+    # Managed Policy Management
+    # ==================================================================
 
     @tool
-    def create_policy(self, policy_name: str, policy_document: str, path: str = "/",
-                      description: str = "", tags: Optional[list] = None) -> dict:
-        """Create a new managed policy with default version v1.
+    def create_policy(self, policy_name: str, policy_document: str,
+                      path: str = "/", description: str = "",
+                      tags: Optional[list] = None) -> dict:
+        """Creates a new ManagedPolicy.
 
         Args:
-            policy_name: Friendly name (1-128 chars).
-            policy_document: JSON policy document (max 6144 effective chars).
-            path: Path in IAM namespace.
-            description: Immutable human-readable description (max 1000 chars).
-            tags: Up to 50 key-value pairs.
+            policy_name: Friendly name, 1-128 chars.
+            policy_document: JSON policy document.
+            path: Hierarchical path, default '/'.
+            description: Immutable description, 0-1000 chars.
+            tags: List of {'key','value'} pairs, max 50.
 
         Returns:
-            The ManagedPolicy object.
+            The created ManagedPolicy object.
         """
-        if tags is None:
-            tags = []
-
-        _validate_name(policy_name, 128, "Policy name")
-        path = _validate_iam_path(path)
-
-        if len(description) > 1000:
-            raise ValueError("Description must be at most 1000 characters")
+        name_err = _validate_name(policy_name, 128, "policy_name")
+        if name_err:
+            return {"error": name_err, "code": 400}
 
         # Check case-insensitive uniqueness
-        existing = _find_policy_by_name(self.config.policies, policy_name)
+        existing = self._get_policy_by_name(policy_name)
         if existing:
-            raise ValueError(f"EntityAlreadyExists: Policy {policy_name} already exists")
+            return {"error": f"EntityAlreadyExists: policy {policy_name} already exists", "code": 409}
 
+        path_err = _validate_path(path)
+        if path_err:
+            return {"error": path_err, "code": 400}
+
+        if len(description) > 1000:
+            return {"error": "InvalidInput: description must be 0-1000 chars", "code": 400}
+
+        tags_list = tags or []
+        tag_err = _validate_tags(tags_list)
+        if tag_err:
+            return {"error": tag_err, "code": 400}
+
+        # Validate policy document
+        doc_err = _validate_policy_document(policy_document)
+        if doc_err:
+            return {"error": doc_err, "code": 400}
+
+        # Check effective length (G18)
+        if _effective_len(policy_document) > 6144:
+            return {"error": "MalformedPolicyDocument: effective size exceeds 6144 characters", "code": 400}
+
+        # Check quota
         if len(self.config.policies) >= 1500:
-            raise ValueError("LimitExceeded: Cannot exceed 1500 managed policies")
+            return {"error": "LimitExceeded: policy quota (1500) exceeded", "code": 409}
 
-        # Validate document
-        parsed = _validate_json_policy(policy_document)
+        c = self._next_counter()
+        pid = _make_id("ANPA", c)
+        arn = _make_arn(self.config.account_id, "policy", path, policy_name)
+        now = self._now()
 
-        # Check effective character count
-        if _effective_chars(policy_document) > 6144:
-            raise ValueError(f"Policy document exceeds 6144 effective characters (got {_effective_chars(policy_document)})")
+        tag_models = [Tag(key=t["key"], value=t["value"]) for t in tags_list]
 
-        tag_objects = self._validate_tags(tags, 50)
-
-        policy_id = _generate_id("ANPA")
-        arn = _build_entity_arn(self.config.account_id, "policy", policy_name, path)
-        now = _now()
-
-        policy = ManagedPolicyData(
-            policy_id=policy_id,
+        policy = ManagedPolicy(
+            policy_id=pid,
             policy_name=policy_name,
             path=path,
             arn=arn,
@@ -1916,1389 +1965,1784 @@ class IAManager:
             default_version_id="v1",
             create_date=now,
             update_date=now,
-            tags=tag_objects,
+            tags=tag_models,
+            versions=[PolicyVersion(
+                version_id="v1",
+                document=policy_document,
+                is_default_version=True,
+                create_date=now
+            )]
         )
 
         self.config.policies[arn] = policy
-
-        # Create version v1
-        version = PolicyVersionData(
-            policy_id=policy_id,
-            version_id="v1",
-            document=policy_document,
-            is_default_version=True,
-            create_date=now,
-        )
-        self.config.policy_versions[arn] = [version]
-
-        return policy.to_api_dict()
+        return policy.model_dump()
 
     @tool
     def get_policy(self, policy_arn: str) -> dict:
-        """Return the ManagedPolicy object (excluding the full document text) for the given ARN.
+        """Retrieves a ManagedPolicy by policy_arn (without document).
 
         Args:
-            policy_arn: ARN of the managed policy.
+            policy_arn: ARN of the policy.
 
         Returns:
-            The ManagedPolicy object.
+            ManagedPolicy object.
         """
-        policy = _find_policy_by_arn(self.config.policies, policy_arn)
-        if not policy:
-            raise ValueError(f"NoSuchEntity: Policy {policy_arn} not found")
-        return policy.to_api_dict()
+        try:
+            pol = self._get_policy_by_arn(policy_arn)
+            d = pol.model_dump()
+            d.pop("versions", None)
+            return d
+        except LookupError as e:
+            return {"error": str(e), "code": 404}
 
     @tool
     def list_policies(self, scope: str = "All", only_attached: bool = False,
-                      path_prefix: Optional[str] = None, max_items: int = 100,
+                      path_prefix: str = "/", max_items: int = 100,
                       marker: Optional[str] = None) -> dict:
-        """List managed policies.
+        """Lists ManagedPolicies.
 
         Args:
-            scope: 'All' or 'Local'.
-            only_attached: Return only attached policies.
+            scope: 'All' (includes AWS managed) or 'Local' (customer only).
+            only_attached: If true, only return attached policies.
             path_prefix: Filter by path prefix.
-            max_items: Max results per page.
+            max_items: Max items per page.
             marker: Pagination marker.
 
         Returns:
-            Dict with policies list, is_truncated, and marker.
+            Dict with policies list, is_truncated, marker.
         """
-        max_items = max(1, min(1000, max_items))
+        policies = []
 
-        filtered = []
-        for p in self.config.policies.values():
-            if only_attached and p.attachment_count == 0:
-                continue
-            if path_prefix and not _match_path_prefix(p.path, path_prefix):
-                continue
-            filtered.append(p)
+        if scope in ("All",):
+            for arn, pol in self.config.aws_policies.items():
+                if pol.path.startswith(path_prefix):
+                    if not only_attached or pol.attachment_count > 0:
+                        d = pol.model_dump()
+                        d.pop("versions", None)
+                        policies.append(d)
 
-        sorted_policies = sorted(filtered, key=lambda p: p.create_date)
-        result = _paginate(sorted_policies, marker, max_items)
+        for arn, pol in self.config.policies.items():
+            if pol.path.startswith(path_prefix):
+                if not only_attached or pol.attachment_count > 0:
+                    d = pol.model_dump()
+                    d.pop("versions", None)
+                    policies.append(d)
 
+        policies_sorted = sorted(policies, key=lambda p: (p["arn"],))
+        result = self._paginate(policies_sorted, max_items, marker)
         return {
-            "policies": [p.to_api_dict() for p in result["items"]],
+            "policies": result["items"],
             "is_truncated": result["is_truncated"],
-            "marker": result["marker"],
+            "marker": result["marker"]
         }
 
     @tool
     def delete_policy(self, policy_arn: str) -> dict:
-        """Delete a managed policy.
+        """Deletes a ManagedPolicy.
+
+        Precondition: attachment_count == 0, permissions_boundary_usage_count == 0,
+        and only one version.
 
         Args:
-            policy_arn: ARN of policy to delete.
+            policy_arn: ARN of the policy to delete.
 
         Returns:
-            A confirmatory dict {deleted: true, policy_arn: ...}.
+            Confirmation dict.
         """
-        policy = _find_policy_by_arn(self.config.policies, policy_arn)
-        if not policy:
-            raise ValueError(f"NoSuchEntity: Policy {policy_arn} not found")
+        try:
+            pol = self._get_policy_by_arn(policy_arn)
+        except LookupError as e:
+            return {"error": str(e), "code": 404}
 
-        if policy.attachment_count > 0:
-            raise ValueError(f"DeleteConflict: Policy {policy_arn} is attached to {policy.attachment_count} entit(ies)")
+        # G13: Check attachments
+        if pol.attachment_count > 0:
+            return {"error": "DeleteConflict: policy has attachments", "code": 409}
 
-        if policy.permissions_boundary_usage_count > 0:
-            raise ValueError(f"DeleteConflict: Policy {policy_arn} is used as permissions boundary by {policy.permissions_boundary_usage_count} entit(ies)")
+        # G14: Check boundary usage
+        if pol.permissions_boundary_usage_count > 0:
+            return {"error": "DeleteConflict: policy is used as permissions boundary", "code": 409}
 
-        # Check version count - only allowed if 1 version (or less)
-        versions = self.config.policy_versions.get(policy_arn, [])
-        if len(versions) > 1:
-            raise ValueError(f"DeleteConflict: Policy {policy_arn} has {len(versions)} versions (only the default allowed)")
+        # G15: Check version count
+        if len(pol.versions) > 1:
+            return {"error": "DeleteConflict: policy has more than one version", "code": 409}
+
+        # Check if AWS managed
+        if policy_arn in self.config.aws_policies:
+            return {"error": "DeleteConflict: cannot delete AWS managed policy", "code": 409}
 
         del self.config.policies[policy_arn]
-        if policy_arn in self.config.policy_versions:
-            del self.config.policy_versions[policy_arn]
-
         return {"deleted": True, "policy_arn": policy_arn}
 
     @tool
     def create_policy_version(self, policy_arn: str, policy_document: str,
                               set_as_default: bool = False) -> dict:
-        """Create a new version of an existing managed policy.
+        """Creates a new version of a ManagedPolicy.
 
         Args:
-            policy_arn: ARN of the managed policy.
+            policy_arn: ARN of the policy.
             policy_document: JSON policy document for the new version.
-            set_as_default: Make this version the default.
+            set_as_default: Whether to make this the default version.
 
         Returns:
-            The PolicyVersion object.
+            The created PolicyVersion object.
         """
-        policy = _find_policy_by_arn(self.config.policies, policy_arn)
-        if not policy:
-            raise ValueError(f"NoSuchEntity: Policy {policy_arn} not found")
+        try:
+            pol = self._get_policy_by_arn(policy_arn)
+        except LookupError as e:
+            return {"error": str(e), "code": 404}
+
+        # Check if AWS managed
+        if policy_arn in self.config.aws_policies:
+            return {"error": "DeleteConflict: cannot modify AWS managed policy", "code": 409}
 
         # Validate document
-        _validate_json_policy(policy_document)
+        doc_err = _validate_policy_document(policy_document)
+        if doc_err:
+            return {"error": doc_err, "code": 400}
 
-        if _effective_chars(policy_document) > 6144:
-            raise ValueError(f"Policy document exceeds 6144 effective characters")
+        if _effective_len(policy_document) > 6144:
+            return {"error": "MalformedPolicyDocument: effective size exceeds 6144 characters", "code": 400}
 
-        versions = self.config.policy_versions.get(policy_arn, [])
-        if len(versions) >= 5:
-            raise ValueError(f"LimitExceeded: Policy {policy_arn} already has 5 versions. Delete a non-default version first.")
+        # G11: Check version limit
+        if len(pol.versions) >= 5:
+            return {"error": "LimitExceeded: policy already has 5 versions", "code": 409}
 
-        # Determine next version ID
-        existing_ids = [v.version_id for v in versions]
-        next_num = 1
-        for v in versions:
-            try:
-                num = int(v.version_id[1:])
-                next_num = max(next_num, num + 1)
-            except (ValueError, IndexError):
-                pass
-        version_id = f"v{next_num}"
+        # Generate version ID
+        existing_ids = [v.version_id for v in pol.versions]
+        vnum = 1
+        while f"v{vnum}" in existing_ids:
+            vnum += 1
+        version_id = f"v{vnum}"
 
-        now = _now()
-
-        new_version = PolicyVersionData(
-            policy_id=policy.policy_id,
+        now = self._now()
+        version = PolicyVersion(
             version_id=version_id,
             document=policy_document,
             is_default_version=set_as_default,
-            create_date=now,
+            create_date=now
         )
 
+        pol.versions.append(version)
+
         if set_as_default:
-            # Unset all other versions
-            for v in versions:
+            # Unset old default
+            for v in pol.versions:
                 v.is_default_version = False
-            policy.policy_document = policy_document
-            policy.default_version_id = version_id
+            version.is_default_version = True
+            pol.default_version_id = version_id
+            pol.policy_document = policy_document
 
-        versions.append(new_version)
-        self.config.policy_versions[policy_arn] = versions
-        policy.update_date = now
-
-        return {
-            "policy_id": policy.policy_id,
-            "version_id": version_id,
-            "document": policy_document,
-            "is_default_version": set_as_default,
-            "create_date": now,
-        }
+        pol.update_date = now
+        return version.model_dump()
 
     @tool
     def get_policy_version(self, policy_arn: str, version_id: str) -> dict:
-        """Return a specific PolicyVersion (including the full document).
+        """Retrieves a specific PolicyVersion.
 
         Args:
-            policy_arn: ARN of the managed policy.
-            version_id: Version identifier (e.g. 'v2').
+            policy_arn: ARN of the policy.
+            version_id: Version identifier (e.g., 'v1').
 
         Returns:
             The PolicyVersion object.
         """
-        policy = _find_policy_by_arn(self.config.policies, policy_arn)
-        if not policy:
-            raise ValueError(f"NoSuchEntity: Policy {policy_arn} not found")
+        try:
+            pol = self._get_policy_by_arn(policy_arn)
+        except LookupError as e:
+            return {"error": str(e), "code": 404}
 
-        versions = self.config.policy_versions.get(policy_arn, [])
-        for v in versions:
+        for v in pol.versions:
             if v.version_id == version_id:
-                return {
-                    "policy_id": v.policy_id,
-                    "version_id": v.version_id,
-                    "document": v.document,
-                    "is_default_version": v.is_default_version,
-                    "create_date": v.create_date,
-                }
+                return v.model_dump()
 
-        raise ValueError(f"NoSuchEntity: Version {version_id} not found for policy {policy_arn}")
+        return {"error": f"NoSuchEntity: version {version_id} not found for policy {policy_arn}", "code": 404}
 
     @tool
     def list_policy_versions(self, policy_arn: str, max_items: int = 100,
                              marker: Optional[str] = None) -> dict:
-        """Return all versions of a managed policy, with pagination.
+        """Lists all versions of a ManagedPolicy.
 
         Args:
-            policy_arn: ARN of the managed policy.
-            max_items: Max results per page.
+            policy_arn: ARN of the policy.
+            max_items: Max items per page.
             marker: Pagination marker.
 
         Returns:
-            Dict with versions list, is_truncated, and marker.
+            Dict with versions list, is_truncated, marker.
         """
-        policy = _find_policy_by_arn(self.config.policies, policy_arn)
-        if not policy:
-            raise ValueError(f"NoSuchEntity: Policy {policy_arn} not found")
+        try:
+            pol = self._get_policy_by_arn(policy_arn)
+        except LookupError as e:
+            return {"error": str(e), "code": 404}
 
-        max_items = max(1, min(1000, max_items))
-
-        versions = self.config.policy_versions.get(policy_arn, [])
-        result = _paginate(versions, marker, max_items)
-
+        versions_sorted = sorted(pol.versions, key=lambda v: v.version_id)
+        result = self._paginate(versions_sorted, max_items, marker)
         return {
-            "versions": [
-                {
-                    "policy_id": v.policy_id,
-                    "version_id": v.version_id,
-                    "is_default_version": v.is_default_version,
-                    "create_date": v.create_date,
-                }
-                for v in result["items"]
-            ],
+            "versions": [v.model_dump() for v in result["items"]],
             "is_truncated": result["is_truncated"],
-            "marker": result["marker"],
+            "marker": result["marker"]
         }
 
     @tool
     def delete_policy_version(self, policy_arn: str, version_id: str) -> dict:
-        """Delete a non-default policy version.
+        """Deletes a non-default version of a ManagedPolicy.
 
         Args:
-            policy_arn: ARN of the managed policy.
-            version_id: Version to delete (must not be default).
+            policy_arn: ARN of the policy.
+            version_id: Version to delete.
 
         Returns:
-            A confirmatory dict.
+            Confirmation dict.
         """
-        policy = _find_policy_by_arn(self.config.policies, policy_arn)
-        if not policy:
-            raise ValueError(f"NoSuchEntity: Policy {policy_arn} not found")
+        try:
+            pol = self._get_policy_by_arn(policy_arn)
+        except LookupError as e:
+            return {"error": str(e), "code": 404}
 
-        versions = self.config.policy_versions.get(policy_arn, [])
-        target = None
-        for v in versions:
+        if policy_arn in self.config.aws_policies:
+            return {"error": "DeleteConflict: cannot modify AWS managed policy", "code": 409}
+
+        found = None
+        for v in pol.versions:
             if v.version_id == version_id:
-                target = v
+                found = v
                 break
 
-        if not target:
-            raise ValueError(f"NoSuchEntity: Version {version_id} not found for policy {policy_arn}")
+        if not found:
+            return {"error": f"NoSuchEntity: version {version_id} not found", "code": 404}
 
-        if target.is_default_version:
-            raise ValueError(f"DeleteConflict: Cannot delete the default version {version_id}. Use set_default_policy_version first.")
+        # G12/G27: Can't delete default version
+        if found.is_default_version:
+            return {"error": "DeleteConflict: cannot delete the default version", "code": 409}
 
-        versions.remove(target)
-        self.config.policy_versions[policy_arn] = versions
-
+        pol.versions.remove(found)
+        pol.update_date = self._now()
         return {"deleted": True, "policy_arn": policy_arn, "version_id": version_id}
 
     @tool
     def set_default_policy_version(self, policy_arn: str, version_id: str) -> dict:
-        """Promote an existing version to be the default (active) version of a managed policy.
+        """Sets an existing version as the default version of a ManagedPolicy.
 
         Args:
-            policy_arn: ARN of the managed policy.
-            version_id: Version to promote.
+            policy_arn: ARN of the policy.
+            version_id: Version to set as default.
 
         Returns:
-            A confirmatory dict.
+            Confirmation dict.
         """
-        policy = _find_policy_by_arn(self.config.policies, policy_arn)
-        if not policy:
-            raise ValueError(f"NoSuchEntity: Policy {policy_arn} not found")
+        try:
+            pol = self._get_policy_by_arn(policy_arn)
+        except LookupError as e:
+            return {"error": str(e), "code": 404}
 
-        versions = self.config.policy_versions.get(policy_arn, [])
-        target = None
-        for v in versions:
+        if policy_arn in self.config.aws_policies:
+            return {"error": "DeleteConflict: cannot modify AWS managed policy", "code": 409}
+
+        found = None
+        for v in pol.versions:
             if v.version_id == version_id:
-                target = v
+                found = v
                 break
 
-        if not target:
-            raise ValueError(f"NoSuchEntity: Version {version_id} not found for policy {policy_arn}")
+        if not found:
+            # G28
+            return {"error": f"NoSuchEntity: version {version_id} not found", "code": 404}
 
-        # Unset all versions
-        for v in versions:
+        for v in pol.versions:
             v.is_default_version = False
+        found.is_default_version = True
+        pol.default_version_id = version_id
+        pol.policy_document = found.document
+        pol.update_date = self._now()
 
-        target.is_default_version = True
-        policy.policy_document = target.document
-        policy.default_version_id = version_id
-        policy.update_date = _now()
+        return {"policy_arn": policy_arn, "default_version_id": version_id}
 
-        return {"policy_arn": policy_arn, "version_id": version_id, "status": "default_set"}
-
-    # ------------------------------------------------------------------
-    # Policy attachment tools
-    # ------------------------------------------------------------------
+    # ==================================================================
+    # Policy Attachment
+    # ==================================================================
 
     @tool
     def attach_user_policy(self, user_name: str, policy_arn: str) -> dict:
-        """Attach a managed policy to a user.
+        """Attaches a managed policy to a User.
 
         Args:
-            user_name: Target user.
-            policy_arn: ARN of the managed policy.
+            user_name: Name of the user.
+            policy_arn: ARN of the policy.
 
         Returns:
-            A confirmatory dict.
+            Success dict.
         """
-        user = _find_user(self.config.users, user_name)
-        if not user:
-            raise ValueError(f"NoSuchEntity: User {user_name} not found")
+        try:
+            user = self._get_user(user_name)
+        except LookupError as e:
+            return {"error": str(e), "code": 404}
 
-        self._attach_policy_to_entity("user", user.user_name, policy_arn, 10)
-        return {"user_name": user_name, "policy_arn": policy_arn, "status": "attached"}
+        try:
+            pol = self._get_policy_by_arn(policy_arn)
+        except LookupError as e:
+            return {"error": str(e), "code": 404}
+
+        if not pol.is_attachable:
+            return {"error": "InvalidInput: policy is not attachable", "code": 400}
+
+        unorm = _normalize_name(user_name)
+
+        # G2: Check quota (max 10 per user default)
+        attached = self.config.user_attached_policies.get(unorm, [])
+        if policy_arn in attached:
+            return {"error": "EntityAlreadyExists: policy already attached", "code": 409}
+
+        if len(attached) >= 10:
+            return {"error": "LimitExceeded: user already has 10 attached policies", "code": 409}
+
+        self.config.user_attached_policies.setdefault(unorm, []).append(policy_arn)
+        pol.attachment_count += 1
+        return {"success": True, "user_name": user_name, "policy_arn": policy_arn}
 
     @tool
     def detach_user_policy(self, user_name: str, policy_arn: str) -> dict:
-        """Detach a managed policy from a user.
+        """Detaches a managed policy from a User.
 
         Args:
-            user_name: Target user.
-            policy_arn: ARN of the managed policy.
+            user_name: Name of the user.
+            policy_arn: ARN of the policy.
 
         Returns:
-            A confirmatory dict.
+            Success dict.
         """
-        user = _find_user(self.config.users, user_name)
-        if not user:
-            raise ValueError(f"NoSuchEntity: User {user_name} not found")
+        try:
+            user = self._get_user(user_name)
+        except LookupError as e:
+            return {"error": str(e), "code": 404}
 
-        self._detach_policy_from_entity("user", user.user_name, policy_arn)
-        return {"user_name": user_name, "policy_arn": policy_arn, "status": "detached"}
+        unorm = _normalize_name(user_name)
+        attached = self.config.user_attached_policies.get(unorm, [])
+
+        # G26: Check if attached
+        if policy_arn not in attached:
+            return {"error": f"NoSuchEntity: policy {policy_arn} not attached to user {user_name}", "code": 404}
+
+        attached.remove(policy_arn)
+        try:
+            pol = self._get_policy_by_arn(policy_arn)
+            pol.attachment_count = max(0, pol.attachment_count - 1)
+        except LookupError:
+            pass
+
+        return {"success": True, "user_name": user_name, "policy_arn": policy_arn}
+
+    @tool
+    def list_attached_user_policies(self, user_name: str, max_items: int = 100,
+                                    marker: Optional[str] = None) -> dict:
+        """Lists managed policies attached to a User.
+
+        Args:
+            user_name: Name of the user.
+            max_items: Max items per page.
+            marker: Pagination marker.
+
+        Returns:
+            Dict with attached_policies list.
+        """
+        try:
+            user = self._get_user(user_name)
+        except LookupError as e:
+            return {"error": str(e), "code": 404}
+
+        unorm = _normalize_name(user_name)
+        policies = []
+        for arn in self.config.user_attached_policies.get(unorm, []):
+            try:
+                pol = self._get_policy_by_arn(arn)
+                policies.append({"policy_arn": arn, "policy_name": pol.policy_name})
+            except LookupError:
+                pass
+
+        result = self._paginate(policies, max_items, marker)
+        return {
+            "attached_policies": result["items"],
+            "is_truncated": result["is_truncated"],
+            "marker": result["marker"]
+        }
 
     @tool
     def attach_group_policy(self, group_name: str, policy_arn: str) -> dict:
-        """Attach a managed policy to a group.
+        """Attaches a managed policy to a Group.
 
         Args:
-            group_name: Target group.
-            policy_arn: ARN of the managed policy.
+            group_name: Name of the group.
+            policy_arn: ARN of the policy.
 
         Returns:
-            A confirmatory dict.
+            Success dict.
         """
-        group = _find_group(self.config.groups, group_name)
-        if not group:
-            raise ValueError(f"NoSuchEntity: Group {group_name} not found")
+        try:
+            group = self._get_group(group_name)
+        except LookupError as e:
+            return {"error": str(e), "code": 404}
 
-        self._attach_policy_to_entity("group", group.group_name, policy_arn, 10)
-        return {"group_name": group_name, "policy_arn": policy_arn, "status": "attached"}
+        try:
+            pol = self._get_policy_by_arn(policy_arn)
+        except LookupError as e:
+            return {"error": str(e), "code": 404}
+
+        if not pol.is_attachable:
+            return {"error": "InvalidInput: policy is not attachable", "code": 400}
+
+        gnorm = _normalize_name(group_name)
+        attached = self.config.group_attached_policies.get(gnorm, [])
+
+        if policy_arn in attached:
+            return {"error": "EntityAlreadyExists: policy already attached", "code": 409}
+
+        if len(attached) >= 10:
+            return {"error": "LimitExceeded: group already has 10 attached policies", "code": 409}
+
+        self.config.group_attached_policies.setdefault(gnorm, []).append(policy_arn)
+        pol.attachment_count += 1
+        return {"success": True, "group_name": group_name, "policy_arn": policy_arn}
 
     @tool
     def detach_group_policy(self, group_name: str, policy_arn: str) -> dict:
-        """Detach a managed policy from a group.
+        """Detaches a managed policy from a Group.
 
         Args:
-            group_name: Target group.
-            policy_arn: ARN of the managed policy.
+            group_name: Name of the group.
+            policy_arn: ARN of the policy.
 
         Returns:
-            A confirmatory dict.
+            Success dict.
         """
-        group = _find_group(self.config.groups, group_name)
-        if not group:
-            raise ValueError(f"NoSuchEntity: Group {group_name} not found")
+        try:
+            group = self._get_group(group_name)
+        except LookupError as e:
+            return {"error": str(e), "code": 404}
 
-        self._detach_policy_from_entity("group", group.group_name, policy_arn)
-        return {"group_name": group_name, "policy_arn": policy_arn, "status": "detached"}
+        gnorm = _normalize_name(group_name)
+        attached = self.config.group_attached_policies.get(gnorm, [])
+
+        if policy_arn not in attached:
+            return {"error": f"NoSuchEntity: policy {policy_arn} not attached to group {group_name}", "code": 404}
+
+        attached.remove(policy_arn)
+        try:
+            pol = self._get_policy_by_arn(policy_arn)
+            pol.attachment_count = max(0, pol.attachment_count - 1)
+        except LookupError:
+            pass
+
+        return {"success": True, "group_name": group_name, "policy_arn": policy_arn}
+
+    @tool
+    def list_attached_group_policies(self, group_name: str, max_items: int = 100,
+                                     marker: Optional[str] = None) -> dict:
+        """Lists managed policies attached to a Group.
+
+        Args:
+            group_name: Name of the group.
+            max_items: Max items per page.
+            marker: Pagination marker.
+
+        Returns:
+            Dict with attached_policies list.
+        """
+        try:
+            group = self._get_group(group_name)
+        except LookupError as e:
+            return {"error": str(e), "code": 404}
+
+        gnorm = _normalize_name(group_name)
+        policies = []
+        for arn in self.config.group_attached_policies.get(gnorm, []):
+            try:
+                pol = self._get_policy_by_arn(arn)
+                policies.append({"policy_arn": arn, "policy_name": pol.policy_name})
+            except LookupError:
+                pass
+
+        result = self._paginate(policies, max_items, marker)
+        return {
+            "attached_policies": result["items"],
+            "is_truncated": result["is_truncated"],
+            "marker": result["marker"]
+        }
 
     @tool
     def attach_role_policy(self, role_name: str, policy_arn: str) -> dict:
-        """Attach a managed policy to a role.
+        """Attaches a managed policy to a Role.
 
         Args:
-            role_name: Target role.
-            policy_arn: ARN of the managed policy.
+            role_name: Name of the role.
+            policy_arn: ARN of the policy.
 
         Returns:
-            A confirmatory dict.
+            Success dict.
         """
-        role = _find_role(self.config.roles, role_name)
-        if not role:
-            raise ValueError(f"NoSuchEntity: Role {role_name} not found")
+        try:
+            role = self._get_role(role_name)
+        except LookupError as e:
+            return {"error": str(e), "code": 404}
 
-        self._attach_policy_to_entity("role", role.role_name, policy_arn, 10)
-        return {"role_name": role_name, "policy_arn": policy_arn, "status": "attached"}
+        try:
+            pol = self._get_policy_by_arn(policy_arn)
+        except LookupError as e:
+            return {"error": str(e), "code": 404}
+
+        if not pol.is_attachable:
+            return {"error": "InvalidInput: policy is not attachable", "code": 400}
+
+        rnorm = _normalize_name(role_name)
+        attached = self.config.role_attached_policies.get(rnorm, [])
+
+        if policy_arn in attached:
+            return {"error": "EntityAlreadyExists: policy already attached", "code": 409}
+
+        if len(attached) >= 10:
+            return {"error": "LimitExceeded: role already has 10 attached policies", "code": 409}
+
+        self.config.role_attached_policies.setdefault(rnorm, []).append(policy_arn)
+        pol.attachment_count += 1
+        return {"success": True, "role_name": role_name, "policy_arn": policy_arn}
 
     @tool
     def detach_role_policy(self, role_name: str, policy_arn: str) -> dict:
-        """Detach a managed policy from a role.
+        """Detaches a managed policy from a Role.
 
         Args:
-            role_name: Target role.
-            policy_arn: ARN of the managed policy.
+            role_name: Name of the role.
+            policy_arn: ARN of the policy.
 
         Returns:
-            A confirmatory dict.
+            Success dict.
         """
-        role = _find_role(self.config.roles, role_name)
-        if not role:
-            raise ValueError(f"NoSuchEntity: Role {role_name} not found")
+        try:
+            role = self._get_role(role_name)
+        except LookupError as e:
+            return {"error": str(e), "code": 404}
 
-        self._detach_policy_from_entity("role", role.role_name, policy_arn)
-        return {"role_name": role_name, "policy_arn": policy_arn, "status": "detached"}
+        rnorm = _normalize_name(role_name)
+        attached = self.config.role_attached_policies.get(rnorm, [])
 
-    # ------------------------------------------------------------------
-    # Inline policy tools
-    # ------------------------------------------------------------------
+        if policy_arn not in attached:
+            return {"error": f"NoSuchEntity: policy {policy_arn} not attached to role {role_name}", "code": 404}
 
-    def _validate_and_put_inline_policy(self, parent_type: str, parent_name: str,
-                                         policy_name: str, policy_document: str,
-                                         size_limit: int) -> dict:
-        """Internal helper for put_user/group/role_policy."""
-        _validate_name(policy_name, 128, "Policy name")
+        attached.remove(policy_arn)
+        try:
+            pol = self._get_policy_by_arn(policy_arn)
+            pol.attachment_count = max(0, pol.attachment_count - 1)
+        except LookupError:
+            pass
 
-        # Validate document
-        _validate_json_policy(policy_document)
+        return {"success": True, "role_name": role_name, "policy_arn": policy_arn}
 
-        if _effective_chars(policy_document) > size_limit:
-            raise ValueError(
-                f"Policy document exceeds {size_limit} effective characters "
-                f"(got {_effective_chars(policy_document)})"
-            )
+    @tool
+    def list_attached_role_policies(self, role_name: str, max_items: int = 100,
+                                    marker: Optional[str] = None) -> dict:
+        """Lists managed policies attached to a Role.
 
-        # Get parent entity
-        if parent_type == "user":
-            parent = _find_user(self.config.users, parent_name)
-        elif parent_type == "group":
-            parent = _find_group(self.config.groups, parent_name)
-        elif parent_type == "role":
-            parent = _find_role(self.config.roles, parent_name)
-        else:
-            raise ValueError(f"Invalid parent_type: {parent_type}")
+        Args:
+            role_name: Name of the role.
+            max_items: Max items per page.
+            marker: Pagination marker.
 
-        if not parent:
-            raise ValueError(f"NoSuchEntity: {parent_type} {parent_name} not found")
+        Returns:
+            Dict with attached_policies list.
+        """
+        try:
+            role = self._get_role(role_name)
+        except LookupError as e:
+            return {"error": str(e), "code": 404}
 
-        inline_policy = InlinePolicyData(
-            policy_name=policy_name,
-            parent_type=parent_type,
-            parent_name=parent.user_name if parent_type == "user" else parent.group_name if parent_type == "group" else parent.role_name,
-            policy_document=policy_document,
-        )
+        rnorm = _normalize_name(role_name)
+        policies = []
+        for arn in self.config.role_attached_policies.get(rnorm, []):
+            try:
+                pol = self._get_policy_by_arn(arn)
+                policies.append({"policy_arn": arn, "policy_name": pol.policy_name})
+            except LookupError:
+                pass
 
-        self._set_inline_policy(parent_type,
-                                parent.user_name if parent_type == "user"
-                                else parent.group_name if parent_type == "group"
-                                else parent.role_name,
-                                inline_policy)
-
+        result = self._paginate(policies, max_items, marker)
         return {
-            "policy_name": policy_name,
-            "parent_type": parent_type,
-            "parent_name": inline_policy.parent_name,
-            "policy_document": policy_document,
+            "attached_policies": result["items"],
+            "is_truncated": result["is_truncated"],
+            "marker": result["marker"]
         }
+
+    # ==================================================================
+    # Inline Policy Management
+    # ==================================================================
 
     @tool
     def put_user_policy(self, user_name: str, policy_name: str, policy_document: str) -> dict:
-        """Create or update an inline policy on a user.
+        """Adds or updates an inline policy on a User.
 
         Args:
-            user_name: Target user.
-            policy_name: Name for this inline policy (unique per user).
+            user_name: Name of the user.
+            policy_name: Name of the inline policy, 1-128 chars.
             policy_document: JSON policy document.
 
         Returns:
-            The InlinePolicy object.
+            Success dict.
         """
-        return self._validate_and_put_inline_policy("user", user_name, policy_name, policy_document, 2048)
+        try:
+            user = self._get_user(user_name)
+        except LookupError as e:
+            return {"error": str(e), "code": 404}
+
+        name_err = _validate_name(policy_name, 128, "policy_name")
+        if name_err:
+            return {"error": name_err, "code": 400}
+
+        doc_err = _validate_policy_document(policy_document)
+        if doc_err:
+            return {"error": doc_err, "code": 400}
+
+        # G19: Check effective length
+        if _effective_len(policy_document) > 2048:
+            return {"error": "LimitExceeded: effective size exceeds 2048 characters for user inline policy", "code": 409}
+
+        unorm = _normalize_name(user_name)
+
+        # Remove existing if present
+        self.config.inline_policies = [
+            ip for ip in self.config.inline_policies
+            if not (ip.parent_type == "user" and _normalize_name(ip.parent_name) == unorm
+                    and ip.policy_name == policy_name)
+        ]
+
+        ip = InlinePolicy(
+            policy_name=policy_name,
+            parent_type="user",
+            parent_name=user_name,
+            policy_document=policy_document
+        )
+        self.config.inline_policies.append(ip)
+        return {"success": True, "user_name": user_name, "policy_name": policy_name}
 
     @tool
     def get_user_policy(self, user_name: str, policy_name: str) -> dict:
-        """Return an InlinePolicy belonging to a user.
+        """Retrieves an inline policy from a User.
 
         Args:
-            user_name: Target user.
+            user_name: Name of the user.
             policy_name: Name of the inline policy.
 
         Returns:
-            The InlinePolicy object.
+            InlinePolicy object.
         """
-        user = _find_user(self.config.users, user_name)
-        if not user:
-            raise ValueError(f"NoSuchEntity: User {user_name} not found")
+        try:
+            user = self._get_user(user_name)
+        except LookupError as e:
+            return {"error": str(e), "code": 404}
 
-        policies = self._get_inline_policies("user", user.user_name)
-        if policy_name not in policies:
-            raise ValueError(f"NoSuchEntity: Inline policy {policy_name} not found for user {user_name}")
+        unorm = _normalize_name(user_name)
+        for ip in self.config.inline_policies:
+            if ip.parent_type == "user" and _normalize_name(ip.parent_name) == unorm and ip.policy_name == policy_name:
+                return ip.model_dump()
 
-        p = policies[policy_name]
-        return {
-            "policy_name": p.policy_name,
-            "parent_type": p.parent_type,
-            "parent_name": p.parent_name,
-            "policy_document": p.policy_document,
-        }
+        return {"error": f"NoSuchEntity: policy {policy_name} not found for user {user_name}", "code": 404}
 
     @tool
     def delete_user_policy(self, user_name: str, policy_name: str) -> dict:
-        """Delete an inline policy from a user.
+        """Deletes an inline policy from a User.
 
         Args:
-            user_name: Target user.
+            user_name: Name of the user.
             policy_name: Name of the inline policy.
 
         Returns:
-            A confirmatory dict.
+            Success dict.
         """
-        user = _find_user(self.config.users, user_name)
-        if not user:
-            raise ValueError(f"NoSuchEntity: User {user_name} not found")
+        try:
+            user = self._get_user(user_name)
+        except LookupError as e:
+            return {"error": str(e), "code": 404}
 
-        if not self._delete_inline_policy("user", user.user_name, policy_name):
-            raise ValueError(f"NoSuchEntity: Inline policy {policy_name} not found for user {user_name}")
+        unorm = _normalize_name(user_name)
+        before = len([ip for ip in self.config.inline_policies
+                      if ip.parent_type == "user" and _normalize_name(ip.parent_name) == unorm
+                      and ip.policy_name == policy_name])
+        self.config.inline_policies = [
+            ip for ip in self.config.inline_policies
+            if not (ip.parent_type == "user" and _normalize_name(ip.parent_name) == unorm
+                    and ip.policy_name == policy_name)
+        ]
 
-        return {"user_name": user_name, "policy_name": policy_name, "status": "deleted"}
+        if before == 0:
+            return {"error": f"NoSuchEntity: policy {policy_name} not found for user {user_name}", "code": 404}
+
+        return {"success": True, "user_name": user_name, "policy_name": policy_name}
+
+    @tool
+    def list_user_policies(self, user_name: str, max_items: int = 100,
+                           marker: Optional[str] = None) -> dict:
+        """Lists names of inline policies on a User.
+
+        Args:
+            user_name: Name of the user.
+            max_items: Max items per page.
+            marker: Pagination marker.
+
+        Returns:
+            Dict with policy_names list.
+        """
+        try:
+            user = self._get_user(user_name)
+        except LookupError as e:
+            return {"error": str(e), "code": 404}
+
+        unorm = _normalize_name(user_name)
+        names = sorted([
+            ip.policy_name for ip in self.config.inline_policies
+            if ip.parent_type == "user" and _normalize_name(ip.parent_name) == unorm
+        ])
+
+        result = self._paginate(names, max_items, marker)
+        return {
+            "policy_names": result["items"],
+            "is_truncated": result["is_truncated"],
+            "marker": result["marker"]
+        }
 
     @tool
     def put_group_policy(self, group_name: str, policy_name: str, policy_document: str) -> dict:
-        """Create or update an inline policy on a group.
+        """Adds or updates an inline policy on a Group.
 
         Args:
-            group_name: Target group.
-            policy_name: Name for this inline policy (unique per group).
+            group_name: Name of the group.
+            policy_name: Name of the inline policy, 1-128 chars.
             policy_document: JSON policy document.
 
         Returns:
-            The InlinePolicy object.
+            Success dict.
         """
-        return self._validate_and_put_inline_policy("group", group_name, policy_name, policy_document, 5120)
+        try:
+            group = self._get_group(group_name)
+        except LookupError as e:
+            return {"error": str(e), "code": 404}
+
+        name_err = _validate_name(policy_name, 128, "policy_name")
+        if name_err:
+            return {"error": name_err, "code": 400}
+
+        doc_err = _validate_policy_document(policy_document)
+        if doc_err:
+            return {"error": doc_err, "code": 400}
+
+        if _effective_len(policy_document) > 5120:
+            return {"error": "LimitExceeded: effective size exceeds 5120 characters for group inline policy", "code": 409}
+
+        gnorm = _normalize_name(group_name)
+
+        self.config.inline_policies = [
+            ip for ip in self.config.inline_policies
+            if not (ip.parent_type == "group" and _normalize_name(ip.parent_name) == gnorm
+                    and ip.policy_name == policy_name)
+        ]
+
+        ip = InlinePolicy(
+            policy_name=policy_name,
+            parent_type="group",
+            parent_name=group_name,
+            policy_document=policy_document
+        )
+        self.config.inline_policies.append(ip)
+        return {"success": True, "group_name": group_name, "policy_name": policy_name}
 
     @tool
     def get_group_policy(self, group_name: str, policy_name: str) -> dict:
-        """Return an InlinePolicy belonging to a group.
+        """Retrieves an inline policy from a Group.
 
         Args:
-            group_name: Target group.
+            group_name: Name of the group.
             policy_name: Name of the inline policy.
 
         Returns:
-            The InlinePolicy object.
+            InlinePolicy object.
         """
-        group = _find_group(self.config.groups, group_name)
-        if not group:
-            raise ValueError(f"NoSuchEntity: Group {group_name} not found")
+        try:
+            group = self._get_group(group_name)
+        except LookupError as e:
+            return {"error": str(e), "code": 404}
 
-        policies = self._get_inline_policies("group", group.group_name)
-        if policy_name not in policies:
-            raise ValueError(f"NoSuchEntity: Inline policy {policy_name} not found for group {group_name}")
+        gnorm = _normalize_name(group_name)
+        for ip in self.config.inline_policies:
+            if ip.parent_type == "group" and _normalize_name(ip.parent_name) == gnorm and ip.policy_name == policy_name:
+                return ip.model_dump()
 
-        p = policies[policy_name]
-        return {
-            "policy_name": p.policy_name,
-            "parent_type": p.parent_type,
-            "parent_name": p.parent_name,
-            "policy_document": p.policy_document,
-        }
+        return {"error": f"NoSuchEntity: policy {policy_name} not found for group {group_name}", "code": 404}
 
     @tool
     def delete_group_policy(self, group_name: str, policy_name: str) -> dict:
-        """Delete an inline policy from a group.
+        """Deletes an inline policy from a Group.
 
         Args:
-            group_name: Target group.
+            group_name: Name of the group.
             policy_name: Name of the inline policy.
 
         Returns:
-            A confirmatory dict.
+            Success dict.
         """
-        group = _find_group(self.config.groups, group_name)
-        if not group:
-            raise ValueError(f"NoSuchEntity: Group {group_name} not found")
+        try:
+            group = self._get_group(group_name)
+        except LookupError as e:
+            return {"error": str(e), "code": 404}
 
-        if not self._delete_inline_policy("group", group.group_name, policy_name):
-            raise ValueError(f"NoSuchEntity: Inline policy {policy_name} not found for group {group_name}")
+        gnorm = _normalize_name(group_name)
+        before = len([ip for ip in self.config.inline_policies
+                      if ip.parent_type == "group" and _normalize_name(ip.parent_name) == gnorm
+                      and ip.policy_name == policy_name])
+        self.config.inline_policies = [
+            ip for ip in self.config.inline_policies
+            if not (ip.parent_type == "group" and _normalize_name(ip.parent_name) == gnorm
+                    and ip.policy_name == policy_name)
+        ]
 
-        return {"group_name": group_name, "policy_name": policy_name, "status": "deleted"}
+        if before == 0:
+            return {"error": f"NoSuchEntity: policy {policy_name} not found for group {group_name}", "code": 404}
+
+        return {"success": True, "group_name": group_name, "policy_name": policy_name}
 
     @tool
-    def put_role_policy(self, role_name: str, policy_name: str, policy_document: str) -> dict:
-        """Create or update an inline policy on a role.
+    def list_group_policies(self, group_name: str, max_items: int = 100,
+                            marker: Optional[str] = None) -> dict:
+        """Lists names of inline policies on a Group.
 
         Args:
-            role_name: Target role.
-            policy_name: Name for this inline policy (unique per role).
-            policy_document: JSON policy document.
+            group_name: Name of the group.
+            max_items: Max items per page.
+            marker: Pagination marker.
 
         Returns:
-            The InlinePolicy object.
+            Dict with policy_names list.
         """
-        return self._validate_and_put_inline_policy("role", role_name, policy_name, policy_document, 10240)
+        try:
+            group = self._get_group(group_name)
+        except LookupError as e:
+            return {"error": str(e), "code": 404}
 
-    @tool
-    def get_role_policy(self, role_name: str, policy_name: str) -> dict:
-        """Return an InlinePolicy belonging to a role.
+        gnorm = _normalize_name(group_name)
+        names = sorted([
+            ip.policy_name for ip in self.config.inline_policies
+            if ip.parent_type == "group" and _normalize_name(ip.parent_name) == gnorm
+        ])
 
-        Args:
-            role_name: Target role.
-            policy_name: Name of the inline policy.
-
-        Returns:
-            The InlinePolicy object.
-        """
-        role = _find_role(self.config.roles, role_name)
-        if not role:
-            raise ValueError(f"NoSuchEntity: Role {role_name} not found")
-
-        policies = self._get_inline_policies("role", role.role_name)
-        if policy_name not in policies:
-            raise ValueError(f"NoSuchEntity: Inline policy {policy_name} not found for role {role_name}")
-
-        p = policies[policy_name]
+        result = self._paginate(names, max_items, marker)
         return {
-            "policy_name": p.policy_name,
-            "parent_type": p.parent_type,
-            "parent_name": p.parent_name,
-            "policy_document": p.policy_document,
+            "policy_names": result["items"],
+            "is_truncated": result["is_truncated"],
+            "marker": result["marker"]
         }
 
     @tool
-    def delete_role_policy(self, role_name: str, policy_name: str) -> dict:
-        """Delete an inline policy from a role.
+    def put_role_policy(self, role_name: str, policy_name: str, policy_document: str) -> dict:
+        """Adds or updates an inline policy on a Role.
 
         Args:
-            role_name: Target role.
+            role_name: Name of the role.
+            policy_name: Name of the inline policy, 1-128 chars.
+            policy_document: JSON policy document.
+
+        Returns:
+            Success dict.
+        """
+        try:
+            role = self._get_role(role_name)
+        except LookupError as e:
+            return {"error": str(e), "code": 404}
+
+        name_err = _validate_name(policy_name, 128, "policy_name")
+        if name_err:
+            return {"error": name_err, "code": 400}
+
+        doc_err = _validate_policy_document(policy_document)
+        if doc_err:
+            return {"error": doc_err, "code": 400}
+
+        if _effective_len(policy_document) > 10240:
+            return {"error": "LimitExceeded: effective size exceeds 10240 characters for role inline policy", "code": 409}
+
+        rnorm = _normalize_name(role_name)
+
+        self.config.inline_policies = [
+            ip for ip in self.config.inline_policies
+            if not (ip.parent_type == "role" and _normalize_name(ip.parent_name) == rnorm
+                    and ip.policy_name == policy_name)
+        ]
+
+        ip = InlinePolicy(
+            policy_name=policy_name,
+            parent_type="role",
+            parent_name=role_name,
+            policy_document=policy_document
+        )
+        self.config.inline_policies.append(ip)
+        return {"success": True, "role_name": role_name, "policy_name": policy_name}
+
+    @tool
+    def get_role_policy(self, role_name: str, policy_name: str) -> dict:
+        """Retrieves an inline policy from a Role.
+
+        Args:
+            role_name: Name of the role.
             policy_name: Name of the inline policy.
 
         Returns:
-            A confirmatory dict.
+            InlinePolicy object.
         """
-        role = _find_role(self.config.roles, role_name)
-        if not role:
-            raise ValueError(f"NoSuchEntity: Role {role_name} not found")
+        try:
+            role = self._get_role(role_name)
+        except LookupError as e:
+            return {"error": str(e), "code": 404}
 
-        if not self._delete_inline_policy("role", role.role_name, policy_name):
-            raise ValueError(f"NoSuchEntity: Inline policy {policy_name} not found for role {role_name}")
+        rnorm = _normalize_name(role_name)
+        for ip in self.config.inline_policies:
+            if ip.parent_type == "role" and _normalize_name(ip.parent_name) == rnorm and ip.policy_name == policy_name:
+                return ip.model_dump()
 
-        return {"role_name": role_name, "policy_name": policy_name, "status": "deleted"}
+        return {"error": f"NoSuchEntity: policy {policy_name} not found for role {role_name}", "code": 404}
 
-    # ------------------------------------------------------------------
-    # Access Key tools
-    # ------------------------------------------------------------------
+    @tool
+    def delete_role_policy(self, role_name: str, policy_name: str) -> dict:
+        """Deletes an inline policy from a Role.
+
+        Args:
+            role_name: Name of the role.
+            policy_name: Name of the inline policy.
+
+        Returns:
+            Success dict.
+        """
+        try:
+            role = self._get_role(role_name)
+        except LookupError as e:
+            return {"error": str(e), "code": 404}
+
+        rnorm = _normalize_name(role_name)
+        before = len([ip for ip in self.config.inline_policies
+                      if ip.parent_type == "role" and _normalize_name(ip.parent_name) == rnorm
+                      and ip.policy_name == policy_name])
+        self.config.inline_policies = [
+            ip for ip in self.config.inline_policies
+            if not (ip.parent_type == "role" and _normalize_name(ip.parent_name) == rnorm
+                    and ip.policy_name == policy_name)
+        ]
+
+        if before == 0:
+            return {"error": f"NoSuchEntity: policy {policy_name} not found for role {role_name}", "code": 404}
+
+        return {"success": True, "role_name": role_name, "policy_name": policy_name}
+
+    @tool
+    def list_role_policies(self, role_name: str, max_items: int = 100,
+                           marker: Optional[str] = None) -> dict:
+        """Lists names of inline policies on a Role.
+
+        Args:
+            role_name: Name of the role.
+            max_items: Max items per page.
+            marker: Pagination marker.
+
+        Returns:
+            Dict with policy_names list.
+        """
+        try:
+            role = self._get_role(role_name)
+        except LookupError as e:
+            return {"error": str(e), "code": 404}
+
+        rnorm = _normalize_name(role_name)
+        names = sorted([
+            ip.policy_name for ip in self.config.inline_policies
+            if ip.parent_type == "role" and _normalize_name(ip.parent_name) == rnorm
+        ])
+
+        result = self._paginate(names, max_items, marker)
+        return {
+            "policy_names": result["items"],
+            "is_truncated": result["is_truncated"],
+            "marker": result["marker"]
+        }
+
+    # ==================================================================
+    # Access Key Management
+    # ==================================================================
 
     @tool
     def create_access_key(self, user_name: str) -> dict:
-        """Create a new access key for a user.
+        """Creates a new access key for a User.
 
         Args:
-            user_name: Owning user.
+            user_name: Name of the user.
 
         Returns:
-            The AccessKey object including the secret_access_key.
+            AccessKey object (includes secret_access_key).
         """
-        user = _find_user(self.config.users, user_name)
-        if not user:
-            raise ValueError(f"NoSuchEntity: User {user_name} not found")
+        try:
+            user = self._get_user(user_name)
+        except LookupError as e:
+            return {"error": str(e), "code": 404}
 
-        # Count existing active keys for this user
-        user_keys = [ak for ak in self.config.access_keys.values()
-                     if ak.user_name.lower() == user_name.lower()]
-        if len(user_keys) >= 2:
-            raise ValueError(f"LimitExceeded: User {user_name} already has {len(user_keys)} access key(s) (max 2)")
+        unorm = _normalize_name(user_name)
+        keys = self.config.access_keys.get(unorm, [])
 
-        access_key_id = _generate_id("AKIA")
-        secret_access_key = uuid.uuid4().hex + uuid.uuid4().hex  # Simulated secret
-        now = _now()
+        # G24: Max 2 keys
+        if len(keys) >= 2:
+            return {"error": "LimitExceeded: user already has 2 access keys", "code": 409}
 
-        ak = AccessKeyData(
-            access_key_id=access_key_id,
-            secret_access_key=secret_access_key,
-            user_name=user.user_name,
+        c = self._next_counter()
+        key_id = _make_id("AKIA", c)
+        secret = _make_id("wJalrXUt", c)[:40] + "SecretKey"
+        now = self._now()
+
+        akey = AccessKey(
+            access_key_id=key_id,
+            secret_access_key=secret,
+            user_name=user_name,
             status="Active",
-            create_date=now,
+            create_date=now
         )
 
-        self.config.access_keys[access_key_id] = ak
-
-        return ak.to_api_dict(include_secret=True)
+        self.config.access_keys.setdefault(unorm, []).append(akey)
+        return akey.model_dump()
 
     @tool
     def update_access_key(self, user_name: str, access_key_id: str, status: str) -> dict:
-        """Set the status of an access key to 'Active' or 'Inactive'.
+        """Updates the status of an access key.
 
         Args:
-            user_name: Owning user.
-            access_key_id: Key to update.
+            user_name: Name of the user.
+            access_key_id: ID of the access key.
             status: 'Active' or 'Inactive'.
 
         Returns:
-            A confirmatory dict.
+            Success dict.
         """
-        user = _find_user(self.config.users, user_name)
-        if not user:
-            raise ValueError(f"NoSuchEntity: User {user_name} not found")
+        try:
+            user = self._get_user(user_name)
+        except LookupError as e:
+            return {"error": str(e), "code": 404}
 
         if status not in ("Active", "Inactive"):
-            raise ValueError("Status must be 'Active' or 'Inactive'")
+            return {"error": "InvalidInput: status must be 'Active' or 'Inactive'", "code": 400}
 
-        ak = self.config.access_keys.get(access_key_id)
-        if not ak or ak.user_name.lower() != user_name.lower():
-            raise ValueError(f"NoSuchEntity: Access key {access_key_id} not found for user {user_name}")
+        unorm = _normalize_name(user_name)
+        keys = self.config.access_keys.get(unorm, [])
+        for key in keys:
+            if key.access_key_id == access_key_id:
+                key.status = status
+                return {"success": True, "user_name": user_name, "access_key_id": access_key_id, "status": status}
 
-        ak.status = status
-        return {"access_key_id": access_key_id, "status": status}
+        return {"error": f"NoSuchEntity: access key {access_key_id} not found", "code": 404}
 
     @tool
     def delete_access_key(self, user_name: str, access_key_id: str) -> dict:
-        """Delete an access key permanently.
+        """Deletes an access key from a User.
 
         Args:
-            user_name: Owning user.
-            access_key_id: Key to delete.
+            user_name: Name of the user.
+            access_key_id: ID of the access key.
 
         Returns:
-            A confirmatory dict.
+            Success dict.
         """
-        user = _find_user(self.config.users, user_name)
-        if not user:
-            raise ValueError(f"NoSuchEntity: User {user_name} not found")
+        try:
+            user = self._get_user(user_name)
+        except LookupError as e:
+            return {"error": str(e), "code": 404}
 
-        ak = self.config.access_keys.get(access_key_id)
-        if not ak or ak.user_name.lower() != user_name.lower():
-            raise ValueError(f"NoSuchEntity: Access key {access_key_id} not found for user {user_name}")
+        unorm = _normalize_name(user_name)
+        keys = self.config.access_keys.get(unorm, [])
+        found = False
+        for key in list(keys):
+            if key.access_key_id == access_key_id:
+                keys.remove(key)
+                found = True
+                break
 
-        del self.config.access_keys[access_key_id]
-        return {"access_key_id": access_key_id, "status": "deleted"}
+        if not found:
+            return {"error": f"NoSuchEntity: access key {access_key_id} not found", "code": 404}
+
+        return {"success": True, "user_name": user_name, "access_key_id": access_key_id}
 
     @tool
     def list_access_keys(self, user_name: str, max_items: int = 100,
                          marker: Optional[str] = None) -> dict:
-        """List all access keys belonging to a user (secret keys excluded).
+        """Lists access keys for a User.
 
         Args:
-            user_name: Owning user.
+            user_name: Name of the user.
+            max_items: Max items per page.
+            marker: Pagination marker.
+
+        Returns:
+            Dict with access_keys list.
+        """
+        try:
+            user = self._get_user(user_name)
+        except LookupError as e:
+            return {"error": str(e), "code": 404}
+
+        unorm = _normalize_name(user_name)
+        keys = self.config.access_keys.get(unorm, [])
+        # Return without secret
+        key_list = []
+        for k in keys:
+            d = k.model_dump()
+            d.pop("secret_access_key", None)
+            key_list.append(d)
+
+        result = self._paginate(key_list, max_items, marker)
+        return {
+            "access_keys": result["items"],
+            "is_truncated": result["is_truncated"],
+            "marker": result["marker"]
+        }
+
+    # ==================================================================
+    # Permissions Boundary Management
+    # ==================================================================
+
+    @tool
+    def put_user_permissions_boundary(self, user_name: str, permissions_boundary: str) -> dict:
+        """Sets the permissions boundary on a User.
+
+        Args:
+            user_name: Name of the user.
+            permissions_boundary: ARN of a ManagedPolicy.
+
+        Returns:
+            Success dict.
+        """
+        try:
+            user = self._get_user(user_name)
+        except LookupError as e:
+            return {"error": str(e), "code": 404}
+
+        try:
+            pol = self._get_policy_by_arn(permissions_boundary)
+        except LookupError as e:
+            return {"error": str(e), "code": 404}
+
+        unorm = _normalize_name(user_name)
+
+        # Remove old boundary first
+        if user.permissions_boundary:
+            try:
+                old_pol = self._get_policy_by_arn(user.permissions_boundary.policy_arn)
+                old_pol.permissions_boundary_usage_count = max(0, old_pol.permissions_boundary_usage_count - 1)
+            except LookupError:
+                pass
+
+        user.permissions_boundary = BoundaryRef(
+            policy_arn=permissions_boundary,
+            policy_name=pol.policy_name
+        )
+        pol.permissions_boundary_usage_count += 1
+
+        return {"success": True, "user_name": user_name, "permissions_boundary": permissions_boundary}
+
+    @tool
+    def delete_user_permissions_boundary(self, user_name: str) -> dict:
+        """Removes the permissions boundary from a User.
+
+        Args:
+            user_name: Name of the user.
+
+        Returns:
+            Success dict.
+        """
+        try:
+            user = self._get_user(user_name)
+        except LookupError as e:
+            return {"error": str(e), "code": 404}
+
+        if not user.permissions_boundary:
+            return {"error": "NoSuchEntity: user has no permissions boundary", "code": 404}
+
+        try:
+            pol = self._get_policy_by_arn(user.permissions_boundary.policy_arn)
+            pol.permissions_boundary_usage_count = max(0, pol.permissions_boundary_usage_count - 1)
+        except LookupError:
+            pass
+
+        user.permissions_boundary = None
+        return {"success": True, "user_name": user_name}
+
+    @tool
+    def put_role_permissions_boundary(self, role_name: str, permissions_boundary: str) -> dict:
+        """Sets the permissions boundary on a Role.
+
+        Args:
+            role_name: Name of the role.
+            permissions_boundary: ARN of a ManagedPolicy.
+
+        Returns:
+            Success dict.
+        """
+        try:
+            role = self._get_role(role_name)
+        except LookupError as e:
+            return {"error": str(e), "code": 404}
+
+        try:
+            pol = self._get_policy_by_arn(permissions_boundary)
+        except LookupError as e:
+            return {"error": str(e), "code": 404}
+
+        rnorm = _normalize_name(role_name)
+
+        if role.permissions_boundary:
+            try:
+                old_pol = self._get_policy_by_arn(role.permissions_boundary.policy_arn)
+                old_pol.permissions_boundary_usage_count = max(0, old_pol.permissions_boundary_usage_count - 1)
+            except LookupError:
+                pass
+
+        role.permissions_boundary = BoundaryRef(
+            policy_arn=permissions_boundary,
+            policy_name=pol.policy_name
+        )
+        pol.permissions_boundary_usage_count += 1
+
+        return {"success": True, "role_name": role_name, "permissions_boundary": permissions_boundary}
+
+    @tool
+    def delete_role_permissions_boundary(self, role_name: str) -> dict:
+        """Removes the permissions boundary from a Role.
+
+        Args:
+            role_name: Name of the role.
+
+        Returns:
+            Success dict.
+        """
+        try:
+            role = self._get_role(role_name)
+        except LookupError as e:
+            return {"error": str(e), "code": 404}
+
+        if not role.permissions_boundary:
+            return {"error": "NoSuchEntity: role has no permissions boundary", "code": 404}
+
+        try:
+            pol = self._get_policy_by_arn(role.permissions_boundary.policy_arn)
+            pol.permissions_boundary_usage_count = max(0, pol.permissions_boundary_usage_count - 1)
+        except LookupError:
+            pass
+
+        role.permissions_boundary = None
+        return {"success": True, "role_name": role_name}
+
+    # ==================================================================
+    # Policy Simulation (Core)
+    # ==================================================================
+
+    @tool
+    def simulate_principal_policy(
+        self,
+        policy_source_arn: str,
+        action_names: List[str],
+        resource_arns: Optional[List[str]] = None,
+        resource_policy: Optional[str] = None,
+        permissions_boundary_policy_input_list: Optional[List[str]] = None,
+        policy_input_list: Optional[List[str]] = None,
+        caller_arn: Optional[str] = None,
+        context_entries: Optional[List[dict]] = None,
+        resource_owner: Optional[str] = None,
+        max_items: int = 100,
+        marker: Optional[str] = None
+    ) -> dict:
+        """Evaluates whether specified actions are allowed for a principal.
+
+        This is the core policy evaluation engine.
+
+        Args:
+            policy_source_arn: ARN of the user, group, or role to simulate.
+            action_names: List of actions (e.g., ['s3:GetObject']), 1-100.
+            resource_arns: ARNs of resources to test. Defaults to ['*'].
+            resource_policy: JSON string of a resource-based policy.
+            permissions_boundary_policy_input_list: List of JSON policy strings (SCPs/boundaries).
+            policy_input_list: List of JSON policy strings (session policies).
+            caller_arn: ARN of the caller (for cross-account).
+            context_entries: List of {context_key_name, context_key_values, context_key_type}.
+            resource_owner: Account ID owning the resource.
             max_items: Max results per page.
             marker: Pagination marker.
 
         Returns:
-            Dict with access keys list, is_truncated, and marker.
+            Dict with evaluation_results list.
         """
-        user = _find_user(self.config.users, user_name)
-        if not user:
-            raise ValueError(f"NoSuchEntity: User {user_name} not found")
+        # G3: Resolve entity
+        try:
+            entity_type, norm_name, entity = self._resolve_entity_from_arn(policy_source_arn)
+        except LookupError as e:
+            return {"error": str(e), "code": 404}
 
-        max_items = max(1, min(1000, max_items))
+        if not action_names or len(action_names) > 100:
+            return {"error": "InvalidInput: action_names must be 1-100 items", "code": 400}
 
-        user_keys = [ak for ak in self.config.access_keys.values()
-                     if ak.user_name.lower() == user_name.lower()]
-        sorted_keys = sorted(user_keys, key=lambda ak: ak.create_date)
+        resources = resource_arns or ["*"]
+        if not resources:
+            resources = ["*"]
 
-        result = _paginate(sorted_keys, marker, max_items)
+        # Parse resource policy if provided
+        parsed_resource_policy = None
+        if resource_policy:
+            try:
+                parsed_resource_policy = json.loads(resource_policy)
+            except json.JSONDecodeError:
+                return {"error": "InvalidInput: resource_policy is not valid JSON", "code": 400}
 
-        return {
-            "access_keys": [ak.to_api_dict(include_secret=False) for ak in result["items"]],
-            "is_truncated": result["is_truncated"],
-            "marker": result["marker"],
-        }
+        # Parse session policies
+        session_policies = []
+        if policy_input_list:
+            for doc in policy_input_list:
+                try:
+                    session_policies.append(json.loads(doc))
+                except json.JSONDecodeError:
+                    return {"error": "InvalidInput: policy_input_list contains invalid JSON", "code": 400}
 
-    # ------------------------------------------------------------------
-    # Permissions Boundary tools
-    # ------------------------------------------------------------------
+        # Parse SCPs / additional boundaries
+        scp_policies = []
+        if permissions_boundary_policy_input_list:
+            for doc in permissions_boundary_policy_input_list:
+                try:
+                    scp_policies.append(json.loads(doc))
+                except json.JSONDecodeError:
+                    return {"error": "InvalidInput: permissions_boundary_policy_input_list contains invalid JSON", "code": 400}
 
-    @tool
-    def put_user_permissions_boundary(self, user_name: str, permissions_boundary: str) -> dict:
-        """Attach a permissions boundary to a user.
+        # Get identity-based policies
+        identity_policies = []
+        if entity_type == "user":
+            identity_policies = self._get_identity_policies_for_user(entity.user_name)
+        elif entity_type == "group":
+            identity_policies = self._get_identity_policies_for_group(entity.group_name)
+        elif entity_type == "role":
+            identity_policies = self._get_identity_policies_for_role(entity.role_name)
 
-        Args:
-            user_name: Target user.
-            permissions_boundary: ARN of the managed policy to use as boundary.
+        # Get permissions boundary (R2)
+        permissions_boundary_policy = self._get_permissions_boundary_policy(entity_type, norm_name)
 
-        Returns:
-            A confirmatory dict.
-        """
-        user = _find_user(self.config.users, user_name)
-        if not user:
-            raise ValueError(f"NoSuchEntity: User {user_name} not found")
+        # Build context map
+        context_map = self._build_context_map(context_entries)
 
-        policy = _find_policy_by_arn(self.config.policies, permissions_boundary)
-        if not policy:
-            raise ValueError(f"NoSuchEntity: Policy {permissions_boundary} not found")
-        if not policy.is_attachable:
-            raise ValueError(f"InvalidInput: Policy {permissions_boundary} is not attachable")
-
-        # Remove old boundary reference count
-        if user.permissions_boundary:
-            old_policy = _find_policy_by_arn(self.config.policies, user.permissions_boundary.get("arn"))
-            if old_policy:
-                old_policy.permissions_boundary_usage_count = max(0, old_policy.permissions_boundary_usage_count - 1)
-
-        boundary_info = {
-            "arn": policy.arn,
-            "policy_name": policy.policy_name,
-            "policy_id": policy.policy_id,
-        }
-        user.permissions_boundary = boundary_info
-        self.config.user_boundaries[user.user_name] = permissions_boundary
-        policy.permissions_boundary_usage_count += 1
-
-        return {"user_name": user_name, "permissions_boundary": permissions_boundary}
-
-    @tool
-    def delete_user_permissions_boundary(self, user_name: str) -> dict:
-        """Remove the permissions boundary from a user.
-
-        Args:
-            user_name: Target user.
-
-        Returns:
-            A confirmatory dict.
-        """
-        user = _find_user(self.config.users, user_name)
-        if not user:
-            raise ValueError(f"NoSuchEntity: User {user_name} not found")
-
-        if not user.permissions_boundary:
-            raise ValueError(f"NoSuchEntity: User {user_name} does not have a permissions boundary")
-
-        old_policy_arn = user.permissions_boundary.get("arn")
-        old_policy = _find_policy_by_arn(self.config.policies, old_policy_arn)
-        if old_policy:
-            old_policy.permissions_boundary_usage_count = max(0, old_policy.permissions_boundary_usage_count - 1)
-
-        user.permissions_boundary = None
-        if user.user_name in self.config.user_boundaries:
-            del self.config.user_boundaries[user.user_name]
-
-        return {"user_name": user_name, "status": "boundary_removed"}
-
-    @tool
-    def put_role_permissions_boundary(self, role_name: str, permissions_boundary: str) -> dict:
-        """Attach a permissions boundary to a role.
-
-        Args:
-            role_name: Target role.
-            permissions_boundary: ARN of the managed policy to use as boundary.
-
-        Returns:
-            A confirmatory dict.
-        """
-        role = _find_role(self.config.roles, role_name)
-        if not role:
-            raise ValueError(f"NoSuchEntity: Role {role_name} not found")
-
-        policy = _find_policy_by_arn(self.config.policies, permissions_boundary)
-        if not policy:
-            raise ValueError(f"NoSuchEntity: Policy {permissions_boundary} not found")
-        if not policy.is_attachable:
-            raise ValueError(f"InvalidInput: Policy {permissions_boundary} is not attachable")
-
-        if role.permissions_boundary:
-            old_policy = _find_policy_by_arn(self.config.policies, role.permissions_boundary.get("arn"))
-            if old_policy:
-                old_policy.permissions_boundary_usage_count = max(0, old_policy.permissions_boundary_usage_count - 1)
-
-        boundary_info = {
-            "arn": policy.arn,
-            "policy_name": policy.policy_name,
-            "policy_id": policy.policy_id,
-        }
-        role.permissions_boundary = boundary_info
-        self.config.role_boundaries[role.role_name] = permissions_boundary
-        policy.permissions_boundary_usage_count += 1
-
-        return {"role_name": role_name, "permissions_boundary": permissions_boundary}
-
-    @tool
-    def delete_role_permissions_boundary(self, role_name: str) -> dict:
-        """Remove the permissions boundary from a role.
-
-        Args:
-            role_name: Target role.
-
-        Returns:
-            A confirmatory dict.
-        """
-        role = _find_role(self.config.roles, role_name)
-        if not role:
-            raise ValueError(f"NoSuchEntity: Role {role_name} not found")
-
-        if not role.permissions_boundary:
-            raise ValueError(f"NoSuchEntity: Role {role_name} does not have a permissions boundary")
-
-        old_policy_arn = role.permissions_boundary.get("arn")
-        old_policy = _find_policy_by_arn(self.config.policies, old_policy_arn)
-        if old_policy:
-            old_policy.permissions_boundary_usage_count = max(0, old_policy.permissions_boundary_usage_count - 1)
-
-        role.permissions_boundary = None
-        if role.role_name in self.config.role_boundaries:
-            del self.config.role_boundaries[role.role_name]
-
-        return {"role_name": role_name, "status": "boundary_removed"}
-
-    # ------------------------------------------------------------------
-    # Simulation tools
-    # ------------------------------------------------------------------
-
-    @tool
-    def simulate_principal_policy(self, policy_source_arn: str, action_names: list,
-                                  resource_arns: Optional[list] = None,
-                                  resource_policy: Optional[str] = None,
-                                  permissions_boundary_policy_input_list: Optional[list] = None,
-                                  policy_input_list: Optional[list] = None,
-                                  caller_arn: Optional[str] = None,
-                                  context_entries: Optional[list] = None,
-                                  resource_owner: Optional[str] = None,
-                                  max_items: int = 100,
-                                  marker: Optional[str] = None) -> dict:
-        """Evaluate all policies bound to the entity against a set of actions and optional resources.
-
-        Args:
-            policy_source_arn: ARN of the user, group, or role to simulate.
-            action_names: List of actions (max 100).
-            resource_arns: Resources to test against; defaults to ['*'].
-            resource_policy: A resource-based policy to include.
-            permissions_boundary_policy_input_list: Extra permissions boundary policies.
-            policy_input_list: Extra identity-based policies.
-            caller_arn: Simulated caller ARN for cross-account scenarios.
-            context_entries: Condition context values (max 50).
-            resource_owner: Account ID owning the resource.
-            max_items: Max results per page (1-1000).
-            marker: Pagination marker.
-
-        Returns:
-            List of SimulationResult objects.
-        """
-        max_items = max(1, min(1000, max_items))
-
-        if resource_arns is None:
-            resource_arns = ["*"]
-
-        if context_entries is None:
-            context_entries = []
-
-        if policy_input_list is None:
-            policy_input_list = []
-
-        if permissions_boundary_policy_input_list is None:
-            permissions_boundary_policy_input_list = []
-
-        if len(action_names) > 100:
-            raise ValueError("A single simulation call may test at most 100 actions")
-
-        # Resolve the entity
-        entity_info = self._get_entity_by_arn(policy_source_arn)
-        if not entity_info:
-            raise ValueError(f"NoSuchEntity: Principal {policy_source_arn} not found")
-
-        entity_type, entity = entity_info
-
-        # Collect identity-based policies
-        identity_policies = self._collect_identity_policies(entity_type,
-                                                            entity.user_name if entity_type == "user"
-                                                            else entity.group_name if entity_type == "group"
-                                                            else entity.role_name)
-
-        # Add extra policy input list
-        for i, extra_doc in enumerate(policy_input_list):
-            identity_policies.append((f"extra_policy_{i}", f"extra{i}", extra_doc))
-
-        # Get permissions boundary
-        boundary_policy = self._get_permissions_boundary(entity_type,
-                                                          entity.user_name if entity_type == "user"
-                                                          else entity.role_name if entity_type == "role"
-                                                          else None)
-
-        # Also include extra boundary policies
-        # (For simulation, we treat extra boundary policies as additional boundaries that must also allow)
-
-        # Get SCPs
-        scps = list(self.config.scps)
-
-        # Generate all action-resource pairs
+        # Evaluate each action+resource pair
         results = []
         for action in action_names:
-            for resource in resource_arns:
-                result = self._simulate_single(
-                    action, resource, identity_policies,
-                    boundary_policy, scps,
-                    resource_policy, context_entries, caller_arn
+            for resource in resources:
+                result = self._evaluate_action(
+                    action=action,
+                    resource=resource,
+                    identity_policies=identity_policies,
+                    resource_policy=parsed_resource_policy,
+                    permissions_boundary_policy=permissions_boundary_policy,
+                    session_policies=session_policies,
+                    scp_policies=scp_policies,
+                    context_map=context_map
                 )
                 results.append(result)
 
-        # Paginate results
-        paginated = _paginate(results, marker, max_items)
-
+        # Pagination
+        paginated = self._paginate(results, max_items, marker)
         return {
-            "results": [r.model_dump() for r in paginated["items"]],
+            "evaluation_results": [r.model_dump() for r in paginated["items"]],
             "is_truncated": paginated["is_truncated"],
-            "marker": paginated["marker"],
+            "marker": paginated["marker"]
         }
 
     @tool
-    def simulate_custom_policy(self, policy_input_list: list, action_names: list,
-                               resource_arns: Optional[list] = None,
-                               resource_policy: Optional[str] = None,
-                               caller_arn: Optional[str] = None,
-                               context_entries: Optional[list] = None,
-                               resource_owner: Optional[str] = None) -> dict:
-        """Same evaluation logic as simulate_principal_policy but uses only the provided list of policies.
+    def simulate_custom_policy(
+        self,
+        policy_input_list: List[str],
+        action_names: List[str],
+        resource_arns: Optional[List[str]] = None,
+        resource_policy: Optional[str] = None,
+        caller_arn: Optional[str] = None,
+        context_entries: Optional[List[dict]] = None,
+        resource_owner: Optional[str] = None
+    ) -> dict:
+        """Evaluates actions against explicitly provided policies.
+
+        G29: Only evaluates provided policies, no stored entity lookup.
 
         Args:
             policy_input_list: List of JSON policy strings to evaluate.
-            action_names: Actions to test.
-            resource_arns: Resources to test against.
-            resource_policy: Resource-based policy to include.
-            caller_arn: Simulated caller ARN.
-            context_entries: Condition context values.
-            resource_owner: Resource owner account ID.
+            action_names: List of actions, 1-100.
+            resource_arns: Resource ARNs, default ['*'].
+            resource_policy: Optional resource-based policy JSON.
+            caller_arn: Optional caller ARN for cross-account.
+            context_entries: Optional condition context entries.
+            resource_owner: Optional resource owner account ID.
 
         Returns:
-            List of SimulationResult objects.
+            Dict with evaluation_results list.
         """
-        if resource_arns is None:
-            resource_arns = ["*"]
+        if not policy_input_list:
+            return {"error": "InvalidInput: policy_input_list must not be empty", "code": 400}
 
-        if context_entries is None:
-            context_entries = []
+        if not action_names or len(action_names) > 100:
+            return {"error": "InvalidInput: action_names must be 1-100 items", "code": 400}
 
-        if len(action_names) > 100:
-            raise ValueError("A single simulation call may test at most 100 actions")
+        resources = resource_arns or ["*"]
+        if not resources:
+            resources = ["*"]
 
-        # Build identity policies from input list
+        # Parse identity policies
         identity_policies = []
-        for i, doc in enumerate(policy_input_list):
-            identity_policies.append((f"custom_policy_{i}", f"custom{i}", doc))
+        for doc in policy_input_list:
+            try:
+                identity_policies.append(json.loads(doc))
+            except json.JSONDecodeError:
+                return {"error": "InvalidInput: policy_input_list contains invalid JSON", "code": 400}
+
+        # Parse resource policy
+        parsed_resource_policy = None
+        if resource_policy:
+            try:
+                parsed_resource_policy = json.loads(resource_policy)
+            except json.JSONDecodeError:
+                return {"error": "InvalidInput: resource_policy is not valid JSON", "code": 400}
+
+        context_map = self._build_context_map(context_entries)
 
         results = []
         for action in action_names:
-            for resource in resource_arns:
-                result = self._simulate_single(
-                    action, resource, identity_policies,
-                    None, [],  # No boundary, no SCPs by default for custom
-                    resource_policy, context_entries, caller_arn
+            for resource in resources:
+                result = self._evaluate_action(
+                    action=action,
+                    resource=resource,
+                    identity_policies=identity_policies,
+                    resource_policy=parsed_resource_policy,
+                    context_map=context_map
                 )
                 results.append(result)
 
         return {
-            "results": [r.model_dump() for r in results],
+            "evaluation_results": [r.model_dump() for r in results],
+            "is_truncated": False,
+            "marker": None
         }
 
-    # ------------------------------------------------------------------
-    # Tag management tools
-    # ------------------------------------------------------------------
+    # ==================================================================
+    # Tag Management
+    # ==================================================================
 
-    def _validate_tags(self, tags: list, max_count: int) -> List[Tag]:
-        """Validate and convert tag list to Tag objects."""
-        if not isinstance(tags, list):
-            raise ValueError("Tags must be a list")
+    def _tag_entity(self, entity_type: str, entity_key: str, tags: List[dict]) -> Optional[str]:
+        """Internal: add tags to an entity. Returns error or None."""
+        tag_err = _validate_tags(tags)
+        if tag_err:
+            return tag_err
 
-        tag_objects = []
+        entity = None
+        if entity_type == "user":
+            norm = _normalize_name(entity_key)
+            entity = self.config.users.get(norm)
+        elif entity_type == "role":
+            norm = _normalize_name(entity_key)
+            entity = self.config.roles.get(norm)
+        elif entity_type == "policy":
+            entity = self.config.policies.get(entity_key)
+
+        if not entity:
+            return f"NoSuchEntity: {entity_type} {entity_key} not found"
+
+        existing_tags = {t.key: t for t in entity.tags}
         for t in tags:
-            if isinstance(t, dict):
-                key = t.get("key", t.get("Key", ""))
-                value = t.get("value", t.get("Value", ""))
-            elif isinstance(t, Tag):
-                key = t.key
-                value = t.value
-            else:
-                raise ValueError("Each tag must be a dict with 'key' and 'value'")
-            tag_objects.append(Tag(key=key, value=value))
+            existing_tags[t["key"]] = Tag(key=t["key"], value=t["value"])
 
-        if len(tag_objects) > max_count:
-            raise ValueError(f"Cannot have more than {max_count} tags")
+        if len(existing_tags) > 50:
+            return "LimitExceeded: tags cannot exceed 50"
 
-        # Check for duplicate keys
-        keys = [t.key for t in tag_objects]
-        if len(keys) != len(set(keys)):
-            raise ValueError("Duplicate tag keys are not allowed")
+        entity.tags = list(existing_tags.values())
+        return None
 
-        return tag_objects
+    def _untag_entity(self, entity_type: str, entity_key: str, tag_keys: List[str]) -> Optional[str]:
+        """Internal: remove tags from an entity. Returns error or None."""
+        entity = None
+        if entity_type == "user":
+            norm = _normalize_name(entity_key)
+            entity = self.config.users.get(norm)
+        elif entity_type == "role":
+            norm = _normalize_name(entity_key)
+            entity = self.config.roles.get(norm)
+        elif entity_type == "policy":
+            entity = self.config.policies.get(entity_key)
+
+        if not entity:
+            return f"NoSuchEntity: {entity_type} {entity_key} not found"
+
+        entity.tags = [t for t in entity.tags if t.key not in tag_keys]
+        return None
+
+    def _list_tags(self, entity_type: str, entity_key: str, max_items: int, marker: Optional[str]) -> dict:
+        """Internal: list tags on an entity."""
+        entity = None
+        if entity_type == "user":
+            norm = _normalize_name(entity_key)
+            entity = self.config.users.get(norm)
+        elif entity_type == "role":
+            norm = _normalize_name(entity_key)
+            entity = self.config.roles.get(norm)
+        elif entity_type == "policy":
+            entity = self.config.policies.get(entity_key)
+
+        if not entity:
+            return {"error": f"NoSuchEntity: {entity_type} {entity_key} not found", "code": 404}
+
+        result = self._paginate(entity.tags, max_items, marker)
+        return {
+            "tags": [{"key": t.key, "value": t.value} for t in result["items"]],
+            "is_truncated": result["is_truncated"],
+            "marker": result["marker"]
+        }
 
     @tool
-    def tag_user(self, user_name: str, tags: list) -> dict:
-        """Add or overwrite tags on a user.
+    def tag_user(self, user_name: str, tags: List[dict]) -> dict:
+        """Adds or overwrites tags on a User.
 
         Args:
-            user_name: Target user.
-            tags: List of key-value pairs (max 50 total).
+            user_name: Name of the user.
+            tags: List of {'key','value'} pairs.
 
         Returns:
-            A confirmatory dict.
+            Success dict.
         """
-        user = _find_user(self.config.users, user_name)
-        if not user:
-            raise ValueError(f"NoSuchEntity: User {user_name} not found")
-
-        new_tags = self._validate_tags(tags, 50)
-
-        # Merge with existing tags
-        existing = {t.key: t for t in user.tags}
-        for nt in new_tags:
-            existing[nt.key] = nt
-
-        if len(existing) > 50:
-            raise ValueError("User cannot have more than 50 tags")
-
-        user.tags = list(existing.values())
-        return {"user_name": user_name, "tags": [{"key": t.key, "value": t.value} for t in new_tags]}
+        err = self._tag_entity("user", user_name, tags)
+        if err:
+            code = 409 if "LimitExceeded" in err else 404
+            return {"error": err, "code": code}
+        return {"success": True, "user_name": user_name}
 
     @tool
-    def untag_user(self, user_name: str, tag_keys: list) -> dict:
-        """Remove tags by their keys from a user.
+    def untag_user(self, user_name: str, tag_keys: List[str]) -> dict:
+        """Removes specified tags from a User.
 
         Args:
-            user_name: Target user.
+            user_name: Name of the user.
             tag_keys: List of tag keys to remove.
 
         Returns:
-            A confirmatory dict.
+            Success dict.
         """
-        user = _find_user(self.config.users, user_name)
-        if not user:
-            raise ValueError(f"NoSuchEntity: User {user_name} not found")
-
-        user.tags = [t for t in user.tags if t.key not in tag_keys]
-        return {"user_name": user_name, "tag_keys": tag_keys, "status": "removed"}
+        err = self._untag_entity("user", user_name, tag_keys)
+        if err:
+            return {"error": err, "code": 404}
+        return {"success": True, "user_name": user_name}
 
     @tool
     def list_user_tags(self, user_name: str, max_items: int = 100,
                        marker: Optional[str] = None) -> dict:
-        """Return all tags on a user, with pagination.
+        """Lists tags on a User.
 
         Args:
-            user_name: Target user.
-            max_items: Max results per page.
+            user_name: Name of the user.
+            max_items: Max items per page.
             marker: Pagination marker.
 
         Returns:
-            Dict with tags list, is_truncated, and marker.
+            Dict with tags list.
         """
-        user = _find_user(self.config.users, user_name)
-        if not user:
-            raise ValueError(f"NoSuchEntity: User {user_name} not found")
-
-        max_items = max(1, min(1000, max_items))
-        result = _paginate(user.tags, marker, max_items)
-
-        return {
-            "tags": [{"key": t.key, "value": t.value} for t in result["items"]],
-            "is_truncated": result["is_truncated"],
-            "marker": result["marker"],
-        }
+        return self._list_tags("user", user_name, max_items, marker)
 
     @tool
-    def tag_role(self, role_name: str, tags: list) -> dict:
-        """Add or overwrite tags on a role (max 50).
+    def tag_role(self, role_name: str, tags: List[dict]) -> dict:
+        """Adds or overwrites tags on a Role.
 
         Args:
-            role_name: Target role.
-            tags: List of key-value pairs.
+            role_name: Name of the role.
+            tags: List of {'key','value'} pairs.
 
         Returns:
-            A confirmatory dict.
+            Success dict.
         """
-        role = _find_role(self.config.roles, role_name)
-        if not role:
-            raise ValueError(f"NoSuchEntity: Role {role_name} not found")
-
-        new_tags = self._validate_tags(tags, 50)
-        existing = {t.key: t for t in role.tags}
-        for nt in new_tags:
-            existing[nt.key] = nt
-        if len(existing) > 50:
-            raise ValueError("Role cannot have more than 50 tags")
-        role.tags = list(existing.values())
-        return {"role_name": role_name, "tags": [{"key": t.key, "value": t.value} for t in new_tags]}
+        err = self._tag_entity("role", role_name, tags)
+        if err:
+            code = 409 if "LimitExceeded" in err else 404
+            return {"error": err, "code": code}
+        return {"success": True, "role_name": role_name}
 
     @tool
-    def untag_role(self, role_name: str, tag_keys: list) -> dict:
-        """Remove tags from a role by their keys.
+    def untag_role(self, role_name: str, tag_keys: List[str]) -> dict:
+        """Removes specified tags from a Role.
 
         Args:
-            role_name: Target role.
-            tag_keys: Tag keys to remove.
+            role_name: Name of the role.
+            tag_keys: List of tag keys to remove.
 
         Returns:
-            A confirmatory dict.
+            Success dict.
         """
-        role = _find_role(self.config.roles, role_name)
-        if not role:
-            raise ValueError(f"NoSuchEntity: Role {role_name} not found")
-        role.tags = [t for t in role.tags if t.key not in tag_keys]
-        return {"role_name": role_name, "tag_keys": tag_keys, "status": "removed"}
+        err = self._untag_entity("role", role_name, tag_keys)
+        if err:
+            return {"error": err, "code": 404}
+        return {"success": True, "role_name": role_name}
 
     @tool
     def list_role_tags(self, role_name: str, max_items: int = 100,
                        marker: Optional[str] = None) -> dict:
-        """Return all tags on a role.
+        """Lists tags on a Role.
 
         Args:
-            role_name: Target role.
-            max_items: Max results per page.
+            role_name: Name of the role.
+            max_items: Max items per page.
             marker: Pagination marker.
 
         Returns:
-            Dict with tags list, is_truncated, and marker.
+            Dict with tags list.
         """
-        role = _find_role(self.config.roles, role_name)
-        if not role:
-            raise ValueError(f"NoSuchEntity: Role {role_name} not found")
-        max_items = max(1, min(1000, max_items))
-        result = _paginate(role.tags, marker, max_items)
-        return {
-            "tags": [{"key": t.key, "value": t.value} for t in result["items"]],
-            "is_truncated": result["is_truncated"],
-            "marker": result["marker"],
-        }
+        return self._list_tags("role", role_name, max_items, marker)
 
     @tool
-    def tag_policy(self, policy_arn: str, tags: list) -> dict:
-        """Add or overwrite tags on a managed policy (max 50).
+    def tag_policy(self, policy_arn: str, tags: List[dict]) -> dict:
+        """Adds or overwrites tags on a ManagedPolicy.
 
         Args:
-            policy_arn: Target managed policy ARN.
-            tags: List of key-value pairs.
+            policy_arn: ARN of the policy.
+            tags: List of {'key','value'} pairs.
 
         Returns:
-            A confirmatory dict.
+            Success dict.
         """
-        policy = _find_policy_by_arn(self.config.policies, policy_arn)
-        if not policy:
-            raise ValueError(f"NoSuchEntity: Policy {policy_arn} not found")
-
-        new_tags = self._validate_tags(tags, 50)
-        existing = {t.key: t for t in policy.tags}
-        for nt in new_tags:
-            existing[nt.key] = nt
-        if len(existing) > 50:
-            raise ValueError("Policy cannot have more than 50 tags")
-        policy.tags = list(existing.values())
-        return {"policy_arn": policy_arn, "tags": [{"key": t.key, "value": t.value} for t in new_tags]}
+        err = self._tag_entity("policy", policy_arn, tags)
+        if err:
+            code = 409 if "LimitExceeded" in err else 404
+            return {"error": err, "code": code}
+        return {"success": True, "policy_arn": policy_arn}
 
     @tool
-    def untag_policy(self, policy_arn: str, tag_keys: list) -> dict:
-        """Remove tags from a managed policy.
+    def untag_policy(self, policy_arn: str, tag_keys: List[str]) -> dict:
+        """Removes specified tags from a ManagedPolicy.
 
         Args:
-            policy_arn: Target policy ARN.
-            tag_keys: Tag keys to remove.
+            policy_arn: ARN of the policy.
+            tag_keys: List of tag keys to remove.
 
         Returns:
-            A confirmatory dict.
+            Success dict.
         """
-        policy = _find_policy_by_arn(self.config.policies, policy_arn)
-        if not policy:
-            raise ValueError(f"NoSuchEntity: Policy {policy_arn} not found")
-        policy.tags = [t for t in policy.tags if t.key not in tag_keys]
-        return {"policy_arn": policy_arn, "tag_keys": tag_keys, "status": "removed"}
+        err = self._untag_entity("policy", policy_arn, tag_keys)
+        if err:
+            return {"error": err, "code": 404}
+        return {"success": True, "policy_arn": policy_arn}
 
     @tool
     def list_policy_tags(self, policy_arn: str, max_items: int = 100,
                          marker: Optional[str] = None) -> dict:
-        """Return all tags on a managed policy.
+        """Lists tags on a ManagedPolicy.
 
         Args:
-            policy_arn: Target policy ARN.
-            max_items: Max results per page.
+            policy_arn: ARN of the policy.
+            max_items: Max items per page.
             marker: Pagination marker.
 
         Returns:
-            Dict with tags list, is_truncated, and marker.
+            Dict with tags list.
         """
-        policy = _find_policy_by_arn(self.config.policies, policy_arn)
-        if not policy:
-            raise ValueError(f"NoSuchEntity: Policy {policy_arn} not found")
-        max_items = max(1, min(1000, max_items))
-        result = _paginate(policy.tags, marker, max_items)
-        return {
-            "tags": [{"key": t.key, "value": t.value} for t in result["items"]],
-            "is_truncated": result["is_truncated"],
-            "marker": result["marker"],
-        }
+        return self._list_tags("policy", policy_arn, max_items, marker)
 
-    # ------------------------------------------------------------------
-    # Account Summary
-    # ------------------------------------------------------------------
+    # ==================================================================
+    # Utility
+    # ==================================================================
 
     @tool
     def get_account_summary(self) -> dict:
-        """Return current usage counts and quota limits.
-
-        Args:
-            None
+        """Returns current usage counts vs. quotas for IAM resource types.
 
         Returns:
-            Dict with summary fields.
+            Dict with usage counts and quota limits.
         """
-        active_users = [u for u in self.config.users.values() if not u.is_deleted]
-        total_access_keys = len(self.config.access_keys)
-        total_policies = len(self.config.policies)
+        # Count active users
+        active_users = sum(1 for u in self.config.users.values() if not u.is_deleted)
+        # Count groups
+        group_count = len(self.config.groups)
+        # Count roles
+        role_count = len(self.config.roles)
+        # Count customer policies
+        policy_count = len(self.config.policies)
+        # Count all attached policy instances
+        attached_count = (
+            sum(len(v) for v in self.config.user_attached_policies.values()) +
+            sum(len(v) for v in self.config.group_attached_policies.values()) +
+            sum(len(v) for v in self.config.role_attached_policies.values())
+        )
+        # Count access keys
+        key_count = sum(len(v) for v in self.config.access_keys.values())
+        # Count inline policies
+        inline_count = len(self.config.inline_policies)
+        # Count group memberships
+        membership_count = sum(len(v) for v in self.config.group_memberships.values())
 
         return {
-            "users": len(active_users),
+            "users_count": active_users,
             "users_quota": 5000,
-            "groups": len(self.config.groups),
+            "groups_count": group_count,
             "groups_quota": 300,
-            "roles": len(self.config.roles),
+            "roles_count": role_count,
             "roles_quota": 1000,
-            "policies": total_policies,
+            "policies_count": policy_count,
             "policies_quota": 1500,
-            "policies_size_quota": 6144,
-            "access_keys": total_access_keys,
-            "access_keys_quota_per_user": 2,
-            "groups_per_user_quota": 10,
-            "policy_size_quota_per_user": 2048,
-            "policy_size_quota_per_group": 5120,
-            "policy_size_quota_per_role": 10240,
-            "attached_policies_per_user_quota": 10,
-            "attached_policies_per_group_quota": 10,
-            "attached_policies_per_role_quota": 10,
-            "versions_per_policy_quota": 5,
+            "attached_policies_count": attached_count,
+            "access_keys_count": key_count,
+            "inline_policies_count": inline_count,
+            "group_memberships_count": membership_count,
+            "max_policies_per_user": 10,
+            "max_policies_per_group": 10,
+            "max_policies_per_role": 10,
+            "max_access_keys_per_user": 2,
+            "max_groups_per_user": 10,
+            "max_policy_versions": 5
         }
-
-    # ------------------------------------------------------------------
-    # Context keys
-    # ------------------------------------------------------------------
 
     @tool
-    def get_context_keys_for_principal_policy(self, policy_source_arn: str,
-                                               policy_input_list: Optional[list] = None) -> dict:
-        """List all context keys referenced in the policies applied to a given principal.
+    def get_context_keys_for_principal_policy(
+        self,
+        policy_source_arn: str,
+        policy_input_list: Optional[List[str]] = None
+    ) -> dict:
+        """Returns context keys referenced by policies that apply to a principal.
 
         Args:
-            policy_source_arn: ARN of the principal.
-            policy_input_list: Optional additional policies to scan.
+            policy_source_arn: ARN of the user, group, or role.
+            policy_input_list: Additional session policies to include.
 
         Returns:
-            Dict with context keys.
+            Dict with context_key_names list.
         """
-        if policy_input_list is None:
-            policy_input_list = []
+        try:
+            entity_type, norm_name, entity = self._resolve_entity_from_arn(policy_source_arn)
+        except LookupError as e:
+            return {"error": str(e), "code": 404}
 
-        entity_info = self._get_entity_by_arn(policy_source_arn)
-        if not entity_info:
-            raise ValueError(f"NoSuchEntity: Principal {policy_source_arn} not found")
+        # Get identity policies
+        identity_policies = []
+        if entity_type == "user":
+            identity_policies = self._get_identity_policies_for_user(entity.user_name)
+        elif entity_type == "group":
+            identity_policies = self._get_identity_policies_for_group(entity.group_name)
+        elif entity_type == "role":
+            identity_policies = self._get_identity_policies_for_role(entity.role_name)
 
-        entity_type, entity = entity_info
+        # Get permissions boundary
+        boundary = self._get_permissions_boundary_policy(entity_type, norm_name)
+        if boundary:
+            identity_policies.append(boundary)
 
-        # Collect all policies
-        all_policies = self._collect_identity_policies(
-            entity_type,
-            entity.user_name if entity_type == "user"
-            else entity.group_name if entity_type == "group"
-            else entity.role_name
-        )
+        # Add session policies
+        if policy_input_list:
+            for doc in policy_input_list:
+                try:
+                    identity_policies.append(json.loads(doc))
+                except json.JSONDecodeError:
+                    pass
 
-        for i, doc in enumerate(policy_input_list):
-            all_policies.append((f"extra_{i}", f"extra{i}", doc))
-
-        # Scan for context keys in condition blocks
         context_keys = set()
-        for source, pname, pdoc in all_policies:
-            try:
-                parsed = json.loads(pdoc)
-            except (json.JSONDecodeError, TypeError):
-                continue
+        for pol in identity_policies:
+            for k in _get_context_keys_from_policy(json.dumps(pol)):
+                context_keys.add(k)
 
-            statements = parsed.get("Statement", [])
-            if not isinstance(statements, list):
-                statements = [statements]
-
-            for stmt in statements:
-                if not isinstance(stmt, dict):
-                    continue
-                condition = stmt.get("Condition")
-                if not isinstance(condition, dict):
-                    continue
-                for condition_key, condition_value in condition.items():
-                    if isinstance(condition_value, dict):
-                        for context_key in condition_value.keys():
-                            if context_key.startswith("aws:") or "." in context_key:
-                                context_keys.add(context_key)
-
-        return {
-            "context_key_names": sorted(list(context_keys)),
-        }
+        return {"context_key_names": sorted(list(context_keys))}
 
 
 TOOL_CLASS = IAManager

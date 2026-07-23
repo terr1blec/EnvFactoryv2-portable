@@ -17,6 +17,7 @@ from dotenv import load_dotenv
 from agents import Agent, Runner, set_tracing_disabled
 
 from src.gen import Gen, GenConfig
+from src.gen.prompts import FINALIZING_PROMPT
 from src.tools.tool_manager import ToolManager
 from src.tools.tool_template import render_tools
 from src.tools.tool_grade import compile_grade_fcn
@@ -34,21 +35,13 @@ from src.gen.query_gen.instructions import (
     get_solve_agent_instructions,
 )
 from src.gen.query_gen.query import Turn, Task, Attempt
-from src.gen.query_gen.judge_utils import (
-    DEFAULT_MAX_ASSISTANT_TEXT_LEN,
-    DEFAULT_MAX_SUMMARY_ENTRIES,
-    DEFAULT_MAX_TOOL_ARGUMENTS_LEN,
-    format_candidate_trajectory,
-    format_full_candidate_trajectory,
-)
 from src.gen.query_gen.prompts import (
-    TOOL_PARSE_ERROR, FINALIZING_PROMPT,
     PLAN_AGENT_PROMPT, PLAN_AGENT_USER_PROMPT,
     SEED_AGENT_USER_PROMPT,
     EVOLVE_AGENT_PROMPT, EVOLVE_PROPOSE_USER_PROMPT, EVOLVE_MUTATE_USER_PROMPT, EVOLVE_REPAIR_USER_PROMPT,
     SOLVE_AGENT_PROMPT,
     JUDGE_AGENT_USER_PROMPT,
-    AGENT_JUDGE_TEACHER_PROMPT, AGENT_JUDGE_TEACHER_USER_PROMPT,
+    AGENT_JUDGE_PROMPT, AGENT_JUDGE_USER_PROMPT,
     SELECT_AGENT_PROMPT, SELECT_AGENT_USER_PROMPT,
     GRADE_AGENT_PROMPT, GRADE_AGENT_USER_PROMPT, GRADE_AGENT_MUTATE_PROMPT
 )
@@ -78,9 +71,9 @@ class QueryGenConfig(GenConfig):
 
     # Pipeline configuration
     max_retries: int = 3
-    max_iterations: int = 20
-    max_agent_turns: int = 15
     max_turns: int = 3
+    max_iterations_per_turn: int = 8
+    max_agent_turns: int = 15
 
     # Environment sampling
     sample_strategy: str = "naive"
@@ -95,10 +88,6 @@ class QueryGenConfig(GenConfig):
 
     # Judge
     judge_backend: Literal["llm", "agent"] = "llm"
-    judge_trajectory_mode: Literal["full", "ajbench"] = "full"
-    judge_summary_max_entries: int = DEFAULT_MAX_SUMMARY_ENTRIES
-    judge_summary_assistant_text_len: int = DEFAULT_MAX_ASSISTANT_TEXT_LEN
-    judge_summary_tool_arguments_len: int = DEFAULT_MAX_TOOL_ARGUMENTS_LEN
 
     # Difficulty evolution
     max_evolve: int = 3
@@ -119,8 +108,6 @@ class QueryGenConfig(GenConfig):
 
         if self.judge_backend not in ("llm", "agent"):
             raise ValueError("judge_backend must be either 'llm' or 'agent'")
-        if self.judge_trajectory_mode not in ("full", "ajbench"):
-            raise ValueError("judge_trajectory_mode must be either 'full' or 'ajbench'")
 
         self.environment_config_path = Path(self.environment_config_path)
         self.sketch_folder = Path(self.sketch_folder)
@@ -139,7 +126,7 @@ class QueryGenContext:
     init_state: Dict[str, dict] = field(default_factory=dict)
     assistant_tools: List[dict] = field(default_factory=list)
     assistant_prompt: str = ""
-    agent_judge_teacher_prompt: str = ""
+    agent_judge_prompt: str = ""
 
     # Turns
     turns: List[Turn] = field(default_factory=list)
@@ -221,12 +208,12 @@ class QueryGen(Gen):
             instructions=GRADE_AGENT_PROMPT,
         )
 
-    def _prepare_assistent_context(self, context: QueryGenContext) -> None:
+    def _prepare_context(self, context: QueryGenContext) -> None:
         """Get assistant tools and system prompt."""
         tools = self.tool_manager.filter_tools(context.envs)
         context.assistant_tools = tools
         context.assistant_prompt = self.template.build_system(SOLVE_AGENT_PROMPT, tools)
-        context.agent_judge_teacher_prompt = self.template.build_system(AGENT_JUDGE_TEACHER_PROMPT, tools)
+        context.agent_judge_prompt = self.template.build_system(AGENT_JUDGE_PROMPT, tools)
 
     def _render_environments(self, env_names: List[str]) -> str:
         """Render the sampled environments (name, domain, description) for the PlanAgent."""
@@ -261,18 +248,15 @@ class QueryGen(Gen):
         return text[:head] + marker + text[len(text) - tail:]
 
     def _format_trajectory(self, trajectory: List[dict]) -> str:
-        """Render one trajectory, skipping the leading task query."""
+        """Render a complete trajectory with truncation."""
         lines = []
         trajectory = trajectory[1:] if trajectory[0]["role"] == "user" else trajectory
         for i, step in enumerate(trajectory):
-            role, content = step["role"], step["content"]
-            if role == "tool_response":
-                content = json.dumps([self._truncate_step(r) for r in content], ensure_ascii=False)
-            elif role == "tool_call":
-                content = json.dumps(content, ensure_ascii=False)
-            elif role == "assistant":
-                content = self._truncate_step(content)
-            lines.append(f"- {i+1}. [{role}] {content}")
+            role, content, tools = step["role"], step["content"], step.get("tools", [])
+            content = self._truncate_step(content)
+            tools = json.dumps([self._truncate_step(t) for t in tools], ensure_ascii=False) # tool calls or tool responses
+            lines.append(f"- {i+1}. [{role}] {content}\n{tools}")
+
         return "\n".join(lines)
 
     def _render_attempts(self, task: Task, max_correct: int = 2, max_failed: int = 2, indices: Optional[List[int]] = None) -> str:
@@ -309,38 +293,6 @@ class QueryGen(Gen):
         ]
         return "\n\n".join(blocks) if blocks else "No previous conversation."
 
-    def _handle_agent_output(self, trajectory: List[dict], output: str, reasoning_content: str, get_client) -> Tuple[Optional[str], Optional[str]]:
-        """Process an agent output with tool manager."""
-        parser = self.template.tool_parser
-
-        # Malformed tool calls: reasoning trap
-        if not output:
-            tool_calls = parser.extract_tool_calls(reasoning_content)
-        else:
-            tool_calls = parser.extract_tool_calls(output)
-
-        if tool_calls:
-            trajectory.append({
-                "role": "tool_call",
-                "reasoning_content": reasoning_content,
-                "content": [{"name": tc.name, "arguments": tc.arguments} for tc in tool_calls],
-            })
-            tool_responses = [
-                self.tool_manager.call_tool(get_client(self.tool_manager.resolve_server(tc.name)), tc.name, tc.arguments)
-                for tc in tool_calls
-            ]
-            trajectory.append({"role": "tool_response", "content": tool_responses})
-            return parser.format_tool_responses(tool_responses), None
-
-        trajectory.append({"role": "assistant", "reasoning_content": reasoning_content, "content": output})
-
-        # Malformed tool calls: invalid format
-        if parser.is_tool_call_attempt(output) or (not output and parser.is_tool_call_attempt(reasoning_content)):
-            trajectory.append({"role": "user", "content": TOOL_PARSE_ERROR})
-            return TOOL_PARSE_ERROR, None
-
-        return None, "assistant_final"
-
     async def plan(self, context: QueryGenContext) -> QueryGenState:
         """Sample environments, plan a cohesive scenario, and seed each environment's config."""
         # Sample environments
@@ -370,7 +322,7 @@ class QueryGen(Gen):
                 return QueryGenState.Evolving
 
         # Render assistant system prompt for convenience
-        self._prepare_assistent_context(context)
+        self._prepare_context(context)
         return QueryGenState.Evolving
 
     @retry("plan_agent")
@@ -382,7 +334,6 @@ class QueryGen(Gen):
         # Prepare session and prompt
         agent = self.plan_agent
         session = self.context_manager.get_session(id=context.id, sub_id=agent.name)
-        history_steps = await self.context_manager.get_session_steps(id=context.id, sub_id=agent.name)
         prompt = self.context_manager.get_prompt(id=context.id, sub_id=agent.name)
         if prompt is None:
             environments = self._render_environments(context.envs)
@@ -392,7 +343,7 @@ class QueryGen(Gen):
         output = await Runner.run(
             agent, input=prompt, session=session, context=context, max_turns=self.config.max_agent_turns,
         )
-        output_json = await self.log(id=context.id, sub_id=agent.name, agent=agent, output=output, history=history_steps)
+        output_json = await self.log(id=context.id, sub_id=agent.name, agent=agent, output=output)
 
         # Validate the agent output
         assert "scenario" in output_json, "Your final output must include the XML tag <scenario></scenario>."
@@ -404,7 +355,6 @@ class QueryGen(Gen):
         # Prepare session and prompt
         agent = self.seed_agent
         session = self.context_manager.get_session(id=context.id, sub_id=agent.name)
-        history_steps = await self.context_manager.get_session_steps(id=context.id, sub_id=agent.name)
         prompt = self.context_manager.get_prompt(id=context.id, sub_id=agent.name)
         if prompt is None:
             seeded = context.init_state
@@ -418,7 +368,7 @@ class QueryGen(Gen):
         output = await Runner.run(
             agent, input=prompt, session=session, context=context, max_turns=self.config.max_agent_turns,
         )
-        output_json = await self.log(id=context.id, sub_id=agent.name, agent=agent, output=output, history=history_steps)
+        output_json = await self.log(id=context.id, sub_id=agent.name, agent=agent, output=output)
 
         # Validate the agent output against the environment's Pydantic schema
         assert "schema" in output_json, "Your final output must include the XML tag <schema></schema>."
@@ -451,7 +401,6 @@ class QueryGen(Gen):
         turn_idx = len(context.turns)
         sub_id = f"{agent.name}:{turn_idx}"
         session = self.context_manager.get_session(id=context.id, sub_id=sub_id)
-        history_steps = await self.context_manager.get_session_steps(id=context.id, sub_id=sub_id)
         prompt = self.context_manager.get_prompt(id=context.id, sub_id=sub_id)
         budget = self.config.max_interaction_steps
         if prompt is None:
@@ -483,7 +432,7 @@ class QueryGen(Gen):
         output = await Runner.run(
             agent, input=prompt, session=session, context=context, max_turns=self.config.max_agent_turns,
         )
-        output_json = await self.log(id=context.id, sub_id=sub_id, agent=agent, output=output, history=history_steps)
+        output_json = await self.log(id=context.id, sub_id=sub_id, agent=agent, output=output)
 
         # Validate the agent output
         assert "goals" in output_json, "Your final output must include the XML tag <goals></goals>."
@@ -611,6 +560,7 @@ class QueryGen(Gen):
         query = context.current_turn.current_task.query
         prompt = query
         trajectory = [{"role": "user", "content": query}]
+
         client_ids = {}
         final_state = deepcopy(init_state)
         solve_step = 0
@@ -620,13 +570,12 @@ class QueryGen(Gen):
         if context.assistant_memory:
             await session.add_items(context.assistant_memory)
 
-        def get_client(env: str) -> str:
-            client_id = client_ids.get(env)
-            if client_id is None:
-                client_id = f"{env}-{context.id}-{k}"
-                self.tool_manager.get_or_create_client(client_id, init_state[env])
-                client_ids[env] = client_id
-            return client_id
+        def call_tool(tc) -> str:
+            env = self.tool_manager.resolve_server(tc.name)
+            if env not in client_ids:
+                client_ids[env] = f"{env}-{context.id}-{k}"
+                self.tool_manager.get_or_create_client(client_ids[env], init_state[env])
+            return self.tool_manager.call_tool(client_ids[env], tc.name, tc.arguments)
 
         # Start the tool agentic loop
         try:
@@ -635,17 +584,16 @@ class QueryGen(Gen):
                     prompt = f"{prompt}\n\n{FINALIZING_PROMPT}"
                     termination_reason = "max_step"
 
-                history_steps = await self.context_manager.get_session_steps(context.id, sub_id)
                 output = await Runner.run(
                     agent, input=prompt, session=session, context=context, max_turns=self.config.max_agent_turns,
                 )
-                output_json = await self.log(id=context.id, sub_id=sub_id, agent=agent, output=output, history=history_steps)
+                output_json = await self.log(id=context.id, sub_id=sub_id, agent=agent, output=output)
                 reasoning_content = output_json["reasoning_content"]
-                prompt, reason = self._handle_agent_output(trajectory, output.final_output, reasoning_content, get_client)
+                prompt, reason = self._handle_agent_output(trajectory, output.final_output, reasoning_content, call_tool)
+                solve_step += 1
                 if prompt is None:
                     termination_reason = reason
                     break
-                solve_step += 1
         except Exception as e:
             self.logger.logger.warning("❌ Solve attempt %d failed: %s", k, e, exc_info=True)
         finally:
@@ -657,103 +605,65 @@ class QueryGen(Gen):
     @retry("judge_agent")
     async def _agent_judge_one(self, context: QueryGenContext, k: int, *, sub_id: str) -> None:
         """Judge the k-th attempt of the current task using Agent-as-Judge."""
-        task = context.current_turn.current_task
-        attempt = task.attempts[k]
+        # Prepare
+        # TODO: Need to carry the previous turns' memory or summary
         agent = self.judge_agent
         session = self.context_manager.get_session(id=context.id, sub_id=sub_id)
+        task = context.current_turn.current_task
+        attempt = task.attempts[k]
         init_state = deepcopy(attempt.final_state)
         prompt = self.context_manager.get_prompt(id=context.id, sub_id=sub_id)
-        previous_trajectory = []
         if prompt is None:
-            trajectory_mode = getattr(self.config, "judge_trajectory_mode", "full")
-            if trajectory_mode == "ajbench":
-                candidate_trajectory = format_candidate_trajectory(
-                    attempt.trajectory,
-                    max_entries=getattr(
-                        self.config,
-                        "judge_summary_max_entries",
-                        DEFAULT_MAX_SUMMARY_ENTRIES,
-                    ),
-                    max_assistant_text_len=getattr(
-                        self.config,
-                        "judge_summary_assistant_text_len",
-                        DEFAULT_MAX_ASSISTANT_TEXT_LEN,
-                    ),
-                    max_tool_arguments_len=getattr(
-                        self.config,
-                        "judge_summary_tool_arguments_len",
-                        DEFAULT_MAX_TOOL_ARGUMENTS_LEN,
-                    ),
-                )
-            else:
-                candidate_trajectory = format_full_candidate_trajectory(attempt.trajectory)
-            prompt = AGENT_JUDGE_TEACHER_USER_PROMPT.format(
+            prompt = AGENT_JUDGE_USER_PROMPT.format(
                 query=task.query,
-                trajectory=candidate_trajectory,
+                trajectory=self._format_trajectory(attempt.trajectory),
             )
-        else:
-            attempt.judge.retry_count += 1
-            previous_trajectory = deepcopy(attempt.judge.trajectory)
 
-        trajectory = previous_trajectory + [{"role": "user", "content": prompt}]
+        trajectory = [{"role": "user", "content": prompt}]
         client_ids = {}
         final_state = deepcopy(init_state)
-        output_json = {}
+        judge_step = 0
         decision = None
         evidence = ""
-        error = ""
-        tool_rounds = 0
 
-        def get_client(env: str) -> str:
-            client_id = client_ids.get(env)
-            if client_id is None:
-                client_id = f"{env}-{context.id}-agent-judge-teacher-{k}"
-                self.tool_manager.get_or_create_client(client_id, init_state[env])
-                client_ids[env] = client_id
-            return client_id
+        def call_tool(tc) -> str:
+            env = self.tool_manager.resolve_server(tc.name)
+            if env not in client_ids:
+                client_ids[env] = f"{env}-{context.id}-agent-judge-{k}"
+                self.tool_manager.get_or_create_client(client_ids[env], init_state[env])
+            return self.tool_manager.call_tool(client_ids[env], tc.name, tc.arguments)
 
+        # Start the tool agentic loop
         try:
-            while tool_rounds <= self.config.max_interaction_steps:
-                # Finalize the output when reaching budget
-                if tool_rounds == self.config.max_interaction_steps:
+            while judge_step <= self.config.max_interaction_steps:
+                if judge_step == self.config.max_interaction_steps:
                     prompt = f"{prompt}\n\n{FINALIZING_PROMPT}"
 
-                history_steps = await self.context_manager.get_session_steps(context.id, sub_id)
                 output = await Runner.run(
                     agent, input=prompt, session=session, context=context, max_turns=self.config.max_agent_turns,
                 )
-                output_json = await self.log(id=context.id, sub_id=sub_id, agent=agent, output=output, history=history_steps)
+                output_json = await self.log(id=context.id, sub_id=sub_id, agent=agent, output=output)
                 reasoning_content = output_json["reasoning_content"]
-                prompt, _ = self._handle_agent_output(trajectory, output.final_output, reasoning_content, get_client)
+                prompt, _ = self._handle_agent_output(trajectory, output.final_output, reasoning_content, call_tool)
+                judge_step += 1
                 if prompt is None:
+                    if ("decision" not in output_json) or ("evidence" not in output_json):
+                        prompt = "Your final output must include the XML tag <decision></decision> and <evidence></evidence>."
+                        continue
+                    decision = to_bool(output_json["decision"])
+                    evidence = output_json["evidence"]
                     break
-                tool_rounds += 1
-            assert "decision" in output_json, "Your final output must include the XML tag <decision></decision>."
-            assert "evidence" in output_json, "Your final output must include the XML tag <evidence></evidence>."
-            decision = to_bool(output_json["decision"])
-            evidence = output_json["evidence"]
-        except Exception as exc:
-            error = f"{type(exc).__name__}: {exc}"
-            attempt.judge.retry_errors.append(error)
-            raise
+        except Exception as e:
+            self.logger.logger.warning("❌ Judge attempt %d failed: %s", k, e, exc_info=True)
         finally:
             for env, client_id in client_ids.items():
                 final_state[env] = self.tool_manager.close_client(client_id)
+
             attempt.judge.mode = "agent"
             attempt.judge.trajectory = trajectory
-            state_diff = self._render_state_diff(init_state, final_state)
-            mutated = state_diff != "No environment state changed."
-            if mutated or not attempt.judge.mutated:
-                attempt.judge.state_diff = state_diff
-            attempt.judge.mutated = attempt.judge.mutated or mutated
+            attempt.judge.state_diff = self._render_state_diff(init_state, final_state)
             attempt.judge.decision = decision if decision is not None else False
             attempt.judge.evidence = evidence
-            attempt.judge.error = error
-            if attempt.judge.mutated:
-                self.logger.logger.warning(
-                    "AgentJudgeTeacher mutated environment while judging attempt %d: %s",
-                    k, attempt.judge.state_diff,
-                )
 
     @retry("judge_agent")
     async def _judge_one(self, context: QueryGenContext, k: int, *, sub_id: str) -> None:
@@ -763,7 +673,6 @@ class QueryGen(Gen):
         attempt = task.attempts[k]
         agent = self.judge_agent
         session = self.context_manager.get_session(id=context.id, sub_id=sub_id)
-        history_steps = await self.context_manager.get_session_steps(id=context.id, sub_id=sub_id)
         prompt = self.context_manager.get_prompt(id=context.id, sub_id=sub_id)
         if prompt is None:
             prompt = JUDGE_AGENT_USER_PROMPT.format(
@@ -780,7 +689,7 @@ class QueryGen(Gen):
         output = await Runner.run(
             agent, input=prompt, session=session, context=context, max_turns=self.config.max_agent_turns,
         )
-        output_json = await self.log(id=context.id, sub_id=sub_id, agent=agent, output=output, history=history_steps)
+        output_json = await self.log(id=context.id, sub_id=sub_id, agent=agent, output=output)
 
         # Validate the agent output
         assert "decision" in output_json, "Your final output must include the XML tag <decision></decision>."
@@ -804,7 +713,6 @@ class QueryGen(Gen):
         # Select the best among the successful attempts
         agent = self.select_agent
         session = self.context_manager.get_session(id=context.id, sub_id=sub_id)
-        history_steps = await self.context_manager.get_session_steps(id=context.id, sub_id=sub_id)
         prompt = self.context_manager.get_prompt(id=context.id, sub_id=sub_id)
         if prompt is None:
             candidates = "\n\n".join(
@@ -823,7 +731,7 @@ class QueryGen(Gen):
         output = await Runner.run(
             agent, input=prompt, session=session, context=context, max_turns=self.config.max_agent_turns,
         )
-        output_json = await self.log(id=context.id, sub_id=sub_id, agent=agent, output=output, history=history_steps)
+        output_json = await self.log(id=context.id, sub_id=sub_id, agent=agent, output=output)
 
         # Validate the agent output
         assert "selection" in output_json, "Your final output must include the XML tag <selection></selection>."
@@ -849,7 +757,6 @@ class QueryGen(Gen):
         # Prepare session and prompt
         agent = self.grade_agent
         session = self.context_manager.get_session(id=context.id, sub_id=sub_id)
-        history_steps = await self.context_manager.get_session_steps(id=context.id, sub_id=sub_id)
         prompt = self.context_manager.get_prompt(id=context.id, sub_id=sub_id)
         if prompt is None:
             prompt = GRADE_AGENT_USER_PROMPT.format(
@@ -865,7 +772,7 @@ class QueryGen(Gen):
         output = await Runner.run(
             agent, input=prompt, session=session, context=context, max_turns=self.config.max_agent_turns,
         )
-        output_json = await self.log(id=context.id, sub_id=sub_id, agent=agent, output=output, history=history_steps)
+        output_json = await self.log(id=context.id, sub_id=sub_id, agent=agent, output=output)
 
         # Compile the grade function
         if "grade" in output_json:
@@ -923,6 +830,7 @@ class QueryGen(Gen):
             task.grade_calibration_consistency = calibration_consistency
             task.grade_heldout_consistency = heldout_consistency
             task.consistency = consistency
+            task.separation = separation
 
         cal_str = "N/A" if calibration_consistency is None else f"{calibration_consistency:.2f}"
         held_str = "N/A" if heldout_consistency is None else f"{heldout_consistency:.2f}"
@@ -982,13 +890,13 @@ class QueryGen(Gen):
                 context.envs = ckpt["envs"]
                 context.scenario = ckpt["scenario"]
                 context.init_state = ckpt["init_state"]
-                self._prepare_assistent_context(context)
+                self._prepare_context(context)
                 self.logger.logger.info(
                     "📌 Resumed from checkpoint %s | envs: %s", ckpt_path, ", ".join(context.envs)
                 )
                 state = QueryGenState.Evolving
             except Exception as e:
-                self.logger.logger.error("❌ Failed to resume from checkpoint %s", ckpt_path)
+                self.logger.logger.error("❌ Failed to resume from checkpoint %s due to $s", ckpt_path, e)
                 state = QueryGenState.Planning
         else:
             state = QueryGenState.Planning
@@ -996,7 +904,7 @@ class QueryGen(Gen):
         # Start the main loop
         error = None
         try:
-            for iteration in range(self.config.max_turns * self.config.max_iterations):
+            for iteration in range(self.config.max_turns * self.config.max_iterations_per_turn):
                 self.logger.logger.info("🔄 Iter: %d | State: %s", iteration, state.value)
 
                 if state == QueryGenState.Planning:

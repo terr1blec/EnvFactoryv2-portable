@@ -1,0 +1,301 @@
+{
+  "name": "TheTumblerVault",
+  "description": "A security-domain environment where the assistant must reverse-engineer a mechanical safe lock (Sargent & Greenleaf 6730-style three-wheel combination lock) by probing its internal state through tactile feedback, contact-point measurement, and wheel isolation, ultimately discovering the hidden three-number combination and dialing it in the correct sequence to open the vault.",
+  "domain": "security",
+  "entities": [
+    {
+      "name": "VaultDoor",
+      "fields": [
+        {
+          "name": "is_locked",
+          "type": "boolean",
+          "description": "Whether the bolt is extended and the door is locked. Starts True."
+        },
+        {
+          "name": "relock_triggered",
+          "type": "boolean",
+          "description": "Whether the internal relock trigger has been activated. Once True, the environment is in a terminal loss state."
+        },
+        {
+          "name": "tension_applied",
+          "type": "boolean",
+          "description": "Whether handle tension is being applied. Affects tactile feedback and tool behavior."
+        },
+        {
+          "name": "open_attempts",
+          "type": "integer",
+          "description": "Count of failed open attempts. Resets to 0 on success."
+        },
+        {
+          "name": "dial_position",
+          "type": "integer",
+          "description": "Current position of the dial (0–100). Visible via get_status()."
+        },
+        {
+          "name": "rotation_count",
+          "type": "integer",
+          "description": "Total number of individual number-steps the dial has been turned since last reset. Hidden."
+        },
+        {
+          "name": "last_direction",
+          "type": "string",
+          "description": "Direction of the most recent dial turn: 'left' or 'right'."
+        }
+      ]
+    },
+    {
+      "name": "DriveCam",
+      "fields": [
+        {
+          "name": "gate_position",
+          "type": "integer",
+          "description": "Dial position where the drive cam's gate notch is centered. Hidden."
+        },
+        {
+          "name": "gate_width",
+          "type": "integer",
+          "description": "Angular width of the gate notch in dial-number units. Hidden."
+        },
+        {
+          "name": "left_contact_point",
+          "type": "float",
+          "description": "Dial number (to nearest 0.25) where the fence nose contacts the left edge of the gate when turning left. Discoverable via measure_contact_points()."
+        },
+        {
+          "name": "right_contact_point",
+          "type": "float",
+          "description": "Same for the right edge. Discoverable."
+        },
+        {
+          "name": "drive_pin_angle",
+          "type": "integer",
+          "description": "Angular position of the drive pin that engages wheel 3's fly. Hidden."
+        }
+      ]
+    },
+    {
+      "name": "TumblerWheel",
+      "fields": [
+        {
+          "name": "wheel_number",
+          "type": "integer",
+          "description": "Position in the stack: 1 (front, nearest dial), 2, or 3 (back)."
+        },
+        {
+          "name": "true_gate_position",
+          "type": "integer",
+          "description": "Dial number where this wheel's true gate is cut. This is one of the three combination numbers. Hidden."
+        },
+        {
+          "name": "false_gate_positions",
+          "type": "list",
+          "description": "Dial positions where shallow false gates are cut (4–8 positions per wheel). Hidden."
+        },
+        {
+          "name": "current_position",
+          "type": "integer",
+          "description": "Current rotation position of this wheel. Hidden."
+        },
+        {
+          "name": "is_engaged",
+          "type": "boolean",
+          "description": "Whether the drive cam's drive pin is currently pushing this wheel. Hidden."
+        },
+        {
+          "name": "fly_position",
+          "type": "integer",
+          "description": "Position of the fly (pickup tab) on this wheel. Hidden."
+        },
+        {
+          "name": "outer_radius_variance",
+          "type": "float",
+          "description": "Slight variation in wheel radius (0.0–0.3). Affects gate dip prominence. Hidden."
+        }
+      ]
+    },
+    {
+      "name": "FenceLever",
+      "fields": [
+        {
+          "name": "nose_position",
+          "type": "string",
+          "description": "One of: 'riding' (on wheel periphery), 'partial_drop' (partially into a false gate or one true gate), 'full_drop' (into all three aligned true gates). Changed by turn_dial() and apply_tension(). Hidden."
+        },
+        {
+          "name": "drop_depth",
+          "type": "float",
+          "description": "How far the fence has dropped (0.0 = riding, 1.0 = full drop). Partially observable via feel_resistance()."
+        }
+      ]
+    },
+    {
+      "name": "Bolt",
+      "fields": [
+        {
+          "name": "is_extended",
+          "type": "boolean",
+          "description": "Whether the bolt is in the locked position."
+        },
+        {
+          "name": "is_blocked",
+          "type": "boolean",
+          "description": "Set to True if the relock trigger has activated. Overrides all other state."
+        }
+      ]
+    },
+    {
+      "name": "ManipulationChart",
+      "fields": [
+        {
+          "name": "left_contact_base",
+          "type": "float",
+          "description": "Measured left contact point (rounded to 0.25). Set by measure_contact_points()."
+        },
+        {
+          "name": "right_contact_base",
+          "type": "float",
+          "description": "Measured right contact point. Set by measure_contact_points()."
+        },
+        {
+          "name": "wheel_count",
+          "type": "integer",
+          "description": "Number of wheels detected. Set by count_wheels()."
+        },
+        {
+          "name": "readings",
+          "type": "list",
+          "description": "List of {park_position, left_reading, right_reading} entries accumulated by chart_contact_reading()."
+        },
+        {
+          "name": "identified_gates",
+          "type": "list",
+          "description": "List of {wheel, position, confidence} entries for assistant record-keeping. Free text; not used by environment."
+        }
+      ]
+    },
+    {
+      "name": "DialAssembly",
+      "fields": [
+        {
+          "name": "dial_face_numbers",
+          "type": "range",
+          "description": "0–100 markings on the dial ring."
+        },
+        {
+          "name": "opening_index",
+          "type": "integer",
+          "description": "Fixed reference mark (12 o'clock position) used when dialing combinations."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "turn_dial",
+      "description": "Rotates the dial in the specified direction until the target_position aligns with the opening index the given number of times. Simulates wheel engagement: left turns pick up wheels after certain full rotations (1→none, 2→Wheel3, 3→Wheel2, 4→Wheel1+all). Returns dial_position, feedback describing clicks/drag. Precondition: relock not triggered. Failure: invalid direction/position/rotations, or relock triggered.",
+      "parameters": [
+        {
+          "name": "direction",
+          "type": "string",
+          "description": "'left' or 'right'.",
+          "default": null
+        },
+        {
+          "name": "target_position",
+          "type": "integer",
+          "description": "Dial position 0–100 to align at the opening index.",
+          "default": null
+        },
+        {
+          "name": "rotations",
+          "type": "integer",
+          "description": "Number of full rotations to complete before stopping at the target (1–10). Default 1.",
+          "default": 1
+        }
+      ]
+    },
+    {
+      "name": "measure_contact_points",
+      "description": "Slowly rotates the dial left then right to find where the fence nose contacts the edges of the drive cam gate. Returns left_contact_point, right_contact_point to nearest 0.25, and gate_width_estimate. Must be called with wheel pack in neutral/cleared state; otherwise returns warning. Precondition: none.",
+      "parameters": []
+    },
+    {
+      "name": "count_wheels",
+      "description": "Turns dial left while tension is applied to detect clicks from each wheel being picked up. Returns wheel_count and wheel_engagement_order (e.g., [3,2,1]). Precondition: tension must be applied via apply_tension(true). Failure: returns error if tension not applied.",
+      "parameters": []
+    },
+    {
+      "name": "chart_contact_reading",
+      "description": "Parks the wheels at a specific position by dialing the combination sequence (left 4×, right 3×, left 2× to that position), then measures the right contact point. Returns contact_reading, deviation from baseline, and interpretation text. Appends reading to ManipulationChart. Precondition: baseline contact points must be established via measure_contact_points(), and tension must be applied. Failure: returns error if precondition not met or park_position invalid.",
+      "parameters": [
+        {
+          "name": "park_position",
+          "type": "integer",
+          "description": "Dial position (0–100) to park wheels at for measurement.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "apply_tension",
+      "description": "Applies or releases handle tension. When tension is applied, the fence lever presses against the wheel pack, enabling contact reading and wheel counting. A tension counter increments with each subsequent tool call while tension is applied; after 20 consecutive calls without release, the relock trigger activates. Returns tension_applied, tension_counter, warning. Precondition: relock not triggered.",
+      "parameters": [
+        {
+          "name": "state",
+          "type": "boolean",
+          "description": "True to apply tension, False to release.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "feel_resistance",
+      "description": "Provides qualitative description of tactile feedback at the current dial position while slowly turning. Returns resistance level, feel text, and gate_hint if near a gate. With tension applied, readings are more informative; without tension, returns unhelpful message. Always succeeds.",
+      "parameters": []
+    },
+    {
+      "name": "try_open",
+      "description": "Attempts to retract the bolt and open the vault. Succeeds only if: all three wheel gates are aligned under the fence (correct combination dialed in correct sequence: left 4× to first number, right 3× to second, left 2× to third, then right until stop), fence is in full_drop, and relock is not triggered. Returns 'unlocked' on success; 'locked' on failure. Increments open_attempts on failure; after 10 failures relock triggers. Precondition: relock not triggered.",
+      "parameters": []
+    },
+    {
+      "name": "get_status",
+      "description": "Returns observable state: is_locked, relock_triggered, dial_position, tension_applied, tension_counter, open_attempts. No side effects.",
+      "parameters": []
+    },
+    {
+      "name": "get_chart",
+      "description": "Returns the full ManipulationChart: left_contact_base, right_contact_base, wheel_count, readings list, identified_gates list. No side effects.",
+      "parameters": []
+    },
+    {
+      "name": "identify_gate",
+      "description": "Meta-tool for the assistant to record deduced gate positions. Environment does not validate or use these entries; they are purely for the assistant's record-keeping. Stores {wheel_number, position, confidence} in identified_gates list. Always succeeds.",
+      "parameters": [
+        {
+          "name": "wheel_number",
+          "type": "integer",
+          "description": "1, 2, or 3.",
+          "default": null
+        },
+        {
+          "name": "position",
+          "type": "integer",
+          "description": "0–100.",
+          "default": null
+        },
+        {
+          "name": "confidence",
+          "type": "string",
+          "description": "'tentative', 'likely', or 'confirmed'.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "reset_lock",
+      "description": "Clears the wheel pack back to neutral by turning the dial left at least 4 full rotations. Resets rotation_count and wheel engagement states. Sets dial_position to 0. Failure: returns error if relock triggered.",
+      "parameters": []
+    }
+  ]
+}

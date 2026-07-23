@@ -1,0 +1,358 @@
+{
+  "name": "TheArbitrageMarket",
+  "description": "A multi-exchange market microstructure simulation where the assistant acts as a quantitative trader, discovering hidden fee asymmetries, iceberg orders, latency differentials, square-root price impact, and cross-exchange arbitrage opportunities across three exchanges (Alpha, Beta, Gamma) trading three assets (TechCorp, GreenEnergy, StableFund).",
+  "domain": "finance",
+  "entities": [
+    {
+      "name": "TradingDesk",
+      "fields": [
+        {
+          "name": "cash",
+          "type": "float",
+          "description": "Available cash balance in USD. Changed by fills and margin calls."
+        },
+        {
+          "name": "positions",
+          "type": "dict",
+          "description": "Maps asset ticker (string) to net shares held (float); negative values indicate short positions."
+        },
+        {
+          "name": "total_pnl",
+          "type": "float",
+          "description": "Cumulative realized profit/loss from closed positions."
+        },
+        {
+          "name": "unrealized_pnl",
+          "type": "float",
+          "description": "Unrealized P&L from open positions valued at current last trade prices."
+        },
+        {
+          "name": "margin_used",
+          "type": "float",
+          "description": "Sum of absolute position values times current prices. Increments on fills."
+        },
+        {
+          "name": "margin_limit",
+          "type": "float",
+          "description": "Fixed maximum allowed margin_used ($25,000). Hidden from assistant."
+        },
+        {
+          "name": "tick_counter",
+          "type": "integer",
+          "description": "Total ticks advanced since session start."
+        },
+        {
+          "name": "total_orders_placed",
+          "type": "integer",
+          "description": "Cumulative count of all order submissions."
+        },
+        {
+          "name": "margin_call_triggered",
+          "type": "boolean",
+          "description": "True if margin_used exceeds margin_limit; while true, only liquidating orders accepted."
+        }
+      ]
+    },
+    {
+      "name": "Exchange",
+      "fields": [
+        {
+          "name": "exchange_id",
+          "type": "string",
+          "description": "Unique identifier: 'Alpha', 'Beta', or 'Gamma'."
+        },
+        {
+          "name": "maker_rebate",
+          "type": "float",
+          "description": "Rebate paid to assistant per share when a limit order provides liquidity (hidden from assistant)."
+        },
+        {
+          "name": "taker_fee",
+          "type": "float",
+          "description": "Fee charged per share when a market order removes liquidity (hidden)."
+        },
+        {
+          "name": "latency_ticks",
+          "type": "integer",
+          "description": "Number of ticks before a market order fills (hidden per exchange)."
+        },
+        {
+          "name": "tick_size",
+          "type": "float",
+          "description": "Minimum price increment for limit orders (visible via refusal messages)."
+        },
+        {
+          "name": "iceberg_probability",
+          "type": "float",
+          "description": "Probability that a large order in the book is an iceberg with hidden depth (hidden)."
+        },
+        {
+          "name": "last_trade_price",
+          "type": "dict",
+          "description": "Dictionary mapping asset ticker to most recent trade price on this exchange."
+        }
+      ]
+    },
+    {
+      "name": "Asset",
+      "fields": [
+        {
+          "name": "asset_name",
+          "type": "string",
+          "description": "Human-readable name: 'TechCorp', 'GreenEnergy', 'StableFund'."
+        },
+        {
+          "name": "ticker",
+          "type": "string",
+          "description": "Trading symbol: 'TEC', 'GRN', 'STB'."
+        },
+        {
+          "name": "base_price",
+          "type": "float",
+          "description": "Fundamental price; drifts randomly each tick (hidden; only observable via trade prices)."
+        },
+        {
+          "name": "daily_volatility",
+          "type": "float",
+          "description": "Per-tick standard deviation of returns (hidden)."
+        },
+        {
+          "name": "correlation_group",
+          "type": "integer",
+          "description": "Assets sharing same group have correlated price movements with 1-2 tick lag (hidden)."
+        },
+        {
+          "name": "daily_volume",
+          "type": "integer",
+          "description": "Typical per-tick trading volume; used in price impact calculation (hidden)."
+        }
+      ]
+    },
+    {
+      "name": "Order",
+      "fields": [
+        {
+          "name": "order_id",
+          "type": "string",
+          "description": "Unique identifier, e.g., 'ORD-0001'."
+        },
+        {
+          "name": "exchange_id",
+          "type": "string",
+          "description": "Target exchange ID."
+        },
+        {
+          "name": "asset_name",
+          "type": "string",
+          "description": "Asset ticker."
+        },
+        {
+          "name": "side",
+          "type": "string",
+          "description": "'buy' or 'sell'."
+        },
+        {
+          "name": "order_type",
+          "type": "string",
+          "description": "'limit' or 'market'."
+        },
+        {
+          "name": "price",
+          "type": "float",
+          "description": "Limit price (null for market orders)."
+        },
+        {
+          "name": "quantity",
+          "type": "integer",
+          "description": "Number of shares (1–10000)."
+        },
+        {
+          "name": "filled_quantity",
+          "type": "integer",
+          "description": "How many shares have been filled."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Lifecycle state: 'submitted', 'queued', 'filled', 'cancelled', 'expired'."
+        },
+        {
+          "name": "created_tick",
+          "type": "integer",
+          "description": "Tick when submitted."
+        },
+        {
+          "name": "fill_tick",
+          "type": "integer",
+          "description": "Tick when filled (null if not filled)."
+        },
+        {
+          "name": "fee_paid",
+          "type": "float",
+          "description": "Total fees incurred; negative signifies a rebate was received."
+        },
+        {
+          "name": "fill_price_avg",
+          "type": "float",
+          "description": "Volume-weighted average fill price (null if not filled)."
+        },
+        {
+          "name": "parent_order_id",
+          "type": "string",
+          "description": "If this order resulted from a margin-call liquidation, links to original order; else null."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "view_market",
+      "description": "Returns the top 5 bid and ask levels from the exchange's visible order book for the given asset, along with the last trade price and spread. No side effects. Fails if exchange_id or asset_name is invalid.",
+      "parameters": [
+        {
+          "name": "exchange_id",
+          "type": "string",
+          "description": "One of 'Alpha', 'Beta', 'Gamma'.",
+          "default": null
+        },
+        {
+          "name": "asset_name",
+          "type": "string",
+          "description": "One of 'TechCorp', 'GreenEnergy', 'StableFund'.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "view_portfolio",
+      "description": "Returns the current PortfolioSnapshot: cash, positions, total_pnl, unrealized_pnl, margin_used, margin_limit, margin_remaining, total_asset_value, and margin_call_triggered. No side effects.",
+      "parameters": []
+    },
+    {
+      "name": "place_limit_order",
+      "description": "Submits a limit order that rests on the book. Checks cash (buy) or position (sell) sufficiency, margin limit, and margin call status. If valid, deducts cash/reserves position, creates order with status 'queued'. On fill, the assistant receives a maker rebate (negative fee) unless the order crosses the spread and takes liquidity immediately. Returns order_id and status. Refusal messages for invalid parameters, price tick violation, insufficient funds, margin limit, or margin call active.",
+      "parameters": [
+        {
+          "name": "exchange_id",
+          "type": "string",
+          "description": "Target exchange.",
+          "default": null
+        },
+        {
+          "name": "asset_name",
+          "type": "string",
+          "description": "Asset to trade.",
+          "default": null
+        },
+        {
+          "name": "side",
+          "type": "string",
+          "description": "'buy' or 'sell'.",
+          "default": null
+        },
+        {
+          "name": "price",
+          "type": "float",
+          "description": "Limit price; must be > 0 and a multiple of the exchange's tick_size.",
+          "default": null
+        },
+        {
+          "name": "quantity",
+          "type": "integer",
+          "description": "Number of shares (1–10000).",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "place_market_order",
+      "description": "Submits a market order that fills after the exchange's latency_ticks delay. Checks sufficiency, margin limit, and margin call. Returns order_id, status, estimated_fill_tick. At fill time, walks the visible order book with iceberg replenishment, incurs taker fee, and applies square-root price impact. Fails if insufficient liquidity.",
+      "parameters": [
+        {
+          "name": "exchange_id",
+          "type": "string",
+          "description": "Target exchange.",
+          "default": null
+        },
+        {
+          "name": "asset_name",
+          "type": "string",
+          "description": "Asset to trade.",
+          "default": null
+        },
+        {
+          "name": "side",
+          "type": "string",
+          "description": "'buy' or 'sell'.",
+          "default": null
+        },
+        {
+          "name": "quantity",
+          "type": "integer",
+          "description": "Number of shares (1–10000).",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "cancel_order",
+      "description": "Cancels a queued limit order, releasing held cash or position. If already filled/cancelled/expired, no action. Returns cancellation confirmation.",
+      "parameters": [
+        {
+          "name": "order_id",
+          "type": "string",
+          "description": "ID of the order to cancel.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "view_order",
+      "description": "Returns full state of a specific order: all Order fields including fill details and fee. Fails if order_id unknown.",
+      "parameters": [
+        {
+          "name": "order_id",
+          "type": "string",
+          "description": "ID of the order to inspect.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "view_order_history",
+      "description": "Returns a list of all orders placed, optionally filtered by exchange_id, asset_name, side, status, min_tick, max_tick. Sorted by created_tick descending, max 50 results.",
+      "parameters": [
+        {
+          "name": "filters",
+          "type": "dict",
+          "description": "Optional dict with keys: exchange_id, asset_name, side, status, min_tick, max_tick.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "advance_tick",
+      "description": "Advances market time by 1–10 ticks. Each tick: generates random order flow, fills queued orders (market orders after latency, limit orders matched by flow), drifts asset base prices (with correlated moves for TEC/GRN), regenerates order books (with possible icebergs), expires limit orders older than 50 ticks, and checks margin. Returns new tick number, notable events list, and fills list. Fails if total ticks would exceed 1000.",
+      "parameters": [
+        {
+          "name": "n_ticks",
+          "type": "integer",
+          "description": "Number of ticks to advance (1–10).",
+          "default": 1
+        }
+      ]
+    },
+    {
+      "name": "record_note",
+      "description": "Records a text note for hypothesis documentation. No effect on environment state.",
+      "parameters": [
+        {
+          "name": "note_text",
+          "type": "string",
+          "description": "Text to record.",
+          "default": null
+        }
+      ]
+    }
+  ]
+}

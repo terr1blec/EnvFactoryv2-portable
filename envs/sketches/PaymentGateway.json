@@ -1,6 +1,6 @@
 {
   "name": "PaymentGateway",
-  "description": "A payment processing platform modeled on Stripe. Agents manage customers, payment methods, and the full payment lifecycle including authorization, capture, refunds, and disputes. Features a complex multi-state PaymentIntent state machine, cross-entity dependencies,  7-day authorization expiry, fraud detection, idempotency, and strict constraints on amounts, descriptors, and metadata.",
+  "description": "A payment processing environment modeled on the Stripe API. Agents manage customers, payment methods, and the full payment lifecycle (authorization, capture, refund, dispute).",
   "domain": "finance",
   "entities": [
     {
@@ -9,67 +9,62 @@
         {
           "name": "customer_id",
           "type": "string",
-          "description": "Unique identifier, auto-generated format cus_[a-zA-Z0-9]{14,}"
+          "description": "Unique auto-generated identifier (format cus_[a-zA-Z0-9]{14,}). Set once at creation and never changes."
         },
         {
           "name": "name",
           "type": "string",
-          "description": "Full name or business name, max 256 chars"
+          "description": "Full name or business name. Max 256 chars, optional. Created null, can be updated."
         },
         {
           "name": "email",
           "type": "string",
-          "description": "Customer email, max 512 chars, must be valid format"
+          "description": "Customer email. Max 512 chars, must be valid format. Optional, can be updated."
         },
         {
           "name": "phone",
           "type": "string",
-          "description": "Customer phone, max 20 chars"
+          "description": "Phone number. Max 20 chars. Optional, can be updated."
         },
         {
           "name": "description",
           "type": "string",
-          "description": "Arbitrary description, max 256 chars"
+          "description": "Arbitrary description. Max 256 chars. Default empty, updatable."
         },
         {
           "name": "balance",
           "type": "integer",
-          "description": "Credit/debit balance applied to payments, in cents. Positive = credit owed to customer."
+          "description": "Credit balance in cents. Positive = credit owed to customer; negative = amount due. Default 0, can be updated."
         },
         {
           "name": "currency",
           "type": "string",
-          "description": "3-letter ISO currency code, lowercase. Default currency for balance."
+          "description": "3-letter ISO code for default currency. Optional, null default."
         },
         {
           "name": "delinquent",
           "type": "boolean",
-          "description": "Whether customer has an unpaid past-due invoice"
+          "description": "Whether the customer has an unpaid past-due invoice. Starts false, may be set true by background process."
         },
         {
           "name": "preferred_locales",
-          "type": "list[string]",
-          "description": "Preferred language codes, max 10 items each 2-5 chars"
+          "type": "list",
+          "description": "List of language codes, max 10 items. Default empty. Can be updated."
         },
         {
           "name": "tax_exempt",
           "type": "string",
-          "description": "Tax exemption status: none, exempt, or reverse"
+          "description": "One of: none, exempt, reverse. Default 'none'."
         },
         {
           "name": "created_at",
           "type": "integer",
-          "description": "Unix timestamp of creation"
+          "description": "Unix timestamp of creation."
         },
         {
           "name": "livemode",
           "type": "boolean",
-          "description": "Whether this is a live mode object"
-        },
-        {
-          "name": "is_deleted",
-          "type": "boolean",
-          "description": "Whether the customer has been soft-deleted"
+          "description": "Whether object is live (true) or test (false). Default true."
         }
       ]
     },
@@ -79,42 +74,77 @@
         {
           "name": "payment_method_id",
           "type": "string",
-          "description": "Unique identifier, auto-generated format pm_[a-zA-Z0-9]{14,}"
+          "description": "Unique auto-generated identifier (format pm_[a-zA-Z0-9]{14,})."
         },
         {
           "name": "customer_id",
           "type": "string",
-          "description": "ID of the Customer this payment method is attached to, nullable"
+          "description": "ID of the Customer this PM is attached to, or null if detached."
         },
         {
           "name": "type",
           "type": "string",
-          "description": "Type of payment method: card, us_bank_account, sepa_debit, or ideal"
+          "description": "Type of payment method: card, us_bank_account, sepa_debit, or ideal. Set at creation and immutable."
         },
         {
           "name": "billing_details",
           "type": "dict",
-          "description": "Billing information: name, email, phone, and address (line1, city, state, postal_code, country)"
+          "description": "Dict with name, email, phone, address (line1, city, state, postal_code, country). Optional, updatable."
         },
         {
-          "name": "card",
-          "type": "dict",
-          "description": "Card details (for type=card): brand, last4, exp_month, exp_year, funding, country, fingerprint, three_d_secure"
+          "name": "card.brand",
+          "type": "string",
+          "description": "Card brand (visa, mastercard, amex, discover, etc.). Derived from card number at creation; immutable."
+        },
+        {
+          "name": "card.last4",
+          "type": "string",
+          "description": "Last 4 digits of card number. Derived at creation; immutable."
+        },
+        {
+          "name": "card.exp_month",
+          "type": "integer",
+          "description": "Expiration month (1-12). Immutable after creation."
+        },
+        {
+          "name": "card.exp_year",
+          "type": "integer",
+          "description": "Expiration year (current to current+20). Immutable after creation."
+        },
+        {
+          "name": "card.funding",
+          "type": "string",
+          "description": "Funding type: credit, debit, prepaid, unknown. Default unknown. Immutable."
+        },
+        {
+          "name": "card.country",
+          "type": "string",
+          "description": "2-letter ISO country of card issuance. Derived at creation; immutable."
+        },
+        {
+          "name": "card.fingerprint",
+          "type": "string",
+          "description": "Unique hash identifying the card number. Used for deduplication and fraud blocking. Immutable."
+        },
+        {
+          "name": "card.three_d_secure",
+          "type": "string",
+          "description": "3DS authentication status: required, optional, not_supported, authenticated, attempted. Null if not used."
         },
         {
           "name": "allow_redisplay",
           "type": "string",
-          "description": "Consent for reusing: always, limited, or unspecified"
-        },
-        {
-          "name": "is_blocked",
-          "type": "boolean",
-          "description": "Whether this method or its fingerprint is on the fraud blocklist"
+          "description": "Reuse consent: always, limited, unspecified. Default unspecified. Updatable."
         },
         {
           "name": "created_at",
           "type": "integer",
-          "description": "Unix timestamp of creation"
+          "description": "Unix timestamp of creation."
+        },
+        {
+          "name": "livemode",
+          "type": "boolean",
+          "description": "Live or test mode. Default true."
         }
       ]
     },
@@ -124,117 +154,112 @@
         {
           "name": "payment_intent_id",
           "type": "string",
-          "description": "Unique identifier, auto-generated format pi_[a-zA-Z0-9]{14,}"
+          "description": "Unique auto-generated identifier (format pi_[a-zA-Z0-9]{14,})."
         },
         {
           "name": "amount",
           "type": "integer",
-          "description": "Amount to collect in smallest currency unit (cents). Min 50, max 99,999,999."
+          "description": "Amount to collect in smallest currency unit (cents). Min 50 (USD), max 99,999,999. Set at creation, updatable under certain statuses."
         },
         {
           "name": "amount_capturable",
           "type": "integer",
-          "description": "Amount that can still be captured (for manual capture), auto-calculated"
+          "description": "Read-only. Amount still available for capture when in requires_capture status. Auto-calculated from amount - sum(captured amounts)."
         },
         {
           "name": "amount_received",
           "type": "integer",
-          "description": "Amount already captured, auto-calculated"
+          "description": "Read-only. Total amount captured so far. Updated on each capture."
         },
         {
           "name": "currency",
           "type": "string",
-          "description": "3-letter ISO currency code, lowercase. Must be a supported currency."
+          "description": "3-letter ISO currency code (lowercase). Supported currencies list used. Must be set at creation; immutable thereafter."
         },
         {
           "name": "customer_id",
           "type": "string",
-          "description": "ID of the Customer this payment is for, nullable"
+          "description": "ID of the Customer associated with this payment, if any. Can be null."
         },
         {
           "name": "description",
           "type": "string",
-          "description": "Description shown on receipts, max 256 chars"
+          "description": "Description shown on receipts. Max 256 chars. Default empty."
         },
         {
           "name": "metadata",
           "type": "dict",
-          "description": "Key-value pairs. Max 20 keys, each key ≤40 chars, each value ≤500 chars."
+          "description": "Key-value pairs (max 20 keys, each key ≤40 chars, value ≤500 chars). Default {}. Updatable."
         },
         {
           "name": "payment_method_id",
           "type": "string",
-          "description": "ID of the PaymentMethod to charge, nullable"
+          "description": "ID of the PaymentMethod to charge. Can be set at creation or later."
         },
         {
           "name": "payment_method_types",
-          "type": "list[string]",
-          "description": "Allowed payment method types. At least 1 from: card, us_bank_account, sepa_debit, ideal."
+          "type": "list",
+          "description": "Allowed payment method types. Default ['card']. Must be subset of [card, us_bank_account, sepa_debit, ideal]."
         },
         {
           "name": "capture_method",
           "type": "string",
-          "description": "automatic or manual. Manual places an auth hold; automatic captures immediately."
+          "description": "Either 'automatic' (capture immediately on confirm) or 'manual' (auth only, capture later). Default automatic. Can be updated before confirm."
         },
         {
           "name": "confirmation_method",
           "type": "string",
-          "description": "automatic or manual"
+          "description": "Either 'automatic' or 'manual'. Default automatic."
         },
         {
           "name": "setup_future_usage",
           "type": "string",
-          "description": "on_session, off_session, or null. Indicates if PM should be saved for future."
+          "description": "If set to 'on_session' or 'off_session', indicates intent to save payment method for future. Requires customer_id. Default null."
         },
         {
           "name": "statement_descriptor",
           "type": "string",
-          "description": "Text on customer statement. Max 22 chars, no < > ' \" * , not all digits."
+          "description": "Text on customer statement (non-card charges). Max 22 chars, restricted characters. Default null."
         },
         {
           "name": "statement_descriptor_suffix",
           "type": "string",
-          "description": "Suffix for card charges. Same restrictions, combined with prefix ≤22 chars."
+          "description": "Suffix for card charges. Combined with account prefix ≤22 chars. Default null."
         },
         {
           "name": "receipt_email",
           "type": "string",
-          "description": "Email to send receipt to, max 800 chars, valid email format"
+          "description": "Email to send receipt. Max 800 chars, valid email. Default null."
         },
         {
           "name": "status",
           "type": "string",
-          "description": "Current status: requires_payment_method, requires_confirmation, requires_action, processing, requires_capture, succeeded, canceled"
+          "description": "Current lifecycle state: requires_payment_method, requires_confirmation, requires_action, processing, requires_capture, succeeded, canceled. Moves through state machine."
         },
         {
           "name": "last_payment_error",
           "type": "dict",
-          "description": "Details of last failed attempt, nullable"
+          "description": "Details of last failed attempt, if any. Null if no failure."
         },
         {
           "name": "cancellation_reason",
           "type": "string",
-          "description": "Why payment was canceled: duplicate, fraudulent, requested_by_customer, abandoned, automatic"
+          "description": "Why canceled: duplicate, fraudulent, requested_by_customer, abandoned, etc. Set on cancel."
         },
         {
-          "name": "next_action",
-          "type": "dict",
-          "description": "Contains client_secret and redirect_to_url for 3DS authentication when status is requires_action"
-        },
-        {
-          "name": "authorized_at",
-          "type": "integer",
-          "description": "The environment step/turn when the PI transitioned to requires_capture state"
-        },
-        {
-          "name": "capture_count",
-          "type": "integer",
-          "description": "Number of partial captures performed, capped at 10"
+          "name": "client_secret",
+          "type": "string",
+          "description": "Auto-generated secret for client-side confirmation. Format pi_..._secret_..."
         },
         {
           "name": "created_at",
           "type": "integer",
-          "description": "Unix timestamp of creation"
+          "description": "Unix timestamp of creation."
+        },
+        {
+          "name": "livemode",
+          "type": "boolean",
+          "description": "Live or test mode. Default true."
         }
       ]
     },
@@ -244,112 +269,112 @@
         {
           "name": "charge_id",
           "type": "string",
-          "description": "Unique identifier, auto-generated format ch_[a-zA-Z0-9]{14,}"
+          "description": "Unique auto-generated identifier (format ch_[a-zA-Z0-9]{14,})."
         },
         {
           "name": "payment_intent_id",
           "type": "string",
-          "description": "Parent PaymentIntent ID"
+          "description": "Parent PaymentIntent ID, nullable."
         },
         {
           "name": "amount",
           "type": "integer",
-          "description": "Total charge amount in cents"
+          "description": "Total charge amount in cents."
         },
         {
           "name": "amount_captured",
           "type": "integer",
-          "description": "Amount successfully captured. ≤ amount."
+          "description": "Amount successfully captured (may be less than amount for manual capture). Updates on capture."
         },
         {
           "name": "amount_refunded",
           "type": "integer",
-          "description": "Amount refunded so far. ≤ amount_captured."
+          "description": "Total amount refunded so far. Updated on refund creation."
         },
         {
           "name": "captured",
           "type": "boolean",
-          "description": "Whether charge has been captured"
+          "description": "Whether charge has been captured (true) or is an uncaptured auth (false). Set on capture."
         },
         {
           "name": "currency",
           "type": "string",
-          "description": "3-letter ISO currency code"
+          "description": "3-letter ISO currency."
         },
         {
           "name": "customer_id",
           "type": "string",
-          "description": "Customer charged, nullable"
+          "description": "Customer charged, nullable."
         },
         {
           "name": "description",
           "type": "string",
-          "description": "Description, max 256 chars"
+          "description": "Description for charge."
         },
         {
           "name": "disputed",
           "type": "boolean",
-          "description": "Whether charge is disputed"
+          "description": "Whether charge is currently disputed. Set true when a Dispute is created for this charge."
         },
         {
           "name": "failure_code",
           "type": "string",
-          "description": "Error code if failed, nullable"
+          "description": "Error code if payment failed."
         },
         {
           "name": "failure_message",
           "type": "string",
-          "description": "Human-readable failure message, nullable"
+          "description": "Human-readable failure message."
         },
         {
           "name": "fraud_details",
           "type": "dict",
-          "description": "Fraud reporting. Keys: stripe_report, user_report. Values: fraudulent, safe."
+          "description": "Fraud reporting map, keys stripe_report or user_report with values fraudulent/safe."
         },
         {
           "name": "metadata",
           "type": "dict",
-          "description": "Key-value metadata"
+          "description": "Key-value metadata."
         },
         {
           "name": "outcome",
           "type": "dict",
-          "description": "Network decision: network_status, reason, risk_level, risk_score, seller_message"
+          "description": "Contains network_status, reason, risk_level, risk_score, seller_message, type."
         },
         {
           "name": "paid",
           "type": "boolean",
-          "description": "Whether charge was paid"
+          "description": "Whether charge was paid."
         },
         {
           "name": "payment_method_id",
           "type": "string",
-          "description": "Payment method used"
+          "description": "Payment method used."
         },
         {
           "name": "receipt_email",
           "type": "string",
-          "description": "Receipt destination, max 800 chars"
+          "description": "Receipt destination."
         },
         {
           "name": "receipt_number",
           "type": "string",
-          "description": "Unique receipt reference, auto-generated"
+          "description": "Auto-generated receipt reference."
         },
         {
           "name": "refunded",
           "type": "boolean",
-          "description": "Whether fully refunded"
+          "description": "Whether charge is fully refunded. Updated when amount_refunded == amount_captured."
         },
         {
           "name": "status",
           "type": "string",
-          "description": "succeeded, pending, or failed"
+          "description": "One of succeeded, pending, failed."
         },
         {
           "name": "created_at",
           "type": "integer",
-          "description": "Unix timestamp"
+          "description": "Unix timestamp of creation."
         }
       ]
     },
@@ -359,57 +384,57 @@
         {
           "name": "refund_id",
           "type": "string",
-          "description": "Unique identifier, auto-generated format re_[a-zA-Z0-9]{14,}"
+          "description": "Unique auto-generated identifier (format re_[a-zA-Z0-9]{14,})."
         },
         {
           "name": "charge_id",
           "type": "string",
-          "description": "Charge being refunded"
+          "description": "ID of the charge being refunded."
         },
         {
           "name": "payment_intent_id",
           "type": "string",
-          "description": "PaymentIntent being refunded, nullable"
+          "description": "Parent PaymentIntent, nullable."
         },
         {
           "name": "amount",
           "type": "integer",
-          "description": "Amount to refund in cents, ≤ remaining unrefunded amount on charge"
+          "description": "Amount refunded in cents."
         },
         {
           "name": "currency",
           "type": "string",
-          "description": "3-letter ISO currency code, must match charge currency"
+          "description": "3-letter ISO currency, matches charge currency."
         },
         {
           "name": "description",
           "type": "string",
-          "description": "Display text, max 256 chars"
+          "description": "Display text for non-card refunds. Max 256 chars."
         },
         {
           "name": "metadata",
           "type": "dict",
-          "description": "Key-value metadata"
+          "description": "Key-value metadata."
         },
         {
           "name": "reason",
           "type": "string",
-          "description": "Reason: duplicate, fraudulent, requested_by_customer, expired_uncaptured_charge, or null"
+          "description": "Reason: duplicate, fraudulent, requested_by_customer, expired_uncaptured_charge, or null."
         },
         {
           "name": "status",
           "type": "string",
-          "description": "pending, requires_action, succeeded, failed, or canceled"
+          "description": "One of pending, requires_action, succeeded, failed, canceled. Starts pending, transitions to succeeded/failed/canceled."
         },
         {
           "name": "failure_reason",
           "type": "string",
-          "description": "Why refund failed, nullable"
+          "description": "Explanation if refund failed."
         },
         {
           "name": "created_at",
           "type": "integer",
-          "description": "Unix timestamp"
+          "description": "Unix timestamp."
         }
       ]
     },
@@ -419,62 +444,62 @@
         {
           "name": "dispute_id",
           "type": "string",
-          "description": "Unique identifier, auto-generated format du_[a-zA-Z0-9]{14,}"
+          "description": "Unique auto-generated identifier (format du_[a-zA-Z0-9]{14,})."
         },
         {
           "name": "charge_id",
           "type": "string",
-          "description": "Disputed charge ID"
+          "description": "ID of the disputed charge."
         },
         {
           "name": "payment_intent_id",
           "type": "string",
-          "description": "Parent PaymentIntent ID, nullable"
+          "description": "Parent PaymentIntent, nullable."
         },
         {
           "name": "amount",
           "type": "integer",
-          "description": "Disputed amount in cents"
+          "description": "Disputed amount in cents."
         },
         {
           "name": "currency",
           "type": "string",
-          "description": "3-letter ISO currency code"
+          "description": "3-letter ISO currency."
         },
         {
           "name": "reason",
           "type": "string",
-          "description": "Cardholder's reason (bank_cannot_process, duplicate, fraudulent, general, product_not_received, product_unacceptable, subscription_canceled, unrecognized, etc.)"
+          "description": "Cardholder's reason: fraudulent, product_not_received, duplicate, etc."
         },
         {
           "name": "status",
           "type": "string",
-          "description": "warning_needs_response, warning_under_review, warning_closed, needs_response, under_review, won, lost, prevented"
+          "description": "State machine: warning_needs_response, warning_under_review, warning_closed, needs_response, under_review, won, lost, prevented."
         },
         {
           "name": "evidence",
           "type": "dict",
-          "description": "20+ evidence fields. Combined 150,000 char limit."
+          "description": "Evidence fields (20+ fields). Combined character limit 150,000. Staged or submitted."
         },
         {
           "name": "evidence_details",
           "type": "dict",
-          "description": "due_by timestamp, has_evidence boolean, past_due boolean, submission_count integer"
+          "description": "Contains due_by (timestamp), has_evidence (bool), past_due (bool), submission_count (int)."
         },
         {
           "name": "is_charge_refundable",
           "type": "boolean",
-          "description": "Whether charge can still be refunded"
+          "description": "Whether charge can still be refunded during dispute."
         },
         {
           "name": "metadata",
           "type": "dict",
-          "description": "Key-value metadata"
+          "description": "Key-value metadata."
         },
         {
           "name": "created_at",
           "type": "integer",
-          "description": "Unix timestamp"
+          "description": "Unix timestamp."
         }
       ]
     },
@@ -484,22 +509,22 @@
         {
           "name": "currency",
           "type": "string",
-          "description": "3-letter ISO currency code"
+          "description": "3-letter ISO currency."
         },
         {
           "name": "available",
-          "type": "list[dict]",
-          "description": "Funds available for payout. Each dict has amount (integer) and source_types (map)."
+          "type": "list",
+          "description": "List of dicts with amount (int) and source_types (map). Funds available for payout."
         },
         {
           "name": "pending",
-          "type": "list[dict]",
-          "description": "Funds being processed. Each dict has amount (integer) and source_types (map)."
+          "type": "list",
+          "description": "List of dicts with amount and source_types. Funds being processed."
         },
         {
           "name": "livemode",
           "type": "boolean",
-          "description": "Live or test mode"
+          "description": "Live or test."
         }
       ]
     },
@@ -509,62 +534,62 @@
         {
           "name": "balance_transaction_id",
           "type": "string",
-          "description": "Unique identifier, auto-generated format txn_[a-zA-Z0-9]{14,}"
+          "description": "Unique identifier (format txn_[a-zA-Z0-9]{14,})."
         },
         {
           "name": "amount",
           "type": "integer",
-          "description": "Net amount of transaction in cents. Negative for debits (refunds, fees)."
+          "description": "Net amount in cents. Negative for debits."
         },
         {
           "name": "currency",
           "type": "string",
-          "description": "3-letter ISO currency code"
+          "description": "3-letter ISO."
         },
         {
           "name": "description",
           "type": "string",
-          "description": "Human-readable description, nullable"
+          "description": "Human-readable description."
         },
         {
           "name": "fee",
           "type": "integer",
-          "description": "Stripe fee in cents, ≥0"
+          "description": "Stripe fee in cents. >=0."
         },
         {
           "name": "fee_details",
-          "type": "list[dict]",
-          "description": "Fee breakdown. Each dict has amount, currency, type, description."
+          "type": "list",
+          "description": "List of dicts with amount, currency, type, description."
         },
         {
           "name": "net",
           "type": "integer",
-          "description": "Net impact on balance. = amount - fee. Positive = inflow, negative = outflow."
+          "description": "amount - fee. Positive = inflow, negative = outflow."
         },
         {
           "name": "source_id",
           "type": "string",
-          "description": "Related object ID (charge_id, refund_id, etc.)"
+          "description": "ID of related object (charge, refund, dispute, etc.)."
         },
         {
           "name": "source_type",
           "type": "string",
-          "description": "Category: charge, refund, dispute, payout, fee, adjustment, transfer, other"
+          "description": "Category: charge, refund, dispute, payout, fee, adjustment, transfer, other."
         },
         {
           "name": "status",
           "type": "string",
-          "description": "available or pending"
+          "description": "available or pending."
         },
         {
           "name": "type",
           "type": "string",
-          "description": "Detailed type: charge, refund, dispute, dispute_reversal, payout, payout_failure, fee, adjustment"
+          "description": "Detailed type: charge, refund, dispute, dispute_reversal, payout, etc."
         },
         {
           "name": "created_at",
           "type": "integer",
-          "description": "Unix timestamp"
+          "description": "Unix timestamp."
         }
       ]
     }
@@ -572,7 +597,7 @@
   "tools": [
     {
       "name": "create_customer",
-      "description": "Creates a new Customer. Validates email format and currency code if provided.",
+      "description": "Creates a new Customer object. Preconditions: none. Effect: creates Customer with given fields (or defaults). Returns: created Customer. Errors: parameter_invalid_empty if name blank, email_invalid if email format invalid, parameter_missing if required missing (none required but validation of optional fields).",
       "parameters": [
         {
           "name": "name",
@@ -583,73 +608,73 @@
         {
           "name": "email",
           "type": "string",
-          "description": "Customer email. Max 512 chars, valid email format.",
+          "description": "Customer email. Must be valid format.",
           "default": null
         },
         {
           "name": "phone",
           "type": "string",
-          "description": "Phone number. Max 20 chars.",
+          "description": "Phone number.",
           "default": null
         },
         {
           "name": "description",
           "type": "string",
-          "description": "Arbitrary description. Max 256 chars.",
+          "description": "Arbitrary description.",
           "default": ""
         },
         {
           "name": "balance",
           "type": "integer",
-          "description": "Credit/debit balance in cents. Positive = credit owed to customer.",
+          "description": "Credit balance in cents.",
           "default": 0
         },
         {
           "name": "currency",
           "type": "string",
-          "description": "3-letter ISO currency code. Must be supported.",
+          "description": "3-letter ISO currency.",
           "default": null
         },
         {
           "name": "preferred_locales",
-          "type": "list[string]",
-          "description": "Language codes. Max 10 items, each 2-5 chars.",
+          "type": "list",
+          "description": "List of language codes.",
           "default": []
         },
         {
           "name": "tax_exempt",
           "type": "string",
-          "description": "none, exempt, or reverse.",
+          "description": "Tax exemption status.",
           "default": "none"
         },
         {
           "name": "metadata",
           "type": "dict",
-          "description": "Key-value pairs. Max 20 keys, each key ≤40 chars, each value ≤500 chars.",
+          "description": "Key-value metadata.",
           "default": {}
         }
       ]
     },
     {
       "name": "retrieve_customer",
-      "description": "Retrieves a Customer by ID.",
+      "description": "Retrieves a Customer by ID. Preconditions: customer exists. Effect: none. Returns: Customer object. Errors: resource_missing if not found.",
       "parameters": [
         {
           "name": "customer_id",
           "type": "string",
-          "description": "The ID of the customer to retrieve.",
+          "description": "ID of customer to retrieve.",
           "default": null
         }
       ]
     },
     {
       "name": "update_customer",
-      "description": "Updates an existing Customer. Only provided fields are changed.",
+      "description": "Updates specified fields on an existing Customer. Only provided fields are changed. Preconditions: customer exists. Effect: updates fields, returns updated Customer. Errors: resource_missing, email_invalid, parameter_invalid_empty.",
       "parameters": [
         {
           "name": "customer_id",
           "type": "string",
-          "description": "The ID of the customer to update.",
+          "description": "ID of customer.",
           "default": null
         },
         {
@@ -690,80 +715,80 @@
         },
         {
           "name": "preferred_locales",
-          "type": "list[string]",
+          "type": "list",
           "description": "New preferred locales.",
           "default": null
         },
         {
           "name": "tax_exempt",
           "type": "string",
-          "description": "New tax exemption status.",
+          "description": "New tax exempt status.",
           "default": null
         },
         {
           "name": "metadata",
           "type": "dict",
-          "description": "New metadata. Replaces existing metadata.",
+          "description": "New metadata (merges).",
           "default": null
         }
       ]
     },
     {
       "name": "delete_customer",
-      "description": "Deletes a Customer. Fails if there are active PaymentIntents or unpaid invoices. Detaches all PaymentMethods.",
+      "description": "Deletes a Customer. Preconditions: customer exists, no uncaptured PaymentIntents, no unpaid invoices, no active subscriptions. Effect: deletes customer, detaches all PaymentMethods. Returns: {id: customer_id, deleted: true}. Errors: resource_missing, validation failure.",
       "parameters": [
         {
           "name": "customer_id",
           "type": "string",
-          "description": "The ID of the customer to delete.",
+          "description": "ID of customer to delete.",
           "default": null
         }
       ]
     },
     {
       "name": "list_customers",
-      "description": "Lists Customers with cursor-based pagination. Supports filtering by email.",
+      "description": "Lists Customers with cursor-based pagination. Preconditions: none. Effect: none. Returns: list of Customer objects with has_more boolean.",
       "parameters": [
         {
           "name": "limit",
           "type": "integer",
-          "description": "Number of items to return. 1-100.",
+          "description": "Max 100, default 10.",
           "default": 10
         },
         {
           "name": "starting_after",
           "type": "string",
-          "description": "Cursor for pagination. Returns items after this ID.",
+          "description": "Cursor for forward pagination.",
           "default": null
         },
         {
           "name": "ending_before",
           "type": "string",
-          "description": "Cursor for pagination. Returns items before this ID.",
+          "description": "Cursor for backward pagination.",
           "default": null
         },
         {
           "name": "email",
           "type": "string",
-          "description": "Filter customers by email.",
+          "description": "Filter by email.",
           "default": null
         }
       ]
     },
     {
       "name": "create_payment_method",
-      "description": "Creates a PaymentMethod. For type=card, validates via Luhn algorithm. Returns masked details.",
+      "description": "Creates a PaymentMethod. Validates card number via Luhn, exp_month (1-12), exp_year (current to current+20). For card type, derives brand, last4, fingerprint, country, funding. Never returns full card number. Preconditions: type is one of [card, us_bank_account, sepa_debit, ideal]. Effect: creates PaymentMethod with given details. Returns: PaymentMethod object. Errors: parameter_missing (type), invalid_number, invalid_expiry_month, invalid_expiry_year, expired_card, incorrect_cvc, routing_number_invalid, parameter_invalid_empty.",
       "parameters": [
         {
           "name": "type",
           "type": "string",
-          "description": "Payment method type: card, us_bank_account, sepa_debit, ideal.",
+          "description": "Payment method type.",
           "default": null
         },
         {
           "name": "billing_details",
           "type": "dict",
-          "description": "Billing information: name, email, phone, address.",
+          "description": "Billing details dict.",
           "default": {}
         },
         {
@@ -775,151 +800,169 @@
         {
           "name": "card",
           "type": "dict",
-          "description": "Card details: number, exp_month (1-12), exp_year (current to current+20), cvc.",
+          "description": "Card details: number, exp_month, exp_year, cvc.",
+          "default": null
+        },
+        {
+          "name": "us_bank_account",
+          "type": "dict",
+          "description": "US bank account details.",
+          "default": null
+        },
+        {
+          "name": "sepa_debit",
+          "type": "dict",
+          "description": "SEPA debit details.",
+          "default": null
+        },
+        {
+          "name": "ideal",
+          "type": "dict",
+          "description": "iDEAL details.",
           "default": null
         },
         {
           "name": "allow_redisplay",
           "type": "string",
-          "description": "Consent for reusing: always, limited, unspecified.",
+          "description": "Reuse consent.",
           "default": "unspecified"
         }
       ]
     },
     {
       "name": "retrieve_payment_method",
-      "description": "Retrieves a PaymentMethod by ID.",
+      "description": "Retrieves a PaymentMethod by ID. Preconditions: payment method exists. Effect: none. Returns: PaymentMethod object. Errors: resource_missing.",
       "parameters": [
         {
           "name": "payment_method_id",
           "type": "string",
-          "description": "The ID of the payment method to retrieve.",
+          "description": "ID of payment method.",
           "default": null
         }
       ]
     },
     {
       "name": "update_payment_method",
-      "description": "Updates a PaymentMethod. Card details cannot be changed after creation.",
+      "description": "Updates mutable fields of a PaymentMethod. Card details cannot be changed after creation. Preconditions: payment method exists. Effect: updates billing_details, metadata, allow_redisplay. Returns: updated PaymentMethod. Errors: resource_missing, payment_method_invalid_parameter.",
       "parameters": [
         {
           "name": "payment_method_id",
           "type": "string",
-          "description": "The ID of the payment method to update.",
+          "description": "ID of payment method.",
           "default": null
         },
         {
           "name": "billing_details",
           "type": "dict",
-          "description": "New billing details.",
+          "description": "Updated billing details.",
           "default": null
         },
         {
           "name": "metadata",
           "type": "dict",
-          "description": "New metadata.",
+          "description": "Updated metadata.",
           "default": null
         },
         {
           "name": "allow_redisplay",
           "type": "string",
-          "description": "New redisplay consent.",
+          "description": "Updated consent.",
           "default": null
         }
       ]
     },
     {
       "name": "attach_payment_method",
-      "description": "Attaches a PaymentMethod to a Customer. Validates customer max limit (50).",
+      "description": "Attaches a PaymentMethod to a Customer. If already attached to a different customer, detaches first. Max 50 PMs per customer. Preconditions: payment method exists, customer exists, customer has fewer than 50 PMs. Effect: sets customer_id on PM. Returns: updated PaymentMethod. Errors: resource_missing, customer_max_payment_methods, payment_method_unexpected_state.",
       "parameters": [
         {
           "name": "payment_method_id",
           "type": "string",
-          "description": "The ID of the payment method to attach.",
+          "description": "ID of payment method.",
           "default": null
         },
         {
           "name": "customer_id",
           "type": "string",
-          "description": "The ID of the customer to attach to.",
+          "description": "ID of customer.",
           "default": null
         }
       ]
     },
     {
       "name": "detach_payment_method",
-      "description": "Detaches a PaymentMethod from its Customer. Payment method remains but cannot be used.",
+      "description": "Detaches a PaymentMethod from its Customer. Preconditions: payment method exists and is attached. Effect: sets customer_id to null. Returns: updated PaymentMethod. Errors: resource_missing.",
       "parameters": [
         {
           "name": "payment_method_id",
           "type": "string",
-          "description": "The ID of the payment method to detach.",
+          "description": "ID of payment method.",
           "default": null
         }
       ]
     },
     {
       "name": "list_payment_methods",
-      "description": "Lists PaymentMethods with pagination. Filters by customer and type.",
+      "description": "Lists PaymentMethods with optional filters. Preconditions: none. Effect: none. Returns: list of PaymentMethod objects with has_more.",
       "parameters": [
         {
           "name": "customer_id",
           "type": "string",
-          "description": "Filter by customer ID.",
+          "description": "Filter by customer.",
           "default": null
         },
         {
           "name": "type",
           "type": "string",
-          "description": "Filter by payment method type.",
+          "description": "Filter by type.",
           "default": null
         },
         {
           "name": "limit",
           "type": "integer",
-          "description": "Number of items. 1-100.",
+          "description": "Max 100, default 10.",
           "default": 10
         },
         {
           "name": "starting_after",
           "type": "string",
-          "description": "Cursor for pagination.",
+          "description": "Cursor.",
           "default": null
         }
       ]
     },
     {
       "name": "create_payment_intent",
-      "description": "Creates a PaymentIntent in requires_payment_method status. Validates amount, currency, descriptors, and idempotency.",
+      "description": "Creates a PaymentIntent in requires_payment_method status. Validates amount (≥50 for USD, ≤99,999,999), currency supported, statement descriptor (≤22 chars, no < > ' \" *, not all digits). If setup_future_usage set, requires customer_id. If payment_method_id provided and belongs to a customer, attaches it. Preconditions: amount, currency required. Effect: creates PaymentIntent. Returns: PaymentIntent object. Errors: parameter_missing, amount_too_small, amount_too_large, currency_not_supported, parameter_invalid_empty, parameter_invalid_integer, payment_intent_invalid_parameter, resource_missing (customer/payment method not found).",
       "parameters": [
         {
           "name": "amount",
           "type": "integer",
-          "description": "Amount to collect in cents. Min 50, max 99,999,999.",
+          "description": "Amount in cents.",
           "default": null
         },
         {
           "name": "currency",
           "type": "string",
-          "description": "3-letter ISO currency code. Must be supported.",
+          "description": "3-letter ISO currency.",
           "default": null
         },
         {
           "name": "customer_id",
           "type": "string",
-          "description": "Customer this payment is for. Must exist and not be deleted.",
+          "description": "Customer ID.",
           "default": null
         },
         {
           "name": "payment_method_id",
           "type": "string",
-          "description": "Payment method to charge. Must not be blocked.",
+          "description": "Payment method ID.",
           "default": null
         },
         {
           "name": "payment_method_types",
-          "type": "list[string]",
-          "description": "Allowed types. At least 1 from: card, us_bank_account, sepa_debit, ideal.",
+          "type": "list",
+          "description": "Allowed PM types.",
           "default": [
             "card"
           ]
@@ -939,31 +982,31 @@
         {
           "name": "setup_future_usage",
           "type": "string",
-          "description": "on_session, off_session, or null. Requires customer_id if set.",
+          "description": "on_session, off_session, or null.",
           "default": null
         },
         {
           "name": "description",
           "type": "string",
-          "description": "Description for receipts. Max 256 chars.",
+          "description": "Description.",
           "default": ""
         },
         {
           "name": "statement_descriptor",
           "type": "string",
-          "description": "Statement text. Max 22 chars, no < > ' \" * , not all digits.",
+          "description": "Statement descriptor.",
           "default": null
         },
         {
           "name": "statement_descriptor_suffix",
           "type": "string",
-          "description": "Suffix for card charges. Same restrictions, combined ≤22 chars.",
+          "description": "Suffix for card charges.",
           "default": null
         },
         {
           "name": "receipt_email",
           "type": "string",
-          "description": "Email for receipt. Max 800 chars, valid format.",
+          "description": "Receipt email.",
           "default": null
         },
         {
@@ -975,37 +1018,43 @@
         {
           "name": "idempotency_key",
           "type": "string",
-          "description": "Unique key for idempotency. 1-255 chars. Auto-generated if omitted.",
+          "description": "Idempotency key (1-255 chars).",
           "default": null
         }
       ]
     },
     {
       "name": "retrieve_payment_intent",
-      "description": "Retrieves a PaymentIntent by ID.",
+      "description": "Retrieves a PaymentIntent by ID. Preconditions: payment intent exists. Effect: none. Returns: PaymentIntent object. Errors: resource_missing.",
       "parameters": [
         {
           "name": "payment_intent_id",
           "type": "string",
-          "description": "The ID of the payment intent to retrieve.",
+          "description": "ID of payment intent.",
           "default": null
         }
       ]
     },
     {
       "name": "update_payment_intent",
-      "description": "Updates a PaymentIntent. Cannot change currency after creation. Cannot increase amount in certain states.",
+      "description": "Updates mutable fields of a PaymentIntent. Cannot update amount if status is succeeded, processing, canceled, or requires_capture (unless reducing amount_capturable). Currency immutable after creation. Preconditions: payment intent exists, status allows updates. Effect: updates fields, may return payment_intent_amount_reconfirmation_required. Returns: updated PaymentIntent. Errors: resource_missing, payment_intent_unexpected_state, payment_intent_invalid_parameter, payment_intent_amount_reconfirmation_required.",
       "parameters": [
         {
           "name": "payment_intent_id",
           "type": "string",
-          "description": "The ID of the payment intent to update.",
+          "description": "ID.",
           "default": null
         },
         {
           "name": "amount",
           "type": "integer",
           "description": "New amount.",
+          "default": null
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "Cannot change.",
           "default": null
         },
         {
@@ -1023,13 +1072,13 @@
         {
           "name": "payment_method_id",
           "type": "string",
-          "description": "New payment method.",
+          "description": "New PM.",
           "default": null
         },
         {
           "name": "payment_method_types",
-          "type": "list[string]",
-          "description": "New allowed types.",
+          "type": "list",
+          "description": "New PM types.",
           "default": null
         },
         {
@@ -1041,7 +1090,7 @@
         {
           "name": "setup_future_usage",
           "type": "string",
-          "description": "New future usage setting.",
+          "description": "New setup future usage.",
           "default": null
         },
         {
@@ -1066,162 +1115,168 @@
     },
     {
       "name": "confirm_payment_intent",
-      "description": "Confirms the PaymentIntent. Handles authentication, off-session rules, and transition to processing or requires_capture.",
+      "description": "Confirms the PaymentIntent, transitioning through lifecycle. If no payment_method_id set, fails. If capture_method=automatic, captures immediately and creates Charge. If manual, enters requires_capture (auth only). If 3DS required, returns with requires_action unless error_on_requires_action=true (fails). If off_session=true and 3DS required, fails with authentication_required. Preconditions: PI exists, status in [requires_payment_method, requires_confirmation, requires_payment_method retry]. Effect: updates PI status, creates Charge if captured. Returns: updated PaymentIntent. Errors: resource_missing, payment_intent_unexpected_state, payment_method_customer_decline, payment_intent_authentication_failure, authentication_required, card_declined, expired_card, incorrect_cvc, processing_error, insufficient_funds.",
       "parameters": [
         {
           "name": "payment_intent_id",
           "type": "string",
-          "description": "The ID of the payment intent to confirm.",
+          "description": "ID.",
           "default": null
         },
         {
           "name": "payment_method_id",
           "type": "string",
-          "description": "Override payment method. Must match customer on intent.",
+          "description": "PM to use.",
           "default": null
         },
         {
           "name": "receipt_email",
           "type": "string",
-          "description": "Receipt email override.",
+          "description": "Receipt email.",
           "default": null
         },
         {
           "name": "return_url",
           "type": "string",
-          "description": "URL to return to after 3DS authentication.",
+          "description": "URL for 3DS redirect.",
           "default": null
         },
         {
           "name": "setup_future_usage",
           "type": "string",
-          "description": "on_session or off_session.",
+          "description": "Set up future usage.",
+          "default": null
+        },
+        {
+          "name": "mandate_data",
+          "type": "dict",
+          "description": "Mandate data.",
           "default": null
         },
         {
           "name": "off_session",
           "type": "boolean",
-          "description": "Set true for customer-not-present payments. May trigger authentication_required.",
+          "description": "Indicates customer not present.",
           "default": false
         },
         {
           "name": "error_on_requires_action",
           "type": "boolean",
-          "description": "If true, fails with authentication_required instead of returning requires_action.",
+          "description": "If true, fail on 3DS requirement.",
           "default": false
         },
         {
           "name": "idempotency_key",
           "type": "string",
-          "description": "Unique key for idempotency. Auto-generated if omitted.",
+          "description": "Idempotency key.",
           "default": null
         }
       ]
     },
     {
       "name": "capture_payment_intent",
-      "description": "Captures funds for a PaymentIntent in requires_capture. Supports partial capture up to 10 times. Fails if 7-step authorization expired.",
+      "description": "Captures funds for a PaymentIntent in requires_capture status. If amount_to_capture is null, captures full amount_capturable. If partial, remaining stays capturable. Creates a Charge record. Fails if 7-step window expired. Preconditions: PI exists, status must be requires_capture, authorization not expired. Effect: updates PI amounts, creates/updates Charge, sets amount_capturable, amount_received. Returns: updated PaymentIntent. Errors: resource_missing, payment_intent_unexpected_state, charge_expired_for_capture, charge_already_captured, amount_too_small, invalid_charge_amount.",
       "parameters": [
         {
           "name": "payment_intent_id",
           "type": "string",
-          "description": "The ID of the payment intent to capture.",
+          "description": "ID.",
           "default": null
         },
         {
           "name": "amount_to_capture",
           "type": "integer",
-          "description": "Amount to capture in cents. If null, captures full amount_capturable.",
+          "description": "Amount to capture (null = full).",
           "default": null
         },
         {
           "name": "idempotency_key",
           "type": "string",
-          "description": "Unique key for idempotency. Auto-generated if omitted.",
+          "description": "Idempotency key.",
           "default": null
         }
       ]
     },
     {
       "name": "cancel_payment_intent",
-      "description": "Cancels a PaymentIntent. Only if status is not succeeded, processing, or already canceled.",
+      "description": "Cancels a PaymentIntent. Only possible if status not succeeded, processing, or canceled. Releases auth if in requires_capture. Preconditions: PI exists, status allows cancel. Effect: sets status to canceled, sets cancellation_reason if provided. Returns: canceled PaymentIntent. Errors: resource_missing, payment_intent_unexpected_state.",
       "parameters": [
         {
           "name": "payment_intent_id",
           "type": "string",
-          "description": "The ID of the payment intent to cancel.",
+          "description": "ID.",
           "default": null
         },
         {
           "name": "cancellation_reason",
           "type": "string",
-          "description": "duplicate, fraudulent, requested_by_customer, or abandoned.",
+          "description": "Reason.",
           "default": null
         },
         {
           "name": "idempotency_key",
           "type": "string",
-          "description": "Unique key for idempotency. Auto-generated if omitted.",
+          "description": "Idempotency key.",
           "default": null
         }
       ]
     },
     {
       "name": "list_payment_intents",
-      "description": "Lists PaymentIntents with pagination. Filters by customer.",
+      "description": "Lists PaymentIntents with pagination. Preconditions: none. Effect: none. Returns: list with has_more.",
       "parameters": [
         {
           "name": "customer_id",
           "type": "string",
-          "description": "Filter by customer ID.",
+          "description": "Filter by customer.",
           "default": null
         },
         {
           "name": "limit",
           "type": "integer",
-          "description": "Number of items. 1-100.",
+          "description": "Max 100, default 10.",
           "default": 10
         },
         {
           "name": "starting_after",
           "type": "string",
-          "description": "Cursor for pagination.",
+          "description": "Cursor.",
           "default": null
         },
         {
           "name": "ending_before",
           "type": "string",
-          "description": "Cursor for pagination.",
+          "description": "Cursor.",
           "default": null
         }
       ]
     },
     {
       "name": "create_refund",
-      "description": "Creates a refund against a charge. Validates charge is captured, not disputed, and refund is within remaining amount.",
+      "description": "Creates a refund against a charge. charge_id and payment_intent_id are mutually exclusive. Validates charge exists, captured=true, not disputed. Amount must be ≤ remaining unrefunded. Currency must match. Creates Refund with status pending and a BalanceTransaction. Preconditions: charge exists, captured, not fully refunded, not disputed. Effect: creates Refund, updates charge.amount_refunded, charge.refunded flag if full. Returns: Refund object. Errors: resource_missing, charge_already_refunded, invalid_charge_amount, refund_disputed_payment, charge_disputed.",
       "parameters": [
         {
           "name": "charge_id",
           "type": "string",
-          "description": "Charge to refund. Mutually exclusive with payment_intent_id.",
+          "description": "Charge to refund.",
           "default": null
         },
         {
           "name": "payment_intent_id",
           "type": "string",
-          "description": "PaymentIntent to refund. Mutually exclusive with charge_id.",
+          "description": "PI to refund (alternative to charge_id).",
           "default": null
         },
         {
           "name": "amount",
           "type": "integer",
-          "description": "Amount in cents. If null, refunds full remaining unrefunded amount.",
+          "description": "Amount to refund (null = full remaining).",
           "default": null
         },
         {
           "name": "reason",
           "type": "string",
-          "description": "duplicate, fraudulent, or requested_by_customer. fraudulent triggers blocklisting.",
+          "description": "Reason (duplicate, fraudulent, requested_by_customer).",
           "default": null
         },
         {
@@ -1233,31 +1288,31 @@
         {
           "name": "idempotency_key",
           "type": "string",
-          "description": "Unique key for idempotency. Auto-generated if omitted.",
+          "description": "Idempotency key.",
           "default": null
         }
       ]
     },
     {
       "name": "retrieve_refund",
-      "description": "Retrieves a Refund by ID.",
+      "description": "Retrieves a Refund by ID. Preconditions: refund exists. Effect: none. Returns: Refund object. Errors: resource_missing.",
       "parameters": [
         {
           "name": "refund_id",
           "type": "string",
-          "description": "The ID of the refund to retrieve.",
+          "description": "ID.",
           "default": null
         }
       ]
     },
     {
       "name": "update_refund",
-      "description": "Updates a Refund's metadata only.",
+      "description": "Updates metadata on a refund. Preconditions: refund exists. Effect: updates metadata. Returns: updated Refund. Errors: resource_missing.",
       "parameters": [
         {
           "name": "refund_id",
           "type": "string",
-          "description": "The ID of the refund to update.",
+          "description": "ID.",
           "default": null
         },
         {
@@ -1270,72 +1325,72 @@
     },
     {
       "name": "cancel_refund",
-      "description": "Cancels a pending refund. Only works while refund is pending.",
+      "description": "Cancels a pending refund. Only works if status is pending. Preconditions: refund exists, status is pending. Effect: sets status to canceled. Returns: canceled Refund. Errors: resource_missing, status_transition_invalid.",
       "parameters": [
         {
           "name": "refund_id",
           "type": "string",
-          "description": "The ID of the refund to cancel.",
+          "description": "ID.",
           "default": null
         }
       ]
     },
     {
       "name": "list_refunds",
-      "description": "Lists Refunds with pagination. Filters by charge.",
+      "description": "Lists Refunds with pagination. Preconditions: none. Effect: none. Returns: list with has_more.",
       "parameters": [
         {
           "name": "charge_id",
           "type": "string",
-          "description": "Filter by charge ID.",
+          "description": "Filter by charge.",
           "default": null
         },
         {
           "name": "payment_intent_id",
           "type": "string",
-          "description": "Filter by payment intent ID.",
+          "description": "Filter by PI.",
           "default": null
         },
         {
           "name": "limit",
           "type": "integer",
-          "description": "Number of items. 1-100.",
+          "description": "Max 100, default 10.",
           "default": 10
         },
         {
           "name": "starting_after",
           "type": "string",
-          "description": "Cursor for pagination.",
+          "description": "Cursor.",
           "default": null
         }
       ]
     },
     {
       "name": "retrieve_dispute",
-      "description": "Retrieves a Dispute by ID.",
+      "description": "Retrieves a Dispute by ID. Preconditions: dispute exists. Effect: none. Returns: Dispute object. Errors: resource_missing.",
       "parameters": [
         {
           "name": "dispute_id",
           "type": "string",
-          "description": "The ID of the dispute to retrieve.",
+          "description": "ID.",
           "default": null
         }
       ]
     },
     {
       "name": "update_dispute",
-      "description": "Updates evidence or metadata on a dispute. Submit evidence to the issuer for review.",
+      "description": "Updates evidence or metadata on a dispute. If evidence provided, replaces all evidence fields (partial update submits all fields). If submit=true, transitions status to under_review (from needs_response/warning_needs_response). Combined evidence ≤150,000 chars. Preconditions: dispute exists, status allows update (needs_response or warning_needs_response). Effect: updates evidence and/or submitted status. Returns: updated Dispute. Errors: resource_missing, status_transition_invalid, parameter_invalid_integer (evidence too large).",
       "parameters": [
         {
           "name": "dispute_id",
           "type": "string",
-          "description": "The ID of the dispute to update.",
+          "description": "ID.",
           "default": null
         },
         {
           "name": "evidence",
           "type": "dict",
-          "description": "Evidence fields. Replaces existing. Combined 150,000 char limit.",
+          "description": "Evidence fields.",
           "default": null
         },
         {
@@ -1347,84 +1402,84 @@
         {
           "name": "submit",
           "type": "boolean",
-          "description": "If true, submits evidence immediately to issuer. Transition to under_review.",
+          "description": "If true, submit evidence immediately.",
           "default": false
         }
       ]
     },
     {
       "name": "close_dispute",
-      "description": "Accepts the dispute. Forgoes evidence submission. Status becomes lost.",
+      "description": "Accepts the dispute and transitions status to lost. Preconditions: dispute exists, status not already resolved (won/lost/closed). Effect: sets status to lost, acknowledges chargeback. Returns: closed Dispute. Errors: resource_missing, status_transition_invalid.",
       "parameters": [
         {
           "name": "dispute_id",
           "type": "string",
-          "description": "The ID of the dispute to close.",
+          "description": "ID.",
           "default": null
         }
       ]
     },
     {
       "name": "list_disputes",
-      "description": "Lists Disputes with pagination.",
+      "description": "Lists Disputes with pagination. Preconditions: none. Effect: none. Returns: list with has_more.",
       "parameters": [
         {
           "name": "limit",
           "type": "integer",
-          "description": "Number of items. 1-100.",
+          "description": "Max 100, default 10.",
           "default": 10
         },
         {
           "name": "starting_after",
           "type": "string",
-          "description": "Cursor for pagination.",
+          "description": "Cursor.",
           "default": null
         },
         {
           "name": "ending_before",
           "type": "string",
-          "description": "Cursor for pagination.",
+          "description": "Cursor.",
           "default": null
         }
       ]
     },
     {
       "name": "retrieve_balance",
-      "description": "Retrieves the account balance, showing available and pending funds per currency.",
+      "description": "Retrieves the account balance showing available and pending funds per currency. Preconditions: none. Effect: none. Returns: Balance object.",
       "parameters": []
     },
     {
       "name": "list_balance_transactions",
-      "description": "Lists BalanceTransactions with pagination. Filters by payout ID and type.",
+      "description": "Lists BalanceTransactions (all financial events) with pagination. Preconditions: none. Effect: none. Returns: list with has_more.",
       "parameters": [
         {
           "name": "payout_id",
           "type": "string",
-          "description": "Filter by payout ID.",
+          "description": "Filter by payout.",
           "default": null
         },
         {
           "name": "limit",
           "type": "integer",
-          "description": "Number of items. 1-100.",
+          "description": "Max 100, default 10.",
           "default": 10
         },
         {
           "name": "starting_after",
           "type": "string",
-          "description": "Cursor for pagination.",
+          "description": "Cursor.",
           "default": null
         },
         {
           "name": "ending_before",
           "type": "string",
-          "description": "Cursor for pagination.",
+          "description": "Cursor.",
           "default": null
         },
         {
           "name": "type",
           "type": "string",
-          "description": "Filter by transaction type.",
+          "description": "Filter by type.",
           "default": null
         }
       ]

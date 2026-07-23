@@ -1,6 +1,6 @@
 {
   "name": "BlockDesk",
-  "description": "Institutional order lifecycle simulation where the agent stages, releases, routes, and settles a large parent order, infers a hidden execution algorithm from fill patterns, manages venue liquidity budgets, and navigates T+1 settlement.",
+  "description": "An institutional order lifecycle simulation where the agent must carry a parent order through staging, compliance release, routing child slices with a hidden execution algorithm, collecting fills over simulated time, allocating to sub-accounts, affirming with counterparty, and settling at T+1. The core puzzle is to infer the execution algo from the fill stream and navigate the provisional-until-settled trap.",
   "domain": "finance",
   "entities": [
     {
@@ -9,92 +9,97 @@
         {
           "name": "order_id",
           "type": "string",
-          "description": "Unique identifier for this parent order, auto-generated on staging."
+          "description": "Unique order identifier, read-only."
         },
         {
           "name": "symbol",
           "type": "string",
-          "description": "Stock ticker being traded (e.g. 'MSFT', 'AAPL')."
+          "description": "Stock ticker being traded (from reference universe)."
         },
         {
           "name": "side",
           "type": "string",
-          "description": "Trade direction: 'BUY' or 'SELL'."
+          "description": "BUY or SELL."
         },
         {
           "name": "total_quantity",
           "type": "integer",
-          "description": "Total number of shares in the parent order (1,000–500,000)."
+          "description": "Total shares in the parent order (1,000–500,000)."
         },
         {
           "name": "limit_price",
           "type": "float",
-          "description": "Optional price limit; child orders will not execute beyond this price. null if not set."
+          "description": "Optional price limit for the order; null if none set."
         },
         {
           "name": "arrival_price",
           "type": "float",
-          "description": "Midpoint quote at the time of staging, used for post-trade slippage calculation."
+          "description": "Midpoint quote at the time the order was staged, read-only."
         },
         {
           "name": "ord_status",
           "type": "string",
-          "description": "FIX order status: 'New', 'PartiallyFilled', 'Filled', 'Rejected', or 'Canceled'."
+          "description": "FIX OrdStatus: New, PartiallyFilled, Filled, Rejected, Canceled."
         },
         {
           "name": "filled_quantity",
           "type": "integer",
-          "description": "Cumulative shares filled across all child orders, 0 <= filled_quantity <= total_quantity."
+          "description": "Cumulative shares filled across children, 0 to total_quantity."
         },
         {
           "name": "leaves_quantity",
           "type": "integer",
-          "description": "Remaining shares to fill: total_quantity - filled_quantity."
+          "description": "Remaining shares to fill (total - filled), automatically updated."
         },
         {
           "name": "avg_fill_price",
           "type": "float",
-          "description": "Volume-weighted average price of all fills so far; computed as total_notional / filled_quantity."
+          "description": "Volume-weighted average price of all fills so far, read-only."
         },
         {
           "name": "total_notional",
           "type": "float",
-          "description": "Sum of (fill_price * fill_quantity) for all fills."
+          "description": "Sum of (fill_price * fill_quantity) for all fills, read-only."
         },
         {
           "name": "is_staged",
           "type": "boolean",
-          "description": "True once the order has been staged in the OMS via stage_order."
+          "description": "Whether the order has been staged in the OMS (default False)."
         },
         {
           "name": "is_released",
           "type": "boolean",
-          "description": "True once the order has passed compliance via release_order."
+          "description": "Whether the order has passed compliance and is released for trading."
         },
         {
           "name": "is_allocated",
           "type": "boolean",
-          "description": "True once fills have been allocated to sub-accounts via allocate."
+          "description": "Whether fills have been allocated to sub-accounts."
         },
         {
           "name": "is_affirmed",
           "type": "boolean",
-          "description": "True once the trade has been affirmed with the counterparty via affirm."
+          "description": "Whether the trade has been affirmed with the counterparty."
         },
         {
           "name": "is_settled",
           "type": "boolean",
-          "description": "True once settlement is complete via settle (T+1)."
+          "description": "Whether settlement has completed (T+1)."
         },
         {
           "name": "compliance_reject_reason",
           "type": "string",
-          "description": "Set when ord_status becomes 'Rejected'; e.g., 'fat_finger' or 'restricted_symbol'. null otherwise."
+          "description": "Reason if ord_status becomes Rejected from compliance check (e.g. fat_finger, restricted_symbol)."
+        },
+        {
+          "name": "execution_algo",
+          "type": "string",
+          "description": "Hidden algorithm assigned at release: TWAP, VWAP, or POV. NEVER RETURNED to agent."
         },
         {
           "name": "trade_date",
           "type": "integer",
-          "description": "Tick epoch when the order was staged; used for T+1 settlement."
+          "description": "The trading day (tick epoch) when the order was staged."
         }
       ]
     },
@@ -104,32 +109,42 @@
         {
           "name": "child_id",
           "type": "string",
-          "description": "Unique identifier for this child order, auto-generated when routed."
+          "description": "Unique child order identifier."
         },
         {
           "name": "parent_id",
           "type": "string",
-          "description": "Foreign key to the parent order."
+          "description": "Foreign key to the ParentOrder."
         },
         {
           "name": "quantity",
           "type": "integer",
-          "description": "Number of shares in this slice."
+          "description": "Number of shares in this child slice."
         },
         {
           "name": "venue",
           "type": "string",
-          "description": "Destination venue code (e.g. 'NYSE', 'NASDAQ')."
+          "description": "Venue code (e.g. NYSE, NASDAQ)."
         },
         {
           "name": "status",
           "type": "string",
-          "description": "Current state: 'Working', 'Filled', 'PartiallyFilled', or 'Rejected'."
+          "description": "Working, Filled, PartiallyFilled, or Rejected."
         },
         {
           "name": "filled_quantity",
           "type": "integer",
-          "description": "Number of shares of this child that have filled so far, 0 <= filled_quantity <= quantity."
+          "description": "How many shares of this child have filled so far."
+        },
+        {
+          "name": "avg_fill_price",
+          "type": "float",
+          "description": "Average price of fills on this child, null until first fill."
+        },
+        {
+          "name": "created_at",
+          "type": "integer",
+          "description": "The tick at which this child was routed."
         }
       ]
     },
@@ -139,32 +154,32 @@
         {
           "name": "fill_id",
           "type": "string",
-          "description": "Unique identifier for this fill, auto-generated when a fill occurs."
+          "description": "Unique fill identifier."
         },
         {
           "name": "child_id",
           "type": "string",
-          "description": "Foreign key to the child order that produced this fill."
+          "description": "Foreign key to ChildOrder."
         },
         {
           "name": "parent_id",
           "type": "string",
-          "description": "Foreign key to the parent order."
+          "description": "Foreign key to ParentOrder."
         },
         {
           "name": "quantity",
           "type": "integer",
-          "description": "Number of shares filled in this execution."
+          "description": "Shares executed in this fill."
         },
         {
           "name": "price",
           "type": "float",
-          "description": "Price at which this fill executed."
+          "description": "Execution price."
         },
         {
           "name": "tick",
           "type": "integer",
-          "description": "The simulated tick at which the fill occurred."
+          "description": "The tick at which the fill occurred."
         }
       ]
     },
@@ -174,7 +189,7 @@
         {
           "name": "symbol",
           "type": "string",
-          "description": "Stock symbol for this position."
+          "description": "Stock symbol (primary key)."
         },
         {
           "name": "settled_shares",
@@ -184,7 +199,7 @@
         {
           "name": "unsettled_shares",
           "type": "integer",
-          "description": "Shares that have filled but not yet settled (same-day)."
+          "description": "Shares filled but not yet settled."
         },
         {
           "name": "settled_cash",
@@ -194,17 +209,52 @@
         {
           "name": "unsettled_cash",
           "type": "float",
-          "description": "Cash committed to unsettled purchases, not withdrawable."
-        },
+          "description": "Cash committed to unsettled purchases (not withdrawable)."
+        }
+      ]
+    },
+    {
+      "name": "MarketClock",
+      "fields": [
         {
-          "name": "total_shares",
+          "name": "current_tick",
           "type": "integer",
-          "description": "Sum of settled_shares and unsettled_shares."
+          "description": "Current tick within the trading day (0–77)."
         },
         {
-          "name": "total_cash",
-          "type": "float",
-          "description": "Sum of settled_cash and unsettled_cash."
+          "name": "current_day",
+          "type": "integer",
+          "description": "Trading day counter (0, 1, …)."
+        },
+        {
+          "name": "is_market_open",
+          "type": "boolean",
+          "description": "True if current_tick < 78."
+        },
+        {
+          "name": "time_label",
+          "type": "string",
+          "description": "Human-readable time (e.g. '09:30')."
+        }
+      ]
+    },
+    {
+      "name": "Venue",
+      "fields": [
+        {
+          "name": "venue_code",
+          "type": "string",
+          "description": "Unique venue code (e.g. NYSE)."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Full exchange name."
+        },
+        {
+          "name": "is_active",
+          "type": "boolean",
+          "description": "Whether the venue is accepting orders."
         }
       ]
     },
@@ -212,14 +262,29 @@
       "name": "Allocation",
       "fields": [
         {
+          "name": "allocation_id",
+          "type": "string",
+          "description": "Unique allocation identifier."
+        },
+        {
+          "name": "parent_id",
+          "type": "string",
+          "description": "Foreign key to ParentOrder."
+        },
+        {
           "name": "account_code",
           "type": "string",
-          "description": "Sub-account code (e.g., 'FUND-A', 'SEP-ACCT')."
+          "description": "Sub-account receiving shares (e.g. FUND-A)."
         },
         {
           "name": "shares",
           "type": "integer",
           "description": "Number of shares allocated to this account."
+        },
+        {
+          "name": "is_affirmed",
+          "type": "boolean",
+          "description": "Whether this allocation has been affirmed."
         }
       ]
     }
@@ -227,7 +292,7 @@
   "tools": [
     {
       "name": "stage_order",
-      "description": "Creates a new parent order in the OMS. Sets is_staged=True and records the arrival_price from the current simulated quote. The order cannot be routed until released. Returns the order summary. Fails if the symbol is unknown, quantity out of range, or side invalid – state unchanged.",
+      "description": "Stage a new parent order in the OMS. Sets arrival_price to current quote midpoint, creates order with is_staged=True, ord_status=New.",
       "parameters": [
         {
           "name": "symbol",
@@ -238,133 +303,133 @@
         {
           "name": "side",
           "type": "string",
-          "description": "'BUY' or 'SELL'.",
+          "description": "BUY or SELL.",
           "default": null
         },
         {
           "name": "quantity",
           "type": "integer",
-          "description": "Total shares for this order, between 1,000 and 500,000.",
+          "description": "Number of shares (1,000 to 500,000).",
           "default": null
         },
         {
           "name": "limit_price",
           "type": "float",
-          "description": "Optional price limit; child orders will not execute above (BUY) or below (SELL) this price.",
+          "description": "Optional price limit; null for no limit.",
           "default": null
         }
       ]
     },
     {
       "name": "release_order",
-      "description": "Passes a staged order through pre-trade compliance checks (fat-finger, restricted list). On success, sets is_released=True and secretly assigns a random execution algo (TWAP, VWAP, or POV). Returns success message. Fails if order not found, not staged, already released, or compliance rejected – on rejection, order becomes terminal (Rejected).",
+      "description": "Pass the staged order through pre-trade compliance. Checks fat-finger (quantity > 10% ADV) and restricted symbol list. On success, sets is_released=True, assigns a random execution algo (hidden). On compliance failure, ord_status becomes Rejected (terminal).",
       "parameters": [
         {
           "name": "order_id",
           "type": "string",
-          "description": "ID of the parent order to release.",
+          "description": "ID of the staged parent order.",
           "default": null
         }
       ]
     },
     {
       "name": "route_order",
-      "description": "Sends a child slice of a released parent order to a venue. The child is created with status 'Working' – fills occur over future ticks via advance_clock, governed by the hidden algo. Preconditions: parent must be released (is_released=True), not in a terminal state, market open, price limit respected (if any). Fails informatively otherwise – state unchanged.",
+      "description": "Route a child slice of the parent order to a specific venue. Preconditions: parent must be released, not filled/rejected/canceled, market open, and if limit price set, current market price must be within limit. Creates a ChildOrder with status Working; fills appear only when advance_clock is called, governed by the hidden execution algo.",
       "parameters": [
         {
           "name": "order_id",
           "type": "string",
-          "description": "ID of the parent order to route from.",
+          "description": "ID of the released parent order.",
           "default": null
         },
         {
           "name": "venue",
           "type": "string",
-          "description": "Venue code (e.g., 'NYSE', 'NASDAQ', 'BATS', 'ARCX').",
+          "description": "Venue code (e.g. NYSE, NASDAQ, BATS, ARCX).",
           "default": null
         },
         {
           "name": "quantity",
           "type": "integer",
-          "description": "Number of shares for this slice, must be >0 and ≤ leaves_quantity.",
+          "description": "Size of this child slice ( > 0 and ≤ leaves_quantity).",
           "default": null
         }
       ]
     },
     {
       "name": "report_fills",
-      "description": "Returns all fills that have occurred so far for a given parent order, grouped by child. Also returns the parent's current ord_status, filled_quantity, leaves_quantity, and avg_fill_price. Always succeeds for valid order_id; returns empty list if no fills yet.",
+      "description": "Return all fills for the given parent that have occurred up to the current tick, grouped by child. Does not consume fills; repeated calls return the same data if no clock has advanced.",
       "parameters": [
         {
           "name": "order_id",
           "type": "string",
-          "description": "ID of the parent order to query fills for.",
+          "description": "ID of the parent order.",
           "default": null
         }
       ]
     },
     {
       "name": "allocate",
-      "description": "Distributes the filled shares of a fully-filled parent order to sub-accounts. Precondition: parent ord_status must be 'Filled' and is_allocated must be False. Returns the allocations. Fails if order not filled, already allocated, allocation sum mismatch, or invalid account code – state unchanged.",
+      "description": "Split the filled shares across sub-accounts post-execution. Precondition: parent ord_status must be Filled and not already allocated. Sum of shares in allocations must equal filled_quantity exactly.",
       "parameters": [
         {
           "name": "order_id",
           "type": "string",
-          "description": "ID of the parent order to allocate.",
+          "description": "ID of the filled parent order.",
           "default": null
         },
         {
           "name": "allocations",
-          "type": "list[dict]",
-          "description": "List of allocation dicts, each with keys 'account_code' (string) and 'shares' (integer). Sum of shares must equal the parent's filled_quantity.",
+          "type": "list",
+          "description": "List of dicts: [{'account_code': str, 'shares': int}, ...]. Account codes from reference sub-accounts.",
           "default": null
         }
       ]
     },
     {
       "name": "affirm",
-      "description": "Affirms the trade details with the counterparty. Precondition: order must be allocated (is_allocated=True). Sets is_affirmed=True on the parent and all its allocation records. Fails if not allocated or already affirmed – state unchanged.",
+      "description": "Affirm the trade details with the counterparty. Precondition: order must be allocated. Sets is_affirmed=True on parent and all allocations.",
       "parameters": [
         {
           "name": "order_id",
           "type": "string",
-          "description": "ID of the parent order to affirm.",
+          "description": "ID of the allocated parent order.",
           "default": null
         }
       ]
     },
     {
       "name": "settle",
-      "description": "Settles the trade at T+1, transferring shares and cash from unsettled to settled in the Position entity. Returns slippage and cost metrics. Precondition: order must be affirmed (is_affirmed=True) and current tick must be ≥ trade_date + 78 (next trading day). Fails with explanation if not affirmed, already settled, or clock too early – state unchanged.",
+      "description": "Settle the trade at T+1 to vest legal ownership. Preconditions: order must be affirmed AND current tick must be past trade_date + 78 ticks (next trading day). On success, transfers shares and cash from unsettled to settled in Position. Returns slippage metric.",
       "parameters": [
         {
           "name": "order_id",
           "type": "string",
-          "description": "ID of the parent order to settle.",
+          "description": "ID of the affirmed parent order.",
           "default": null
         }
       ]
     },
     {
       "name": "get_position",
-      "description": "Queries current position and cash balances for a given symbol, or all symbols if none specified. Shows both settled and unsettled amounts, revealing the provisional nature of same-day fills.",
+      "description": "Query current position and cash for a symbol (or all symbols). Returns settled/unsettled breakdown. The provisional-until-settled trap: before settlement, shares appear as unsettled.",
       "parameters": [
         {
           "name": "symbol",
           "type": "string",
-          "description": "Optional stock symbol to filter positions; if null, returns all positions.",
+          "description": "Optional stock symbol; if null returns all positions.",
           "default": null
         }
       ]
     },
     {
       "name": "advance_clock",
-      "description": "Advances the simulated market clock by a number of ticks (1–78). Each tick advances market time by ~5 minutes. As the clock moves, working child orders are processed by the hidden execution algorithm, potentially producing fills. Also updates simulated quote prices and handles day rollover at tick 78 (market close). Returns current tick, day, time label, market open status, and count of fills that occurred in this interval.",
+      "description": "Advance the simulated market clock by 1 to 78 ticks. Each tick triggers fills on working child orders according to the hidden execution algo. Updates parent status, quote prices. If clock passes tick 78, market closes and rolls to next day (tick 0, day+1). Fills from previous day become eligible for settlement on the new day.",
       "parameters": [
         {
           "name": "ticks",
           "type": "integer",
-          "description": "Number of ticks to advance, between 1 and 78.",
+          "description": "Number of ticks to advance (1–78).",
           "default": null
         }
       ]

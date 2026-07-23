@@ -1,0 +1,507 @@
+{
+  "name": "MercuryTrading",
+  "description": "A financial market-making simulation running over 8 trading rounds. The assistant manages Mercury Trading, a registered market-making firm on the Ion Exchange, trading four securities (NOVA, QTECH, AETHER, BLUE). The firm must post competitive two-sided quotes, manage inventory, and avoid regulatory suspension while dealing with hidden volatility regimes, iceberg orders, adverse selection, and circuit breaker halts. Success requires ending round 8 with positive total P&L and never having been suspended. A knowledgeable agent can achieve success within 15 tool calls.",
+  "domain": "finance",
+  "entities": [
+    {
+      "name": "TradingFirm",
+      "fields": [
+        {
+          "name": "firm_name",
+          "type": "string",
+          "description": "Always 'Mercury Trading'."
+        },
+        {
+          "name": "capital",
+          "type": "float",
+          "description": "Remaining capital in USD. Cannot go negative. Decreased by inventory purchases, increased by sales."
+        },
+        {
+          "name": "inventory",
+          "type": "dict",
+          "description": "Shares held per security ticker (NOVA, QTECH, AETHER, BLUE). Positive = long, negative = short. Absolute value per security capped at 5,000."
+        },
+        {
+          "name": "total_pnl",
+          "type": "float",
+          "description": "Realized and unrealized profit and loss. Updated by trades, inventory carrying cost, and price changes."
+        },
+        {
+          "name": "registered_securities",
+          "type": "list",
+          "description": "Securities in which the firm is registered as a market maker. Always all four."
+        },
+        {
+          "name": "warning_count",
+          "type": "integer",
+          "description": "Number of regulatory warnings received. At 3, firm is suspended for 10 rounds (capped by simulation length)."
+        },
+        {
+          "name": "is_suspended",
+          "type": "boolean",
+          "description": "If true, no quoting or trading allowed."
+        },
+        {
+          "name": "suspension_rounds_remaining",
+          "type": "integer",
+          "description": "Rounds left in suspension."
+        }
+      ]
+    },
+    {
+      "name": "Exchange",
+      "fields": [
+        {
+          "name": "exchange_name",
+          "type": "string",
+          "description": "Ion Exchange."
+        },
+        {
+          "name": "current_round",
+          "type": "integer",
+          "description": "Current trading round (0 to 8 inclusive)."
+        },
+        {
+          "name": "volatility_regime",
+          "type": "string",
+          "description": "Hidden. One of 'calm', 'turbulent', 'crisis'. Affects spread widths, price impact, and informed trade probability."
+        },
+        {
+          "name": "regime_duration",
+          "type": "integer",
+          "description": "Hidden. Rounds the current regime has persisted. Increases transition probability when above 10."
+        },
+        {
+          "name": "circuit_breaker_level",
+          "type": "integer",
+          "description": "Hidden. 0=normal, 1=level1 halt (7% decline), 2=level2 halt (13%), 3=level3 halt (20%)."
+        },
+        {
+          "name": "market_index_decline",
+          "type": "float",
+          "description": "Hidden. Cumulative percentage decline of a synthetic index from its high."
+        },
+        {
+          "name": "in_halt",
+          "type": "boolean",
+          "description": "If true, all trading is paused."
+        },
+        {
+          "name": "halt_rounds_remaining",
+          "type": "integer",
+          "description": "Rounds left in current halt."
+        },
+        {
+          "name": "operating_hours",
+          "type": "string",
+          "description": "'regular' or 'extended'. Switches to 'extended' after round 6, reducing liquidity."
+        },
+        {
+          "name": "total_operations",
+          "type": "integer",
+          "description": "Count of all state-changing tool calls."
+        }
+      ]
+    },
+    {
+      "name": "Security",
+      "fields": [
+        {
+          "name": "ticker",
+          "type": "string",
+          "description": "One of NOVA, QTECH, AETHER, BLUE."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Full company name (e.g., NovaCorp Technologies)."
+        },
+        {
+          "name": "midpoint_price",
+          "type": "float",
+          "description": "Current fair-value midpoint. Updated each round by random walk and order flow."
+        },
+        {
+          "name": "base_price",
+          "type": "float",
+          "description": "Hidden. Fundamental reference price that drifts each round."
+        },
+        {
+          "name": "volatility",
+          "type": "float",
+          "description": "Hidden. Standard deviation of daily returns, varies by regime (0.5%-3% per regime)."
+        },
+        {
+          "name": "spread_bps",
+          "type": "float",
+          "description": "Hidden. The fair spread in basis points for this security, varies by regime (2-12 bps calm, 5-25 turbulent, 15-50 crisis)."
+        },
+        {
+          "name": "last_price",
+          "type": "float",
+          "description": "Last traded price."
+        },
+        {
+          "name": "visible_bid_depth",
+          "type": "integer",
+          "description": "Total visible shares on the best bid level at the current round."
+        },
+        {
+          "name": "visible_ask_depth",
+          "type": "integer",
+          "description": "Total visible shares on the best ask level."
+        },
+        {
+          "name": "hidden_bid_depth",
+          "type": "integer",
+          "description": "Hidden. Iceberg reserve size on bid side (0-10,000). 60% chance present each round."
+        },
+        {
+          "name": "hidden_ask_depth",
+          "type": "integer",
+          "description": "Hidden. Iceberg reserve size on ask side (0-10,000)."
+        },
+        {
+          "name": "iceberg_refill_count",
+          "type": "integer",
+          "description": "Hidden. How many times the iceberg has replenished visible depth this round (max 5)."
+        },
+        {
+          "name": "informed_trade_probability",
+          "type": "float",
+          "description": "Hidden. Probability that the next market order comes from an informed trader (0.10 calm, 0.25 turbulent, 0.40 crisis)."
+        }
+      ]
+    },
+    {
+      "name": "Quote",
+      "fields": [
+        {
+          "name": "ticker",
+          "type": "string",
+          "description": "Security ticker."
+        },
+        {
+          "name": "bid_price",
+          "type": "float",
+          "description": "Price at which the firm will buy."
+        },
+        {
+          "name": "bid_size",
+          "type": "integer",
+          "description": "Number of shares firm will buy at bid_price (100-500)."
+        },
+        {
+          "name": "ask_price",
+          "type": "float",
+          "description": "Price at which the firm will sell."
+        },
+        {
+          "name": "ask_size",
+          "type": "integer",
+          "description": "Number of shares firm will sell at ask_price (100-500)."
+        },
+        {
+          "name": "is_active",
+          "type": "boolean",
+          "description": "Whether this quote is currently displayed on the exchange."
+        },
+        {
+          "name": "round_posted",
+          "type": "integer",
+          "description": "Round when this quote was last posted or replaced."
+        },
+        {
+          "name": "times_hit",
+          "type": "integer",
+          "description": "How many times this quote was executed against this round."
+        }
+      ]
+    },
+    {
+      "name": "Order",
+      "fields": [
+        {
+          "name": "order_id",
+          "type": "string",
+          "description": "Auto-generated unique order identifier."
+        },
+        {
+          "name": "ticker",
+          "type": "string",
+          "description": "Security ticker."
+        },
+        {
+          "name": "side",
+          "type": "string",
+          "description": "'buy' or 'sell'."
+        },
+        {
+          "name": "order_type",
+          "type": "string",
+          "description": "'market' or 'limit'."
+        },
+        {
+          "name": "price",
+          "type": "float",
+          "description": "Limit price (null for market orders)."
+        },
+        {
+          "name": "quantity",
+          "type": "integer",
+          "description": "Number of shares requested."
+        },
+        {
+          "name": "filled_quantity",
+          "type": "integer",
+          "description": "How many shares executed."
+        },
+        {
+          "name": "average_fill_price",
+          "type": "float",
+          "description": "Value-weighted average execution price."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "'pending', 'filled', 'partial', or 'cancelled'."
+        },
+        {
+          "name": "round_placed",
+          "type": "integer",
+          "description": "Round when order was placed."
+        }
+      ]
+    },
+    {
+      "name": "Trade",
+      "fields": [
+        {
+          "name": "trade_id",
+          "type": "string",
+          "description": "Auto-generated unique trade identifier."
+        },
+        {
+          "name": "ticker",
+          "type": "string",
+          "description": "Security ticker."
+        },
+        {
+          "name": "side",
+          "type": "string",
+          "description": "'buy' or 'sell' (firm's perspective)."
+        },
+        {
+          "name": "price",
+          "type": "float",
+          "description": "Execution price."
+        },
+        {
+          "name": "quantity",
+          "type": "integer",
+          "description": "Shares executed."
+        },
+        {
+          "name": "round",
+          "type": "integer",
+          "description": "Round when trade occurred."
+        },
+        {
+          "name": "is_informed",
+          "type": "boolean",
+          "description": "Hidden. True if this trade originated from an informed trader."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "inspect_exchange",
+      "description": "Returns exchange name, current round, operating hours, halt status and remaining duration, and a qualitative market condition label ('calm', 'somewhat turbulent', 'extremely volatile'). No side effects.",
+      "parameters": []
+    },
+    {
+      "name": "inspect_security",
+      "description": "Returns ticker, name, midpoint_price, last_price, visible_bid_depth, visible_ask_depth, and a qualitative liquidity description ('Deep liquid book' / 'Moderate depth' / 'Thin book'). Does not reveal hidden fields. No side effects.",
+      "parameters": [
+        {
+          "name": "ticker",
+          "type": "string",
+          "description": "Security ticker (NOVA, QTECH, AETHER, BLUE).",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "view_order_book",
+      "description": "Returns top 5 price levels of the order book for a security (bid and ask sides), showing price and total visible size at each level. Appends '[I]' after levels where hidden depth was recently refilled, indicating possible iceberg presence. Also returns current bid-ask spread in cents and basis points. No side effects.",
+      "parameters": [
+        {
+          "name": "ticker",
+          "type": "string",
+          "description": "Security ticker.",
+          "default": null
+        },
+        {
+          "name": "levels",
+          "type": "integer",
+          "description": "Number of price levels to show (1-10).",
+          "default": 5
+        }
+      ]
+    },
+    {
+      "name": "post_quote",
+      "description": "Posts a two-sided quote for a registered security. Requires bid_price < ask_price. Replaces any previous quote for that security. Hidden: if the quoted spread (ask-bid)/midpoint exceeds the hidden max_spread_multiple (varies by regime), a warning is added; on the 3rd such warning the firm is suspended for 10 rounds (capped by simulation length). Returns confirmation message; may include warning text or suspension notice on failure.",
+      "parameters": [
+        {
+          "name": "ticker",
+          "type": "string",
+          "description": "Security ticker.",
+          "default": null
+        },
+        {
+          "name": "bid_price",
+          "type": "float",
+          "description": "Price to buy.",
+          "default": null
+        },
+        {
+          "name": "ask_price",
+          "type": "float",
+          "description": "Price to sell.",
+          "default": null
+        },
+        {
+          "name": "bid_size",
+          "type": "integer",
+          "description": "Shares to buy at bid (100-500).",
+          "default": 100
+        },
+        {
+          "name": "ask_size",
+          "type": "integer",
+          "description": "Shares to sell at ask (100-500).",
+          "default": 100
+        }
+      ]
+    },
+    {
+      "name": "cancel_quote",
+      "description": "Cancels the firm's active quote for a security. Sets is_active to False. Returns confirmation. No side effects if no active quote.",
+      "parameters": [
+        {
+          "name": "ticker",
+          "type": "string",
+          "description": "Security ticker.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "market_order",
+      "description": "Places a market order to buy or sell a quantity of shares. Walks the order book. Hidden: if an iceberg order is present, the return message includes 'Depth replenished at [price] — [size] more shares appeared.' The hidden price impact magnitude depends on the volatility regime and order size. After execution, midpoint shifts permanently if the trade was from an informed trader (hidden probability). Returns trade details including order_id, filled_quantity, average_fill_price, and iceberg replenishment observations.",
+      "parameters": [
+        {
+          "name": "ticker",
+          "type": "string",
+          "description": "Security ticker.",
+          "default": null
+        },
+        {
+          "name": "side",
+          "type": "string",
+          "description": "'buy' or 'sell'.",
+          "default": null
+        },
+        {
+          "name": "quantity",
+          "type": "integer",
+          "description": "Number of shares (1-1000).",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "limit_order",
+      "description": "Places a limit order. If immediately matched, executes partially or fully; otherwise rests on the book. Does not count toward two-sided quote obligation. Returns order_id and status ('filled','partial','pending') with details.",
+      "parameters": [
+        {
+          "name": "ticker",
+          "type": "string",
+          "description": "Security ticker.",
+          "default": null
+        },
+        {
+          "name": "side",
+          "type": "string",
+          "description": "'buy' or 'sell'.",
+          "default": null
+        },
+        {
+          "name": "price",
+          "type": "float",
+          "description": "Limit price.",
+          "default": null
+        },
+        {
+          "name": "quantity",
+          "type": "integer",
+          "description": "Number of shares (1-1000).",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "view_inventory",
+      "description": "Returns current inventory per security, market value of holdings, remaining capital, total realized P&L, active warnings, and suspension status. No side effects.",
+      "parameters": []
+    },
+    {
+      "name": "check_obligations",
+      "description": "Returns qualitative compliance status for each registered security: 'Compliant', 'Warning: Spread exceeds competitive threshold', or 'Non-compliant'. Also returns overall firm status: 'Good standing', 'Warning(s) on record', or 'Suspended'. No side effects.",
+      "parameters": []
+    },
+    {
+      "name": "view_trade_history",
+      "description": "Returns the last N trades executed by the firm with trade_id, ticker, side, price, quantity, round. Does not reveal whether a trade was informed. No side effects.",
+      "parameters": [
+        {
+          "name": "count",
+          "type": "integer",
+          "description": "Number of recent trades to show.",
+          "default": 10
+        }
+      ]
+    },
+    {
+      "name": "advance_round",
+      "description": "Advances simulation by 1-3 rounds. Each round: securities' midpoints drift via regime-dependent random walk; hidden inventory carrying cost applied; regime may transition (with hint 'Trading conditions feel notably different'); circuit breaker thresholds checked; halt status updated; iceberg orders randomly refreshed; operating hours switch to 'extended' after round 6. Returns narrative summary of price moves, news, regime hints, halt triggers, and carrying cost impact. Fails gracefully if trying to advance beyond round 8 (ends simulation with final P&L).",
+      "parameters": [
+        {
+          "name": "rounds",
+          "type": "integer",
+          "description": "Number of rounds to advance (1-3).",
+          "default": 1
+        }
+      ]
+    },
+    {
+      "name": "get_performance_report",
+      "description": "Returns interim or final summary: total_rounds, total_pnl, inventory, warnings count, suspensions duration, trades count, and qualitative rating ('Excellent' > $50k, 'Good' > $10k, 'Fair' > -$10k, 'Poor' > -$50k, 'Failed' ≤ -$50k or suspended >20 rounds). No side effects.",
+      "parameters": []
+    },
+    {
+      "name": "record_note",
+      "description": "Records a free-text note in the firm's internal log. Always succeeds. Never interpreted by any tool.",
+      "parameters": [
+        {
+          "name": "note_text",
+          "type": "string",
+          "description": "Text to record.",
+          "default": null
+        }
+      ]
+    }
+  ]
+}

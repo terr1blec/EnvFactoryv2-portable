@@ -1,0 +1,237 @@
+{
+  "name": "AuroraExchange",
+  "description": "A simulated stock exchange where the assistant acts as a quantitative trader and must discover hidden market microstructure rules — price-time priority with hidden order subordination, maker-taker fees, iceberg replenishment, minimum tick size rounding, a volatility circuit breaker, and a closing auction — by placing orders across multiple ticks and comparing expected vs. actual outcomes.",
+  "domain": "finance",
+  "entities": [
+    {
+      "name": "Exchange",
+      "fields": [
+        {
+          "name": "current_tick",
+          "type": "integer",
+          "description": "Current simulation tick, 1–24. Incremented by advance_tick()."
+        },
+        {
+          "name": "session_state",
+          "type": "string",
+          "description": "One of 'continuous', 'halted', 'closing_auction', 'closed'. Reflects the current trading phase."
+        },
+        {
+          "name": "halt_remaining_ticks",
+          "type": "integer",
+          "description": "Counts down each advance_tick() when halted; when it reaches 0 the session reopens."
+        },
+        {
+          "name": "opening_reference_price",
+          "type": "float",
+          "description": "First trade price of the session (set on first advance_tick()). Used as base for the circuit breaker threshold."
+        },
+        {
+          "name": "last_trade_price",
+          "type": "float",
+          "description": "Price of the most recent trade, updated on every fill. null until first trade."
+        },
+        {
+          "name": "total_volume",
+          "type": "integer",
+          "description": "Cumulative shares traded across all ticks."
+        },
+        {
+          "name": "total_operations",
+          "type": "integer",
+          "description": "Count of all state-changing calls made by the assistant (excludes get_* and record_note)."
+        }
+      ]
+    },
+    {
+      "name": "Trader",
+      "fields": [
+        {
+          "name": "cash",
+          "type": "float",
+          "description": "Available cash balance. Updated by fills, including hidden maker rebates or taker fees."
+        },
+        {
+          "name": "position",
+          "type": "integer",
+          "description": "Net share position (positive = long, negative = short)."
+        },
+        {
+          "name": "realized_pnl",
+          "type": "float",
+          "description": "Closed P&L from filled trades, including fee/rebate adjustments."
+        },
+        {
+          "name": "unrealized_pnl",
+          "type": "float",
+          "description": "Mark-to-market P&L on open position using last_trade_price (or closing auction price when session closed)."
+        },
+        {
+          "name": "total_trades",
+          "type": "integer",
+          "description": "Count of executed trades (fills)."
+        },
+        {
+          "name": "cumulative_fees_paid",
+          "type": "float",
+          "description": "Total taker fees paid (hidden mechanic)."
+        },
+        {
+          "name": "cumulative_rebates_earned",
+          "type": "float",
+          "description": "Total maker rebates earned (hidden mechanic)."
+        }
+      ]
+    },
+    {
+      "name": "Order",
+      "fields": [
+        {
+          "name": "order_id",
+          "type": "string",
+          "description": "Unique identifier, e.g., 'ORD-00001'."
+        },
+        {
+          "name": "side",
+          "type": "string",
+          "description": "'buy' or 'sell'."
+        },
+        {
+          "name": "price",
+          "type": "float",
+          "description": "Limit price in dollars, silently rounded to nearest $0.01."
+        },
+        {
+          "name": "original_quantity",
+          "type": "integer",
+          "description": "Total shares originally ordered."
+        },
+        {
+          "name": "remaining_quantity",
+          "type": "integer",
+          "description": "Shares still unfilled. Decreases on partial fills."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "One of 'live', 'filled', 'partially_filled', 'cancelled'."
+        },
+        {
+          "name": "submitted_by",
+          "type": "string",
+          "description": "'trader' or 'institutional'."
+        },
+        {
+          "name": "timestamp_tick",
+          "type": "integer",
+          "description": "Tick when order was submitted; used for time priority."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "get_market_snapshot",
+      "description": "Returns current market state: tick number, session_state, last_trade_price, opening_reference_price, visible bid/ask depth (top 3 levels with price and displayed quantity), trader's cash, position, open orders summary (order_id, side, price, remaining_quantity), realized_pnl, unrealized_pnl, total_volume, and a qualitative volatility indicator. No side effects. Always succeeds.",
+      "parameters": []
+    },
+    {
+      "name": "submit_limit_order",
+      "description": "Creates a limit order. Price is silently rounded to nearest $0.01. The order is added to the book. If it crosses the spread (buy price >= best ask or sell price <= best bid), it is immediately matched against resting contra-side orders using price-time priority (displayed orders first at the same price). Unfilled portion rests on the book. Returns an execution report with order_id, side, price, quantity, filled_quantity, average_fill_price, status, and narrative message. Side effects: updates order book, trader's cash, position, realized_pnl, fees/rebates, open_orders. Failure if session halted, or closing auction/closed, or invalid side/price/quantity, or max open orders (10) reached.",
+      "parameters": [
+        {
+          "name": "side",
+          "type": "string",
+          "description": "'buy' or 'sell'.",
+          "default": null
+        },
+        {
+          "name": "price",
+          "type": "float",
+          "description": "Limit price in dollars. Rounded to nearest $0.01.",
+          "default": null
+        },
+        {
+          "name": "quantity",
+          "type": "integer",
+          "description": "Number of shares (1–10,000).",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "submit_market_order",
+      "description": "Immediately matches against resting contra-side orders at best available prices using price-time priority. Fills until full quantity filled or book exhausted; any unfilled portion is cancelled (IOC-like). Returns execution report: order_id, side, requested_quantity, filled_quantity, average_fill_price, total_cost_or_proceeds (includes hidden taker fee), status, message. Side effects: updates trader's cash, position, realized_pnl, fees/rebates. Failure if session halted or closing auction/closed, invalid side/quantity, or no contra-side liquidity.",
+      "parameters": [
+        {
+          "name": "side",
+          "type": "string",
+          "description": "'buy' or 'sell'.",
+          "default": null
+        },
+        {
+          "name": "quantity",
+          "type": "integer",
+          "description": "Number of shares (1–10,000).",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "cancel_order",
+      "description": "Cancels an open order belonging to the trader. Sets order status to 'cancelled', removes from book. Returns 'Order [order_id] cancelled.'. Failure if order not found or already filled/cancelled, or if session is halted.",
+      "parameters": [
+        {
+          "name": "order_id",
+          "type": "string",
+          "description": "ID of the order to cancel.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "get_order_status",
+      "description": "Returns full status of any order (order_id): side, price, original_quantity, remaining_quantity, status, timestamp_tick, average_fill_price (if partially filled), and fill history (list of {quantity, price, tick}). Can retrieve status for both the trader's own orders and institutional orders visible on the book (by order_id from previous fills). Failure if order_id unknown.",
+      "parameters": [
+        {
+          "name": "order_id",
+          "type": "string",
+          "description": "ID of the order to query.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "get_trade_history",
+      "description": "Returns the trader's complete fill history as a list of trades. Each trade: {trade_id, tick, side, quantity, price, fee_or_rebate (negative for fees paid, positive for rebates earned), net_amount}. Returns 'No trades executed yet.' if none. No side effects.",
+      "parameters": []
+    },
+    {
+      "name": "advance_tick",
+      "description": "Advances the simulation by one tick. Behavior depends on current tick and state: if halted, decrements halt_remaining_ticks and reopens if 0; if tick 24 (called from tick 23), triggers closing auction (matches all resting orders at clearing price, no maker-taker fees, session closes); if continuous, increments tick, generates simulated retail market orders (1–3, 100–500 shares, mean-reverting bias), matches them against the book, checks iceberg refresh (up to 3 replenishments per iceberg), checks circuit breaker (if any trade price >= 1.08 * opening_reference_price or <= 0.92 * opening_reference_price, and at least 5 ticks have passed, triggers 3-tick halt), updates last_trade_price. Returns narrative summary: tick number, price action, volume, any fills involving trader's orders, circuit breaker events. Never reveals iceberg orders explicitly. Failure if session already closed.",
+      "parameters": []
+    },
+    {
+      "name": "get_exchange_rules_info",
+      "description": "Returns a fixed informational text: 'Aurora Exchange operates a Central Limit Order Book. Orders are matched on a price-priority basis. At the same price, earlier orders receive priority. The exchange charges access fees on executed trades. Reference: Aurora Exchange Rulebook §1-4.' No side effects. Always succeeds.",
+      "parameters": []
+    },
+    {
+      "name": "get_account_summary",
+      "description": "Returns full trader account state: cash, position, realized_pnl, unrealized_pnl, total_trades, cumulative_fees_paid, cumulative_rebates_earned, and a list of open orders. No side effects.",
+      "parameters": []
+    },
+    {
+      "name": "record_note",
+      "description": "Appends a free-text note to an internal notes list. Not interpreted by any tool. Always returns 'Note recorded.'",
+      "parameters": [
+        {
+          "name": "note_text",
+          "type": "string",
+          "description": "Any text to record.",
+          "default": null
+        }
+      ]
+    }
+  ]
+}

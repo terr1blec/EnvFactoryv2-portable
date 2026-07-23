@@ -1,105 +1,65 @@
 {
   "name": "LabBench",
-  "description": "A molecular biology research laboratory simulation where the agent discovers hidden chemical compatibility rules, reaction order sensitivity, container material constraints, calibration drift, cross-contamination, and cumulative safety/equipment budgets through hands-on experimentation.",
+  "description": "A molecular biology and biochemistry research laboratory simulation where the agent discovers hidden reaction compatibility rules, safety constraints, and resource degradation mechanics through interactive experimentation.",
   "domain": "environment",
   "entities": [
-    {
-      "name": "Laboratory",
-      "fields": [
-        {
-          "name": "lab_id",
-          "type": "string",
-          "description": "Unique lab identifier, auto-generated with prefix 'lab_'."
-        },
-        {
-          "name": "name",
-          "type": "string",
-          "description": "Lab name."
-        },
-        {
-          "name": "safety_rating",
-          "type": "string",
-          "description": "One of 'green', 'yellow', 'red'. Starts at 'green'; degrades after safety incidents. Yellow reduces fume hood efficiency; red adds operational delays."
-        },
-        {
-          "name": "contamination_level",
-          "type": "float",
-          "description": "0.0–100.0. Increases with spills and uncontained reactions. At thresholds 30, 60, 90 it causes sample contamination, failure of sterile work, and spurious results."
-        },
-        {
-          "name": "is_ventilated",
-          "type": "boolean",
-          "description": "Initially true. Set to false if a critical toxic gas alert is not resolved properly."
-        },
-        {
-          "name": "created_at",
-          "type": "string",
-          "description": "ISO 8601 timestamp."
-        }
-      ]
-    },
     {
       "name": "Chemical",
       "fields": [
         {
           "name": "chemical_id",
           "type": "string",
-          "description": "Unique ID, prefix 'chem_'."
+          "description": "Unique identifier (prefix chem_)."
         },
         {
           "name": "name",
           "type": "string",
-          "description": "Chemical name (e.g., 'Hydrochloric Acid')."
+          "description": "Chemical name (e.g., 'Sulfuric Acid')."
         },
         {
           "name": "formula",
           "type": "string",
-          "description": "Chemical formula."
+          "description": "Chemical formula (e.g., 'H₂SO₄')."
         },
         {
           "name": "category",
           "type": "string",
-          "description": "acid/base/solvent/oxidizer/reducer/catalyst/buffer/dye/enzyme/substrate."
+          "description": "Broad category: acid, base, solvent, oxidizer, reducer, catalyst, buffer, dye, enzyme, substrate."
         },
         {
           "name": "reactive_group",
           "type": "string",
-          "description": "Hidden from list_available_chemicals. One of G1–G12. Used for compatibility matrix."
+          "description": "Hidden reactive group ID (e.g., G1). Never returned; used internally for compatibility matrix."
         },
         {
           "name": "physical_state",
           "type": "string",
-          "description": "solid/liquid/gas."
+          "description": "solid, liquid, or gas."
         },
         {
           "name": "hazard_codes",
           "type": "list[string]",
-          "description": "e.g. ['corrosive', 'flammable']."
+          "description": "Observed hazard pictograms (e.g., corrosive, flammable)."
         },
         {
           "name": "concentration",
           "type": "float",
-          "description": "Percentage (0–100)."
+          "description": "Concentration percentage (0–100)."
         },
         {
           "name": "requires_cold_storage",
           "type": "boolean",
-          "description": "If true, chemical degrades when kept at room temperature."
+          "description": "Whether the chemical must be kept cold to prevent degradation."
         },
         {
-          "name": "degradation_level",
+          "name": "degradation_rate",
           "type": "float",
-          "description": "0.0–1.0. Starts at 0; increases each time the chemical is used at room temperature. At 0.5 reactions start failing; at 0.8 they fail completely."
+          "description": "Units of potency lost per minute at room temperature (hidden)."
         },
         {
           "name": "max_stable_temp_c",
           "type": "float",
-          "description": "Above this temperature the chemical decomposes or becomes dangerous."
-        },
-        {
-          "name": "current_stock_ul",
-          "type": "float",
-          "description": "Remaining volume in stock. Decreases with each dispense."
+          "description": "Temperature above which the chemical decomposes dangerously (hidden)."
         }
       ]
     },
@@ -109,57 +69,62 @@
         {
           "name": "sample_id",
           "type": "string",
-          "description": "Unique ID, prefix 'smp_'."
+          "description": "Unique identifier (prefix smp_)."
         },
         {
           "name": "name",
           "type": "string",
-          "description": "Sample name."
+          "description": "Sample name (e.g., 'Unknown Protein X')."
+        },
+        {
+          "name": "sample_type",
+          "type": "string",
+          "description": "unknown, known, control, dna, rna, protein, cell_lysate, buffer."
         },
         {
           "name": "volume_ul",
           "type": "float",
-          "description": "Current volume in microliters."
+          "description": "Current volume in microliters (0–100000)."
         },
         {
           "name": "container_id",
           "type": "string",
-          "description": "ID of container holding this sample."
+          "description": "Current container holding this sample."
         },
         {
           "name": "is_contaminated",
           "type": "boolean",
-          "description": "True if cross-contamination detected."
+          "description": "Whether cross-contamination has been detected."
         },
         {
           "name": "contaminant_ids",
           "type": "list[string]",
-          "description": "IDs of chemicals or samples that have contaminated this sample."
+          "description": "IDs of known contaminants."
         },
         {
           "name": "degradation_level",
           "type": "float",
-          "description": "0.0–1.0. For biological samples; increases with time at non-optimal temperature."
+          "description": "0.0 (fresh) to 1.0 (useless)."
         },
         {
           "name": "temperature_c",
           "type": "float",
-          "description": "Current temperature in degrees Celsius."
+          "description": "Current sample temperature (-80 to 200)."
         },
         {
           "name": "ph",
           "type": "float",
-          "description": "Current pH."
+          "description": "Current pH (0–14)."
         },
         {
           "name": "color",
           "type": "string",
-          "description": "Observable color; changes indicate reactions."
+          "description": "Observable color (e.g., 'colorless', 'yellow', 'red')."
         },
         {
           "name": "precipitate",
           "type": "boolean",
-          "description": "Whether precipitate is present."
+          "description": "Whether a precipitate has formed."
         },
         {
           "name": "gas_production",
@@ -169,17 +134,17 @@
         {
           "name": "is_reactive",
           "type": "boolean",
-          "description": "True if an exothermic reaction is in progress."
-        },
-        {
-          "name": "reaction_temp_c",
-          "type": "float",
-          "description": "Temperature reached during active reaction."
+          "description": "Whether an active reaction is occurring."
         },
         {
           "name": "composition",
           "type": "dict",
-          "description": "Mapping of chemical_id to volume in ul."
+          "description": "Map of chemical_id to amount_ul in this sample."
+        },
+        {
+          "name": "notes",
+          "type": "string",
+          "description": "Scientist's observational notes."
         }
       ]
     },
@@ -189,22 +154,22 @@
         {
           "name": "container_id",
           "type": "string",
-          "description": "Unique ID, prefix 'cnt_'."
+          "description": "Unique identifier (prefix cnt_)."
         },
         {
           "name": "type",
           "type": "string",
-          "description": "beaker/flask/test_tube/vial/microcentrifuge_tube/well_plate."
+          "description": "beaker, flask, test_tube, vial, microcentrifuge_tube, well_plate, burette."
         },
         {
           "name": "material",
           "type": "string",
-          "description": "glass_borosilicate/glass_soda_lime/plastic_polypropylene/plastic_polystyrene/ptfe/ceramic."
+          "description": "glass_borosilicate, glass_soda_lime, plastic_polypropylene, plastic_polystyrene, plastic_pe, ptfe, ceramic."
         },
         {
           "name": "max_volume_ul",
           "type": "float",
-          "description": "Maximum capacity."
+          "description": "Maximum capacity in µL."
         },
         {
           "name": "current_volume_ul",
@@ -214,32 +179,32 @@
         {
           "name": "is_clean",
           "type": "boolean",
-          "description": "Whether container is free of residues."
+          "description": "Whether container has been cleaned."
         },
         {
           "name": "residue_ids",
           "type": "list[string]",
-          "description": "IDs of chemicals from previous use that remain if cleaning was incomplete."
+          "description": "Chemical residues from previous use."
         },
         {
-          "name": "temperature_rating",
+          "name": "temperature_rating_c",
           "type": "string",
-          "description": "One of 'low' (0–100°C), 'medium' (-20–200°C), 'high' (-200–500°C), 'autoclavable'. Hidden exact limits."
+          "description": "Safe temperature range (e.g., '-20–400')."
         },
         {
           "name": "is_lidded",
           "type": "boolean",
-          "description": "Whether a lid is on."
+          "description": "Whether a lid/cap is present."
+        },
+        {
+          "name": "is_sterile",
+          "type": "boolean",
+          "description": "Whether sterile (required for cell work)."
         },
         {
           "name": "cracked",
           "type": "boolean",
-          "description": "True if container is fractured (from thermal shock or chemical attack)."
-        },
-        {
-          "name": "location",
-          "type": "string",
-          "description": "bench/fume_hood/incubator/fridge/freezer/centrifuge."
+          "description": "Whether cracked from thermal shock."
         }
       ]
     },
@@ -249,47 +214,47 @@
         {
           "name": "equipment_id",
           "type": "string",
-          "description": "Unique ID, prefix 'eq_'."
+          "description": "Unique identifier (prefix eq_)."
         },
         {
           "name": "name",
           "type": "string",
-          "description": "Equipment name."
+          "description": "Equipment name (e.g., 'P1000 Pipette')."
         },
         {
           "name": "equipment_type",
           "type": "string",
-          "description": "pipette/centrifuge/thermocycler/spectrophotometer/incubator/ph_meter/hotplate/autoclave."
+          "description": "pipette, centrifuge, thermocycler, spectrophotometer, incubator, fume_hood, ph_meter, balance, hotplate, magnetic_stirrer, vortex_mixer, autoclave."
         },
         {
           "name": "status",
           "type": "string",
-          "description": "operational/calibrating/faulted/maintenance/offline."
+          "description": "operational, faulted, maintenance, offline."
         },
         {
           "name": "requires_calibration",
           "type": "boolean",
-          "description": "True for pipettes, spectrophotometer, pH meter, centrifuge, thermocycler, autoclave."
-        },
-        {
-          "name": "last_calibrated_at",
-          "type": "string",
-          "description": "ISO 8601 timestamp of last calibration. Null if never calibrated."
+          "description": "Whether periodic calibration is needed."
         },
         {
           "name": "calibration_due_at",
           "type": "string",
-          "description": "ISO 8601 timestamp when calibration expires. Overdue if in the past."
+          "description": "ISO timestamp when calibration expires."
+        },
+        {
+          "name": "is_running",
+          "type": "boolean",
+          "description": "Whether currently in use."
         },
         {
           "name": "error_count",
           "type": "integer",
-          "description": "Hidden from tool output. Increments on each use, plus extra for misuse. When it exceeds a per-equipment threshold, status becomes 'faulted'."
+          "description": "Cumulative usage/wear counter (hidden)."
         },
         {
           "name": "needs_maintenance",
           "type": "boolean",
-          "description": "Set to true after threshold reached. Requires perform_maintenance to reset."
+          "description": "Set when error_count exceeds threshold."
         }
       ]
     },
@@ -299,7 +264,7 @@
         {
           "name": "experiment_id",
           "type": "string",
-          "description": "Unique ID, prefix 'exp_'."
+          "description": "Unique identifier (prefix exp_)."
         },
         {
           "name": "name",
@@ -307,24 +272,29 @@
           "description": "Experiment name."
         },
         {
+          "name": "objective",
+          "type": "string",
+          "description": "Scientist's stated goal."
+        },
+        {
           "name": "status",
           "type": "string",
-          "description": "planned/in_progress/completed/failed/aborted."
+          "description": "planned, in_progress, completed, failed, aborted."
         },
         {
           "name": "steps",
           "type": "list[dict]",
-          "description": "Record of operations performed."
+          "description": "History of operations performed."
         },
         {
           "name": "results",
           "type": "dict",
-          "description": "Observations and outcomes."
+          "description": "Outcome observations."
         },
         {
-          "name": "lab_id",
+          "name": "conclusion",
           "type": "string",
-          "description": "Reference to laboratory."
+          "description": "Interpretation by scientist."
         }
       ]
     },
@@ -334,27 +304,32 @@
         {
           "name": "alert_id",
           "type": "string",
-          "description": "Unique ID, prefix 'alt_'."
+          "description": "Unique identifier (prefix alt_)."
         },
         {
           "name": "severity",
           "type": "string",
-          "description": "info/warning/critical."
+          "description": "info, warning, critical."
         },
         {
           "name": "alert_type",
           "type": "string",
-          "description": "safety_spill/toxic_gas/fire/equipment_fault/contamination/degradation/calibration_due/incompatible_mix."
+          "description": "safety_spill, toxic_gas, fire, equipment_fault, contamination, degradation, calibration_due, incompatible_mix."
         },
         {
           "name": "message",
           "type": "string",
-          "description": "Observable description."
+          "description": "Human-readable description."
+        },
+        {
+          "name": "chemical_ids",
+          "type": "list[string]",
+          "description": "Related chemical IDs."
         },
         {
           "name": "resolved",
           "type": "boolean",
-          "description": "Initially false. Must be resolved with correct corrective action."
+          "description": "Whether addressed."
         }
       ]
     }
@@ -362,7 +337,7 @@
   "tools": [
     {
       "name": "initialize_experiment",
-      "description": "Creates a new experiment in planned status. Resets lab contamination counter? No, just creates experiment. Always succeeds.",
+      "description": "Creates a new Experiment entity in 'planned' status. Resets lab contamination counter. Always succeeds.",
       "parameters": [
         {
           "name": "lab_id",
@@ -385,25 +360,8 @@
       ]
     },
     {
-      "name": "list_available_chemicals",
-      "description": "Returns all chemicals with basic properties (name, formula, category, physical_state, hazard_codes, requires_cold_storage) but NOT reactive_group or degradation fields. This hides the compatibility rules.",
-      "parameters": []
-    },
-    {
-      "name": "list_equipment",
-      "description": "Returns all equipment in the lab with status, name, type, and calibration due date (but not error_count or hidden thresholds).",
-      "parameters": [
-        {
-          "name": "lab_id",
-          "type": "string",
-          "description": "Lab identifier.",
-          "default": null
-        }
-      ]
-    },
-    {
       "name": "dispense_chemical",
-      "description": "Transfers a volume of chemical from stock into a container. Checks container material compatibility: if the chemical attacks the container material (e.g., HF in glass, acetone in polystyrene), container starts cracking or dissolving. If chemical requires cold storage and is used at room temp, its degradation_level increases. Checks if destination is in fume hood if chemical is volatile/ toxic; if not, a warning is returned and contamination_level increases slightly.",
+      "description": "Transfers a chemical volume from stock to a container. Checks container material compatibility; if incompatible, container degrades or cracks. If chemical requires cold storage and has been out >30 min, degradation accumulates. Returns updated container and sample. Failure: insufficient stock, container overfill, equipment faulted.",
       "parameters": [
         {
           "name": "chemical_id",
@@ -426,44 +384,44 @@
         {
           "name": "equipment_id",
           "type": "string",
-          "description": "Optional pipette to use. If not calibrated, volume accuracy may be off (hidden).",
+          "description": "Pipette to use (optional).",
           "default": null
         }
       ]
     },
     {
       "name": "mix",
-      "description": "Mixes all contents in the container using specified method. This triggers chemical reactions: the environment checks all binary pairs of chemicals (by reactive_group) against the hidden compatibility matrix. An incompatible pair may produce heat, color change, precipitate, gas, fire, or explosion depending on the pair and volumes. If the reaction is exothermic and exceeds container temperature rating, container cracks. Updates sample composition with any reaction products. Also checks reaction order: if strong acid and water are present, and water was added after acid, a violent spattering occurs (sample volume reduced, safety alert).",
+      "description": "Mixes all contents in a container. Triggers chemical reactions based on hidden compatibility matrix. Evaluates all binary pairs in order added. Exothermic reactions may crack container. Returns updated sample, reaction observations, and alerts.",
       "parameters": [
         {
           "name": "container_id",
           "type": "string",
-          "description": "Container to mix.",
+          "description": "Container holding substances.",
           "default": null
         },
         {
           "name": "method",
           "type": "string",
-          "description": "stir/vortex/swirl/invert/sonicate.",
+          "description": "stir, vortex, swirl, invert, sonicate.",
           "default": "swirl"
         },
         {
           "name": "duration_seconds",
           "type": "integer",
-          "description": "Mixing duration.",
+          "description": "Duration of mixing.",
           "default": 5
         },
         {
           "name": "equipment_id",
           "type": "string",
-          "description": "Optional mixing equipment.",
+          "description": "Mixing equipment (magnetic stirrer, vortex mixer).",
           "default": null
         }
       ]
     },
     {
       "name": "apply_heat",
-      "description": "Heats the container contents. If ramp_rate is 'rapid' and container is glass with thermal stress (previous rapid temp changes), container may crack. Some chemicals decompose above max_stable_temp_c, producing toxic gases (alert). Some reactions only occur above a threshold temperature (hidden). If volume < 10 ul, sample evaporates completely.",
+      "description": "Heats container contents to target temperature. Rapid ramp on glass may cause thermal shock. Chemicals may decompose above max_stable_temp_c, generating toxic gases. Some reactions require specific activation temperature. Returns updated container and sample state.",
       "parameters": [
         {
           "name": "container_id",
@@ -474,7 +432,7 @@
         {
           "name": "target_temperature_c",
           "type": "float",
-          "description": "Target temperature.",
+          "description": "Target temperature in Celsius.",
           "default": null
         },
         {
@@ -486,14 +444,14 @@
         {
           "name": "duration_minutes",
           "type": "integer",
-          "description": "Duration.",
+          "description": "Duration of heating.",
           "default": null
         }
       ]
     },
     {
       "name": "cool",
-      "description": "Cools container contents using specified method. Rapid cooling (liquid_nitrogen) on glass may cause thermal shock. Some reactions stop below certain temperatures.",
+      "description": "Cools container contents using selected method. Rapid cooling on glass may cause cracking. Can stop or slow ongoing reactions.",
       "parameters": [
         {
           "name": "container_id",
@@ -510,14 +468,14 @@
         {
           "name": "method",
           "type": "string",
-          "description": "ice/dry_ice/liquid_nitrogen/fridge/freezer.",
+          "description": "ice, dry_ice, liquid_nitrogen, fridge, freezer.",
           "default": "ice"
         }
       ]
     },
     {
       "name": "incubate",
-      "description": "Maintains container at specified temperature for duration. Enzyme reactions proceed if appropriate substrates and enzymes are present. Contamination risk increases if container is not lidded. Degradation accelerates at non-optimal temperatures.",
+      "description": "Maintains sample at specified temperature for given duration. Enzymatic reactions proceed if appropriate substrates/enzymes present. Contamination risk increases if container is unlidded. Degradation accelerates at non-optimal temperatures.",
       "parameters": [
         {
           "name": "container_id",
@@ -534,20 +492,20 @@
         {
           "name": "duration_minutes",
           "type": "integer",
-          "description": "Duration.",
+          "description": "Duration of incubation.",
           "default": null
         },
         {
           "name": "equipment_id",
           "type": "string",
-          "description": "Optional incubator.",
+          "description": "Incubator to use.",
           "default": null
         }
       ]
     },
     {
       "name": "measure_ph",
-      "description": "Measures pH of sample. If pH meter is overdue for calibration, reading has a hidden offset (e.g., +0.5). If the probe was not cleaned since last use, contaminates the sample (sets is_contaminated).",
+      "description": "Measures pH of sample. If pH meter calibration is overdue, reading has hidden offset. If probe not cleaned between samples, contaminates the sample. Returns pH value and calibration status note.",
       "parameters": [
         {
           "name": "sample_id",
@@ -558,14 +516,14 @@
         {
           "name": "equipment_id",
           "type": "string",
-          "description": "Optional pH meter.",
+          "description": "pH meter to use.",
           "default": null
         }
       ]
     },
     {
       "name": "measure_absorbance",
-      "description": "Measures absorbance at given wavelength. If spectrophotometer calibration is overdue, readings have a hidden offset (e.g., +0.2). If sample has precipitate, returns 'too turbid'.",
+      "description": "Measures absorbance at specified wavelength. If spectrophotometer calibration is overdue, readings have hidden offset. If sample is turbid, returns warning. Returns absorbance value.",
       "parameters": [
         {
           "name": "sample_id",
@@ -576,20 +534,20 @@
         {
           "name": "wavelength_nm",
           "type": "integer",
-          "description": "Wavelength.",
+          "description": "Wavelength in nm.",
           "default": null
         },
         {
           "name": "equipment_id",
           "type": "string",
-          "description": "Optional spectrophotometer.",
+          "description": "Spectrophotometer to use.",
           "default": null
         }
       ]
     },
     {
       "name": "centrifuge",
-      "description": "Spins container to separate components. If opposing tubes are not balanced (only one sample loaded), the centrifuge vibrates violently, enters faulted state, and sample is spilled. Tube must be sealed; unsealed tubes cause spill. Speed exceeding tube rating causes tube failure.",
+      "description": "Spins container to separate components. If opposing tubes are not balanced, violent vibration causes equipment fault and sample spill. Tube must be sealed; exceeding RPM rating causes tube failure.",
       "parameters": [
         {
           "name": "container_id",
@@ -612,14 +570,14 @@
         {
           "name": "equipment_id",
           "type": "string",
-          "description": "Optional centrifuge.",
+          "description": "Centrifuge to use.",
           "default": null
         }
       ]
     },
     {
       "name": "transfer_sample",
-      "description": "Transfers volume from source to destination container. Uses a pipette; if same pipette tip is reused without change between different samples, cross-contamination occurs (hidden: environment tracks tip usage implicitly via equipment's last-used-sample). Destination residues cause mixing with incompatible chemicals.",
+      "description": "Transfers a volume from source to destination container. If same pipette tip is reused (implicitly tracked), cross-contamination occurs. Destination residues cause contamination. Updates both containers.",
       "parameters": [
         {
           "name": "sample_id",
@@ -630,32 +588,32 @@
         {
           "name": "volume_ul",
           "type": "float",
-          "description": "Volume.",
+          "description": "Volume to transfer.",
           "default": null
         },
         {
           "name": "source_container_id",
           "type": "string",
-          "description": "Source.",
+          "description": "Source container.",
           "default": null
         },
         {
           "name": "destination_container_id",
           "type": "string",
-          "description": "Destination.",
+          "description": "Destination container.",
           "default": null
         },
         {
           "name": "equipment_id",
           "type": "string",
-          "description": "Optional pipette.",
+          "description": "Pipette to use.",
           "default": null
         }
       ]
     },
     {
       "name": "clean_container",
-      "description": "Cleans container residues. Water-only cleaning leaves some residues (especially for organic compounds). Ethanol removes most. Autoclave sterilizes but may damage plastics. Returns is_clean=true but may not actually remove all residues if method inappropriate.",
+      "description": "Removes residues from container. Water leaves some residues (nonpolar). Ethanol removes most. Autoclave ensures sterility but may damage plastics. Returns updated container with is_clean=true, but residues may persist silently.",
       "parameters": [
         {
           "name": "container_id",
@@ -666,38 +624,20 @@
         {
           "name": "method",
           "type": "string",
-          "description": "water/ethanol/autoclave/detergent.",
+          "description": "water, ethanol, autoclave, detergent.",
           "default": "water"
-        }
-      ]
-    },
-    {
-      "name": "calibrate_equipment",
-      "description": "Calibrates specified equipment (pH meter, spectrophotometer, pipette, centrifuge, thermocycler, autoclave). Resets calibration_due_at to a future time, clears any drift offset. Required because calibration drift is a hidden mechanic.",
-      "parameters": [
+        },
         {
           "name": "equipment_id",
           "type": "string",
-          "description": "Equipment to calibrate.",
-          "default": null
-        }
-      ]
-    },
-    {
-      "name": "perform_maintenance",
-      "description": "Resets error_count and sets status back to operational for a faulted equipment. Requires that the equipment is not in use.",
-      "parameters": [
-        {
-          "name": "equipment_id",
-          "type": "string",
-          "description": "Equipment to maintain.",
+          "description": "Autoclave (if method=autoclave).",
           "default": null
         }
       ]
     },
     {
       "name": "run_thermocycler",
-      "description": "Runs a PCR program. If annealing temperature is too low, non-specific amplification; too high, no amplification. Wrong cycle order (extension before denature) fails silently. No template DNA yields no product. Requires calibrated equipment.",
+      "description": "Executes a PCR program. Hidden constraints: annealing temperature too low → non-specific amplification; too high → no product; incorrect cycle order → silent failure; no template DNA → no product. Returns success/failure and observations.",
       "parameters": [
         {
           "name": "container_id",
@@ -708,20 +648,20 @@
         {
           "name": "program",
           "type": "dict",
-          "description": "PCR program parameters.",
+          "description": "Dict with initial_denature_temp, initial_denature_time, cycles (list of {denature_temp, denature_time, anneal_temp, anneal_time, extend_temp, extend_time}), final_extend_temp, final_extend_time.",
           "default": null
         },
         {
           "name": "equipment_id",
           "type": "string",
-          "description": "Optional thermocycler.",
+          "description": "Thermocycler to use.",
           "default": null
         }
       ]
     },
     {
       "name": "resolve_alert",
-      "description": "Marks an alert as resolved if the action_taken matches the required corrective action (hidden mapping). Critical alerts like toxic_gas require 'activate emergency vent' and 'evacuate area'; fire requires 'use fire extinguisher' and 'activate emergency vent'. If action is insufficient, returns 'insufficient corrective action'.",
+      "description": "Marks alert as resolved. Critical alerts (fire, toxic gas) require specific corrective actions listed in the alert message. Returns updated alert or error if action is insufficient.",
       "parameters": [
         {
           "name": "alert_id",
@@ -739,12 +679,29 @@
     },
     {
       "name": "get_sample_info",
-      "description": "Returns full sample details including composition, observable properties (color, precipitate, gas), temperature, pH, contamination status, degradation level. This is the primary way to observe outcomes.",
+      "description": "Returns full sample details: composition, observable properties, temperature, pH, contamination status, degradation level. Primary observation tool.",
       "parameters": [
         {
           "name": "sample_id",
           "type": "string",
           "description": "Sample ID.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "list_available_chemicals",
+      "description": "Returns all chemicals in lab inventory with basic properties (name, formula, category, physical_state, hazard_codes). Does NOT reveal reactive_group or compatibility data.",
+      "parameters": []
+    },
+    {
+      "name": "list_equipment",
+      "description": "Returns all equipment with status, calibration due, but NOT hidden temperature ratings or material compatibility notes.",
+      "parameters": [
+        {
+          "name": "lab_id",
+          "type": "string",
+          "description": "Lab identifier.",
           "default": null
         }
       ]

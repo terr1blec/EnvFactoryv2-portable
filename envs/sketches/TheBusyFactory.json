@@ -1,0 +1,326 @@
+{
+  "name": "TheBusyFactory",
+  "description": "A manufacturing plant simulation where the assistant manages a 4-station paint production line (Mixer, Press, Kiln, Inspector) producing three products (Alpine, Cobalt, Onyx). The assistant must schedule production, perform maintenance, manage raw materials, and fulfill customer orders while uncovering hidden mechanics: sequence-dependent changeover times, machine wear accumulation, defect propagation, and rush-order quality hangover. The goal is to complete orders on time with positive net profit and high reputation.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "Factory",
+      "fields": [
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Factory name, default 'Alpine Coatings Plant'. Never changes."
+        },
+        {
+          "name": "current_day",
+          "type": "integer",
+          "description": "Current simulation day, starts at 1. Advances by 1 for each run_batch or set_product call (changeover duration rounded up). Always visible in inspect_factory."
+        },
+        {
+          "name": "current_product",
+          "type": "string",
+          "description": "The product currently set on the line; one of 'Alpine', 'Cobalt', 'Onyx'. Visible."
+        },
+        {
+          "name": "total_revenue",
+          "type": "float",
+          "description": "Accumulated revenue from completed orders. Visible via inspect_factory and get_factory_report."
+        },
+        {
+          "name": "total_operating_cost",
+          "type": "float",
+          "description": "Accumulated costs (materials, maintenance, defect write-offs, downtime). Visible."
+        },
+        {
+          "name": "reputation",
+          "type": "integer",
+          "description": "Integer 0-100, starts at 100. Changes based on order timeliness and defect rates. Only returned by get_factory_report."
+        }
+      ]
+    },
+    {
+      "name": "Station",
+      "fields": [
+        {
+          "name": "name",
+          "type": "string",
+          "description": "One of 'Mixer', 'Press', 'Kiln', 'Inspector'. Fixed."
+        },
+        {
+          "name": "position",
+          "type": "integer",
+          "description": "Position in production line: 1-4. Fixed."
+        },
+        {
+          "name": "is_online",
+          "type": "boolean",
+          "description": "True if station is operational (machine has not failed). False if wear >= 100. Visible in inspect_station."
+        },
+        {
+          "name": "machine",
+          "type": "dict",
+          "description": "Embedded Machine state: name (string), wear (integer 0-100, HIDDEN), max_wear_before_failure (integer 100, HIDDEN), wear_accumulated_this_run (integer, HIDDEN), speed_setting (string, visible), days_since_maintenance (integer, visible), is_operational (boolean, visible)."
+        }
+      ]
+    },
+    {
+      "name": "Product",
+      "fields": [
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Product name: 'Alpine', 'Cobalt', 'Onyx'."
+        },
+        {
+          "name": "color_family",
+          "type": "string",
+          "description": "HIDDEN: one of 'light','medium','dark'. Never returned by any tool. Drives changeover durations."
+        },
+        {
+          "name": "complexity",
+          "type": "string",
+          "description": "'low','medium','high'. Returned by inspect_product. Affects material consumption multiplier."
+        },
+        {
+          "name": "base_output_rate",
+          "type": "integer",
+          "description": "Units per batch: Alpine=50, Cobalt=40, Onyx=30. Returned by inspect_product."
+        },
+        {
+          "name": "material_cost_per_unit",
+          "type": "float",
+          "description": "Cost per unit: Alpine=8.0, Cobalt=12.0, Onyx=18.0. Returned by inspect_product."
+        }
+      ]
+    },
+    {
+      "name": "Order",
+      "fields": [
+        {
+          "name": "order_id",
+          "type": "integer",
+          "description": "Unique auto-incremented ID."
+        },
+        {
+          "name": "product_name",
+          "type": "string",
+          "description": "Product ordered."
+        },
+        {
+          "name": "quantity",
+          "type": "integer",
+          "description": "Number of units requested."
+        },
+        {
+          "name": "deadline_day",
+          "type": "integer",
+          "description": "Day by which order must be completed. Set to current_day + 5 (normal) or +2 (rush)."
+        },
+        {
+          "name": "is_rush",
+          "type": "boolean",
+          "description": "True if this is a rush order."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "One of: 'pending', 'in_production', 'completed', 'delayed', 'failed'."
+        },
+        {
+          "name": "customer",
+          "type": "string",
+          "description": "Customer name."
+        },
+        {
+          "name": "price_per_unit",
+          "type": "float",
+          "description": "Price per unit: base price * customer price multiplier."
+        },
+        {
+          "name": "completed_day",
+          "type": "integer",
+          "description": "Day order was completed, null if not completed."
+        },
+        {
+          "name": "defect_rate",
+          "type": "float",
+          "description": "Final defect rate for this order's batch (0.0-1.0). Populated on completion."
+        }
+      ]
+    },
+    {
+      "name": "Inventory",
+      "fields": [
+        {
+          "name": "raw_materials",
+          "type": "dict",
+          "description": "Dictionary with keys 'pigment', 'binder', 'solvent', each integer. Starts at 500 each. Consumed by each batch: quantity * product complexity multiplier per material. Visible in inspect_factory."
+        },
+        {
+          "name": "max_capacity",
+          "type": "integer",
+          "description": "Per-material storage cap: 1000."
+        }
+      ]
+    },
+    {
+      "name": "ProductionLog",
+      "fields": [
+        {
+          "name": "entries",
+          "type": "list[dict]",
+          "description": "Chronological list of log entries, each with day, action, details. Visible via view_production_log."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "inspect_factory",
+      "description": "Returns factory summary: current_day, current_product, pending/completed orders count, total_revenue, total_operating_cost, current inventory levels of raw materials, and the last 5 production log entries. Always succeeds.",
+      "parameters": []
+    },
+    {
+      "name": "inspect_station",
+      "description": "Returns station's visible state: machine name, speed_setting, is_operational, days_since_maintenance, qualitative wear description (derived from hidden numeric wear: 'seems in good shape' 0-30, 'showing some signs of use' 31-60, 'appears worn' 61-85, 'sounds rough' 86-99, 'machine has failed' 100+). Also returns current WIP volume if processing. If station_name invalid, returns 'Unknown station.'",
+      "parameters": [
+        {
+          "name": "station_name",
+          "type": "string",
+          "description": "Name of the station: 'Mixer', 'Press', 'Kiln', 'Inspector'.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "inspect_product",
+      "description": "Returns product description, complexity (low/medium/high), base_output_rate, material_cost_per_unit, and usage note. Does NOT return color_family. If product unknown, returns 'Unknown product.'",
+      "parameters": [
+        {
+          "name": "product_name",
+          "type": "string",
+          "description": "Product name: 'Alpine', 'Cobalt', 'Onyx'.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "set_product",
+      "description": "Initiates changeover from current_product to new_product. Duration in hours depends on hidden color_family transition matrix (not documented). Duration rounded up to nearest whole day advances current_day. A log entry is added. If the previous batch was interrupted by a rush order, extra duration and machine wear are applied. If product_name equals current_product, returns 'Already set to [product]. No change needed.' and no day advances. If Mixer machine has failed, returns 'Cannot change product — the Mixer is down. Perform maintenance first.'",
+      "parameters": [
+        {
+          "name": "product_name",
+          "type": "string",
+          "description": "Target product name.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "run_batch",
+      "description": "Runs a production batch of the current product with given quantity (1-200). Batch passes through all 4 stations sequentially. At each station, machine wear contributes defect probability. Mixer defects are latent (only detectable at Inspector). Press and Kiln defects are detectable at their own stations and at Inspector. If any machine wear reaches 100 during batch, that machine fails immediately, production stops, units not yet processed are lost. After batch: each station's wear increases by speed-dependent rate (normal: +0.5 per 10 units, high: +1.0, max: +2.0). Days_since_maintenance increments by 1 per station. current_day advances by 1. Raw materials consumed: (quantity * product complexity multiplier) per material (Alpine=1, Cobalt=1.5, Onyx=2). If any machine down, returns error. If insufficient materials, returns error with current stock. Returns dict: total_units_produced, units_passed_qc, units_defective (detected), defect_rate, revenue_earned, operating_cost, materials_consumed, machine incidents.",
+      "parameters": [
+        {
+          "name": "quantity",
+          "type": "integer",
+          "description": "Number of units to produce (1-200).",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "check_intermediate_quality",
+      "description": "Runs a quality probe on work-in-progress at the specified station. Returns defect_rate (0.0-1.0) detected at that stage. Mixer station: defects from Mixer are NOT detectable (always 0% reported). Press station: defects from upstream + Press are detectable with 40% probability for Press defects. Kiln: Kiln defects 100% detectable. Inspector: equivalent to final QC. If station invalid, returns 'Unknown station.' If no WIP, returns 'No work-in-progress to inspect.'",
+      "parameters": [
+        {
+          "name": "station_name",
+          "type": "string",
+          "description": "Station to probe.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "perform_maintenance",
+      "description": "Performs maintenance on the machine at named station. scope='basic': reduces wear by 15, resets days_since_maintenance to 0, costs $200, takes 0 days. scope='full': resets wear to 0, resets days_since_maintenance, costs $500, takes 0 days. scope='repair': only when machine failed (wear>=100), sets wear to 30, sets is_operational=true, costs $800, advances current_day by 1. If wear is 0 at maintenance (basic/full), returns 'Maintenance completed, but the machine was already in excellent condition.' If scope is repair and machine is operational, returns error. If station invalid, returns 'Unknown station.' Returns confirmation with new wear description.",
+      "parameters": [
+        {
+          "name": "station_name",
+          "type": "string",
+          "description": "Station name.",
+          "default": null
+        },
+        {
+          "name": "scope",
+          "type": "string",
+          "description": "Maintenance scope: 'basic', 'full', or 'repair'.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "set_speed",
+      "description": "Sets machine speed at named station to 'normal', 'high', or 'max'. Speed change takes effect on NEXT run_batch. Higher speeds increase wear rate and defect probability. If speed invalid or station invalid, returns error. Returns confirmation with new speed setting.",
+      "parameters": [
+        {
+          "name": "station_name",
+          "type": "string",
+          "description": "Station name.",
+          "default": null
+        },
+        {
+          "name": "speed",
+          "type": "string",
+          "description": "Speed setting: 'normal', 'high', 'max'.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "schedule_order",
+      "description": "Books a new customer order. deadline_day = current_day + 5 (normal) or +2 (rush). If is_rush=true, order flagged for priority. Returns dict with order_id, product, quantity, deadline_day, status='pending'. If product invalid, returns 'Unknown product.' If quantity out of range 1-200, returns error.",
+      "parameters": [
+        {
+          "name": "product_name",
+          "type": "string",
+          "description": "Product to order.",
+          "default": null
+        },
+        {
+          "name": "quantity",
+          "type": "integer",
+          "description": "Number of units (1-200).",
+          "default": null
+        },
+        {
+          "name": "is_rush",
+          "type": "boolean",
+          "description": "Whether this is a rush order.",
+          "default": false
+        }
+      ]
+    },
+    {
+      "name": "view_orders",
+      "description": "Returns orders matching optional status_filter ('pending','in_production','completed','delayed','failed' or omit for all). Sorted by deadline ascending. No failure conditions.",
+      "parameters": [
+        {
+          "name": "status_filter",
+          "type": "string",
+          "description": "Optional filter on order status.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "view_production_log",
+      "description": "Returns full chronological production log. Each entry: day, action type, details. No failure conditions.",
+      "parameters": []
+    },
+    {
+      "name": "get_factory_report",
+      "description": "Returns qualitative performance summary: overall_rating ('thriving','healthy','stable','struggling','at_risk'), reputation (0-100), total_revenue, total_operating_cost, net_profit, on_time_delivery_rate, average_defect_rate, pending_orders_count, active_warnings. No failure conditions.",
+      "parameters": []
+    }
+  ]
+}

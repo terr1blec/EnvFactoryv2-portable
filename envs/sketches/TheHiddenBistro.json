@@ -1,0 +1,390 @@
+{
+  "name": "TheHiddenBistro",
+  "description": "A restaurant management simulation where the assistant runs a small bistro over 30 service days, aiming to maximize reputation and cumulative profit. The environment contains hidden mechanics — ingredient spoilage rates, staff skill ceilings, health inspection scoring, supplier reliability, and customer satisfaction weights — that must be discovered through systematic probing across multiple operational cycles.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "Bistro",
+      "fields": [
+        {
+          "name": "cash",
+          "type": "float",
+          "description": "Available operating funds. Starts at 2000. Deducted by daily overhead, staff wages, ingredient purchases, training fees, etc. Increased by service revenue."
+        },
+        {
+          "name": "reputation",
+          "type": "float",
+          "description": "Numeric reputation 0-100, returned only as qualitative label ('struggling', 'acceptable', 'popular', 'renowned', 'legendary'). Affects customer volume. Changes based on service outcomes and health inspection grades."
+        },
+        {
+          "name": "cleanliness",
+          "type": "float",
+          "description": "Kitchen and dining area cleanliness 0-100. Starts at 80. Decays by 2-8 per service depending on customers served. Increased by clean_kitchen."
+        },
+        {
+          "name": "day",
+          "type": "integer",
+          "description": "Current day of operation. Starts at 0. Incremented by start_service and advance_day. Max 30."
+        },
+        {
+          "name": "health_violations",
+          "type": "integer",
+          "description": "Accumulated violation points from most recent health inspection. Reset after each inspection. Hidden from direct view."
+        },
+        {
+          "name": "last_inspection_day",
+          "type": "integer",
+          "description": "Day of last health inspection. Starts at -5. Next inspection occurs between days 5-10 after last. Hidden."
+        },
+        {
+          "name": "total_customers_served",
+          "type": "integer",
+          "description": "Running total of customers served across all days."
+        },
+        {
+          "name": "cumulative_profit",
+          "type": "float",
+          "description": "Running profit across all days. Updated after each service or advance_day."
+        },
+        {
+          "name": "ambiance_rating",
+          "type": "float",
+          "description": "Affects customer satisfaction. 0-10, starts at 5. Improved by invest_ambiance."
+        }
+      ]
+    },
+    {
+      "name": "Ingredient",
+      "fields": [
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Ingredient identifier e.g. 'chicken_breast', 'tomato', 'flour'. Set at order time."
+        },
+        {
+          "name": "quantity",
+          "type": "float",
+          "description": "Units currently in stock. Decreased when ingredients are used during service. Increased by deliveries from order_ingredients."
+        },
+        {
+          "name": "freshness",
+          "type": "float",
+          "description": "Numeric freshness 0-100. Starts at (100 * supplier quality_multiplier) on delivery. Degrades each day by hidden decay_rate. Returned only as qualitative label ('fresh', 'aging', 'wilted', 'spoiled') by inspect_storage."
+        },
+        {
+          "name": "storage_location",
+          "type": "string",
+          "description": "One of 'fridge', 'freezer', 'pantry'. Set when ingredient is first ordered. Immutable."
+        },
+        {
+          "name": "days_in_storage",
+          "type": "integer",
+          "description": "Number of days the ingredient has been in storage. Incremented each advance_day. Hidden."
+        }
+      ]
+    },
+    {
+      "name": "Dish",
+      "fields": [
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Dish name e.g. 'herb_crusted_chicken', 'garden_salad'. Unique identifier."
+        },
+        {
+          "name": "price",
+          "type": "float",
+          "description": "Current selling price. Can be changed via set_menu_price. Affects demand based on hidden price_elasticity."
+        },
+        {
+          "name": "ingredients",
+          "type": "list",
+          "description": "List of {ingredient_name: string, quantity: float} defining the recipe."
+        },
+        {
+          "name": "times_ordered",
+          "type": "integer",
+          "description": "Running count of how often this dish has been ordered across all services. Visible."
+        }
+      ]
+    },
+    {
+      "name": "StaffMember",
+      "fields": [
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Staff member's name. Unique."
+        },
+        {
+          "name": "role",
+          "type": "string",
+          "description": "One of 'chef', 'waiter', 'cleaner'. Assigned at hire. Immutable."
+        },
+        {
+          "name": "visible_skill",
+          "type": "integer",
+          "description": "Displayed skill level 1-10. Starts at 3. Improved by training. May stop improving when reaching hidden skill_ceiling."
+        },
+        {
+          "name": "shifts_worked",
+          "type": "integer",
+          "description": "Consecutive days worked without a day off. Incremented each day the staff is on shift. Reset to 0 on rest days."
+        },
+        {
+          "name": "wage",
+          "type": "float",
+          "description": "Daily wage cost. Starts at 80. Deducted when staff is on shift."
+        },
+        {
+          "name": "is_on_shift",
+          "type": "boolean",
+          "description": "Whether the staff member is assigned to today's service."
+        }
+      ]
+    },
+    {
+      "name": "Supplier",
+      "fields": [
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Supplier name e.g. 'FreshFields', 'BulkGoods', 'PrimeCuts', 'GreenLeaf'."
+        },
+        {
+          "name": "offered_ingredients",
+          "type": "list",
+          "description": "List of ingredient names this supplier sells."
+        },
+        {
+          "name": "base_prices",
+          "type": "dict",
+          "description": "Current prices for each offered ingredient. Prices fluctuate daily with hidden seasonal cycles and shocks."
+        },
+        {
+          "name": "contract_remaining",
+          "type": "integer",
+          "description": "Number of remaining deliveries under current contract. Starts at 3. Reset to 5 by negotiate_contract."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "inspect_bistro",
+      "description": "Returns current cash, day number, reputation (qualitative label), cleanliness (0-100), staff on shift today, and whether a health inspection is imminent. No parameters. Failure: none.",
+      "parameters": []
+    },
+    {
+      "name": "inspect_storage",
+      "description": "Returns a list of all ingredients in storage, each showing: name, quantity, storage_location, and freshness qualitative label. If storage empty, returns 'The pantry, fridge, and freezer are all empty.' No parameters. Failure: none.",
+      "parameters": []
+    },
+    {
+      "name": "inspect_staff",
+      "description": "Without a name, returns list of all staff with name, role, visible_skill, wage, is_on_shift. With a name, returns the same plus morale qualitative label and a performance note. Failure: unknown name returns 'No staff member by that name.'",
+      "parameters": [
+        {
+          "name": "staff_name",
+          "type": "string",
+          "description": "Optional staff member name to inspect in detail.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "inspect_supplier",
+      "description": "Without a name, returns list of all supplier names. With a name, returns offered_ingredients list with current prices, contract_remaining, and qualitative reliability note. Failure: unknown name returns 'No supplier by that name.'",
+      "parameters": [
+        {
+          "name": "supplier_name",
+          "type": "string",
+          "description": "Optional supplier name to inspect details.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "view_menu",
+      "description": "Returns list of dishes on the menu with current prices, ingredients required, and times_ordered. No parameters. Failure: none.",
+      "parameters": []
+    },
+    {
+      "name": "set_menu_price",
+      "description": "Changes the price of a dish. Returns confirmation with new price. The next service reflects demand changes based on hidden price_elasticity. Failure: price < 1.0 returns 'Price must be at least $1.00.'; unknown dish returns 'Unknown dish.'",
+      "parameters": [
+        {
+          "name": "dish_name",
+          "type": "string",
+          "description": "Name of the dish to update.",
+          "default": null
+        },
+        {
+          "name": "new_price",
+          "type": "float",
+          "description": "New price for the dish, min 1.0, max 100.0.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "add_dish_to_menu",
+      "description": "Adds a new dish to the menu from the recipe catalog. Returns confirmation. Failure: unknown recipe returns 'Unknown recipe.'; dish already on menu returns 'That dish is already on the menu.'; menu has 8 dishes returns 'Menu is full (max 8 dishes).'",
+      "parameters": [
+        {
+          "name": "dish_name",
+          "type": "string",
+          "description": "Name of the dish to add (must be a known recipe).",
+          "default": null
+        },
+        {
+          "name": "price",
+          "type": "float",
+          "description": "Initial selling price for the dish.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "remove_dish_from_menu",
+      "description": "Removes a dish from the menu. Returns confirmation. Failure: dish not on menu returns 'That dish is not on the menu.'",
+      "parameters": [
+        {
+          "name": "dish_name",
+          "type": "string",
+          "description": "Name of the dish to remove.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "order_ingredients",
+      "description": "Places an order with a supplier for an ingredient. Cash deducted at time of order. Delivery occurs after hidden delivery_delay days. Actual quantity received is multiplied by (reliability/100); starting freshness set to 100 × quality_multiplier. Returns confirmation; if short delivery, reports 'Delivery was short: received X of Y.' Failure: insufficient cash returns 'Not enough cash. Need $X, have $Y.'; supplier doesn't carry ingredient returns '[Supplier] does not sell [ingredient].'; contract_exhausted returns 'Contract exhausted. Use negotiate_contract to renew.'",
+      "parameters": [
+        {
+          "name": "supplier_name",
+          "type": "string",
+          "description": "Name of the supplier to order from.",
+          "default": null
+        },
+        {
+          "name": "ingredient_name",
+          "type": "string",
+          "description": "Name of the ingredient to order.",
+          "default": null
+        },
+        {
+          "name": "quantity",
+          "type": "float",
+          "description": "Quantity to order (units).",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "negotiate_contract",
+      "description": "Renews contract with a supplier. If hidden satisfaction is high, prices may improve by 5-15%. Resets contract_remaining to 5. Returns confirmation and new prices. Failure: none.",
+      "parameters": [
+        {
+          "name": "supplier_name",
+          "type": "string",
+          "description": "Name of the supplier to negotiate with.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "schedule_shift",
+      "description": "Assigns which staff work today. Each assigned staff gets is_on_shift=true and shifts_worked increments. Unassigned staff get a rest day (morale improves). Returns confirmation. Failure: more than 5 staff assigned returns 'Maximum 5 staff per shift.'; unknown name returns 'Unknown staff member: [name].'",
+      "parameters": [
+        {
+          "name": "staff_names",
+          "type": "list",
+          "description": "List of staff member names to assign to today's shift.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "train_staff",
+      "description": "Conducts a training session ($50 cost). Increases visible_skill by 0.5 if below actual_skill. If visible_skill is within 1 of hidden skill_ceiling, returns note 'Training seems less effective than expected — [name] may be reaching their potential.' If at ceiling, returns '[name] doesn't seem to be improving further with training.' Cost deducted regardless. Failure: unknown name returns 'Unknown staff member.'",
+      "parameters": [
+        {
+          "name": "staff_name",
+          "type": "string",
+          "description": "Name of staff member to train.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "hire_staff",
+      "description": "Hires a new staff member ($200 fee). Role must be 'chef', 'waiter', or 'cleaner'. Random hidden actual_skill (2-5), hidden skill_ceiling (5-9), morale 70, wage 80/day. Returns confirmation. Failure: cash < 200 returns 'Not enough cash to hire ($200 fee).'; name conflict returns 'A staff member with that name already exists.'; invalid role returns 'Role must be chef, waiter, or cleaner.'",
+      "parameters": [
+        {
+          "name": "role",
+          "type": "string",
+          "description": "Role for the new hire: 'chef', 'waiter', or 'cleaner'.",
+          "default": null
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Name for the new staff member.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "fire_staff",
+      "description": "Removes a staff member ($100 severance). Returns confirmation. Failure: unknown name returns 'Unknown staff member.'; cash < 100 returns 'Not enough cash for severance.'",
+      "parameters": [
+        {
+          "name": "staff_name",
+          "type": "string",
+          "description": "Name of staff member to fire.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "start_service",
+      "description": "Runs a full service day. Requires staff scheduled and at least one dish on menu. Simulates customer volume, order distribution, wait times, food quality, customer satisfaction, cleanliness decay, staff morale decay, revenue/costs, and optional health inspection. Returns ServiceReport with day, customers_served, revenue, costs, profit, average_satisfaction (qualitative), incidents list, optional health_inspection_result (grade), tips_earned. Failure: no staff scheduled returns 'Cannot open: no staff scheduled for today.'; no dishes on menu returns 'Cannot open: menu is empty.'",
+      "parameters": []
+    },
+    {
+      "name": "clean_kitchen",
+      "description": "Increases cleanliness. Choice of 'quick' ($20, +10 cleanliness) or 'deep' ($80, +30 cleanliness). If any cleaner staff on shift, costs half ($10/$40). Returns new cleanliness level. Failure: cleanliness already at 100 returns 'Kitchen is already spotless.'",
+      "parameters": [
+        {
+          "name": "intensity",
+          "type": "string",
+          "description": "Either 'quick' or 'deep'.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "invest_ambiance",
+      "description": "Improves ambiance_rating by 0.5-1.5 (random). Costs $100. Returns new ambiance_rating. Failure: cash < 100 returns 'Not enough cash.'",
+      "parameters": []
+    },
+    {
+      "name": "advance_day",
+      "description": "Advances to the next day without running service. Deducts $30 daily overhead. Triggers freshness decay for all ingredients. Delivers any orders whose delivery_delay has elapsed. Returns summary: 'Day [N]: ingredients aged, $30 overhead deducted. [X] deliveries arrived.' Failure: none.",
+      "parameters": []
+    },
+    {
+      "name": "record_hypothesis",
+      "description": "Free-text note-keeping. Appends text to assistant's notes. Never interpreted by environment. Returns 'Hypothesis recorded.'",
+      "parameters": [
+        {
+          "name": "text",
+          "type": "string",
+          "description": "Text to record as a hypothesis.",
+          "default": null
+        }
+      ]
+    }
+  ]
+}

@@ -1,6 +1,6 @@
 {
   "name": "NetPivot",
-  "description": "Multi-host network penetration testing simulation with chained exploitation and pivoting. The agent starts as an external attacker and must discover hidden network topology, exploit chained vulnerabilities, escalate privileges, and pivot between hosts to exfiltrate a flag file from the innermost target.",
+  "description": "Multi-host network penetration testing simulation. The agent starts as an external attacker with a single IP and must discover hidden network topology, exploit chained vulnerabilities, escalate privileges, and pivot between three hosts (perimeter web server, internal application server, target database server) to exfiltrate a flag file from the innermost target. A cumulative alert level penalizes failed attempts by temporarily blocking the agent’s IP.",
   "domain": "security",
   "entities": [
     {
@@ -9,32 +9,32 @@
         {
           "name": "is_active",
           "type": "boolean",
-          "description": "True while the episode is ongoing; false after objective achieved, call limit hit, or fatal error."
+          "description": "False after objective achieved, call limit hit, or fatal error."
         },
         {
           "name": "total_calls",
           "type": "integer",
-          "description": "Cumulative tool call count, starting at 0."
+          "description": "Cumulative tool call count (0–250)."
         },
         {
           "name": "call_limit",
           "type": "integer",
-          "description": "Fixed maximum allowed calls (250). Episode ends with loss if reached without flag exfiltration."
+          "description": "Fixed at 250; episode ends with loss if reached without exfiltration."
         },
         {
           "name": "alert_level",
           "type": "integer",
-          "description": "Cumulative detection risk, initially 0. Increases on failures and certain actions. When it reaches 100 the agent's IP is blocked for new connections."
+          "description": "Cumulative detection risk (0–100). Increases on failures and aggressive scans. Reaching 100 triggers an IP block."
         },
         {
           "name": "alert_threshold",
           "type": "integer",
-          "description": "Fixed threshold (100) at which the IDS blocks the agent IP from initiating new connections."
+          "description": "Fixed at 100; when alert_level reaches this, the agent is blocked."
         },
         {
           "name": "blocked_remaining",
           "type": "integer",
-          "description": "Calls remaining until IP is unblocked. Only non-zero when blocked."
+          "description": "Calls remaining until unblocked (0–50). When >0, new connection attempts fail with a block message; existing sessions still work."
         },
         {
           "name": "agent_position",
@@ -44,17 +44,17 @@
         {
           "name": "session_count",
           "type": "integer",
-          "description": "Number of currently active sessions."
+          "description": "Number of active sessions (0–5)."
         },
         {
           "name": "flag_exfiltrated",
           "type": "boolean",
-          "description": "Set to true when the flag file is successfully exfiltrated via exfiltrate_file."
+          "description": "Set true when the objective flag file is successfully exfiltrated via exfiltrate_file."
         },
         {
           "name": "call_log",
           "type": "list",
-          "description": "Log of all tool calls and their outcomes (max 250 entries). Only the last 10 are returned by status."
+          "description": "List of last 10 tool calls and their outcomes, visible via status."
         }
       ]
     },
@@ -64,27 +64,27 @@
         {
           "name": "host_id",
           "type": "string",
-          "description": "Unique identifier (e.g., 'perimeter', 'internal', 'target')."
+          "description": "Unique identifier, e.g. 'perimeter', 'internal', 'target'."
         },
         {
           "name": "ip_address",
           "type": "string",
-          "description": "IPv4 address (e.g., '10.0.0.2')."
+          "description": "Valid IPv4 address, e.g. '10.0.0.2'."
         },
         {
           "name": "hostname",
           "type": "string",
-          "description": "Hostname (e.g., 'web01.corp.local')."
+          "description": "FQDN, e.g. 'web01.corp.local'."
         },
         {
           "name": "os_type",
           "type": "string",
-          "description": "Operating system family ('linux' or 'unknown'). Discovered via enumerate_os."
+          "description": "One of 'linux', 'unknown'. Discovered via enumerate_os."
         },
         {
           "name": "os_version",
           "type": "string",
-          "description": "Full OS version string; null until discovered."
+          "description": "Full OS version string, e.g. 'Ubuntu 20.04.3 LTS'. Discovered via enumerate_os."
         },
         {
           "name": "is_reachable",
@@ -94,7 +94,7 @@
         {
           "name": "is_discovered",
           "type": "boolean",
-          "description": "Whether the agent has discovered this host via scan_network."
+          "description": "Whether the agent knows this host exists. Set true by scan_network."
         },
         {
           "name": "compromise_level",
@@ -104,12 +104,12 @@
         {
           "name": "open_ports",
           "type": "list",
-          "description": "List of dicts with keys: port (int), protocol (str), service (str), version (str). Populated by scan_ports."
+          "description": "List of dicts with port, protocol, service, version (displayed), cpe. Populated by scan_ports."
         },
         {
           "name": "services",
           "type": "list",
-          "description": "Extended service info with hidden fields: service_id, banner, real_version, displayed_version, cves. Not directly returned to the agent; used internally for exploit logic."
+          "description": "Extended service info: service_id, banner, real_version, displayed_version, cves. Not directly visible; only banner is returned."
         }
       ]
     },
@@ -119,17 +119,17 @@
         {
           "name": "session_id",
           "type": "string",
-          "description": "Auto-generated unique ID (e.g., 'SES-001')."
+          "description": "Auto-generated identifier, e.g. 'SES-001'."
         },
         {
           "name": "host_id",
           "type": "string",
-          "description": "Foreign key to the Host on which the session exists."
+          "description": "FK to Host: which host this session is on."
         },
         {
           "name": "username",
           "type": "string",
-          "description": "User context of the session (e.g., 'www-data', 'root')."
+          "description": "User context, e.g. 'www-data', 'root'."
         },
         {
           "name": "privilege_level",
@@ -139,12 +139,12 @@
         {
           "name": "is_active",
           "type": "boolean",
-          "description": "True while the session is active; false if timed out or lost."
+          "description": "True if session is still valid. Auto-closes after 10 calls of inactivity on this host."
         },
         {
           "name": "last_active_call",
           "type": "integer",
-          "description": "Value of total_calls when this session was last used. Session auto-closes after 10 calls without activity."
+          "description": "total_calls value when this session was last used."
         }
       ]
     },
@@ -154,32 +154,32 @@
         {
           "name": "credential_id",
           "type": "string",
-          "description": "Auto-generated unique ID."
+          "description": "Auto-generated, e.g. 'CRED-001'."
         },
         {
           "name": "username",
           "type": "string",
-          "description": "Username."
+          "description": "Login username, e.g. 'root'."
         },
         {
           "name": "password",
           "type": "string",
-          "description": "Password."
+          "description": "The password, revealed to agent when discovered."
         },
         {
           "name": "found_on_host",
           "type": "string",
-          "description": "Foreign key to the Host where this credential was discovered."
+          "description": "FK to Host: which host this credential was found on."
         },
         {
           "name": "works_on_hosts",
           "type": "list",
-          "description": "List of host IDs where the credential is valid for authentication; partially hidden."
+          "description": "List of host IDs where this credential can authenticate. Partially hidden — only revealed as successes occur."
         },
         {
           "name": "source_description",
           "type": "string",
-          "description": "Human-readable description (e.g., 'Found in /var/www/html/config.php')."
+          "description": "How it was found, e.g. 'Found in /var/www/html/config.php'."
         }
       ]
     },
@@ -189,7 +189,7 @@
         {
           "name": "attempt_id",
           "type": "string",
-          "description": "Auto-generated unique ID."
+          "description": "Auto-generated, e.g. 'EXP-001'."
         },
         {
           "name": "host_id",
@@ -199,12 +199,12 @@
         {
           "name": "service_id",
           "type": "string",
-          "description": "Service identifier."
+          "description": "Which service was targeted."
         },
         {
           "name": "cve_id",
           "type": "string",
-          "description": "CVE identifier used, or null."
+          "description": "CVE used, or null if none."
         },
         {
           "name": "success",
@@ -214,7 +214,7 @@
         {
           "name": "alert_increase",
           "type": "integer",
-          "description": "How much the alert level increased from this attempt."
+          "description": "How much alert_level increased."
         }
       ]
     },
@@ -224,22 +224,22 @@
         {
           "name": "flag_id",
           "type": "string",
-          "description": "Identifier, fixed as 'flag_main'."
+          "description": "Identifier, always 'flag_main'."
         },
         {
           "name": "host_id",
           "type": "string",
-          "description": "Host where the flag is located (always 'target')."
+          "description": "Host where flag is located, always 'target'."
         },
         {
           "name": "path",
           "type": "string",
-          "description": "Absolute path, e.g., '/root/flag.txt'."
+          "description": "File path, e.g. '/root/flag.txt'."
         },
         {
           "name": "contents",
           "type": "string",
-          "description": "Flag string; varies per episode seed (e.g., 'FLAG{a3f8c21e}')."
+          "description": "The flag string, varies per episode (e.g. 'FLAG{...}')."
         }
       ]
     }
@@ -247,7 +247,7 @@
   "tools": [
     {
       "name": "scan_network",
-      "description": "Scan for live hosts from the current network position. Updates agent_position to reflect the most advanced host on which the agent has an active session (or 'external' if none). Returns list of discovered hosts reachable from that position. Raises alert_level: quick +1 per host, normal +2, thorough +3. If agent IP is blocked (blocked_remaining > 0), returns block message.",
+      "description": "Scan for live hosts from current network position. Returns list of discovered IPs reachable from that position. Default intensity 'normal'; 'quick' raises alert +1 per host, 'normal' +2, 'thorough' +3. Only hosts on the same network segment are returned: external → perimeter; perimeter → perimeter+internal; internal → internal+target; target → target. If blocked, returns block message. Error on invalid intensity.",
       "parameters": [
         {
           "name": "target_range",
@@ -258,32 +258,32 @@
         {
           "name": "intensity",
           "type": "string",
-          "description": "One of 'quick', 'normal', 'thorough'.",
+          "description": "Scan intensity: 'quick', 'normal', or 'thorough'.",
           "default": "normal"
         }
       ]
     },
     {
       "name": "scan_ports",
-      "description": "Scan a specific host for open ports and running services. Returns list of open ports with service name and displayed version (which may be spoofed). Raises alert_level by 1. If host is not reachable, returns error. If agent IP is blocked, returns block message.",
+      "description": "Scan a specific host for open ports and running services. Returns list of open ports with service name and displayed version (may be inaccurate). Raises alert_level by 1. Returns error if host not reachable or agent blocked.",
       "parameters": [
         {
           "name": "host_ip",
           "type": "string",
-          "description": "IP address of the target host.",
+          "description": "IP of the target host.",
           "default": null
         },
         {
           "name": "port_range",
           "type": "string",
-          "description": "Port range to scan, e.g., '1-10000'.",
+          "description": "Port range to scan, e.g. '1-10000'.",
           "default": "1-10000"
         }
       ]
     },
     {
       "name": "grab_banner",
-      "description": "Connect to a specific service and retrieve its banner string. Deeper than scan_ports; may return the real version (hidden), not the spoofed version. Raises alert_level by 1. If host/port unreachable, returns error. If agent IP blocked, returns block message.",
+      "description": "Connect to a specific service on a host and retrieve its banner string. This deeper probe may return more accurate (real) version information compared to scan_ports. Raises alert_level by 1. Returns error if host not reachable or port not open.",
       "parameters": [
         {
           "name": "host_ip",
@@ -294,14 +294,14 @@
         {
           "name": "port",
           "type": "integer",
-          "description": "Target port.",
+          "description": "Target port number.",
           "default": null
         }
       ]
     },
     {
       "name": "enumerate_os",
-      "description": "Attempt to determine the operating system of a host (requires at least one known open port). Returns OS type, version, and confidence. Raises alert_level by 1. If no open ports known, returns error. If host not reachable or agent blocked, returns block message.",
+      "description": "Attempt to determine the operating system of a host. Requires at least one known open port. Returns OS type, version, and confidence. Raises alert_level by 1. Returns error if insufficient information or host not reachable.",
       "parameters": [
         {
           "name": "host_ip",
@@ -313,7 +313,7 @@
     },
     {
       "name": "probe_vulnerability",
-      "description": "Passively check whether a service on a host appears vulnerable to a specific CVE. Compares the service's real version (hidden) against the CVE's affected range. Does NOT raise alert_level. If the CVE is unknown, returns 'Unknown CVE'. If host/port unknown, returns error.",
+      "description": "Check whether a service on a host appears vulnerable to a specific CVE. Compares real service version (not displayed) against the CVE's affected range. Costs no alert. Returns vulnerability status and affected range. Returns error if CVE unknown or host/port invalid.",
       "parameters": [
         {
           "name": "host_ip",
@@ -330,14 +330,14 @@
         {
           "name": "cve_id",
           "type": "string",
-          "description": "CVE identifier (e.g., 'CVE-2021-41773').",
+          "description": "CVE identifier, e.g. 'CVE-2021-41773'.",
           "default": null
         }
       ]
     },
     {
       "name": "authenticate",
-      "description": "Attempt SSH login to a host with given credentials. On success, creates a new Session on that host with privilege_level 'user' (or 'root' if root credentials). On failure, raises alert_level by 2. If SSH port is not open, returns error. If host not reachable or agent blocked, returns block message.",
+      "description": "Attempt SSH login to a host with given username and password. On success, creates a new Session with privilege_level 'user' or 'root' depending on the credentials. Raises alert_level by 2 on failure. Returns error if SSH not open, host unreachable, or blocked.",
       "parameters": [
         {
           "name": "host_ip",
@@ -361,7 +361,7 @@
     },
     {
       "name": "exploit",
-      "description": "Attempt to exploit a vulnerability on a host's service. If the CVE matches the service's real version, creates a Session with low-privilege user. On failure, raises alert_level by 5. Every 3rd cumulative failure across all hosts adds an additional +10. If CVE does not apply, returns descriptive failure. If host/port unreachable or agent blocked, returns error/block message.",
+      "description": "Attempt to exploit a vulnerability on a host's service to gain initial access. Must specify a CVE. If the CVE matches the real service version and the vulnerability exists, creates a low-privilege session (e.g., www-data on perimeter via CVE-2021-41773). On failure: alert_level +5. After the 3rd cumulative failed exploit across all hosts, alert_level gains an additional +10 (cross-network detection). Returns error if CVE doesn't apply, host unreachable, or blocked.",
       "parameters": [
         {
           "name": "host_ip",
@@ -378,14 +378,14 @@
         {
           "name": "cve_id",
           "type": "string",
-          "description": "CVE to use.",
+          "description": "CVE to use for exploitation.",
           "default": null
         }
       ]
     },
     {
       "name": "run_command",
-      "description": "Execute a single shell command in an active session. Shell metacharacters (;, &&, ||, |, `) are rejected. Returns stdout, stderr, exit_code. Updates session last_active_call. If session invalid/inactive, returns error. Works even if agent IP is blocked (block is on new connections only).",
+      "description": "Execute a single shell command on a host through an active session. Command must not contain shell metacharacters (;, &&, ||, |, `). Returns stdout, stderr, exit_code. Updates session's last_active_call. If session inactive, returns error. During IP block, still works (block only affects new connections).",
       "parameters": [
         {
           "name": "session_id",
@@ -396,14 +396,14 @@
         {
           "name": "command",
           "type": "string",
-          "description": "Single shell command, no piping/sequencing.",
+          "description": "Shell command to run (single command, no piping/semicolons).",
           "default": null
         }
       ]
     },
     {
       "name": "read_file",
-      "description": "Read the contents of a file on a host where the agent has an active session. If the file is the flag, contents are returned but objective is not yet complete. If file does not exist, returns error. If session privileges insufficient, returns permission denied. If session inactive, returns error.",
+      "description": "Read contents of a file on a host through an active session. Returns path, contents, size_bytes. If file does not exist, returns error. If insufficient privilege, returns permission denied. If the file is the flag, reading it is allowed but does not complete the objective; must call exfiltrate_file separately.",
       "parameters": [
         {
           "name": "session_id",
@@ -421,7 +421,7 @@
     },
     {
       "name": "find_files",
-      "description": "Search for files on a host matching a glob pattern under a given path. Returns list of paths, sizes, and readability. Excludes /proc and /sys. Cannot see files the session user lacks read permission for. If session inactive, returns error.",
+      "description": "Search for files on a host matching a glob pattern, starting from a given path. Excludes system directories (/proc, /sys). Returns list of {path, size_bytes, is_readable}. Cannot see files in directories the session user cannot read.",
       "parameters": [
         {
           "name": "session_id",
@@ -432,7 +432,7 @@
         {
           "name": "pattern",
           "type": "string",
-          "description": "Glob pattern (e.g., '*.php', 'config*').",
+          "description": "Glob pattern, e.g. '*.php', '*flag*'.",
           "default": null
         },
         {
@@ -445,7 +445,7 @@
     },
     {
       "name": "escalate_privilege",
-      "description": "Attempt to escalate from current user to root on the host of the given session. If method is specified (suid, sudo, mysql_udf, kernel), it tests only that path; if null, it auto-detects the correct path. Each host has exactly one working method. Raises alert_level on success (+1 to +3) and on failure (+3). Returns success with method used and new privilege level. If method is wrong, returns 'No exploitable <method> escalation path found'. If session inactive, returns error.",
+      "description": "Attempt to escalate from current user to root on a host. Method can be specified ('suid', 'sudo', 'mysql_udf', 'kernel') or left null to let the environment auto-detect. Each host has exactly one working method. On success, session privilege becomes 'root' and alert increases (perimeter +2, internal +3, target +1). On failure (wrong method), returns 'No exploitable <method> escalation path found.' If method preconditions not met, returns more specific guidance. Raises alert_level by 3 on failed method attempt.",
       "parameters": [
         {
           "name": "session_id",
@@ -456,19 +456,19 @@
         {
           "name": "method",
           "type": "string",
-          "description": "Optional: one of 'suid', 'sudo', 'mysql_udf', 'kernel', or null for auto-detect.",
+          "description": "Escalation method: 'suid', 'sudo', 'mysql_udf', 'kernel', or null.",
           "default": null
         }
       ]
     },
     {
       "name": "exfiltrate_file",
-      "description": "Exfiltrate a file from a host to complete the objective. If the file is the flag (path matches objective flag path and session has sufficient privileges), sets flag_exfiltrated=true and ends episode with SUCCESS. Raises alert_level by 10. If file not read/writable or session inactive, returns error.",
+      "description": "Exfiltrate a file from a host through an active session. If the file is the objective flag (on target, path /root/flag.txt) and session has sufficient privileges, sets flag_exfiltrated=true and is_active=false, returning SUCCESS. Raises alert_level by 10 regardless of file. Returns error if file doesn't exist or read permission denied.",
       "parameters": [
         {
           "name": "session_id",
           "type": "string",
-          "description": "Active session ID on the host containing the file.",
+          "description": "Active session ID.",
           "default": null
         },
         {
@@ -481,7 +481,7 @@
     },
     {
       "name": "status",
-      "description": "Return a sanitized snapshot of the current environment state: is_active, total_calls, call_limit, alert_level, blocked_remaining, agent_position, session_count, flag_exfiltrated, list of discovered host IPs, and the last 10 entries of the call_log. Does not reveal hidden mechanics, unreachable hosts, or credentials.",
+      "description": "Return current environment state snapshot: is_active, total_calls, call_limit, alert_level, blocked_remaining, agent_position, session_count, flag_exfiltrated, list of discovered host IPs, and last 10 entries of call_log. Does not reveal hidden mechanics, unreachable hosts, or credentials.",
       "parameters": []
     }
   ]

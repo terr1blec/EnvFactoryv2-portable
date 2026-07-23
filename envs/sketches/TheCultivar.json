@@ -1,0 +1,255 @@
+{
+  "name": "TheCultivar",
+  "description": "A multi-generational plant breeding simulation where the assistant discovers hidden Mendelian inheritance rules (recessive epistasis, duplicate recessive epistasis, polygenic additive inheritance, and genetic linkage) by performing controlled crosses on the fictional Chromabloom plant, observing phenotypic ratios in offspring, and iteratively refining a genetic model to breed a target phenotype.",
+  "domain": "agriculture",
+  "entities": [
+    {
+      "name": "Laboratory",
+      "fields": [
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Fixed lab name 'Cultivar Labs'."
+        },
+        {
+          "name": "generation_counter",
+          "type": "integer",
+          "description": "Number of grow_plants operations performed; advances each generation cycle. Starts at 0."
+        },
+        {
+          "name": "budget",
+          "type": "float",
+          "description": "Remaining research credits. Starts at 200.0. Deducted by cross_plants (5), grow_plants (10 per cross), test_cross (3). Cannot go below 0."
+        },
+        {
+          "name": "catalog",
+          "type": "dict",
+          "description": "Discovered genetic knowledge (gene names, inheritance patterns, linkage). Initially empty. Populated by analyze_cross when sufficient evidence accumulates."
+        },
+        {
+          "name": "discovery_log",
+          "type": "list",
+          "description": "Records of each successful discovery of a genetic rule. Populated automatically when enough data has been gathered."
+        }
+      ]
+    },
+    {
+      "name": "SeedBank",
+      "fields": [
+        {
+          "name": "lines",
+          "type": "list",
+          "description": "Fixed set of four true-breeding parent lines (ParentLine). Unlimited seed supply for each line."
+        }
+      ]
+    },
+    {
+      "name": "ParentLine",
+      "fields": [
+        {
+          "name": "line_id",
+          "type": "string",
+          "description": "Unique identifier e.g., 'CC-1'. Visible to the assistant."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Display name e.g., 'Crimson Crown'. Visible."
+        },
+        {
+          "name": "phenotype",
+          "type": "dict",
+          "description": "Observable traits: flower_color (Blue/Red/White), stem_height (Tall/Medium/Short), disease_resistance (Low/Medium/High/Very High), bloom_time (Early/Late). Visible."
+        },
+        {
+          "name": "is_true_breeding",
+          "type": "boolean",
+          "description": "Always true for parent lines. Visible."
+        },
+        {
+          "name": "genotype",
+          "type": "dict",
+          "description": "Hidden; maps gene_name to tuple(str,str) e.g., 'gene_a': ('A','A'). NEVER returned by any tool."
+        }
+      ]
+    },
+    {
+      "name": "Cross",
+      "fields": [
+        {
+          "name": "cross_id",
+          "type": "string",
+          "description": "Auto-generated UUID. Returned by cross_plants."
+        },
+        {
+          "name": "parent_a",
+          "type": "string",
+          "description": "Identifier of first parent (line_id or previous cross_id)."
+        },
+        {
+          "name": "parent_b",
+          "type": "string",
+          "description": "Identifier of second parent."
+        },
+        {
+          "name": "cross_type",
+          "type": "string",
+          "description": "Type: 'reciprocal', 'self', or 'backcross'."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "'awaiting_growth' or 'grown'. Starts as 'awaiting_growth', set to 'grown' by grow_plants."
+        },
+        {
+          "name": "generation_label",
+          "type": "string",
+          "description": "Computed from parent genealogy e.g., 'F1', 'F2', 'BC1'."
+        },
+        {
+          "name": "offspring",
+          "type": "list",
+          "description": "List of Individual objects. Populated by grow_plants."
+        }
+      ]
+    },
+    {
+      "name": "Individual",
+      "fields": [
+        {
+          "name": "plant_id",
+          "type": "string",
+          "description": "Auto-generated unique identifier."
+        },
+        {
+          "name": "cross_id",
+          "type": "string",
+          "description": "Which cross produced this plant."
+        },
+        {
+          "name": "phenotype",
+          "type": "dict",
+          "description": "Observable traits: same schema as ParentLine.phenotype. Visible."
+        },
+        {
+          "name": "genotype",
+          "type": "dict",
+          "description": "Hidden; full genotype at all 8 loci. NEVER returned."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "inspect_line",
+      "description": "Returns public data for a parent line: line_id, name, phenotype dict, is_true_breeding. No cost. Fails if line_id not in seed bank.",
+      "parameters": [
+        {
+          "name": "line_id",
+          "type": "string",
+          "description": "The line identifier (e.g., 'CC-1').",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "list_lines",
+      "description": "Returns list of all available parent lines with line_id, name, and phenotype. No cost. Never fails.",
+      "parameters": []
+    },
+    {
+      "name": "cross_plants",
+      "description": "Creates a new Cross (or two for reciprocal). Costs 5 credits. Generation label computed: both parents ParentLines -> F1; self of Cross -> increments generation (F1->F2...); backcross to ParentLine -> BC1, BC2, etc. Returns cross_ids, generation label, parent_phenotypes. Fails if insufficient budget, invalid cross_type (self requires same parent, backcross requires one F1), or parent not found.",
+      "parameters": [
+        {
+          "name": "parent_a",
+          "type": "string",
+          "description": "Identifier of first parent (line_id or cross_id).",
+          "default": null
+        },
+        {
+          "name": "parent_b",
+          "type": "string",
+          "description": "Identifier of second parent.",
+          "default": null
+        },
+        {
+          "name": "cross_type",
+          "type": "string",
+          "description": "'reciprocal' (default), 'self', or 'backcross'.",
+          "default": "reciprocal"
+        }
+      ]
+    },
+    {
+      "name": "grow_plants",
+      "description": "Advances listed crosses from 'awaiting_growth' to 'grown'. For each cross, generates N=20 offspring using Mendelian segregation with hidden rules (epistasis, polygenic, linkage). Returns results dict with offspring_count, phenotype_summary (aggregate counts per phenotype combination), and offspring list (plant_id + phenotype). Deducts 10 credits per cross. Increments generation_counter by 1. After 8 generation_counter, reports a 'seasonal stress event' that adds noise to disease resistance and 5% flower color shifts for next 3 generations. Fails if cross_id not found, cross already grown, or insufficient budget.",
+      "parameters": [
+        {
+          "name": "cross_ids",
+          "type": "list",
+          "description": "List of cross_id strings to grow.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "analyze_cross",
+      "description": "Performs statistical analysis on a grown cross. Returns phenotype_counts per trait, marginal_traits, and if proposed_ratio is given (e.g., '9:3:4'), computes chi-squared test and p-value. If offspring >=20 and a clear epistatic pattern is detected, appends discovery to discovery_log. No cost. Fails if cross not found or not yet grown.",
+      "parameters": [
+        {
+          "name": "cross_id",
+          "type": "string",
+          "description": "Cross identifier.",
+          "default": null
+        },
+        {
+          "name": "proposed_ratio",
+          "type": "string",
+          "description": "Optional expected ratio string like '9:3:4'. If provided, returns chi-squared results.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "test_cross",
+      "description": "Performs a test cross: crosses the specified individual/line (identified by line_id or cross_id) with the homozygous recessive tester line TT-1 (Ivory Dwarf). Returns offspring phenotype counts (N=12) revealing the hidden genotype. Costs 3 credits. Fails if insufficient budget.",
+      "parameters": [
+        {
+          "name": "line_id_or_cross_id",
+          "type": "string",
+          "description": "Identifier of the parent to test (line_id or cross_id).",
+          "default": null
+        },
+        {
+          "name": "tester_line_id",
+          "type": "string",
+          "description": "Always 'TT-1'. Reserved for future use.",
+          "default": "TT-1"
+        }
+      ]
+    },
+    {
+      "name": "record_note",
+      "description": "Appends a free-text note to the lab notebook. Never interpreted by any tool. No cost. Returns 'Note recorded.'",
+      "parameters": [
+        {
+          "name": "text",
+          "type": "string",
+          "description": "Note content.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "get_lab_status",
+      "description": "Returns current budget, generation_counter, list of all crosses (with ids, generation labels, status, and phenotype summaries if grown), discovery_log entries, and catalog entries. No cost. Never fails.",
+      "parameters": []
+    },
+    {
+      "name": "get_genetic_catalog",
+      "description": "Returns the catalog of discovered genetic knowledge: known gene names, inheritance patterns, and linkage relationships (if discovered). Initially empty. Populated by analyze_cross when sufficient evidence accumulates. No cost. Never fails.",
+      "parameters": []
+    }
+  ]
+}

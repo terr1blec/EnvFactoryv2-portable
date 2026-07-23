@@ -18,5 +18,5 @@ def get_judge_agent_instructions(context: RunContextWrapper, agent: Agent) -> st
     """Get the JudgeAgent system prompt based on the judge backend."""
     ctx = context.context
     if ctx.config.judge_backend == "agent":
-        return ctx.agent_judge_teacher_prompt
+        return ctx.agent_judge_prompt
     return JUDGE_AGENT_PROMPT

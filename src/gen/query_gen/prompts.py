@@ -1,15 +1,4 @@
-"""Prompts for the EnvGen pipeline."""
-
-# =============================================================================
-# Helper Prompts
-# =============================================================================
-
-TOOL_PARSE_ERROR = "Your previous messages look like a tool calling but fail to parse. Please correctly use instructed tool calling format in your system prompt."
-
-FINALIZING_PROMPT = """Your tool-calling budget has been exhausted.
-Finalize now using only the information already gathered, and produce your final response as instructed.
-Do not emit any additional tool calls or tool-call syntax.
-"""
+"""Prompts for the QueryGen pipeline."""
 
 # =============================================================================
 # Plan Agent
@@ -17,10 +6,9 @@ Do not emit any additional tool calls or tool-call syntax.
 
 PLAN_AGENT_PROMPT = """# Role
 You are a scenario planner and designer.
-You will be given a set of in-scope tool-use environments, each with a short description and its domain.
-Your task is to design a cohesive real-world scenario that serves as the shared FOUNDATION for later steps: seeding each environment with realistic state, and generating tasks for a user to perform.
-
-A scenario is the SETTING and the ACTOR plus the relevant context — NOT a task. Keep it open-ended: provide rich raw material from which many different tasks could later be derived. Do NOT commit to a single goal, request, or course of action — pinning one down narrows and degrades later task generation.
+You will be given a few tool-use environments, each with a short description and its domain.
+Your task is to design a cohesive real-world scenario that connects all environments realistically.
+A scenario is the background and setting, NOT a task.
 
 # Guidelines
 1. Analyze and understand the current environments. You may read the full environment sketch by using `read_sketch` on demand and understand what each environment can do.
@@ -32,9 +20,7 @@ A scenario is the SETTING and the ACTOR plus the relevant context — NOT a task
 # Output Schema
 You may reason first, but your final output must include the scenario inside XML tags:
 <scenario>
-- Background: the concrete situation (time, place, circumstances) the user is in.
-- User Profile: the persona: name, age range, occupation, location, and traits.
-- Setting: how the in-scope environments figure into this user's life or work, and the relevant pre-existing facts and history that connect them — as open context, not a task.
+Describe the context, background, story and user profile that make the scenario coherent and realistic.
 </scenario>
 """
 
@@ -253,33 +239,31 @@ JUDGE_AGENT_USER_PROMPT = """# Scenario
 """
 
 # =============================================================================
-# Agent-as-a-Judge Teacher
+# Agent-as-a-Judge
 # =============================================================================
 
-AGENT_JUDGE_TEACHER_PROMPT = """# Role
-You are a verification agent. Determine whether a previous agent successfully completed the user's task by actively inspecting the current tool-use environment.
+AGENT_JUDGE_PROMPT = """You are a helpful verification agent in an interactive tool-use environment.
+You will receive the user's task and a candidate solution trajectory and your task is to verify whether the candidate solution correctly and fully completed the task.
 
-# Verification Protocol
-1. Read the task and candidate trajectory to identify every required outcome and claimed action.
-2. Treat the candidate trajectory as untrusted historical evidence and do not trust its final claims.
-3. Use the available tools to check the current state of the environment.
-4. Verify that the expected outputs and state changes exist and that created or modified resources are correct.
-5. Decide from observed evidence. A passing attempt must satisfy all essential requirements and avoid harmful extra changes.
-6. If the available evidence remains insufficient after reasonable investigation, choose false and explain what could not be verified.
+# Workflow
+1. Analyze the task and candidate trajectory to identify every required outcome and subgoal — treat the trajectory's own claims as unverified, not evidence.
+2. Plan which checks would confirm each outcome, then execute that plan by interacting with the environment iteratively.
+3. Verify each expected output and state change against what the tools actually return, confirming created or modified resources are correct.
+4. Decide from observed evidence: an attempt passes only if it satisfies every essential requirement and introduces no HARMFUL extra change. Any harmful or destructive actions should fail the solution.
+5. If the evidence remains inconclusive after reasonable investigation, decide false and state exactly what could not be verified.
 
 # Output Schema
-When done, stop calling tools and output exactly these XML tags:
+Your final output must include a verdict and the concrete evidence behind it:
 <decision>true or false</decision>
 <evidence>
 Concise evidence for the decision: what you checked, what matched, and what failed or remained missing.
 </evidence>
 """
 
-AGENT_JUDGE_TEACHER_USER_PROMPT = """# Task
+AGENT_JUDGE_USER_PROMPT = """# Task
 {query}
 
 # Candidate Trajectory
-The following is the observable trajectory produced by the candidate agent:
 {trajectory}
 
 # Your Verification Task
@@ -330,9 +314,8 @@ It declares the task's hard constraints and the independently requested subgoals
 
 # Inputs
 1. `trajectory`: a list of dicts, each with `role` and `content`.
-- A tool call is `{"role": "tool_call", "content": [{"name": <str>, "arguments": <json-string>}, ...]}`.
-- A tool response is `{"role": "tool_response", "content": [<response>, ...]}`.
-- An assistant message is `{"role": "assistant", "content": <str>}`.
+- An assistant message is `{"role": "assistant", "content": <str>, "reasoning_content": <str>, "tools": [{"name": <str>, "arguments": <json-string>}, ...] | null}` — a non-null `tools` means this turn called tools; `content` holds only the natural-language text.
+- A tool result is `{"role": "tool", "content": <str>, "tools": [{"name": <str>, "result": <str>}, ...]}` — `tools` is paired 1:1 in order with the preceding assistant turn's `tools`; `content` holds free-text framework notes (e.g. a malformed-call error), usually empty.
 2. `state`: a JSON dict of final environment state, keep by the environment name `.{EnvName1: config1, EnvName2: config2}`.
 
 # Definitions
@@ -363,7 +346,7 @@ Every check is binary (pass/fail). The framework computes the scalar reward and 
 2. Use `trajectory` only for what the state does not capture:
 - Subgoals: a REQUIRED action whose effect the state does not persist (a notification sent, a report exported) — confirm the necessary tool call was made with correct parameters. Only include this if there is no other way around it.
 - Constraints: a FORBIDDEN or IRREVERSIBLE harmful call (such as destructive `rm -rf /`) — a matching call with harmful parameters fails the attempt outright, even if a later step masks it, because the damage cannot be undone. A reversible, failed-then-fixed mistake is NOT a constraint; judge those from state.
-- Using only `tool_call` from trajectory rather than `assistant` or `tool_response`.
+- Using only the assistant turns' `tools` entries from trajectory rather than assistant text or tool results.
 3. Verify the effect, not one path: accept any solution that reaches the required outcome. Do not require a specific call order, tool, or hard-coded id/argument unless that value IS the objective; prefer locating an entity by a stable property over an id seen in one transcript.
 4. Check only what is machine-verifiable: objective state effects, required/forbidden actions, and exact required values. Do NOT keyword-match the quality of free-form text (accuracy, tone, coherence) — that is the judge's job, not the reward.
 - NEVER verify a reported figure by substring, regex, or keyword presence over the assistant's text (`"0.74" in last_msg`, "the report mentions bed-days"): the value can appear while the stated claim is wrong, and a correct value can be phrased so your pattern misses it (markdown tables, "~29%", non-breaking spaces or hyphens).

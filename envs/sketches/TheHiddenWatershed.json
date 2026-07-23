@@ -1,0 +1,391 @@
+{
+  "name": "TheHiddenWatershed",
+  "description": "A river basin ecosystem simulation spanning 5 zones (Headwaters to Estuary) with hidden groundwater hydrology, delayed trophic cascades, bioaccumulation thresholds, seasonal breeding windows, and upstream-downstream propagation delays. The assistant manages water diversions, monitors water quality, and restocks species to maintain a balanced ecosystem.",
+  "domain": "environment",
+  "entities": [
+    {
+      "name": "RiverBasin",
+      "fields": [
+        {
+          "name": "zones",
+          "type": "list",
+          "description": "Ordered list of 5 Zone objects: Headwaters, Upper River, Middle River, Lower River, Estuary."
+        },
+        {
+          "name": "current_season",
+          "type": "string",
+          "description": "One of spring, summer, autumn, winter. Advances automatically every 5 state-changing operations, or manually via advance_season()."
+        },
+        {
+          "name": "season_counter",
+          "type": "integer",
+          "description": "Counts state-changing tool calls; triggers season advance when reaching 5."
+        },
+        {
+          "name": "total_operations",
+          "type": "integer",
+          "description": "Total number of state-changing tool calls made."
+        },
+        {
+          "name": "overall_health_score",
+          "type": "float",
+          "description": "Composite score from species diversity, water quality, and balance. Returned only as qualitative label by get_ecosystem_report()."
+        }
+      ]
+    },
+    {
+      "name": "Zone",
+      "fields": [
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Zone name: Headwaters, Upper River, Middle River, Lower River, Estuary."
+        },
+        {
+          "name": "water_quality",
+          "type": "dict",
+          "description": "Dict with keys: temperature (float °C), dissolved_oxygen (float mg/L), turbidity (float NTU), nitrate (float mg/L), contaminant_level (float ppb). All visible via inspect_zone()."
+        },
+        {
+          "name": "flow_rate",
+          "type": "float",
+          "description": "Relative volumetric flow. Modifiable via diversions."
+        },
+        {
+          "name": "populations",
+          "type": "dict",
+          "description": "Maps species_name (string) to integer population count. Visible via inspect_zone()."
+        },
+        {
+          "name": "contaminant_pool",
+          "type": "dict",
+          "description": "Maps contaminant_name to float concentration in ppb. Visible via inspect_zone()."
+        }
+      ]
+    },
+    {
+      "name": "Species",
+      "fields": [
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Common name."
+        },
+        {
+          "name": "type",
+          "type": "string",
+          "description": "Trophic level: producer, primary_consumer, secondary_consumer, tertiary_consumer."
+        },
+        {
+          "name": "native_zones",
+          "type": "list[string]",
+          "description": "Zones this species can naturally inhabit. Visible."
+        },
+        {
+          "name": "reproduction_rate",
+          "type": "float",
+          "description": "Base rate (0.01-0.15). Hidden."
+        },
+        {
+          "name": "diet",
+          "type": "list[string]",
+          "description": "Species names consumed. Hidden."
+        },
+        {
+          "name": "optimal_temp_range",
+          "type": "list[float]",
+          "description": "[low, high] in °C. Hidden."
+        },
+        {
+          "name": "contaminant_tolerance",
+          "type": "float",
+          "description": "Threshold above which health effects begin. Hidden."
+        },
+        {
+          "name": "bioaccumulation_factor",
+          "type": "float",
+          "description": "Multiplier for contaminant concentration from food. Hidden."
+        },
+        {
+          "name": "breeding_seasons",
+          "type": "list[string]",
+          "description": "Seasons when reproduction is boosted 3-5x. Hidden."
+        },
+        {
+          "name": "hatchery_stock",
+          "type": "integer",
+          "description": "Number available in hatchery, shared across all zones. Initial values: per species (see table). Reduced by stock_organism(). Visible via tool return."
+        }
+      ]
+    },
+    {
+      "name": "GroundwaterReservoir",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Identifier: gw_north, gw_south, gw_east. Hidden until discovered."
+        },
+        {
+          "name": "connected_zones",
+          "type": "list[string]",
+          "description": "Which zones this reservoir exchanges water with. Hidden."
+        },
+        {
+          "name": "storage_level",
+          "type": "float",
+          "description": "Proportion of capacity (0.0-1.0). Initially 0.5. Hidden."
+        },
+        {
+          "name": "recharge_rate",
+          "type": "float",
+          "description": "Rate per season. Hidden."
+        },
+        {
+          "name": "discharge_points",
+          "type": "list[string]",
+          "description": "Zones receiving groundwater discharge. Hidden."
+        },
+        {
+          "name": "contaminant_burden",
+          "type": "float",
+          "description": "Accumulated contaminant from infiltrating water. Hidden."
+        }
+      ]
+    },
+    {
+      "name": "Diversion",
+      "fields": [
+        {
+          "name": "zone_name",
+          "type": "string",
+          "description": "Zone where diversion is located."
+        },
+        {
+          "name": "diversion_rate",
+          "type": "float",
+          "description": "Fraction of flow diverted (0.0-0.8)."
+        },
+        {
+          "name": "target_zone",
+          "type": "string",
+          "description": "Where diverted water goes; null means removed from system."
+        },
+        {
+          "name": "is_active",
+          "type": "boolean",
+          "description": "Whether the diversion is currently operating."
+        },
+        {
+          "name": "efficiency",
+          "type": "float",
+          "description": "Efficiency of water transport (hidden, some water lost to seepage)."
+        }
+      ]
+    },
+    {
+      "name": "ContaminantSource",
+      "fields": [
+        {
+          "name": "name",
+          "type": "string",
+          "description": "e.g., Factory Outfall, Agricultural Runoff, Mine Drainage."
+        },
+        {
+          "name": "zone",
+          "type": "string",
+          "description": "Zone where source is located."
+        },
+        {
+          "name": "contaminant_type",
+          "type": "string",
+          "description": "heavy_metals, nitrates, pfas, sediment."
+        },
+        {
+          "name": "output_rate",
+          "type": "float",
+          "description": "Amount produced per season (visible)."
+        },
+        {
+          "name": "can_be_mitigated",
+          "type": "boolean",
+          "description": "Whether mitigation measures are fully effective. Hidden."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "inspect_zone",
+      "description": "Returns all visible fields for the named zone: water quality metrics (temperature, dissolved_oxygen, turbidity, nitrate, contaminant_level), flow_rate, species populations with integer counts, and any contaminant sources present. Failure: if zone_name invalid, returns 'Unknown zone.'",
+      "parameters": [
+        {
+          "name": "zone_name",
+          "type": "string",
+          "description": "Name of the zone to inspect.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "inspect_species",
+      "description": "Returns species type (trophic level), native zones, and a qualitative description of its role. Does NOT return diet, optimal_temp_range, contaminant_tolerance, bioaccumulation_factor, or breeding_seasons. Failure: unknown species name returns 'Unknown species.'",
+      "parameters": [
+        {
+          "name": "species_name",
+          "type": "string",
+          "description": "Common name of the species.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "divert_water",
+      "description": "Creates or modifies a water diversion at the specified zone. diversion_rate is fraction of flow (0.0-0.8). If target_zone is specified and valid (downstream, adjacent), water is routed there; otherwise removed from system. Reduces downstream flow proportionally after delay. Some water infiltrates to recharge groundwater. If a diversion already exists at this zone, its rate is overwritten. Failure: rate >0.8 returns 'Cannot divert more than 80% of flow.'; invalid target (upstream or non-adjacent) returns 'Water cannot flow uphill / Water cannot skip zones.' Returns confirmation with new flow_rate at the zone.",
+      "parameters": [
+        {
+          "name": "zone_name",
+          "type": "string",
+          "description": "Zone to place the diversion.",
+          "default": null
+        },
+        {
+          "name": "diversion_rate",
+          "type": "float",
+          "description": "Fraction of flow diverted (0.0 to 0.8).",
+          "default": null
+        },
+        {
+          "name": "target_zone",
+          "type": "string",
+          "description": "Optional zone to route diverted water to.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "release_water",
+      "description": "Removes any active diversion at the named zone, restoring natural flow. Returns confirmation with restored flow_rate. Failure: no diversion exists at zone: 'No active diversion at this zone.'",
+      "parameters": [
+        {
+          "name": "zone_name",
+          "type": "string",
+          "description": "Zone to release water from diversion.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "monitor_groundwater",
+      "description": "If no location_hint provided, returns a vague report: 'Groundwater levels appear normal / slightly depleted / severely depleted in some areas' without locations. If a specific zone is named and the assistant has previously discovered a groundwater connection there (by detecting anomalous flow and hypothesizing), returns that zone's connected groundwater id and storage_level. Failure: if no groundwater connection known at that zone, returns 'No groundwater data available for this zone. Consider tracing water sources.'",
+      "parameters": [
+        {
+          "name": "location_hint",
+          "type": "string",
+          "description": "Optional zone name to query groundwater status.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "trace_water_upstream",
+      "description": "Returns dictionary with upstream_contributions (list of zone names with percentages) and an anomalous_source flag (boolean) that is true when groundwater contributes >10% of zone flow. Failure: if zone_name is Headwaters, returns 'This is the headwater source. No upstream zones.'",
+      "parameters": [
+        {
+          "name": "zone_name",
+          "type": "string",
+          "description": "Zone to trace water origin.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "stock_organism",
+      "description": "Introduces individuals of a species into a zone, drawn from hatchery. Reduces hatchery_stock for that species. Failure modes: species not in hatchery catalog -> 'Species not available from hatchery.'; quantity exceeds hatchery remaining -> 'Only X individuals available.'; zone not in species native_zones -> 'This species cannot survive in this zone.' Returns confirmation with new population count.",
+      "parameters": [
+        {
+          "name": "zone_name",
+          "type": "string",
+          "description": "Target zone.",
+          "default": null
+        },
+        {
+          "name": "species_name",
+          "type": "string",
+          "description": "Species to stock.",
+          "default": null
+        },
+        {
+          "name": "quantity",
+          "type": "integer",
+          "description": "Number of individuals to introduce (1-100).",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "sample_water",
+      "description": "Returns detailed water chemistry: temperature, dissolved_oxygen, turbidity, nitrate, and contaminant levels with contaminant names and concentrations. More detailed than inspect_zone. No failure.",
+      "parameters": [
+        {
+          "name": "zone_name",
+          "type": "string",
+          "description": "Zone to sample.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "install_monitor",
+      "description": "Installs a continuous monitoring station at the specified zone. After installation, every tool response includes an 'Ecosystem Events' section listing notable changes (population shifts >10%, contaminant spikes, temperature shifts >2°C, unexpected water appearance). Failure: monitor already present at zone -> 'Monitor already installed.'",
+      "parameters": [
+        {
+          "name": "zone_name",
+          "type": "string",
+          "description": "Zone to install a monitor.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "deploy_mitigation",
+      "description": "Attempts to reduce pollution or improve water quality. mitigation_type: 'filtration' reduces contaminants by 30% per season; 'aeration' increases DO by 1.5 mg/L per season; 'riparian_buffer' reduces nitrate by 25% and temperature by 1°C; 'sediment_trap' reduces turbidity by 40% per season. If the zone's contaminant source has can_be_mitigated=false, effects are halved with note 'This contamination source is persistent; mitigation is less effective than expected.' Returns confirmation with new water quality values.",
+      "parameters": [
+        {
+          "name": "zone_name",
+          "type": "string",
+          "description": "Zone where to apply mitigation.",
+          "default": null
+        },
+        {
+          "name": "mitigation_type",
+          "type": "string",
+          "description": "Type of mitigation: filtration, aeration, riparian_buffer, or sediment_trap.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "advance_season",
+      "description": "Manually advances the season by one step, triggering all seasonal effects: reproduction, migration, temperature changes, contaminant transport, and special events (snowmelt, heat waves, leaf fall, ice cover). Returns 'Season advances to [new_season]. Notable events: [summary of population changes, migrations, contaminant movements].' No failure.",
+      "parameters": []
+    },
+    {
+      "name": "get_ecosystem_report",
+      "description": "Returns a qualitative summary string: overall health (failing/poor/fair/good/thriving), species at risk (populations below 20% capacity), notable trends, and active warnings. Does not give precise numbers for hidden mechanics. No failure.",
+      "parameters": []
+    },
+    {
+      "name": "record_hypothesis",
+      "description": "Appends a free-text hypothesis to assistant's internal notes. Never interpreted by the environment. Returns 'Hypothesis recorded.'",
+      "parameters": [
+        {
+          "name": "note_text",
+          "type": "string",
+          "description": "Free-text hypothesis.",
+          "default": null
+        }
+      ]
+    }
+  ]
+}

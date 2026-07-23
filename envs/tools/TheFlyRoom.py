@@ -1,614 +1,816 @@
 """
-TheFlyRoom — A Drosophila genetics breeding puzzle environment.
+TheFlyRoom — Drosophila melanogaster genetics lab environment.
 
-The agent infers hidden genotypes at three loci (eye color X-linked, wing shape
-and body color autosomal linked) by running crosses, observing progeny
-phenotypes, and managing vial resources.
+Three loci:
+  - w (eye color, X-linked): w+ = Red (dominant), w = White (recessive)
+  - vg (wing shape, chr2 autosomal): vg+ = Normal (dominant), vg = Vestigial (recessive)
+  - b  (body color, chr2 autosomal):  b+  = Gray (dominant),   b  = Black (recessive)
+
+The agent infers hidden founder genotypes through breeding experiments.
 """
 
 from pydantic import BaseModel, Field
 from typing import Dict, List, Optional, Tuple
+
 from src.utils.decorator import tool
 
+# =============================================================================
+# Helper functions – deterministic, no randomness
+# =============================================================================
 
-# ---------------------------------------------------------------------------
-# Helper utilities used by the schema and the environment
-# ---------------------------------------------------------------------------
-
-def _sorted_alleles(alleles):
-    """Return a canonically sorted tuple of allele strings."""
-    return tuple(sorted(alleles))
+def _eye_phenotype(alleles: List[str]) -> str:
+    """Return eye-colour phenotype given the X-linked allele(s)."""
+    return "Red" if "w+" in alleles else "White"
 
 
-def _genotype_key(sex, eye, wing, body):
-    """Build a deterministic string key for a genotype.
+def _wing_phenotype(alleles: List[str]) -> str:
+    """Return wing-shape phenotype given the vg alleles."""
+    return "Normal" if "vg+" in alleles else "Vestigial"
 
-    sex: 'female' or 'male'
-    eye: iterable of 1 (male) or 2 (female) allele strings
-    wing: iterable of 2 allele strings
-    body: iterable of 2 allele strings
+
+def _body_phenotype(alleles: List[str]) -> str:
+    """Return body-colour phenotype given the b alleles."""
+    return "Gray" if "b+" in alleles else "Black"
+
+
+def _phenotype_key(gen: dict) -> str:
+    """Build phenotype+sex key, e.g. 'Red_Normal_Gray_female'."""
+    eye = _eye_phenotype(gen["w"])
+    wing = _wing_phenotype(gen["vg"])
+    body = _body_phenotype(gen["b"])
+    return f"{eye}_{wing}_{body}_{gen['sex']}"
+
+
+def _genotype_key(gen: dict) -> str:
+    """Deterministic unique string for one genotype+sex."""
+    w_part = "/".join(sorted(gen["w"]))
+    vg_part = "/".join(sorted(gen["vg"]))
+    b_part = "/".join(sorted(gen["b"]))
+    return f"w:{w_part}|vg:{vg_part}|b:{b_part}|sex:{gen['sex']}"
+
+
+def _parse_genotype_key(key: str) -> dict:
+    """Inverse of _genotype_key."""
+    parts = key.split("|")
+    w_str = parts[0][2:]
+    vg_str = parts[1][3:]
+    b_str = parts[2][2:]
+    sex_str = parts[3][4:]
+    return {
+        "w": sorted(w_str.split("/")),
+        "vg": sorted(vg_str.split("/")),
+        "b": sorted(b_str.split("/")),
+        "sex": sex_str,
+    }
+
+
+def _chr2_phase(vg: List[str], b: List[str]) -> str:
+    """Return 'cis', 'trans' or 'homozygous' for the chr2 loci."""
+    if vg[0] == vg[1] or b[0] == b[1]:
+        return "homozygous"
+    # cis: dominant alleles on same chromosome
+    if (vg[0] == "vg+" and b[0] == "b+") or (vg[0] == "vg" and b[0] == "b"):
+        return "cis"
+    return "trans"
+
+
+def _female_gametes(gen: dict, rf: float) -> List[Tuple[dict, float]]:
+    """All possible female haploid gametes with probabilities.
+
+    Eye: picks one X (each allele equally likely).
+    Chr2: crossing over in females – parental and recombinant chromosomes.
     """
-    e = ",".join(_sorted_alleles(eye))
-    w = ",".join(_sorted_alleles(wing))
-    b = ",".join(_sorted_alleles(body))
-    return f"{sex}:{e}|{w}|{b}"
+    rf_prob = rf / 100.0
+    results: List[Tuple[dict, float]] = []
+
+    for w_allele in gen["w"]:
+        w_prob = 0.5  # each of the two X's equally likely
+
+        vg = gen["vg"]
+        b = gen["b"]
+
+        # The two homologous chr2 chromosomes: (vg[i], b[i])
+        chroms = [(vg[0], b[0]), (vg[1], b[1])]
+
+        if vg[0] == vg[1] and b[0] == b[1]:
+            # Both loci homozygous – only one type of chr2 gamete
+            results.append((
+                {"w": [w_allele], "vg": [vg[0]], "b": [b[0]]},
+                w_prob * 1.0,
+            ))
+        else:
+            # Parental types: intact chromosomes
+            for i in range(2):
+                results.append((
+                    {"w": [w_allele], "vg": [chroms[i][0]], "b": [chroms[i][1]]},
+                    w_prob * (1.0 - rf_prob) * 0.5,
+                ))
+            # Recombinant types: cross-over between vg and b
+            results.append((
+                {"w": [w_allele], "vg": [chroms[0][0]], "b": [chroms[1][1]]},
+                w_prob * rf_prob * 0.5,
+            ))
+            results.append((
+                {"w": [w_allele], "vg": [chroms[1][0]], "b": [chroms[0][1]]},
+                w_prob * rf_prob * 0.5,
+            ))
+
+    return results
 
 
-def _phenotype_from_genotype(sex, eye_alleles, wing_alleles, body_alleles):
-    """Map a full genotype to an observable phenotype+sex key."""
-    eye_pheno = "Red" if any(a == "w+" for a in eye_alleles) else "White"
-    wing_pheno = "Normal" if any(a == "vg+" for a in wing_alleles) else "Vestigial"
-    body_pheno = "Gray" if any(a == "b+" for a in body_alleles) else "Black"
-    sex_label = "female" if sex == "female" else "male"
-    return f"{eye_pheno}_{wing_pheno}_{body_pheno}_{sex_label}"
+def _male_gametes(gen: dict) -> List[Tuple[dict, float]]:
+    """All possible male haploid gametes with probabilities.
+
+    Males are achiasmate – no crossing over on chr2.
+    Sex chromosomes: X (carries w allele) or Y.
+    """
+    results: List[Tuple[dict, float]] = []
+
+    # X gamete (produces female offspring)
+    results.append((
+        {"w": [gen["w"][0]], "vg": [gen["vg"][0]], "b": [gen["b"][0]], "sex_factor": "X"},
+        0.5 * 0.5,
+    ))
+    results.append((
+        {"w": [gen["w"][0]], "vg": [gen["vg"][1]], "b": [gen["b"][1]], "sex_factor": "X"},
+        0.5 * 0.5,
+    ))
+    # Y gamete (produces male offspring) – no w allele on Y
+    results.append((
+        {"w": [], "vg": [gen["vg"][0]], "b": [gen["b"][0]], "sex_factor": "Y"},
+        0.5 * 0.5,
+    ))
+    results.append((
+        {"w": [], "vg": [gen["vg"][1]], "b": [gen["b"][1]], "sex_factor": "Y"},
+        0.5 * 0.5,
+    ))
+
+    return results
 
 
-def _sex_from_genotype_key(gk: str) -> str:
-    """Extract sex from a genotype key string."""
-    return gk.split(":")[0]
+def _combine_gametes(
+    female_gen: dict,
+    male_gen: dict,
+    rf: float,
+    brood_size: int,
+) -> Dict[str, int]:
+    """Deterministically compute offspring genotype counts.
+
+    Returns a dict mapping genotype_key -> count.
+    The sum of counts always equals brood_size.
+    """
+    f_gametes = _female_gametes(female_gen, rf)
+    m_gametes = _male_gametes(male_gen)
+
+    # Build probability map: genotype_key -> probability
+    prob_map: Dict[str, float] = {}
+
+    for fg, fp in f_gametes:
+        for mg, mp in m_gametes:
+            # Determine sex and eye alleles
+            if mg.get("sex_factor") == "Y":
+                # Male offspring: gets X from mother, Y from father
+                eye = fg["w"]  # one allele from mother
+                sex = "male"
+            else:
+                # Female offspring: gets X from both parents
+                eye = sorted(fg["w"] + mg["w"])
+                sex = "female"
+
+            # Chr2: one chromosome from each parent
+            vg = sorted([fg["vg"][0], mg["vg"][0]])
+            b = sorted([fg["b"][0], mg["b"][0]])
+
+            child = {"w": eye, "vg": vg, "b": b, "sex": sex}
+            key = _genotype_key(child)
+            prob_map[key] = prob_map.get(key, 0.0) + fp * mp
+
+    # Convert probabilities to integer counts summing to brood_size
+    total_prob = sum(prob_map.values())
+    raw: Dict[str, float] = {k: v / total_prob * brood_size for k, v in prob_map.items()}
+
+    # Round down and distribute remainder
+    counts: Dict[str, int] = {k: int(v) for k, v in raw.items()}
+    remainder = brood_size - sum(counts.values())
+
+    # Sort keys by fractional part descending for fair distribution
+    if remainder > 0:
+        keys_sorted = sorted(raw.keys(), key=lambda k: raw[k] - int(raw[k]), reverse=True)
+        for i in range(remainder):
+            counts[keys_sorted[i]] += 1
+
+    return counts
 
 
-# ---------------------------------------------------------------------------
-#  Database schema — Pydantic v2 models
-# ---------------------------------------------------------------------------
+def _phenotype_from_genotype_key(gk: str) -> str:
+    """Return the phenotype+sex key for a genotype key."""
+    gen = _parse_genotype_key(gk)
+    return _phenotype_key(gen)
 
-class FounderVial(BaseModel):
-    """A founder vial whose genotypes are hidden from the agent."""
-    vial_id: str = Field(..., description="Unique identifier for the founder vial.")
-    males_available: int = Field(default=15, ge=0, description="Number of adult males currently present.")
-    females_available: int = Field(default=15, ge=0, description="Number of adult females currently present.")
-    is_founder: bool = Field(default=True, description="Always True for founder vials.")
-    is_exhausted: bool = Field(default=False, description="True when no flies remain or vial is depleted.")
 
-    # Hidden genotype fields (never exposed to the agent; excluded from serialization)
-    true_genotype_female: Dict[str, List[str]] = Field(
-        default_factory=lambda: {"w": ["w+", "w+"], "vg": ["vg+", "vg+"], "b": ["b+", "b+"]},
-        description="Hidden true genotype for females: dict of locus->allele list.",
-        exclude=True
-    )
-    true_genotype_male: Dict[str, List[str]] = Field(
-        default_factory=lambda: {"w": ["w+"], "vg": ["vg+", "vg+"], "b": ["b+", "b+"]},
-        description="Hidden true genotype for males: dict of locus->allele list.",
-        exclude=True
-    )
+def _aggregate_phenotypes(genotype_counts: Dict[str, int]) -> Dict[str, int]:
+    """Convert internal genotype counts to observable phenotype counts."""
+    phen: Dict[str, int] = {}
+    for gk, cnt in genotype_counts.items():
+        pk = _phenotype_from_genotype_key(gk)
+        phen[pk] = phen.get(pk, 0) + cnt
+    return phen
 
+
+def _select_from_genotype_pool(
+    pool: Dict[str, int],
+    phenotype_sex_counts: Dict[str, int],
+) -> Tuple[Dict[str, int], Dict[str, int], Optional[str]]:
+    """Remove flies matching given phenotype+sex keys from a genotype pool.
+
+    Returns (remaining_pool, taken_genotypes, error_string).
+    On error the pool is unchanged and error is non-None.
+    """
+    # Build a reverse map: phenotype_key -> list of genotype_keys that produce it
+    phen_to_gen: Dict[str, List[str]] = {}
+    for gk in pool:
+        pk = _phenotype_from_genotype_key(gk)
+        phen_to_gen.setdefault(pk, []).append(gk)
+
+    # Validate all requested keys exist
+    for pk in phenotype_sex_counts:
+        if pk not in phen_to_gen:
+            available = sorted(phen_to_gen.keys())
+            return pool, {}, (
+                f"Phenotype+sex key '{pk}' not found in vial. "
+                f"Available keys: {available}"
+            )
+
+    # Validate counts
+    available_phen_counts = _aggregate_phenotypes(pool)
+    for pk, req in phenotype_sex_counts.items():
+        avail = available_phen_counts.get(pk, 0)
+        if req > avail:
+            return pool, {}, (
+                f"Insufficient flies of type '{pk}'. Requested {req}, available {avail}."
+            )
+
+    # Perform selection: proportionally take from each contributing genotype
+    taken: Dict[str, int] = {}
+    remaining = dict(pool)
+
+    for pk, req_count in phenotype_sex_counts.items():
+        gen_keys = phen_to_gen[pk]
+        # Compute total available for this phenotype
+        total_avail = sum(pool.get(gk, 0) for gk in gen_keys)
+
+        to_take: Dict[str, int] = {}
+        for gk in gen_keys:
+            avail = pool.get(gk, 0)
+            # Proportional allocation
+            raw = req_count * avail / total_avail
+            to_take[gk] = int(raw)
+
+        # Distribute remaining
+        taken_so_far = sum(to_take.values())
+        leftover = req_count - taken_so_far
+        if leftover > 0:
+            fracs = {gk: (req_count * pool.get(gk, 0) / total_avail) - int(
+                req_count * pool.get(gk, 0) / total_avail) for gk in gen_keys}
+            for gk in sorted(fracs, key=lambda k: fracs[k], reverse=True):
+                if leftover <= 0:
+                    break
+                to_take[gk] = to_take.get(gk, 0) + 1
+                leftover -= 1
+
+        for gk, take_cnt in to_take.items():
+            if take_cnt > 0:
+                taken[gk] = taken.get(gk, 0) + take_cnt
+                remaining[gk] = remaining.get(gk, 0) - take_cnt
+                if remaining[gk] <= 0:
+                    del remaining[gk]
+
+    return remaining, taken, None
+
+
+# =============================================================================
+# Pydantic Models
+# =============================================================================
 
 class Vial(BaseModel):
-    """A culture vial created by the agent (cross, flip, or derived)."""
-    vial_id: str = Field(..., description="Unique identifier assigned when created.")
-    parent_vial_ids: List[str] = Field(default_factory=list,
-                                       description="Source vial IDs the parents were selected from.")
-    day_created: int = Field(..., ge=0, description="Global day when this vial was created.")
-    days_elapsed: int = Field(default=0, ge=0, description="Days of development completed so far.")
-    stage: str = Field(default="eggs",
-                       pattern="^(eggs|larvae|pupae|adults)$",
-                       description="Developmental stage.")
-    food_remaining: float = Field(default=1.0, ge=0.0, le=1.0,
-                                  description="Fraction of food remaining (1.0 = full).")
-    brood_size: int = Field(default=40, ge=0,
-                            description="Target number of adult progeny for this cross.")
-
-    # Observable adult counts
-    total_adults: int = Field(default=0, ge=0, description="Number of living adult flies.")
-    adult_males: int = Field(default=0, ge=0, description="Count of adult males.")
-    adult_females: int = Field(default=0, ge=0, description="Count of adult females.")
+    """A single culture vessel (founder vial or cross vial)."""
+    vial_id: str = Field(..., description="Unique identifier")
+    parent_vial_ids: List[str] = Field(
+        default_factory=list,
+        description="Source vials for the parents",
+    )
+    day_created: int = Field(
+        default=0,
+        description="Day on which this vial was created",
+    )
+    days_elapsed: int = Field(
+        default=0,
+        description="Days of development completed so far",
+    )
+    stage: str = Field(
+        default="eggs",
+        description="Developmental stage: eggs, larvae, pupae, adults",
+    )
+    food_remaining: float = Field(
+        default=1.0,
+        ge=0.0,
+        description="Fraction of food remaining (1.0 = full)",
+    )
+    total_eggs: int = Field(
+        default=0,
+        ge=0,
+        description="Total fertilised eggs laid in this vial",
+    )
+    total_adults: int = Field(
+        default=0,
+        ge=0,
+        description="Number of living adult flies",
+    )
+    adult_males: int = Field(default=0, ge=0, description="Adult male count")
+    adult_females: int = Field(default=0, ge=0, description="Adult female count")
     phenotype_counts: Dict[str, int] = Field(
         default_factory=dict,
-        description="Maps phenotype+sex key -> count (only populated at adult stage)."
+        description="Observable phenotype+sex → count (populated at adulthood)",
     )
-    is_exhausted: bool = Field(default=False,
-                               description="True when food depleted or all flies selected out.")
-
-    # Internal pre-computed data (never exposed to agent via tools)
+    is_exhausted: bool = Field(
+        default=False,
+        description="True when food depleted or all flies selected out",
+    )
+    food_exhaustion_reported: bool = Field(
+        default=False,
+        description="Whether food exhaustion has already been reported",
+    )
+    is_founder: bool = Field(
+        default=False,
+        description="True for initial unknown-genotype vials",
+    )
+    # Internal (never exposed to agent)
     genotype_counts: Dict[str, int] = Field(
         default_factory=dict,
-        description="Internal: maps genotype_key -> expected count at adulthood."
+        description="Internal: genotype_key → count (hidden from agent)",
+    )
+    # For founder vials only: the true genotypes per sex
+    true_genotype: Optional[Dict[str, Dict[str, List[str]]]] = Field(
+        default=None,
+        description="Hidden founder genotypes per sex: {female: ..., male: ...}",
     )
 
 
 class TheFlyRoomState(BaseModel):
-    """Top-level state model holding the complete environment."""
-    day: int = Field(default=0, ge=0, description="Current simulated day.")
-    is_active: bool = Field(default=True, description="Whether the episode is still in progress.")
+    """Complete environment state, singleton."""
+    day: int = Field(default=0, ge=0, description="Current simulated day")
+    is_active: bool = Field(
+        default=True,
+        description="Whether the episode is still in progress",
+    )
     win_condition: str = Field(
         default="report_genotypes",
-        pattern="^(report_genotypes|true_breeding_stock)$",
-        description="Goal: report_genotypes or true_breeding_stock."
+        description="report_genotypes or true_breeding_stock",
     )
     target_phenotype: Optional[str] = Field(
         default=None,
-        description="If win_condition is true_breeding_stock, the required phenotype string."
+        description="Required phenotype for true_breeding_stock win condition",
     )
-    total_calls: int = Field(default=0, ge=0, description="Total tool calls made so far.")
-    call_limit: int = Field(default=200, ge=1, description="Maximum tool calls before loss.")
-    next_vial_id: int = Field(default=1, ge=1, description="Counter for auto-generating vial IDs.")
+    total_calls: int = Field(default=0, ge=0, description="Tool calls made so far")
+    call_limit: int = Field(default=200, ge=1, description="Max tool calls before loss")
+    temperature: float = Field(
+        default=25.0,
+        description="Incubation temperature °C (fixed at 25.0)",
+    )
     recombination_frequency: float = Field(
-        default=18.5, ge=5.0, le=25.0,
-        description="Hidden recombination frequency (cM) between b and vg on chr2."
+        default=18.5,
+        ge=0.0,
+        le=50.0,
+        description="Recombination frequency between vg and b in centimorgans",
     )
-
-    # Vial collections
-    founder_vials: Dict[str, FounderVial] = Field(
-        default_factory=lambda: {"founder_01": FounderVial(vial_id="founder_01")},
-        description="Founder vials with hidden genotypes, keyed by vial_id."
-    )
+    next_vial_id: int = Field(default=1, ge=1, description="Auto-increment counter")
     vials: Dict[str, Vial] = Field(
         default_factory=dict,
-        description="Derived (non-founder) vials, keyed by vial_id."
+        description="All vials keyed by vial_id",
     )
-
-    # Holding pool: vial_id -> genotype_key -> count
-    selected_flies: Dict[str, Dict[str, int]] = Field(
+    # Holding pool for selected flies: vial_id -> {genotype_key: count}
+    selected_pool: Dict[str, Dict[str, int]] = Field(
         default_factory=dict,
-        description="Holding pool of flies selected via select(), awaiting cross()."
+        description="Flies selected from each vial, awaiting cross",
     )
 
 
-DATABASE_SCHEMA = [FounderVial, Vial, TheFlyRoomState]
+DATABASE_SCHEMA = [Vial, TheFlyRoomState]
 
 
-# ---------------------------------------------------------------------------
-#  Environment class
-# ---------------------------------------------------------------------------
+# =============================================================================
+# Environment Class
+# =============================================================================
 
 class TheFlyRoom:
-    """Drosophila genetics lab environment.
-
-    The agent runs crosses, advances time, observes progeny, selects specific
-    flies, and reports genotypes to solve the breeding puzzle.
-    """
-
-    # Stage transition thresholds (days) at 25°C
-    STAGE_EGGS_TO_LARVAE = 1
-    STAGE_LARVAE_TO_PUPAE = 5
-    STAGE_PUPAE_TO_ADULTS = 9
-
-    # Food consumption rates per fly per day
-    FOOD_RATE_EARLY_LARVA = 0.001    # 1st/2nd instar
-    FOOD_RATE_LATE_LARVA = 0.002     # 3rd instar
-    FOOD_RATE_PUPA = 0.001
-    FOOD_RATE_ADULT = 0.002
+    """Drosophila genetics lab – infer hidden genotypes through breeding."""
 
     def __init__(self, config: dict):
-        """Initialise the environment; ALL state lives in self.config."""
         self.config = TheFlyRoomState(**config)
 
+        # Initialise founder vials if provided in config
+        founder_configs = config.get("founder_vials", [])
+        if not founder_configs:
+            # Default: Episode 1 – all wild-type homozygous
+            founder_configs = [
+                {
+                    "vial_id": "founder_01",
+                    "genotype": {
+                        "female": {
+                            "w": ["w+", "w+"],
+                            "vg": ["vg+", "vg+"],
+                            "b": ["b+", "b+"],
+                        },
+                        "male": {
+                            "w": ["w+"],
+                            "vg": ["vg+", "vg+"],
+                            "b": ["b+", "b+"],
+                        },
+                    },
+                }
+            ]
+
+        for fc in founder_configs:
+            vial_id = fc.get("vial_id", "founder_01")
+            gt = fc["genotype"]
+            rf = self.config.recombination_frequency
+
+            # Build genotype counts for founder flies
+            g_counts: Dict[str, int] = {}
+            # Females
+            f_gen = {"w": sorted(gt["female"]["w"]), "vg": sorted(gt["female"]["vg"]),
+                     "b": sorted(gt["female"]["b"]), "sex": "female"}
+            g_counts[_genotype_key(f_gen)] = 15
+            # Males
+            m_gen = {"w": sorted(gt["male"]["w"]), "vg": sorted(gt["male"]["vg"]),
+                     "b": sorted(gt["male"]["b"]), "sex": "male"}
+            g_counts[_genotype_key(m_gen)] = 15
+
+            founder_vial = Vial(
+                vial_id=vial_id,
+                stage="adults",
+                total_adults=30,
+                adult_males=15,
+                adult_females=15,
+                phenotype_counts=_aggregate_phenotypes(g_counts),
+                day_created=0,
+                days_elapsed=0,
+                total_eggs=0,
+                genotype_counts=g_counts,
+                is_founder=True,
+                true_genotype=gt,
+            )
+            self.config.vials[vial_id] = founder_vial
+
     # ------------------------------------------------------------------
-    #  Internal helpers
+    # Internal helpers
     # ------------------------------------------------------------------
 
-    def _lookup_vial(self, vial_id: str):
-        """Return (is_founder, FounderVial or Vial) or raise KeyError."""
-        if vial_id in self.config.founder_vials:
-            return True, self.config.founder_vials[vial_id]
-        if vial_id in self.config.vials:
-            return False, self.config.vials[vial_id]
-        raise KeyError(f"Vial '{vial_id}' not found.")
-
-    def _next_vial_id(self) -> str:
+    def _next_id(self) -> str:
         n = self.config.next_vial_id
-        self.config.next_vial_id += 1
+        self.config.next_vial_id = n + 1
         return f"vial_{n:02d}"
 
-    def _check_active(self) -> Optional[dict]:
-        """Return an error dict if the episode is over, else None."""
-        if not self.config.is_active:
-            return {"result": "error", "message": "The episode has already ended."}
-        if self.config.total_calls >= self.config.call_limit:
-            self.config.is_active = False
-            return {"result": "error", "message": "Call limit reached. Episode over."}
-        return None
-
-    def _increment_calls(self):
+    def _count_call(self) -> None:
         self.config.total_calls += 1
         if self.config.total_calls >= self.config.call_limit:
             self.config.is_active = False
 
-    def _check_vial_usable(self, vial_id: str) -> Optional[dict]:
-        """Check that a vial exists, is not exhausted, and return error dict or None."""
-        try:
-            is_founder, vial = self._lookup_vial(vial_id)
-        except KeyError:
-            return {"result": "error", "message": f"Vial '{vial_id}' not found."}
-        if is_founder:
-            if vial.is_exhausted:
-                return {"result": "error", "message": f"Founder vial '{vial_id}' is exhausted."}
+    def _get_vial(self, vial_id: str) -> Optional[Vial]:
+        return self.config.vials.get(vial_id)
+
+    def _consume_food_one_day(self, vial: Vial) -> Optional[str]:
+        """Consume food for one day at current stage rates.
+        Returns warning message if food exhausted, None otherwise.
+        
+        Consumption rates (per fly per day):
+          Egg:     0.0
+          Larva:   0.006 (weighted avg of 1st/2nd=0.001, 3rd=0.010)
+          Pupa:    0.001
+          Adult:   0.002
+        """
+        if vial.food_remaining <= 0 or vial.is_exhausted:
+            return None
+
+        # Adult consumption
+        adult_cons = vial.total_adults * 0.002
+
+        # Immature consumption (only pre-adult stages)
+        if vial.stage in ("eggs", "larvae", "pupae"):
+            immatures = vial.total_eggs
         else:
-            if vial.is_exhausted:
-                return {"result": "error", "message": f"Vial '{vial_id}' is exhausted."}
+            immatures = 0
+
+        if vial.stage == "larvae":
+            immature_cons = immatures * 0.006
+        elif vial.stage == "pupae":
+            immature_cons = immatures * 0.001
+        else:
+            immature_cons = 0.0
+
+        daily_cons = adult_cons + immature_cons
+        vial.food_remaining = max(0.0, vial.food_remaining - daily_cons)
+
+        if vial.food_remaining <= 0 and immatures > 0:
+            # All immature flies die; surviving adults remain
+            # Remove immature flies from genotype_counts
+            # Since all immatures die, we keep only the adult fraction
+            total_pop = vial.total_adults + vial.total_eggs
+            if total_pop > 0 and vial.total_eggs > 0:
+                new_gc: Dict[str, int] = {}
+                for gk, cnt in vial.genotype_counts.items():
+                    adult_fraction = vial.total_adults / total_pop
+                    adult_cnt = int(cnt * adult_fraction)
+                    if adult_cnt > 0:
+                        new_gc[gk] = new_gc.get(gk, 0) + adult_cnt
+                vial.genotype_counts = new_gc
+
+            vial.total_eggs = 0
+            vial.phenotype_counts = _aggregate_phenotypes(vial.genotype_counts)
+
+            if vial.total_adults == 0:
+                vial.is_exhausted = True
+
+            if not vial.food_exhaustion_reported:
+                vial.food_exhaustion_reported = True
+                return (
+                    f"Food exhausted in {vial.vial_id}. "
+                    f"All larvae and pupae have died."
+                )
+
         return None
 
-    def _gamete_probs_female(self, eye_alleles, wing_alleles, body_alleles):
-        """Return a list of (gamete_key, probability) for a female.
+    def _advance_one_day(self, vial: Vial) -> Optional[dict]:
+        """Advance a single vial by one day.
+        Returns update dict if stage changed, else None."""
+        if vial.is_exhausted:
+            return None
 
-        Accounts for X-linkage (eye) and chr2 recombination (wing+body).
-        """
-        rf = self.config.recombination_frequency / 100.0
-        eye_opts = list(eye_alleles)
-        w_alleles = list(wing_alleles)
-        b_alleles = list(body_alleles)
-        homologs = [(w_alleles[0], b_alleles[0]), (w_alleles[1], b_alleles[1])]
+        old_stage = vial.stage
 
-        gametes = []
-        for eye_a in eye_opts:
-            for hw, hb in homologs:
-                prob = 0.5 * (1.0 - rf) / 2.0
-                gametes.append((f"{eye_a}|{hw},{hb}", prob))
-            for i, (hw_i, hb_i) in enumerate(homologs):
-                j = 1 - i
-                hw_j, hb_j = homologs[j]
-                prob = 0.5 * rf / 2.0
-                gametes.append((f"{eye_a}|{hw_i},{hb_j}", prob))
-        return gametes
+        # Increment days elapsed
+        vial.days_elapsed += 1
 
-    def _gamete_probs_male(self, eye_alleles, wing_alleles, body_alleles):
-        """Return a list of (gamete_key, probability) for a male.
+        # Stage transitions
+        if vial.stage == "eggs" and vial.days_elapsed >= 1:
+            vial.stage = "larvae"
 
-        Males are achiasmate (no crossing over on chr2).
-        Produces X-bearing and Y-bearing sperm.
-        """
-        w_alleles = list(wing_alleles)
-        b_alleles = list(body_alleles)
-        homologs = [(w_alleles[0], b_alleles[0]), (w_alleles[1], b_alleles[1])]
-        gametes = []
-        eye_a = eye_alleles[0] if eye_alleles else "Y"
-        for hw, hb in homologs:
-            gametes.append((f"X:{eye_a}|{hw},{hb}", 0.5 / 2.0))
-        for hw, hb in homologs:
-            gametes.append((f"Y:Y|{hw},{hb}", 0.5 / 2.0))
-        return gametes
+        if vial.stage == "larvae" and vial.days_elapsed >= 5:
+            vial.stage = "pupae"
 
-    def _compute_offspring(self, female_genotype, male_genotype, brood_size):
-        """Compute the expected genotype distribution for a cross.
-
-        Returns a dict mapping genotype_key -> integer count (sum = brood_size).
-        """
-        f_eye = female_genotype["w"]
-        f_wing = female_genotype["vg"]
-        f_body = female_genotype["b"]
-        m_eye = male_genotype["w"]
-        m_wing = male_genotype["vg"]
-        m_body = male_genotype["b"]
-
-        f_gametes = self._gamete_probs_female(f_eye, f_wing, f_body)
-        m_gametes = self._gamete_probs_male(m_eye, m_wing, m_body)
-
-        progeny_probs = {}
-        for f_gk, f_prob in f_gametes:
-            for m_gk, m_prob in m_gametes:
-                prob = f_prob * m_prob
-                f_parts = f_gk.split("|")
-                f_eye_a = f_parts[0]
-                f_chr2 = f_parts[1].split(",")
-                f_wing_a, f_body_a = f_chr2[0], f_chr2[1]
-                m_parts = m_gk.split(":")
-                m_type = m_parts[0]
-                m_rest = m_parts[1].split("|")
-                m_eye_a = m_rest[0]
-                m_chr2 = m_rest[1].split(",")
-                m_wing_a, m_body_a = m_chr2[0], m_chr2[1]
-                if m_type == "X":
-                    sex = "female"
-                    eye = _sorted_alleles([f_eye_a, m_eye_a])
+        if vial.stage == "pupae" and vial.days_elapsed >= 9:
+            vial.stage = "adults"
+            # Populate phenotype counts from genotype_counts
+            vial.phenotype_counts = _aggregate_phenotypes(vial.genotype_counts)
+            total_adults = sum(vial.genotype_counts.values())
+            vial.total_adults = total_adults
+            males = 0
+            females = 0
+            for gk, cnt in vial.genotype_counts.items():
+                gen = _parse_genotype_key(gk)
+                if gen["sex"] == "male":
+                    males += cnt
                 else:
-                    sex = "male"
-                    eye = (f_eye_a,)
-                wing = _sorted_alleles([f_wing_a, m_wing_a])
-                body = _sorted_alleles([f_body_a, m_body_a])
-                gk = _genotype_key(sex, eye, wing, body)
-                progeny_probs[gk] = progeny_probs.get(gk, 0.0) + prob
+                    females += cnt
+            vial.adult_males = males
+            vial.adult_females = females
 
-        sorted_keys = sorted(progeny_probs.keys())
-        raw_counts = {k: progeny_probs[k] * brood_size for k in sorted_keys}
-        integer_counts = {}
-        total_int = 0
-        remainders = []
-        for k in sorted_keys:
-            v = raw_counts[k]
-            int_part = int(v)
-            frac_part = v - int_part
-            integer_counts[k] = int_part
-            total_int += int_part
-            remainders.append((frac_part, k))
-        diff = brood_size - total_int
-        if diff > 0:
-            remainders.sort(key=lambda x: (-x[0], x[1]))
-            for i in range(diff):
-                k = remainders[i % len(remainders)][1]
-                integer_counts[k] = integer_counts.get(k, 0) + 1
-        elif diff < 0:
-            remainders.sort(key=lambda x: (x[0], x[1]))
-            for i in range(-diff):
-                k = remainders[i % len(remainders)][1]
-                if integer_counts.get(k, 0) > 0:
-                    integer_counts[k] = integer_counts[k] - 1
-        return integer_counts
+        # Only report update on actual change: stage transition,
+        # or food exhaustion newly reported
+        if old_stage != vial.stage or vial.food_exhaustion_reported:
+            # Clear the flag so it's only reported once
+            was_exhausted = vial.food_exhaustion_reported
+            if was_exhausted and old_stage == vial.stage:
+                vial.food_exhaustion_reported = False  # consumed for reporting
+            return {
+                "vial_id": vial.vial_id,
+                "stage": vial.stage,
+                "days_elapsed": vial.days_elapsed,
+                "food_remaining": round(vial.food_remaining, 4),
+                "adult_counts": {
+                    "males": vial.adult_males,
+                    "females": vial.adult_females,
+                },
+            }
+        return None
 
-    def _get_founder_genotype_for_sex(self, founder, sex: str) -> dict:
-        if sex == "female":
-            return dict(founder.true_genotype_female)
-        else:
-            return dict(founder.true_genotype_male)
+    def _resolve_parent_genotypes(
+        self,
+        vial_id: str,
+        female_count: int,
+        male_count: int,
+    ) -> Tuple[Optional[dict], Optional[dict], Optional[str]]:
+        """Get the exact genotype dicts for selected parents.
 
-    def _genotype_to_phenotype_counts(self, genotype_counts: Dict[str, int]) -> Dict[str, int]:
-        pheno = {}
-        for gk, count in genotype_counts.items():
-            if count <= 0:
-                continue
-            sex = _sex_from_genotype_key(gk)
-            parts = gk.split(":")
-            alleles = parts[1].split("|")
-            eye_alleles = alleles[0].split(",")
-            wing_alleles = alleles[1].split(",")
-            body_alleles = alleles[2].split(",")
-            pk = _phenotype_from_genotype(sex, eye_alleles, wing_alleles, body_alleles)
-            pheno[pk] = pheno.get(pk, 0) + count
-        return pheno
-
-    def _count_sex_from_genotype_counts(self, genotype_counts: Dict[str, int]) -> Tuple[int, int]:
-        females = sum(c for gk, c in genotype_counts.items() if gk.startswith("female:"))
-        males = sum(c for gk, c in genotype_counts.items() if gk.startswith("male:"))
-        return females, males
-
-    def _select_from_genotype_pool(self, genotype_counts: Dict[str, int],
-                                   phenotype_sex_counts: Dict[str, int]):
-        remaining = dict(genotype_counts)
-        selected = {}
-        pheno_map = {}
-        for gk in sorted(remaining):
-            sex = _sex_from_genotype_key(gk)
-            parts = gk.split(":")
-            alleles = parts[1].split("|")
-            eye_alleles = alleles[0].split(",")
-            wing_alleles = alleles[1].split(",")
-            body_alleles = alleles[2].split(",")
-            pk = _phenotype_from_genotype(sex, eye_alleles, wing_alleles, body_alleles)
-            if pk not in pheno_map:
-                pheno_map[pk] = []
-            pheno_map[pk].append(gk)
-        for pk, requested in sorted(phenotype_sex_counts.items()):
-            if requested <= 0:
-                continue
-            if pk not in pheno_map:
-                raise ValueError(
-                    f"Phenotype '{pk}' not present in vial. Available: {sorted(pheno_map.keys())}"
+        Returns (female_genotype, male_genotype, error).
+        On error both genotypes are None.
+        """
+        pool = self.config.selected_pool.get(vial_id, {})
+        if not pool:
+            # No selected flies – try using the vial itself (founder vial)
+            vial = self._get_vial(vial_id)
+            if vial is None:
+                return None, None, f"Vial '{vial_id}' not found."
+            if vial.is_exhausted:
+                return None, None, f"Vial '{vial_id}' is exhausted."
+            if vial.stage != "adults":
+                return None, None, (
+                    f"Cannot cross: flies in vial {vial_id} have not yet "
+                    f"reached adulthood. Current stage: {vial.stage}. "
+                    f"Wait for them to mature (advance_time to at least "
+                    f"day_created+9)."
                 )
-            total_avail = sum(remaining.get(gk, 0) for gk in pheno_map[pk])
-            if requested > total_avail:
-                raise ValueError(
-                    f"Insufficient flies of phenotype '{pk}'. "
-                    f"Requested {requested}, available {total_avail}."
-                )
-            to_take = requested
-            for gk in pheno_map[pk]:
-                if to_take <= 0:
-                    break
-                avail = remaining.get(gk, 0)
-                take = min(avail, to_take)
-                if take > 0:
-                    remaining[gk] = avail - take
-                    selected[gk] = selected.get(gk, 0) + take
-                    to_take -= take
-        remaining = {k: v for k, v in remaining.items() if v > 0}
-        return remaining, selected
 
-    def _degrade_food(self, vial: Vial, days: int) -> List[str]:
-        """Simulate food consumption over a number of days."""
-        warnings = []
-        for _ in range(days):
-            if vial.food_remaining <= 0:
-                break
-            gen_total = sum(vial.genotype_counts.values()) if vial.genotype_counts else 0
-            total_developing = gen_total if gen_total > 0 else (
-                vial.brood_size if vial.stage != "adults" else 0
-            )
-            adult_count = vial.total_adults
-            if vial.stage == "eggs":
-                consumption = 0.0
-            elif vial.stage == "larvae":
-                rate = self.FOOD_RATE_EARLY_LARVA if vial.days_elapsed < 3 else self.FOOD_RATE_LATE_LARVA
-                consumption = total_developing * rate
-            elif vial.stage == "pupae":
-                consumption = total_developing * self.FOOD_RATE_PUPA
-            elif vial.stage == "adults":
-                consumption = adult_count * self.FOOD_RATE_ADULT
+            # Use the vial's current population
+            pool = dict(vial.genotype_counts)
+
+        # Separate into female and male genotypes
+        female_genotypes: Dict[str, int] = {}
+        male_genotypes: Dict[str, int] = {}
+        for gk, cnt in pool.items():
+            gen = _parse_genotype_key(gk)
+            if gen["sex"] == "female":
+                female_genotypes[gk] = cnt
             else:
-                consumption = 0.0
-            vial.food_remaining = max(0.0, vial.food_remaining - consumption)
-            if vial.food_remaining <= 0.0 and total_developing > 0 and vial.stage != "adults":
-                warnings.append(
-                    f"Food exhausted in {vial.vial_id}. All larvae and pupae have died. "
-                    f"{vial.total_adults} adults had already eclosed and survived."
-                )
-                vial.genotype_counts = {}
-                vial.phenotype_counts = {}
-                vial.total_adults = 0
-                vial.adult_males = 0
-                vial.adult_females = 0
-                vial.is_exhausted = True
-                break
-            elif vial.food_remaining <= 0.0 and vial.stage == "adults":
-                if vial.total_adults == 0:
-                    vial.is_exhausted = True
-                break
-        return warnings
+                male_genotypes[gk] = cnt
+
+        total_females = sum(female_genotypes.values())
+        total_males = sum(male_genotypes.values())
+
+        if female_count > total_females:
+            return None, None, (
+                f"Insufficient females in {vial_id}. "
+                f"Available: {total_females}, requested: {female_count}."
+            )
+        if male_count > total_males:
+            return None, None, (
+                f"Insufficient males in {vial_id}. "
+                f"Available: {total_males}, requested: {male_count}."
+            )
+
+        # Select the required number of females, preserving genotype proportions
+        female_taken: Dict[str, int] = {}
+        remaining_f = dict(female_genotypes)
+        if female_count > 0:
+            to_take_f, err = _proportional_select(
+                female_genotypes, female_count
+            )
+            if err:
+                return None, None, err
+            female_taken = to_take_f
+
+        male_taken: Dict[str, int] = {}
+        remaining_m = dict(male_genotypes)
+        if male_count > 0:
+            to_take_m, err = _proportional_select(
+                male_genotypes, male_count
+            )
+            if err:
+                return None, None, err
+            male_taken = to_take_m
+
+        # Build composite parent genotypes (representative for gamete computation)
+        # We need to handle multiple genotypes proportionally.
+        # For simplicity and determinism, we compute offspring for each
+        # female_genotype × male_genotype combination, weighted by their counts.
+        # Return the taken dicts so caller can compute weighted offspring.
+        return (female_taken, male_taken, None)
 
     # ------------------------------------------------------------------
-    #  Tools — ALL validation runs before self._increment_calls()
+    # Tools
     # ------------------------------------------------------------------
 
     @tool
-    def cross(self, vial_id: str, female_count: int, male_count: int, brood_size: int = 40) -> dict:
-        """Create a new cross vial from selected parent flies.
+    def cross(
+        self,
+        vial_id: str,
+        female_count: int,
+        male_count: int,
+        brood_size: int = 40,
+    ) -> dict:
+        """Create a new vial by crossing selected parents.
+
+        Selected flies must first be removed from the source vial via
+        `select`. Alternatively, if no `select` was called, the vial's
+        whole adult population is used.  Parents are removed from the
+        source vial / holding pool.  Offspring genotype distribution is
+        computed deterministically from the hidden parental genotypes,
+        the recombination frequency, and brood_size.
+
+        Note: every call counts toward the 200-call episode limit,
+        including calls that fail due to precondition violations.
 
         Args:
             vial_id: Source vial containing adult flies to use as parents.
-            female_count: Number of female parents to take.
-            male_count: Number of male parents to take.
-            brood_size: Target adult progeny count (4–120).
+            female_count: Number of female flies to take.
+            male_count: Number of male flies to take.
+            brood_size: Target adult progeny count (4–120). Default 40.
 
         Returns:
-            Dictionary with the new vial_id, parent vial, stage, day_created, and brood_size.
+            Dict with new vial_id, parent vial, stage, day_created,
+            brood_size.
         """
-        err = self._check_active()
-        if err:
-            return err
+        self._count_call()
+        if not self.config.is_active:
+            return {"error": "Episode has ended."}
 
-        # ---- validation before call counting ----
-        err2 = self._check_vial_usable(vial_id)
-        if err2:
-            return err2
-        try:
-            is_founder, vial = self._lookup_vial(vial_id)
-        except KeyError:
-            return {"result": "error", "message": f"Vial '{vial_id}' not found."}
-        if not is_founder and vial.stage != "adults":
-            return {
-                "result": "error",
-                "message": (
-                    f"Cannot cross: flies in vial {vial_id} have not yet reached adulthood. "
-                    f"Current stage: {vial.stage}. Wait for them to mature "
-                    f"(advance_time to at least day_created+9)."
-                )
-            }
-        if brood_size < 4 or brood_size > 120:
-            return {"result": "error", "message": "brood_size must be between 4 and 120."}
-        if female_count <= 0 or male_count <= 0:
-            return {"result": "error", "message": "female_count and male_count must be positive integers."}
+        # Validate brood_size
+        if not (4 <= brood_size <= 120):
+            return {"error": f"brood_size must be between 4 and 120, got {brood_size}."}
 
-        # Check parent availability before counting the call
-        pool = self.config.selected_flies.get(vial_id, {})
-        pool_females = sum(c for gk, c in pool.items() if gk.startswith("female:"))
-        pool_males = sum(c for gk, c in pool.items() if gk.startswith("male:"))
+        # Resolve parent genotypes
+        result = self._resolve_parent_genotypes(
+            vial_id, female_count, male_count
+        )
+        if result[2] is not None:
+            return {"error": result[2]}
 
-        using_pool = False
-        using_founder_direct = False
+        female_taken, male_taken = result[0], result[1]
 
-        if pool_females >= female_count and pool_males >= male_count:
-            using_pool = True
-        elif is_founder and pool_females == 0 and pool_males == 0:
-            if female_count > vial.females_available:
-                return {
-                    "result": "error",
-                    "message": f"Insufficient females in {vial_id}. Available: {vial.females_available}, requested: {female_count}."
-                }
-            if male_count > vial.males_available:
-                return {
-                    "result": "error",
-                    "message": f"Insufficient males in {vial_id}. Available: {vial.males_available}, requested: {male_count}."
-                }
-            using_founder_direct = True
-        elif pool_females > 0 or pool_males > 0:
-            return {
-                "result": "error",
-                "message": (
-                    f"Insufficient selected flies for vial '{vial_id}'. "
-                    f"Available in holding pool: {pool_females} females, {pool_males} males. "
-                    f"Requested: {female_count} females, {male_count} males. "
-                    f"Use select() to add more flies."
-                )
-            }
+        if not female_taken or not male_taken:
+            return {"error": "Both female and male parents are required for a cross."}
+        pool = self.config.selected_pool.get(vial_id, {})
+        vial = self._get_vial(vial_id)
+        if vial is None:
+            return {"error": f"Vial '{vial_id}' not found."}
+
+        if pool:
+            # Reduce from holding pool
+            for gk, cnt in female_taken.items():
+                pool[gk] = pool.get(gk, 0) - cnt
+                if pool[gk] <= 0:
+                    del pool[gk]
+            for gk, cnt in male_taken.items():
+                pool[gk] = pool.get(gk, 0) - cnt
+                if pool[gk] <= 0:
+                    del pool[gk]
+            if not pool:
+                self.config.selected_pool.pop(vial_id, None)
         else:
-            return {
-                "result": "error",
-                "message": (
-                    f"No selected flies available for vial '{vial_id}'. "
-                    f"Use select() first to choose parent flies by phenotype, "
-                    f"or use a founder vial directly."
-                )
-            }
-
-        # ---- all validation passed; now count the call and mutate state ----
-        self._increment_calls()
-
-        selected_female_genotypes = {}
-        selected_male_genotypes = {}
-
-        if using_pool:
-            to_take_f = female_count
-            to_take_m = male_count
-            for gk in sorted(pool.keys()):
-                avail = pool[gk]
-                if avail <= 0:
-                    continue
-                sex = _sex_from_genotype_key(gk)
-                if sex == "female" and to_take_f > 0:
-                    take = min(avail, to_take_f)
-                    selected_female_genotypes[gk] = take
-                    to_take_f -= take
-                    pool[gk] = avail - take
-                elif sex == "male" and to_take_m > 0:
-                    take = min(avail, to_take_m)
-                    selected_male_genotypes[gk] = take
-                    to_take_m -= take
-                    pool[gk] = avail - take
-            self.config.selected_flies[vial_id] = {k: v for k, v in pool.items() if v > 0}
-        elif using_founder_direct:
-            vial.females_available -= female_count
-            vial.males_available -= male_count
-            if vial.females_available == 0 and vial.males_available == 0:
+            # Reduce from vial directly
+            for gk, cnt in female_taken.items():
+                vial.genotype_counts[gk] = vial.genotype_counts.get(gk, 0) - cnt
+                if vial.genotype_counts[gk] <= 0:
+                    del vial.genotype_counts[gk]
+            for gk, cnt in male_taken.items():
+                vial.genotype_counts[gk] = vial.genotype_counts.get(gk, 0) - cnt
+                if vial.genotype_counts[gk] <= 0:
+                    del vial.genotype_counts[gk]
+            # Update adult counts
+            vial.adult_females = sum(
+                c for gk, c in vial.genotype_counts.items()
+                if _parse_genotype_key(gk)["sex"] == "female"
+            )
+            vial.adult_males = sum(
+                c for gk, c in vial.genotype_counts.items()
+                if _parse_genotype_key(gk)["sex"] == "male"
+            )
+            vial.total_adults = vial.adult_females + vial.adult_males
+            vial.phenotype_counts = _aggregate_phenotypes(vial.genotype_counts)
+            if vial.total_adults == 0:
                 vial.is_exhausted = True
-            f_geno = self._get_founder_genotype_for_sex(vial, "female")
-            m_geno = self._get_founder_genotype_for_sex(vial, "male")
-            f_key = _genotype_key("female", f_geno["w"], f_geno["vg"], f_geno["b"])
-            m_key = _genotype_key("male", m_geno["w"], m_geno["vg"], m_geno["b"])
-            selected_female_genotypes = {f_key: female_count}
-            selected_male_genotypes = {m_key: male_count}
 
-        # Compute offspring distribution
-        total_offspring_float = {}
-        total_parent_pairs = sum(selected_female_genotypes.values()) * sum(selected_male_genotypes.values())
+        # Compute offspring genotype distribution
+        # We need to combine each female genotype × each male genotype
+        rf = self.config.recombination_frequency
+        offspring_counts: Dict[str, int] = {}
+        total_parent_combos = 0
 
-        for f_gk, f_cnt in selected_female_genotypes.items():
-            for m_gk, m_cnt in selected_male_genotypes.items():
-                if f_cnt <= 0 or m_cnt <= 0:
-                    continue
-                f_parts = f_gk.split(":")
-                f_alleles = f_parts[1].split("|")
-                f_geno = {
-                    "w": f_alleles[0].split(","),
-                    "vg": f_alleles[1].split(","),
-                    "b": f_alleles[2].split(","),
-                }
-                m_parts = m_gk.split(":")
-                m_alleles = m_parts[1].split("|")
-                m_geno = {
-                    "w": m_alleles[0].split(","),
-                    "vg": m_alleles[1].split(","),
-                    "b": m_alleles[2].split(","),
-                }
-                pair_fraction = (f_cnt * m_cnt) / total_parent_pairs
-                theoretical_size = 10000
-                offspring = self._compute_offspring(f_geno, m_geno, theoretical_size)
-                for gk, c in offspring.items():
-                    expected_float = c / theoretical_size * pair_fraction * brood_size
-                    total_offspring_float[gk] = total_offspring_float.get(gk, 0.0) + expected_float
+        for fgk, fcnt in female_taken.items():
+            fgen = _parse_genotype_key(fgk)
+            for mgk, mcnt in male_taken.items():
+                mgen = _parse_genotype_key(mgk)
+                weight = fcnt * mcnt
+                total_parent_combos += weight
 
-        sorted_keys = sorted(total_offspring_float.keys())
-        integer_counts = {}
-        total_assigned = 0
-        remainders = []
-        for k in sorted_keys:
-            v = total_offspring_float[k]
-            int_part = int(v)
-            frac_part = v - int_part
-            integer_counts[k] = int_part
-            total_assigned += int_part
-            remainders.append((frac_part, k))
-        diff = brood_size - total_assigned
-        if diff > 0:
-            remainders.sort(key=lambda x: (-x[0], x[1]))
-            for i in range(diff):
-                k = remainders[i % len(remainders)][1]
-                integer_counts[k] = integer_counts.get(k, 0) + 1
-        elif diff < 0:
-            remainders.sort(key=lambda x: (x[0], x[1]))
-            for i in range(-diff):
-                k = remainders[i % len(remainders)][1]
-                if integer_counts.get(k, 0) > 0:
-                    integer_counts[k] = integer_counts[k] - 1
+                # Compute offspring for this pair
+                combo_counts = _combine_gametes(fgen, mgen, rf, brood_size)
+                # Scale by weight
+                for ok, oc in combo_counts.items():
+                    scaled = oc * weight
+                    offspring_counts[ok] = offspring_counts.get(ok, 0) + scaled
 
-        new_id = self._next_vial_id()
+        # Normalize to brood_size
+        if total_parent_combos > 0:
+            total_offspring = sum(offspring_counts.values())
+            if total_offspring > 0:
+                scale = brood_size / total_offspring
+                raw = {k: v * scale for k, v in offspring_counts.items()}
+                final_counts: Dict[str, int] = {k: int(v) for k, v in raw.items()}
+                remainder = brood_size - sum(final_counts.values())
+                if remainder > 0:
+                    for k in sorted(raw.keys(), key=lambda x: raw[x] - int(raw[x]), reverse=True):
+                        if remainder <= 0:
+                            break
+                        final_counts[k] = final_counts.get(k, 0) + 1
+                        remainder -= 1
+            else:
+                final_counts = {}
+        else:
+            final_counts = {}
+
+        # Create new vial
+        new_id = self._next_id()
         new_vial = Vial(
             vial_id=new_id,
             parent_vial_ids=[vial_id],
@@ -616,409 +818,435 @@ class TheFlyRoom:
             days_elapsed=0,
             stage="eggs",
             food_remaining=1.0,
-            brood_size=brood_size,
-            genotype_counts=integer_counts,
+            total_eggs=brood_size,
+            genotype_counts=final_counts,
+            is_founder=False,
         )
         self.config.vials[new_id] = new_vial
 
-        return {
-            "result": "success",
+        # Warn if brood_size > female_count * 30
+        warning = None
+        if female_count > 0 and brood_size > female_count * 30:
+            warning = (
+                f"Warning: brood_size ({brood_size}) exceeds "
+                f"{female_count} females × 30. Some eggs may fail to hatch."
+            )
+
+        result_dict = {
             "vial_id": new_id,
             "parent_vial": vial_id,
             "stage": "eggs",
             "day_created": self.config.day,
             "brood_size": brood_size,
         }
+        if warning:
+            result_dict["warning"] = warning
+
+        return result_dict
 
     @tool
     def advance_time(self, days: int = 1) -> dict:
-        """Advance the simulation by the given number of days.
+        """Advance the simulation by a number of days.
+
+        Increments the global day counter one day at a time, so that
+        stage transitions and food consumption are handled correctly
+        for each intermediate day.  When a vial reaches adulthood,
+        phenotype counts become visible.
+
+        Note: every call counts toward the 200-call episode limit,
+        including calls that fail due to precondition violations.
 
         Args:
-            days: Number of days to advance (1–30).
+            days: Number of days to advance (1–30). Default 1.
 
         Returns:
-            Dictionary with the new day and a list of vial updates.
+            Dict with new day and vial update information.
         """
-        err = self._check_active()
-        if err:
-            return err
-        if days < 1 or days > 30:
-            return {"result": "error", "message": "days must be between 1 and 30."}
-        self._increment_calls()
+        self._count_call()
+        if not (1 <= days <= 30):
+            return {"error": f"days must be between 1 and 30, got {days}."}
 
-        warnings = []
         vial_updates = []
+        food_warnings = []
+
         for _ in range(days):
             self.config.day += 1
-            for vid, vial in list(self.config.vials.items()):
+
+            for vial in self.config.vials.values():
                 if vial.is_exhausted:
                     continue
-                vial.days_elapsed += 1
-                old_stage = vial.stage
-                if vial.stage == "eggs" and vial.days_elapsed >= self.STAGE_EGGS_TO_LARVAE:
-                    vial.stage = "larvae"
-                if vial.stage == "larvae" and vial.days_elapsed >= self.STAGE_LARVAE_TO_PUPAE:
-                    vial.stage = "pupae"
-                if vial.stage == "pupae" and vial.days_elapsed >= self.STAGE_PUPAE_TO_ADULTS:
-                    vial.stage = "adults"
-                    if vial.genotype_counts:
-                        vial.phenotype_counts = self._genotype_to_phenotype_counts(vial.genotype_counts)
-                        fem, mal = self._count_sex_from_genotype_counts(vial.genotype_counts)
-                        vial.adult_females = fem
-                        vial.adult_males = mal
-                        vial.total_adults = fem + mal
-                food_warnings = self._degrade_food(vial, 1)
-                warnings.extend(food_warnings)
-                if old_stage != vial.stage or vial.food_remaining <= 0 or vial.is_exhausted:
-                    vial_updates.append({
-                        "vial_id": vid,
-                        "stage": vial.stage,
-                        "days_elapsed": vial.days_elapsed,
-                        "food_remaining": round(vial.food_remaining, 4),
-                        "adult_counts": {
-                            "males": vial.adult_males,
-                            "females": vial.adult_females,
-                        },
-                    })
+
+                # Consume food for this day (at current stage)
+                warn = self._consume_food_one_day(vial)
+                if warn:
+                    food_warnings.append(warn)
+
+                # Advance one day and check stage transitions
+                update = self._advance_one_day(vial)
+                if update:
+                    vial_updates.append(update)
+
         result = {
-            "result": "success",
             "day": self.config.day,
             "vial_updates": vial_updates,
         }
-        if warnings:
-            result["warnings"] = warnings
+        if food_warnings:
+            result["warnings"] = food_warnings
+
         return result
 
     @tool
     def observe(self, vial_id: str) -> dict:
         """Observe the current state of a vial.
 
+        If the vial has reached adulthood, full phenotype counts are
+        returned.  Otherwise only stage information is provided.
+
+        Note: every call counts toward the 200-call episode limit,
+        including calls that fail due to precondition violations.
+
         Args:
-            vial_id: Identifier of the vial to observe.
+            vial_id: The vial to observe.
 
         Returns:
-            Dictionary with vial state information.
+            Dict with vial state information.
         """
-        err = self._check_active()
-        if err:
-            return err
-        try:
-            is_founder, vial = self._lookup_vial(vial_id)
-        except KeyError:
-            return {"result": "error", "message": f"Vial '{vial_id}' not found."}
-        self._increment_calls()
+        self._count_call()
+        vial = self._get_vial(vial_id)
+        if vial is None:
+            return {"error": f"Vial '{vial_id}' not found."}
 
-        if is_founder:
-            f_geno = {"w": vial.true_genotype_female["w"], "vg": vial.true_genotype_female["vg"],
-                      "b": vial.true_genotype_female["b"]}
-            m_geno = {"w": vial.true_genotype_male["w"], "vg": vial.true_genotype_male["vg"],
-                      "b": vial.true_genotype_male["b"]}
-            f_pheno = _phenotype_from_genotype("female", f_geno["w"], f_geno["vg"], f_geno["b"])
-            m_pheno = _phenotype_from_genotype("male", m_geno["w"], m_geno["vg"], m_geno["b"])
-            return {
-                "result": "success", "vial_id": vial_id, "stage": "adults",
-                "day": self.config.day, "food_remaining": 1.0,
-                "adult_males": vial.males_available, "adult_females": vial.females_available,
-                "is_founder": True,
-                "founder_phenotypes": {"female": f_pheno, "male": m_pheno},
-                "message": "Founder vial showing the observable phenotypes of its flies.",
-            }
-        if vial.stage != "adults":
-            return {
-                "result": "success", "vial_id": vial_id, "stage": vial.stage,
-                "day": self.config.day, "days_elapsed": vial.days_elapsed,
-                "food_remaining": round(vial.food_remaining, 4),
-                "message": f"Flies are still in {vial.stage} stage. Adult phenotypes not yet observable.",
-            }
-        return {
-            "result": "success", "vial_id": vial_id, "stage": "adults",
-            "day": self.config.day, "days_elapsed": vial.days_elapsed,
+        base = {
+            "vial_id": vial_id,
+            "stage": vial.stage,
+            "day": self.config.day,
+            "days_elapsed": vial.days_elapsed,
             "food_remaining": round(vial.food_remaining, 4),
-            "adult_males": vial.adult_males, "adult_females": vial.adult_females,
-            "total_adults": vial.total_adults,
-            "phenotype_counts": dict(sorted(vial.phenotype_counts.items())),
         }
 
+        if vial.stage == "adults":
+            base["adult_males"] = vial.adult_males
+            base["adult_females"] = vial.adult_females
+            base["phenotype_counts"] = dict(vial.phenotype_counts)
+            if vial.is_exhausted:
+                base["message"] = "This vial is exhausted."
+        else:
+            base["message"] = (
+                f"Flies are still in {vial.stage} stage. "
+                "Adult phenotypes not yet observable."
+            )
+
+        if vial.is_exhausted and vial.stage != "adults":
+            base["message"] = "This vial is exhausted."
+
+        return base
+
     @tool
-    def select(self, vial_id: str, phenotype_sex_counts: dict) -> dict:
-        """Select specific adult flies from a vial by phenotype.
+    def select(
+        self,
+        vial_id: str,
+        phenotype_sex_counts: dict,
+    ) -> dict:
+        """Select specific flies from a vial for subsequent crossing.
+
+        Removes flies matching the given phenotype+sex keys from the
+        source vial and places them into a holding pool associated with
+        that vial.  The next `cross` from the same vial_id will use
+        these selected flies as parents.
+
+        Note: every call counts toward the 200-call episode limit,
+        including calls that fail due to precondition violations.
 
         Args:
             vial_id: Source vial containing adult flies.
-            phenotype_sex_counts: Dict mapping phenotype+sex keys to counts,
-                e.g. {"Red_Normal_Gray_female": 5, "White_Vestigial_Black_male": 3}.
+            phenotype_sex_counts: Mapping of phenotype+sex keys to
+                counts, e.g. {"Red_Normal_Gray_female": 5}.
 
         Returns:
-            Dictionary with selected counts and remaining flies in the vial.
+            Dict with selected counts and remaining counts in vial.
         """
-        err = self._check_active()
-        if err:
-            return err
-        if not phenotype_sex_counts:
-            return {"result": "error", "message": "phenotype_sex_counts must contain at least one entry."}
-        try:
-            is_founder, vial = self._lookup_vial(vial_id)
-        except KeyError:
-            return {"result": "error", "message": f"Vial '{vial_id}' not found."}
+        self._count_call()
+        vial = self._get_vial(vial_id)
+        if vial is None:
+            return {"error": f"Vial '{vial_id}' not found."}
         if vial.is_exhausted:
-            return {"result": "error", "message": f"Vial '{vial_id}' is exhausted."}
-
-        # ---- founder-branch validation before call counting ----
-        if is_founder:
-            requested_females = sum(
-                c for pk, c in phenotype_sex_counts.items() if pk.endswith("_female")
-            )
-            requested_males = sum(
-                c for pk, c in phenotype_sex_counts.items() if pk.endswith("_male")
-            )
-            if requested_females > vial.females_available:
-                return {
-                    "result": "error",
-                    "message": f"Insufficient females in {vial_id}. Available: {vial.females_available}, requested: {requested_females}."
-                }
-            if requested_males > vial.males_available:
-                return {
-                    "result": "error",
-                    "message": f"Insufficient males in {vial_id}. Available: {vial.males_available}, requested: {requested_males}."
-                }
-            self._increment_calls()
-
-            vial.females_available -= requested_females
-            vial.males_available -= requested_males
-            if vial.females_available == 0 and vial.males_available == 0:
-                vial.is_exhausted = True
-            pool = self.config.selected_flies.get(vial_id, {})
-            f_geno = self._get_founder_genotype_for_sex(vial, "female")
-            m_geno = self._get_founder_genotype_for_sex(vial, "male")
-            f_key = _genotype_key("female", f_geno["w"], f_geno["vg"], f_geno["b"])
-            m_key = _genotype_key("male", m_geno["w"], m_geno["vg"], m_geno["b"])
-            if requested_females > 0:
-                pool[f_key] = pool.get(f_key, 0) + requested_females
-            if requested_males > 0:
-                pool[m_key] = pool.get(m_key, 0) + requested_males
-            self.config.selected_flies[vial_id] = pool
-            return {
-                "result": "success", "vial_id": vial_id,
-                "selected": dict(phenotype_sex_counts),
-                "remaining_in_founder": {
-                    "females": vial.females_available,
-                    "males": vial.males_available,
-                },
-            }
-
-        # ---- regular vial: validation before call counting ----
+            return {"error": f"Vial '{vial_id}' is exhausted."}
         if vial.stage != "adults":
-            return {
-                "result": "error",
-                "message": f"Cannot select: flies in vial {vial_id} are at stage '{vial.stage}'. Wait for them to reach adulthood."
-            }
-        for pk in phenotype_sex_counts:
-            if pk not in vial.phenotype_counts:
-                return {
-                    "result": "error",
-                    "message": f"Phenotype '{pk}' not found in vial {vial_id}. Available: {sorted(vial.phenotype_counts.keys())}"
-                }
-            if phenotype_sex_counts[pk] > vial.phenotype_counts[pk]:
-                return {
-                    "result": "error",
-                    "message": f"Insufficient flies of phenotype '{pk}' in vial {vial_id}. Requested: {phenotype_sex_counts[pk]}, available: {vial.phenotype_counts[pk]}."
-                }
-        self._increment_calls()
+            return {"error": (
+                f"Cannot select: flies in vial {vial_id} are not yet adult. "
+                f"Current stage: {vial.stage}."
+            )}
 
-        try:
-            remaining_geno, selected_geno = self._select_from_genotype_pool(
-                vial.genotype_counts, phenotype_sex_counts
-            )
-        except ValueError as e:
-            return {"result": "error", "message": str(e)}
-        vial.genotype_counts = remaining_geno
-        vial.phenotype_counts = self._genotype_to_phenotype_counts(remaining_geno)
-        fem, mal = self._count_sex_from_genotype_counts(remaining_geno)
-        vial.adult_females = fem
-        vial.adult_males = mal
-        vial.total_adults = fem + mal
+        if not phenotype_sex_counts:
+            return {"error": "phenotype_sex_counts must contain at least one entry."}
+
+        # Perform the selection from the vial's genotype pool
+        remaining, taken, err = _select_from_genotype_pool(
+            vial.genotype_counts, phenotype_sex_counts
+        )
+        if err is not None:
+            return {"error": err}
+
+        # Update vial state
+        vial.genotype_counts = remaining
+        vial.phenotype_counts = _aggregate_phenotypes(remaining)
+        vial.adult_females = sum(
+            c for gk, c in remaining.items()
+            if _parse_genotype_key(gk)["sex"] == "female"
+        )
+        vial.adult_males = sum(
+            c for gk, c in remaining.items()
+            if _parse_genotype_key(gk)["sex"] == "male"
+        )
+        vial.total_adults = vial.adult_females + vial.adult_males
+
+        # Update founder vial available counts
+        if vial.is_founder:
+            # For founder vials, we track males_available / females_available
+            # via vial.adult_males / adult_females; these were just updated.
+            pass
+
         if vial.total_adults == 0:
             vial.is_exhausted = True
-        pool = self.config.selected_flies.get(vial_id, {})
-        for gk, cnt in selected_geno.items():
+
+        # Add taken flies to holding pool
+        if vial_id not in self.config.selected_pool:
+            self.config.selected_pool[vial_id] = {}
+        pool = self.config.selected_pool[vial_id]
+        for gk, cnt in taken.items():
             pool[gk] = pool.get(gk, 0) + cnt
-        self.config.selected_flies[vial_id] = pool
-        remaining_pheno = self._genotype_to_phenotype_counts(remaining_geno)
+
         return {
-            "result": "success", "vial_id": vial_id,
-            "selected": dict(phenotype_sex_counts),
-            "remaining_in_vial": dict(sorted(remaining_pheno.items())),
+            "vial_id": vial_id,
+            "selected": phenotype_sex_counts,
+            "remaining_in_vial": dict(vial.phenotype_counts),
         }
 
     @tool
     def flip_vial(self, vial_id: str) -> dict:
-        """Transfer all living adults from a vial to a fresh vial with new food.
+        """Transfer all living adults to a fresh vial with new food.
+
+        The original vial is marked exhausted; the new vial retains the
+        same adult population and phenotype counts.
+
+        Note: every call counts toward the 200-call episode limit,
+        including calls that fail due to precondition violations.
 
         Args:
-            vial_id: Identifier of the vial to flip.
+            vial_id: The vial to flip.
 
         Returns:
-            Dictionary with old and new vial IDs and transfer details.
+            Dict with old/new vial IDs and number of adults transferred.
         """
-        err = self._check_active()
-        if err:
-            return err
-        try:
-            is_founder, vial = self._lookup_vial(vial_id)
-        except KeyError:
-            return {"result": "error", "message": f"Vial '{vial_id}' not found."}
+        self._count_call()
+        vial = self._get_vial(vial_id)
+        if vial is None:
+            return {"error": f"Vial '{vial_id}' not found."}
         if vial.is_exhausted:
-            return {"result": "error", "message": f"Vial '{vial_id}' is already exhausted."}
-        if is_founder:
-            return {"result": "error", "message": "Cannot flip a founder vial."}
+            return {"error": f"Vial '{vial_id}' is exhausted."}
         if vial.stage != "adults" or vial.total_adults == 0:
-            return {"result": "error", "message": "No adults to transfer."}
-        self._increment_calls()
+            return {"error": "No adults to transfer."}
 
-        new_id = self._next_vial_id()
+        # Create new vial with same adult data but fresh food
+        new_id = self._next_id()
         new_vial = Vial(
-            vial_id=new_id, parent_vial_ids=[vial_id],
-            day_created=vial.day_created, days_elapsed=vial.days_elapsed,
-            stage="adults", food_remaining=1.0, brood_size=vial.brood_size,
+            vial_id=new_id,
+            parent_vial_ids=[vial_id],
+            day_created=vial.day_created,
+            days_elapsed=vial.days_elapsed,
+            stage="adults",
+            food_remaining=1.0,
+            total_eggs=0,
             total_adults=vial.total_adults,
-            adult_males=vial.adult_males, adult_females=vial.adult_females,
+            adult_males=vial.adult_males,
+            adult_females=vial.adult_females,
             phenotype_counts=dict(vial.phenotype_counts),
             genotype_counts=dict(vial.genotype_counts),
+            is_founder=False,
         )
         self.config.vials[new_id] = new_vial
+
+        # Mark old vial exhausted
         vial.is_exhausted = True
-        vial.total_adults = 0
-        vial.adult_males = 0
-        vial.adult_females = 0
-        vial.phenotype_counts = {}
+
         return {
-            "result": "success", "old_vial_id": vial_id, "new_vial_id": new_id,
-            "adults_transferred": new_vial.total_adults,
+            "old_vial_id": vial_id,
+            "new_vial_id": new_id,
+            "adults_transferred": vial.total_adults,
             "food_remaining_in_original": round(vial.food_remaining, 4),
         }
 
     @tool
-    def report_genotypes(self, founder_vial_id: str, genotype_dict: dict) -> dict:
-        """Submit a guess for a founder vial's hidden genotype.
+    def report_genotypes(
+        self,
+        founder_vial_id: str,
+        genotype_dict: dict,
+    ) -> dict:
+        """Report the hypothesised genotype of a founder vial.
+
+        The genotype_dict should contain top-level "female" and "male" keys,
+        each mapping locus symbols to allele lists::
+            {"female": {"w": ["w+", "w+"], "vg": ["vg+", "vg+"], "b": ["b+", "b+"]},
+             "male": {"w": ["w+"], "vg": ["vg+", "vg+"], "b": ["b+", "b+"]}}
+        For X-linked w, males have one allele, females two.
+
+        Note: every call counts toward the 200-call episode limit,
+        including calls that fail due to precondition violations.
 
         Args:
-            founder_vial_id: The founder vial to report on.
-            genotype_dict: Dict with 'female' and 'male' keys, each containing
-                a sub-dict with 'w', 'vg', 'b' keys mapping to allele lists.
-                E.g. {"female": {"w": ["w+", "w+"], "vg": ["vg+", "vg+"], "b": ["b+", "b+"]},
-                      "male":   {"w": ["w+"],       "vg": ["vg+", "vg+"], "b": ["b+", "b+"]}}
+            founder_vial_id: The founder vial whose genotype is reported.
+            genotype_dict: Guessed genotype per sex.
 
         Returns:
-            Dictionary indicating whether the guess was correct.
+            Dict with result and message.
         """
-        err = self._check_active()
-        if err:
-            return err
-        if founder_vial_id not in self.config.founder_vials:
-            return {"result": "error", "message": f"'{founder_vial_id}' is not a founder vial."}
+        self._count_call()
+        if not self.config.is_active:
+            return {"error": "Episode has ended."}
 
-        founder = self.config.founder_vials[founder_vial_id]
-        required_sexes = {"female", "male"}
-        if set(genotype_dict.keys()) != required_sexes:
+        vial = self._get_vial(founder_vial_id)
+        if vial is None:
+            return {"error": f"Vial '{founder_vial_id}' not found."}
+        if not vial.is_founder:
             return {
                 "result": "error",
-                "message": f"genotype_dict must contain keys 'female' and 'male', each with sub-dicts for 'w', 'vg', 'b'. Got keys: {sorted(genotype_dict.keys())}."
+                "message": "That vial is not a founder vial.",
             }
-        required_loci = {"w", "vg", "b"}
+
+        true_gt = vial.true_genotype
+        if true_gt is None:
+            return {"error": "Founder vial has no true genotype data."}
+
+        # Validate the guess format per sex
         for sex in ("female", "male"):
-            sex_dict = genotype_dict.get(sex, {})
-            if not isinstance(sex_dict, dict):
-                return {"result": "error", "message": f"Entry for '{sex}' must be a dict."}
-            if set(sex_dict.keys()) != required_loci:
+            if sex in genotype_dict:
+                guessed = genotype_dict[sex]
+                if not isinstance(guessed, dict) or not set(guessed.keys()).issuperset({"w", "vg", "b"}):
+                    return {
+                        "result": "error",
+                        "message": (
+                            f"genotype_dict[{sex!r}] must contain keys for all three loci: "
+                            f"w, vg, b. Got: {list(guessed.keys()) if isinstance(guessed, dict) else type(guessed).__name__}"
+                        ),
+                    }
+
+        # Compare for each sex present in the founder vial
+        for sex in ("female", "male"):
+            if sex not in true_gt:
+                continue
+            true_alleles = true_gt[sex]
+            if sex not in genotype_dict:
+                # If the guess doesn't include this sex, it's wrong
                 return {
-                    "result": "error",
-                    "message": f"For '{sex}', must contain exactly loci {sorted(required_loci)}. Got {sorted(sex_dict.keys())}."
+                    "result": "incorrect",
+                    "message": (
+                        "The reported genotype does not match. "
+                        "Review your observations and try again."
+                    ),
                 }
-            for locus in required_loci:
-                alleles = sex_dict[locus]
-                if not isinstance(alleles, list):
-                    return {"result": "error", "message": f"For '{sex}'/'{locus}', provide a list of alleles."}
-                if locus == "w":
-                    expected_len = 2 if sex == "female" else 1
-                    if len(alleles) != expected_len:
-                        return {
-                            "result": "error",
-                            "message": f"For '{sex}'/'w': expected {expected_len} allele(s) (X-linked: females have 2, males have 1). Got {len(alleles)}."
-                        }
-                else:
-                    if len(alleles) != 2:
-                        return {
-                            "result": "error",
-                            "message": f"For '{sex}'/'{locus}': expected 2 alleles (autosomal locus). Got {len(alleles)}."
-                        }
-        self._increment_calls()
+            guessed_alleles = genotype_dict[sex]
 
-        # Check win_condition: only allow report_genotypes when that is the goal
-        if self.config.win_condition == "true_breeding_stock":
-            return {
-                "result": "error",
-                "message": (
-                    f"The current objective is to breed a true-breeding stock "
-                    f"(target: {self.config.target_phenotype}). "
-                    f"Use crosses to produce a homozygous population, then "
-                    f"report your results through the appropriate channel."
-                )
-            }
+            for locus in ("w", "vg", "b"):
+                true_locus = sorted(true_alleles.get(locus, []))
+                guessed_locus = sorted(guessed_alleles[locus])
+                if true_locus != guessed_locus:
+                    return {
+                        "result": "incorrect",
+                        "message": (
+                            "The reported genotype does not match. "
+                            "Review your observations and try again."
+                        ),
+                    }
 
-        true_f = founder.true_genotype_female
-        true_m = founder.true_genotype_male
-        expected_f = {"w": sorted(true_f["w"]), "vg": sorted(true_f["vg"]), "b": sorted(true_f["b"])}
-        expected_m = {"w": sorted(true_m["w"]), "vg": sorted(true_m["vg"]), "b": sorted(true_m["b"])}
-        guess_f = {"w": sorted(genotype_dict["female"]["w"]), "vg": sorted(genotype_dict["female"]["vg"]),
-                   "b": sorted(genotype_dict["female"]["b"])}
-        guess_m = {"w": sorted(genotype_dict["male"]["w"]), "vg": sorted(genotype_dict["male"]["vg"]),
-                   "b": sorted(genotype_dict["male"]["b"])}
-        correct = (guess_f == expected_f and guess_m == expected_m)
-        if correct:
-            self.config.is_active = False
-            return {
-                "result": "correct",
-                "message": "Founder genotype confirmed! You have successfully deduced the genetic makeup of the founder stock.",
-                "is_active": False,
-            }
-        else:
-            return {
-                "result": "incorrect",
-                "message": "The reported genotype does not match. Review your observations and try again.",
-            }
+        # All correct – win!
+        self.config.is_active = False
+        return {
+            "result": "correct",
+            "message": (
+                "Founder genotype confirmed! You have successfully "
+                "deduced the genetic makeup of the founder stock."
+            ),
+            "is_active": False,
+        }
 
     @tool
     def status(self) -> dict:
         """Return a snapshot of the overall environment state.
 
-        Returns:
-            Dictionary with day, is_active, call counts, vial summaries,
-            founder vial info, and win condition details.
-        """
-        err = self._check_active()
-        if err:
-            return err
-        self._increment_calls()
+        No side effects.
 
-        vial_list = []
-        for vid, vial in self.config.vials.items():
-            vial_list.append({
-                "vial_id": vid, "stage": vial.stage, "days_elapsed": vial.days_elapsed,
-                "adult_count": vial.total_adults, "is_exhausted": vial.is_exhausted,
-            })
-        founder_list = []
-        for fid, fv in self.config.founder_vials.items():
-            founder_list.append({
-                "vial_id": fid, "males": fv.males_available, "females": fv.females_available,
-                "is_exhausted": fv.is_exhausted,
-            })
+        Note: every call counts toward the 200-call episode limit,
+        including calls that fail due to precondition violations.
+
+        Args: None
+
+        Returns:
+            Dict with day, is_active, total_calls, call_limit, vials
+            list, founder_vials list, and win condition info.
+        """
+        self._count_call()
+        vials_info = []
+        founder_info = []
+
+        for vial in self.config.vials.values():
+            info = {
+                "vial_id": vial.vial_id,
+                "stage": vial.stage,
+                "days_elapsed": vial.days_elapsed,
+                "adult_count": vial.total_adults,
+            }
+            vials_info.append(info)
+            if vial.is_founder:
+                founder_info.append({
+                    "vial_id": vial.vial_id,
+                    "males": vial.adult_males,
+                    "females": vial.adult_females,
+                })
+
         return {
-            "result": "success", "day": self.config.day, "is_active": self.config.is_active,
-            "total_calls": self.config.total_calls, "call_limit": self.config.call_limit,
-            "vials": vial_list, "founder_vials": founder_list,
-            "win_condition": self.config.win_condition, "target_phenotype": self.config.target_phenotype,
+            "day": self.config.day,
+            "is_active": self.config.is_active,
+            "total_calls": self.config.total_calls,
+            "call_limit": self.config.call_limit,
+            "vials": vials_info,
+            "founder_vials": founder_info,
+            "win_condition": self.config.win_condition,
+            "target_phenotype": self.config.target_phenotype,
         }
+
+
+def _proportional_select(
+    pool: Dict[str, int],
+    count: int,
+) -> Tuple[Dict[str, int], Optional[str]]:
+    """Select `count` items from a pool, maintaining proportions.
+
+    Returns (selected, error).
+    """
+    total = sum(pool.values())
+    if count > total:
+        return {}, f"Requested {count} but only {total} available."
+
+    selected: Dict[str, int] = {}
+    remaining_to_take = count
+
+    # First pass: floor division
+    fracs: Dict[str, float] = {}
+    for k, v in pool.items():
+        raw = count * v / total
+        selected[k] = int(raw)
+        fracs[k] = raw - int(raw)
+        remaining_to_take -= selected[k]
+
+    # Second pass: distribute remainder by largest fractional part
+    if remaining_to_take > 0:
+        for k in sorted(fracs, key=lambda x: fracs[x], reverse=True):
+            if remaining_to_take <= 0:
+                break
+            selected[k] = selected.get(k, 0) + 1
+            remaining_to_take -= 1
+
+    return selected, None
 
 
 TOOL_CLASS = TheFlyRoom

@@ -1,0 +1,142 @@
+{
+  "name": "EchoForge",
+  "description": "A magical forge environment where the assistant discovers hidden resonance and transmutation mechanics by experimenting with essences, crystals, and catalysts. The assistant must uncover temperature gating, forge stain degradation, catalyst unlocking, crystal resonance pairing, order sensitivity, and capacity constraints through systematic multi-step experimentation.",
+  "domain": "gaming",
+  "entities": [
+    {
+      "name": "Forge",
+      "fields": [
+        {
+          "name": "temperature",
+          "type": "integer",
+          "description": "Current forge temperature in degrees Celsius. Starts at 25. Range 20–150. Drifts 5 units toward ambient (25) after each activation. Can be set directly via set_temperature."
+        },
+        {
+          "name": "stain_level",
+          "type": "integer",
+          "description": "Accumulated residue from previous creations, 0–100. Increases by 10 on successful activation (20 for master creations), 5 on failed activation. Decreases by 25 when cleaned, minimum 0."
+        },
+        {
+          "name": "catalyst_active",
+          "type": "string",
+          "description": "Name of the catalyst currently placed in the forge chamber, or null. One of: spark_of_life, mote_of_stasis, salt_of_purification. Only one catalyst can be active at a time."
+        },
+        {
+          "name": "is_shutdown",
+          "type": "boolean",
+          "description": "Whether the forge is automatically shut down. Set to true when temperature exceeds 120. Blocks activate_forge. Reset by restart_forge."
+        },
+        {
+          "name": "known_creations",
+          "type": "list",
+          "description": "List of creation names that have been successfully produced so far. Grows with each successful activation."
+        }
+      ]
+    },
+    {
+      "name": "Crucible",
+      "fields": [
+        {
+          "name": "contents",
+          "type": "list",
+          "description": "Ordered list of items currently in the crucible. Maximum 4 items. Each item is an essence name (Fire, Water, Earth, Air, Light, Shadow, Void), a crystal name (Ruby, Sapphire, Emerald, Amber, Amethyst, Onyx), or a catalyst name (spark_of_life, mote_of_stasis, salt_of_purification)."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "add_to_crucible",
+      "description": "Adds the named item to the end of the crucible if there is space. If the item is an essence, the forge temperature is adjusted by the essence's hidden heat contribution (positive or negative). Returns the updated contents. Refuses with message 'The crucible is full. Empty it before adding more.' if crucible already has 4 items. Refuses with 'Unknown item: [name]' if item name is not recognised.",
+      "parameters": [
+        {
+          "name": "item_name",
+          "type": "string",
+          "description": "Name of the item to add. One of the 7 essences, 6 crystals, or 3 catalysts.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "remove_from_crucible",
+      "description": "Removes the item at the given 1-indexed position from the crucible, discarding it. Remaining items shift to fill the gap. Returns the removed item and updated contents. Refuses with 'No item at position [position].' if position is out of range.",
+      "parameters": [
+        {
+          "name": "position",
+          "type": "integer",
+          "description": "1-indexed position of the item to remove.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "empty_crucible",
+      "description": "Empties all contents from the crucible. Items are discarded. Returns 'Crucible emptied.' No failure conditions.",
+      "parameters": []
+    },
+    {
+      "name": "place_catalyst",
+      "description": "Places the named catalyst into the forge chamber, making it active. Replaces any previously active catalyst (the old one is automatically removed and stored; it is not consumed). Returns '[Catalyst_name] placed in the forge chamber.' Refuses if catalyst name is unknown.",
+      "parameters": [
+        {
+          "name": "catalyst_name",
+          "type": "string",
+          "description": "One of: spark_of_life, mote_of_stasis, salt_of_purification.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "remove_catalyst",
+      "description": "Removes and stores the currently active catalyst from the forge chamber. Sets catalyst_active to null. Returns 'Catalyst removed from forge chamber.' If no catalyst is active, returns 'No catalyst is currently in the forge chamber.' (no error).",
+      "parameters": []
+    },
+    {
+      "name": "set_temperature",
+      "description": "Sets forge temperature to the target value instantly. Target must be 20–150. If target > 120 and forge was at ≤ 120, the forge enters shutdown after setting temperature. Returns confirmation with new temperature. Refuses with 'Temperature must be between 20 and 150.' if target out of range. If shutdown triggered, appends warning message.",
+      "parameters": [
+        {
+          "name": "target",
+          "type": "integer",
+          "description": "Desired temperature in degrees Celsius, 20–150.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "restart_forge",
+      "description": "Resets is_shutdown to false. Does not change temperature or other state. Returns 'Forge restarted. Current temperature: [temp].' If not in shutdown, returns 'Forge is already operational.'",
+      "parameters": []
+    },
+    {
+      "name": "activate_forge",
+      "description": "The core operation. Checks crucible contents, active catalyst, forge temperature, and stain level against hidden recipes in priority order: simple (no catalyst), then catalyst-required, then master. On first match where temperature is within range and stain is below threshold (<50 for simple/catalyzed, <10 for master), the creation succeeds: contents consumed, stain increases by 10 (20 for master), creation added to known_creations, temperature drifts 5°C toward 25, and success message with flavor text returned. On failure (no match or stain too high), contents consumed, stain increases by 5, temperature drift occurs, and failure message returned. If forge is shut down, returns 'The forge is shut down. Use restart_forge() first.' If temperature >120 and not shut down, returns 'The forge is too hot to activate safely!' Returns impurity-specific message if stain is too high for an otherwise matching recipe.",
+      "parameters": []
+    },
+    {
+      "name": "clean_forge",
+      "description": "Reduces stain_level by 25, minimum 0. Returns 'Forge cleaned. Current stain level: [stain]'.",
+      "parameters": []
+    },
+    {
+      "name": "inspect_forge",
+      "description": "Returns a text block with forge's observable state: temperature, stain level, operational/shutdown status, active catalyst (or none), and count/list of known creations.",
+      "parameters": []
+    },
+    {
+      "name": "inspect_crucible",
+      "description": "Returns the current contents of the crucible as an ordered list. Returns 'Crucible is empty.' if empty.",
+      "parameters": []
+    },
+    {
+      "name": "list_available",
+      "description": "Lists all essences (Fire, Water, Earth, Air, Light, Shadow, Void), crystals with color hints (Ruby: deep red, Sapphire: blue, Emerald: green, Amber: golden, Amethyst: purple, Onyx: black), and catalysts with descriptions (Spark of Life: glows with faint warmth, Mote of Stasis: seems to freeze time, Salt of Purification: sparkles with cleansing light). No parameters.",
+      "parameters": []
+    },
+    {
+      "name": "list_known",
+      "description": "Lists all creation names the assistant has successfully produced so far. Returns 'No creations discovered yet.' if none.",
+      "parameters": []
+    }
+  ]
+}

@@ -14,10 +14,6 @@ class Judge:
     # Agent-as-Judge
     trajectory: List[Message] = field(default_factory=list)
     state_diff: str = ""
-    mutated: bool = False
-    error: str = ""
-    retry_count: int = 0
-    retry_errors: List[str] = field(default_factory=list)
 
 
 @dataclass
@@ -52,7 +48,8 @@ class Task:
     grade_calibration_consistency: Optional[float] = None
     grade_heldout_consistency: Optional[float] = None
 
-    consistency: float = 0.0  # Agreement between judge and grade.
+    consistency: Optional[float] = None  # Agreement between judge and grade.
+    separation: Optional[float] = None # Sepration between judge-correct group and judge-incorrect group
 
     @property
     def successful_attempts(self) -> List[Attempt]:

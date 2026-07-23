@@ -4,7 +4,7 @@ import os
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Dict, Optional
+from typing import Callable, Dict, Optional, Tuple
 
 import aiofiles
 from dotenv import load_dotenv
@@ -16,6 +16,7 @@ from agents.items import (
 )
 from agents.result import RunResult
 
+from src.gen.prompts import TOOL_PARSE_ERROR
 from src.tools.tool_template import get_template
 from src.utils.mapping import PROVIDER_MAPPING
 from src.utils.parser import parse_structured_output
@@ -76,8 +77,7 @@ class GenLogger:
         cache_hit_rate = "N/A" if cache_hit_rate is None else f"{cache_hit_rate * 100:.0f}%"
         self.logger.info(
             "🤖 %s | Model: %s | Steps: %d | Prompt: %d (Cache Hit Rate %s) | Completion: %d | Reasoning: %d",
-            agent.name, model, usage.requests, usage.input_tokens,
-            cache_hit_rate, usage.output_tokens, reasoning_tokens,
+            agent.name, model, usage.requests, usage.input_tokens, cache_hit_rate, usage.output_tokens, reasoning_tokens,
         )
 
         # Per-run usage summary (embedded into the structured log by `Gen.log`).
@@ -124,6 +124,7 @@ class GenContextManager:
     def __init__(self):
         self.prompts: Dict[str, list] = {}
         self.sessions: Dict[str, SQLiteSession] = {}
+        self.session_steps: Dict[str, int] = {}
 
     @staticmethod
     def _key(id: str, sub_id: str) -> str:
@@ -147,11 +148,16 @@ class GenContextManager:
             self.sessions[key] = SQLiteSession(session_id=key)
         return self.sessions[key]
 
-    async def get_session_steps(self, id: str, sub_id: str) -> int:
-        """Count the conversation history steps of a session."""
-        session = self.get_session(id, sub_id)
-        items = await session.get_items()
-        return len(items)
+    def get_session_steps(self, id: str, sub_id: str) -> Dict[str, int]:
+        """Return a session's steps and turns."""
+        return dict(self.session_steps.get(self._key(id, sub_id), {"steps": 0, "turns": 0}))
+
+    def add_session_steps(self, id: str, sub_id: str, requests: int) -> None:
+        """Record a session step and turn."""
+        key = self._key(id, sub_id)
+        entry = self.session_steps.setdefault(key, {"steps": 0, "turns": 0})
+        entry["steps"] += requests
+        entry["turns"] += 1
 
     def close_session(self, id: str, sub_id: Optional[str] = None):
         """Close one session (with sub_id) or every session under id (without sub_id)."""
@@ -159,13 +165,17 @@ class GenContextManager:
             targets = {self._key(id, sub_id)}
         else:
             prefix = f"{id}:"
-            targets = {k for k in (*self.sessions, *self.prompts) if k == id or k.startswith(prefix)}
+            targets = {
+                k for k in (*self.sessions, *self.prompts, *self.session_steps)
+                if k == id or k.startswith(prefix)
+            }
 
         for key in targets:
             session = self.sessions.pop(key, None)
             if session is not None:
                 session.close()
             self.prompts.pop(key, None)
+            self.session_steps.pop(key, None)
 
 
 class Gen(ABC):
@@ -258,10 +268,50 @@ class Gen(ABC):
 
         return messages
 
-    async def log(self, id: str, sub_id: str, agent: Agent, output: RunResult, history: int = 0):
+    def _handle_agent_output(
+        self, trajectory: list, output: str, reasoning_content: str, call_tool: Callable[..., str]
+    ) -> Tuple[Optional[str], Optional[str]]:
+        """Process an agent output with tool manager."""
+        parser = self.template.tool_parser
+
+        # Malformed tool calls: reasoning trap
+        if not output:
+            tool_calls = parser.extract_tool_calls(reasoning_content)
+            source = reasoning_content
+        else:
+            tool_calls = parser.extract_tool_calls(output)
+            source = output
+
+        if tool_calls:
+            trajectory.append({
+                "role": "assistant",
+                "content": parser.strip_tool_calls(source),
+                "reasoning_content": reasoning_content,
+                "tools": [{"name": tc.name, "arguments": tc.arguments} for tc in tool_calls],
+            })
+            tool_responses = [{"name": tc.name, "result": call_tool(tc)} for tc in tool_calls]
+
+            trajectory.append({"role": "tool", "content": "", "tools": tool_responses})
+            formatted_tool_responses = parser.format_tool_responses(tool_responses)
+            return formatted_tool_responses, None
+
+        trajectory.append({"role": "assistant", "content": output, "reasoning_content": reasoning_content, "tools": []})
+
+        # Malformed tool calls: invalid format
+        if parser.is_tool_call_attempt(output) or (not output and parser.is_tool_call_attempt(reasoning_content)):
+            trajectory.append({"role": "user", "content": TOOL_PARSE_ERROR})
+            return TOOL_PARSE_ERROR, None
+
+        return None, "assistant_final"
+
+    async def log(self, id: str, sub_id: str, agent: Agent, output: RunResult):
         """Log structured, multi-step content for an agent run."""
+        # Get history steps and turns
+        history = self.context_manager.get_session_steps(id, sub_id)
+
         # Log token usage
         usage = await self.logger.log_token_usage(output, agent)
+        self.context_manager.add_session_steps(id, sub_id, usage["requests"])
 
         # Get system prompt
         if isinstance(agent.instructions, str):

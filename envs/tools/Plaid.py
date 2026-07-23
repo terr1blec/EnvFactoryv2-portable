@@ -1,1025 +1,755 @@
 """
 Plaid Financial Data Aggregation Environment.
-
-Sandbox-only environment for linking bank accounts and retrieving
-financial data (accounts, transactions, balances, auth numbers, identity).
+Models the Plaid sandbox API: linking bank accounts, retrieving financial data
+(accounts, transactions, balances, auth numbers, identity).
 """
-
-import datetime
-
 from pydantic import BaseModel, Field
-from typing import Dict, List, Optional, Any
+from typing import Dict, List, Optional, Set
+
 from src.utils.decorator import tool
 
-
 # ---------------------------------------------------------------------------
-# Reference / default data
+# Database Schema — Pydantic v2 models
 # ---------------------------------------------------------------------------
-
-SANDBOX_INSTITUTIONS: Dict[str, Dict[str, Any]] = {
-    "ins_109508": {
-        "name": "First Platypus Bank",
-        "oauth": False,
-    },
-    "ins_130016": {
-        "name": "First Platypus Balance Bank",
-        "oauth": False,
-    },
-    "ins_109509": {
-        "name": "First Gingham Credit Union",
-        "oauth": False,
-    },
-    "ins_109510": {
-        "name": "Tattersall Federal Credit Union",
-        "oauth": False,
-    },
-    "ins_109511": {
-        "name": "Tartan Bank",
-        "oauth": False,
-    },
-    "ins_109512": {
-        "name": "Houndstooth Bank",
-        "oauth": False,
-    },
-    "ins_135858": {
-        "name": "Windowpane Bank",
-        "oauth": False,
-    },
-    "ins_127287": {
-        "name": "Platypus OAuth Bank",
-        "oauth": True,
-    },
-    "ins_117650": {
-        "name": "Royal Bank of Plaid",
-        "oauth": False,
-    },
-    "ins_132361": {
-        "name": "Unhealthy Platypus Bank - Down",
-        "oauth": False,
-    },
-}
-
-# Default account definitions per institution + username combination.
-# Each entry is a list of dicts describing accounts that will be created.
-DEFAULT_ACCOUNT_DEFS: Dict[str, Dict[str, List[Dict[str, Any]]]] = {
-    "ins_109508": {
-        "user_good": [
-            {
-                "name": "Plaid Checking",
-                "official_name": "Plaid Checking",
-                "type": "depository",
-                "subtype": "checking",
-                "mask": "9606",
-                "available": 100.0,
-                "current": 110.0,
-                "limit": None,
-                "iso_currency_code": "USD",
-            },
-            {
-                "name": "Plaid Saving",
-                "official_name": "Plaid Saving",
-                "type": "depository",
-                "subtype": "savings",
-                "mask": "1111",
-                "available": 200.0,
-                "current": 210.0,
-                "limit": None,
-                "iso_currency_code": "USD",
-            },
-            {
-                "name": "Plaid Credit Card",
-                "official_name": "Plaid Credit Card",
-                "type": "credit",
-                "subtype": "credit card",
-                "mask": "4444",
-                "available": 500.0,
-                "current": 500.0,
-                "limit": 2000.0,
-                "iso_currency_code": "USD",
-            },
-        ],
-    },
-    "ins_109509": {
-        "user_good": [
-            {
-                "name": "Gingham Checking",
-                "official_name": "Gingham Checking",
-                "type": "depository",
-                "subtype": "checking",
-                "mask": "1234",
-                "available": 500.0,
-                "current": 520.0,
-                "limit": None,
-                "iso_currency_code": "USD",
-            },
-            {
-                "name": "Gingham Savings",
-                "official_name": "Gingham Savings",
-                "type": "depository",
-                "subtype": "savings",
-                "mask": "5678",
-                "available": 1000.0,
-                "current": 1050.0,
-                "limit": None,
-                "iso_currency_code": "USD",
-            },
-        ],
-    },
-}
-
-# Default ACH numbers for depository accounts, keyed by (institution_id, username, account_name).
-DEFAULT_ACH_NUMBERS: Dict[str, Dict[str, Dict[str, Dict[str, Any]]]] = {
-    "ins_109508": {
-        "user_good": {
-            "Plaid Checking": {
-                "routing": "011401533",
-                "account": "9900009606",
-                "wire_routing": "011401533",
-            },
-            "Plaid Saving": {
-                "routing": "011401533",
-                "account": "9900001111",
-                "wire_routing": "011401533",
-            },
-        },
-    },
-    "ins_109509": {
-        "user_good": {
-            "Gingham Checking": {
-                "routing": "021000021",
-                "account": "9900001234",
-                "wire_routing": "021000021",
-            },
-            "Gingham Savings": {
-                "routing": "021000021",
-                "account": "9900005678",
-                "wire_routing": "021000021",
-            },
-        },
-    },
-}
-
-# Default identity data per (institution_id, username)
-DEFAULT_IDENTITY: Dict[str, Dict[str, Dict[str, Any]]] = {
-    "ins_109508": {
-        "user_good": {
-            "names": ["John Doe"],
-            "phone_numbers": [
-                {"data": "+1-555-123-4567", "primary": True, "type": "mobile"},
-            ],
-            "emails": [
-                {"data": "john.doe@example.com", "primary": True, "type": "primary"},
-            ],
-            "addresses": [
-                {
-                    "data": {
-                        "city": "San Francisco",
-                        "region": "CA",
-                        "street": "123 Main St",
-                        "postal_code": "94105",
-                        "country": "US",
-                    },
-                    "primary": True,
-                },
-            ],
-        },
-    },
-    "ins_109509": {
-        "user_good": {
-            "names": ["Jane Smith"],
-            "phone_numbers": [
-                {"data": "+1-555-987-6543", "primary": True, "type": "mobile"},
-            ],
-            "emails": [
-                {"data": "jane.smith@example.com", "primary": True, "type": "primary"},
-            ],
-            "addresses": [
-                {
-                    "data": {
-                        "city": "New York",
-                        "region": "NY",
-                        "street": "456 Park Ave",
-                        "postal_code": "10001",
-                        "country": "US",
-                    },
-                    "primary": True,
-                },
-            ],
-        },
-    },
-}
-
-# Also provide the same identity for user_transactions_dynamic etc.
-for inst_id in ("ins_109508", "ins_109509"):
-    for extra_user in ("user_transactions_dynamic", "user_yuppie", "user_small_business"):
-        if extra_user not in DEFAULT_IDENTITY.get(inst_id, {}):
-            if inst_id in DEFAULT_IDENTITY and "user_good" in DEFAULT_IDENTITY[inst_id]:
-                if inst_id not in DEFAULT_IDENTITY:
-                    DEFAULT_IDENTITY[inst_id] = {}
-                DEFAULT_IDENTITY[inst_id][extra_user] = DEFAULT_IDENTITY[inst_id]["user_good"]
-
-# Default transaction templates for user_good (spanning ~90 days)
-DEFAULT_TRANSACTION_TEMPLATES: List[Dict[str, Any]] = [
-    {"name": "United Airlines", "amount": 45.50, "merchant_name": "United Airlines",
-     "payment_channel": "online", "category_primary": "TRAVEL",
-     "category_detailed": "TRAVEL_FLIGHTS", "days_ago": 1},
-    {"name": "Uber", "amount": 12.34, "merchant_name": "Uber",
-     "payment_channel": "online", "category_primary": "TRAVEL",
-     "category_detailed": "TRAVEL_RIDE_SHARE", "days_ago": 2},
-    {"name": "Amazon", "amount": 67.89, "merchant_name": "Amazon",
-     "payment_channel": "online", "category_primary": "SHOPPING",
-     "category_detailed": "SHOPPING_ELECTRONICS", "days_ago": 3},
-    {"name": "Starbucks", "amount": 5.75, "merchant_name": "Starbucks",
-     "payment_channel": "in store", "category_primary": "FOOD_AND_DRINK",
-     "category_detailed": "FOOD_AND_DRINK_COFFEE", "days_ago": 4},
-    {"name": "Whole Foods", "amount": 83.21, "merchant_name": "Whole Foods",
-     "payment_channel": "in store", "category_primary": "FOOD_AND_DRINK",
-     "category_detailed": "FOOD_AND_DRINK_GROCERIES", "days_ago": 5},
-    {"name": "Netflix", "amount": 15.99, "merchant_name": "Netflix",
-     "payment_channel": "online", "category_primary": "ENTERTAINMENT",
-     "category_detailed": "ENTERTAINMENT_TV_STREAMING", "days_ago": 7},
-    {"name": "Shell Gas", "amount": 42.50, "merchant_name": "Shell",
-     "payment_channel": "in store", "category_primary": "TRANSPORTATION",
-     "category_detailed": "TRANSPORTATION_GAS", "days_ago": 10},
-    {"name": "Chipotle", "amount": 14.25, "merchant_name": "Chipotle",
-     "payment_channel": "in store", "category_primary": "FOOD_AND_DRINK",
-     "category_detailed": "FOOD_AND_DRINK_RESTAURANT", "days_ago": 12},
-    {"name": "Payroll Deposit", "amount": -2500.00, "merchant_name": "Employer Inc",
-     "payment_channel": "other", "category_primary": "INCOME",
-     "category_detailed": "INCOME_SALARY", "days_ago": 14},
-    {"name": "Comcast", "amount": 89.99, "merchant_name": "Comcast",
-     "payment_channel": "online", "category_primary": "UTILITIES",
-     "category_detailed": "UTILITIES_INTERNET", "days_ago": 15},
-    {"name": "Trader Joe's", "amount": 47.30, "merchant_name": "Trader Joe's",
-     "payment_channel": "in store", "category_primary": "FOOD_AND_DRINK",
-     "category_detailed": "FOOD_AND_DRINK_GROCERIES", "days_ago": 18},
-    {"name": "Lyft", "amount": 18.75, "merchant_name": "Lyft",
-     "payment_channel": "online", "category_primary": "TRAVEL",
-     "category_detailed": "TRAVEL_RIDE_SHARE", "days_ago": 20},
-    {"name": "Target", "amount": 36.42, "merchant_name": "Target",
-     "payment_channel": "in store", "category_primary": "SHOPPING",
-     "category_detailed": "SHOPPING_PETS", "days_ago": 22},
-    {"name": "Payroll Deposit", "amount": -2500.00, "merchant_name": "Employer Inc",
-     "payment_channel": "other", "category_primary": "INCOME",
-     "category_detailed": "INCOME_SALARY", "days_ago": 28},
-    {"name": "Rent Payment", "amount": 2200.00, "merchant_name": "Landlord Properties",
-     "payment_channel": "online", "category_primary": "HOME",
-     "category_detailed": "HOME_RENT", "days_ago": 30},
-    {"name": "PG&E", "amount": 65.00, "merchant_name": "PG&E",
-     "payment_channel": "online", "category_primary": "UTILITIES",
-     "category_detailed": "UTILITIES_ELECTRIC", "days_ago": 32},
-    {"name": "Doordash", "amount": 32.50, "merchant_name": "DoorDash",
-     "payment_channel": "online", "category_primary": "FOOD_AND_DRINK",
-     "category_detailed": "FOOD_AND_DRINK_RESTAURANT", "days_ago": 35},
-    {"name": "Walgreens", "amount": 22.15, "merchant_name": "Walgreens",
-     "payment_channel": "in store", "category_primary": "HEALTHCARE",
-     "category_detailed": "HEALTHCARE_PHARMACY", "days_ago": 38},
-    {"name": "Payroll Deposit", "amount": -2500.00, "merchant_name": "Employer Inc",
-     "payment_channel": "other", "category_primary": "INCOME",
-     "category_detailed": "INCOME_SALARY", "days_ago": 42},
-    {"name": "Spotify", "amount": 9.99, "merchant_name": "Spotify",
-     "payment_channel": "online", "category_primary": "ENTERTAINMENT",
-     "category_detailed": "ENTERTAINMENT_MUSIC", "days_ago": 45},
-    {"name": "Chevron", "amount": 55.00, "merchant_name": "Chevron",
-     "payment_channel": "in store", "category_primary": "TRANSPORTATION",
-     "category_detailed": "TRANSPORTATION_GAS", "days_ago": 48},
-    {"name": "Payroll Deposit", "amount": -2500.00, "merchant_name": "Employer Inc",
-     "payment_channel": "other", "category_primary": "INCOME",
-     "category_detailed": "INCOME_SALARY", "days_ago": 56},
-    {"name": "Transfer to Savings", "amount": 500.00, "merchant_name": "Internal Transfer",
-     "payment_channel": "online", "category_primary": "TRANSFER_OUT",
-     "category_detailed": "TRANSFER_OUT_ACCOUNT_TRANSFER", "days_ago": 60},
-    {"name": "Payroll Deposit", "amount": -2500.00, "merchant_name": "Employer Inc",
-     "payment_channel": "other", "category_primary": "INCOME",
-     "category_detailed": "INCOME_SALARY", "days_ago": 70},
-    {"name": "Insurance Payment", "amount": 125.00, "merchant_name": "State Farm",
-     "payment_channel": "online", "category_primary": "TRANSPORTATION",
-     "category_detailed": "TRANSPORTATION_AUTO_INSURANCE", "days_ago": 75},
-    {"name": "Dental Checkup", "amount": 75.00, "merchant_name": "Smile Dental",
-     "payment_channel": "in store", "category_primary": "HEALTHCARE",
-     "category_detailed": "HEALTHCARE_DENTIST", "days_ago": 80},
-    {"name": "Payroll Deposit", "amount": -2500.00, "merchant_name": "Employer Inc",
-     "payment_channel": "other", "category_primary": "INCOME",
-     "category_detailed": "INCOME_SALARY", "days_ago": 84},
-]
-
-
-# ---------------------------------------------------------------------------
-# Pydantic models
-# ---------------------------------------------------------------------------
-
-class ACHNumber(BaseModel):
-    """ACH routing and account numbers for US electronic transfers."""
-    account_id: str = Field(..., description="Plaid account ID this number belongs to")
-    account: str = Field(..., description="Account number for ACH transfer")
-    routing: str = Field(..., description="ACH routing number")
-    wire_routing: Optional[str] = Field(default=None, description="Wire transfer routing number")
-    is_tokenized_account_number: bool = Field(default=False, description="Whether account number is tokenized")
-
-
-class EFTNumber(BaseModel):
-    """EFT institution, branch, and account numbers for Canadian transfers."""
-    account_id: str = Field(..., description="Plaid account ID")
-    account: str = Field(..., description="Account number")
-    institution: str = Field(..., description="Institution number")
-    branch: str = Field(..., description="Branch/transit number")
-
-
-class InternationalNumber(BaseModel):
-    """International Bank Account Number (IBAN) and BIC/SWIFT for EU transfers."""
-    account_id: str = Field(..., description="Plaid account ID")
-    iban: str = Field(..., description="IBAN")
-    bic: str = Field(..., description="BIC/SWIFT code")
-
-
-class BacsNumber(BaseModel):
-    """Sort code and account number for UK transfers."""
-    account_id: str = Field(..., description="Plaid account ID")
-    account: str = Field(..., description="Account number")
-    sort_code: str = Field(..., description="Sort code")
-
 
 class AccountBalance(BaseModel):
-    """Cached or real-time balance information for an account."""
-    available: Optional[float] = Field(default=None, description="Funds available to withdraw")
-    current: Optional[float] = Field(default=None, description="Total funds in or owed by account")
-    limit: Optional[float] = Field(default=None, description="Credit or overdraft limit")
-    iso_currency_code: Optional[str] = Field(default=None, description="ISO 4217 currency code (e.g. USD)")
-    unofficial_currency_code: Optional[str] = Field(default=None, description="Non-ISO currency code (e.g. BTC)")
-    last_updated_datetime: Optional[str] = Field(default=None, description="When balance was last updated")
+    """Cached or real-time balance information nested within an Account."""
+    available: Optional[float] = Field(default=None, description="Funds available to withdraw. Null if not calculated.")
+    current: Optional[float] = Field(default=None, description="Total funds in or owed by the account.")
+    limit: Optional[float] = Field(default=None, description="Credit limit (credit) or overdraft limit (depository).")
+    iso_currency_code: Optional[str] = Field(default=None, description="ISO 4217 currency code (e.g., 'USD').")
 
 
 class Account(BaseModel):
     """A financial account belonging to an Item."""
-    account_id: str = Field(..., description="Unique identifier for the account")
-    name: str = Field(..., description="Account name assigned by user or institution")
-    official_name: Optional[str] = Field(default=None, description="Official name as given by institution")
-    type: str = Field(..., description="Account type: depository, credit, loan, investment, other")
-    subtype: str = Field(..., description="Account subtype (checking, savings, credit card, etc.)")
-    mask: Optional[str] = Field(default=None, description="Last 2-4 characters of account number")
-    persistent_account_id: Optional[str] = Field(default=None, description="Cross-Item persistent ID")
-    verification_status: Optional[str] = Field(default=None, description="Auth verification status")
-    balances: AccountBalance = Field(default_factory=lambda: AccountBalance(), description="Cached balance info")
+    account_id: str = Field(..., description="Plaid unique identifier for the account.")
+    name: str = Field(..., description="Account name assigned by user or institution.")
+    official_name: Optional[str] = Field(default=None, description="Official name from financial institution.")
+    type: str = Field(..., description="High-level type: depository, credit, loan, investment, other.")
+    subtype: str = Field(..., description="Specific subtype: checking, savings, credit card, etc.")
+    mask: Optional[str] = Field(default=None, description="Last 2-4 alphanumeric chars of account number.")
+    verification_status: Optional[str] = Field(default=None, description="Auth verification status.")
+    balances: AccountBalance = Field(default_factory=lambda: AccountBalance(), description="Nested balance object.")
 
 
 class PersonalFinanceCategory(BaseModel):
-    """ML-enriched transaction category information."""
-    primary: str = Field(..., description="High-level category (e.g. INCOME, FOOD_AND_DRINK)")
-    detailed: str = Field(..., description="Granular category (e.g. INCOME_SALARY)")
-    confidence_level: str = Field(default="VERY_HIGH", description="Confidence level: VERY_HIGH, HIGH, MEDIUM, LOW, UNKNOWN")
-
-
-class TransactionLocation(BaseModel):
-    """Location where a transaction occurred."""
-    address: Optional[str] = Field(default=None, description="Street address")
-    city: Optional[str] = Field(default=None, description="City")
-    region: Optional[str] = Field(default=None, description="State or region")
-    postal_code: Optional[str] = Field(default=None, description="Postal or ZIP code")
-    country: Optional[str] = Field(default=None, description="Country")
-    lat: Optional[float] = Field(default=None, description="Latitude")
-    lon: Optional[float] = Field(default=None, description="Longitude")
-
-
-class PaymentMeta(BaseModel):
-    """Payment reference information."""
-    reference_number: Optional[str] = Field(default=None, description="Payment reference number")
-    ppd_id: Optional[str] = Field(default=None, description="PPD identifier")
-    payee: Optional[str] = Field(default=None, description="Payee name")
-    payer: Optional[str] = Field(default=None, description="Payer name")
-    payment_processor: Optional[str] = Field(default=None, description="Payment processor")
-    by_order_of: Optional[str] = Field(default=None, description="By order of")
-    reason: Optional[str] = Field(default=None, description="Reason for payment")
-
-
-class Counterparty(BaseModel):
-    """Extracted merchant or financial institution entity from a transaction."""
-    name: str = Field(..., description="Entity name")
-    entity_id: Optional[str] = Field(default=None, description="Entity identifier")
-    type: Optional[str] = Field(default=None, description="Entity type")
+    """ML-enriched category for a transaction."""
+    primary: str = Field(default="OTHER", description="High-level category (e.g., 'INCOME', 'FOOD_AND_DRINK').")
+    detailed: str = Field(default="OTHER", description="Granular category (e.g., 'FOOD_AND_DRINK_GROCERIES').")
+    confidence_level: str = Field(default="VERY_HIGH", description="VERY_HIGH, HIGH, MEDIUM, LOW, UNKNOWN.")
 
 
 class Transaction(BaseModel):
-    """A single financial transaction (purchase, deposit, transfer)."""
-    transaction_id: str = Field(..., description="Unique identifier for the transaction")
-    account_id: str = Field(..., description="The account this transaction belongs to")
-    amount: float = Field(..., description="Settled value; positive=debit (money out), negative=credit (money in)")
-    iso_currency_code: Optional[str] = Field(default=None, description="ISO 4217 currency code")
-    unofficial_currency_code: Optional[str] = Field(default=None, description="Non-ISO currency code")
-    date: str = Field(..., description="Posted date in YYYY-MM-DD format")
-    authorized_date: Optional[str] = Field(default=None, description="Authorization date (YYYY-MM-DD)")
-    name: str = Field(..., description="Merchant name or transaction description")
-    merchant_name: Optional[str] = Field(default=None, description="Enriched merchant name")
-    original_description: Optional[str] = Field(default=None, description="Raw description from institution")
-    pending: bool = Field(default=False, description="Whether transaction is pending/unsettled")
-    pending_transaction_id: Optional[str] = Field(default=None, description="Links pending to posted transaction")
-    payment_channel: str = Field(default="other", description="Payment channel: online, in store, other")
-    personal_finance_category: Optional[PersonalFinanceCategory] = Field(default=None, description="ML-enriched category")
-    location: TransactionLocation = Field(default_factory=TransactionLocation, description="Location data")
-    payment_meta: Optional[PaymentMeta] = Field(default=None, description="Payment reference info")
-    check_number: Optional[str] = Field(default=None, description="Check number for check transactions")
-    logo_url: Optional[str] = Field(default=None, description="URL to merchant logo")
-    website: Optional[str] = Field(default=None, description="Merchant website URL")
-    personal_finance_category_icon_url: Optional[str] = Field(default=None, description="URL to category icon")
-    counterparties: List[Counterparty] = Field(default_factory=list, description="Extracted entities")
-    transaction_code: Optional[str] = Field(default=None, description="EU/INTL transaction code")
+    """A single financial transaction within an account."""
+    transaction_id: str = Field(..., description="Plaid unique identifier.")
+    account_id: str = Field(..., description="The account this transaction belongs to.")
+    amount: float = Field(..., description="Settled value. Positive=money out, negative=money in.")
+    iso_currency_code: Optional[str] = Field(default=None, description="ISO 4217 currency code.")
+    date: str = Field(..., description="Posted date (YYYY-MM-DD).")
+    authorized_date: Optional[str] = Field(default=None, description="Date authorized.")
+    name: str = Field(..., description="Merchant name or transaction description.")
+    merchant_name: Optional[str] = Field(default=None, description="Enriched merchant name.")
+    original_description: Optional[str] = Field(default=None, description="Raw description from institution.")
+    pending: bool = Field(default=False, description="Whether transaction is pending.")
+    payment_channel: str = Field(default="other", description="online, in store, or other.")
+    personal_finance_category: PersonalFinanceCategory = Field(
+        default_factory=lambda: PersonalFinanceCategory(primary="OTHER", detailed="OTHER"),
+        description="ML-enriched category."
+    )
+    location: dict = Field(default_factory=dict, description="Location info: address, city, region, etc.")
+    logo_url: Optional[str] = Field(default=None, description="100x100 PNG merchant logo URL.")
+    website: Optional[str] = Field(default=None, description="Merchant website.")
 
 
-class PhoneNumber(BaseModel):
-    """Phone number associated with an identity."""
-    data: str = Field(..., description="Phone number string")
-    primary: bool = Field(default=False, description="Whether this is the primary number")
-    type: str = Field(default="mobile", description="Type: home, work, mobile, office, other")
-
-
-class Email(BaseModel):
-    """Email address associated with an identity."""
-    data: str = Field(..., description="Email address")
-    primary: bool = Field(default=False, description="Whether this is the primary email")
-    type: str = Field(default="primary", description="Type: primary, secondary, other")
-
-
-class AddressData(BaseModel):
-    """Physical address components."""
-    city: str = Field(default="", description="City")
-    region: str = Field(default="", description="State or region")
-    street: str = Field(default="", description="Street address")
-    postal_code: str = Field(default="", description="Postal code")
-    country: str = Field(default="US", description="Country code")
-
-
-class Address(BaseModel):
-    """Physical address with primary flag."""
-    data: AddressData = Field(default_factory=AddressData, description="Address data")
-    primary: bool = Field(default=False, description="Whether this is the primary address")
+class AuthNumbers(BaseModel):
+    """Bank account identification numbers for electronic transfers."""
+    ach: List[dict] = Field(default_factory=list, description="ACH routing+account numbers (US).")
+    eft: List[dict] = Field(default_factory=list, description="EFT numbers (Canada).")
+    international: List[dict] = Field(default_factory=list, description="IBAN + BIC/SWIFT (EU).")
+    bacs: List[dict] = Field(default_factory=list, description="Sort code + account (UK).")
 
 
 class IdentityOwner(BaseModel):
     """Account holder identity information."""
-    names: List[str] = Field(default_factory=list, description="Account holder names")
-    phone_numbers: List[PhoneNumber] = Field(default_factory=list, description="Phone numbers")
-    emails: List[Email] = Field(default_factory=list, description="Email addresses")
-    addresses: List[Address] = Field(default_factory=list, description="Physical addresses")
-
-
-class ItemStatus(BaseModel):
-    """Status information for an Item."""
-    transactions_last_successful_update: Optional[str] = Field(default=None, description="Last successful transaction update")
-    transactions_last_failed_update: Optional[str] = Field(default=None, description="Last failed transaction update")
+    names: List[str] = Field(default_factory=list, description="Account holder names.")
+    phone_numbers: List[dict] = Field(default_factory=list, description="Phone numbers: {data, primary, type}.")
+    emails: List[dict] = Field(default_factory=list, description="Emails: {data, primary, type}.")
+    addresses: List[dict] = Field(default_factory=list, description="Addresses: {data: {city, region, ...}, primary}.")
 
 
 class Item(BaseModel):
     """A user's login connection to a financial institution."""
-    item_id: str = Field(..., description="Unique identifier for the Item")
-    access_token: str = Field(..., description="Permanent token for product requests")
-    institution_id: Optional[str] = Field(default=None, description="Plaid institution ID")
-    institution_name: Optional[str] = Field(default=None, description="Human-readable institution name")
-    billed_products: List[str] = Field(default_factory=list, description="Products billed for this Item")
-    available_products: List[str] = Field(default_factory=list, description="Products available but not yet accessed")
-    products: List[str] = Field(default_factory=list, description="Products added to the Item")
-    update_type: str = Field(default="background", description="background or user_present_required")
-    webhook: Optional[str] = Field(default=None, description="Webhook URL")
-    error: Optional[Dict[str, Any]] = Field(default=None, description="Current error state (null if healthy)")
-    created_at: str = Field(..., description="ISO 8601 creation datetime")
-    consent_expiration_time: Optional[str] = Field(default=None, description="Consent expiration (EU/UK only)")
-    status: ItemStatus = Field(default_factory=ItemStatus, description="Sync and workflow status")
-    username: str = Field(default="user_good", description="Sandbox username used at creation")
-    institution_id_used: str = Field(default="ins_109508", description="Institution ID used at creation")
-    transactions_days_requested: int = Field(default=90, ge=1, le=730, description="Days of history originally requested")
+    item_id: str = Field(..., description="Plaid unique identifier for the Item.")
+    access_token: str = Field(..., description="Permanent token for product requests.")
+    institution_id: str = Field(..., description="Plaid institution ID (e.g., 'ins_109508').")
+    institution_name: str = Field(..., description="Human-readable institution name.")
+    billed_products: List[str] = Field(default_factory=list, description="Products billed for this Item.")
+    available_products: List[str] = Field(default_factory=list, description="Products available but not yet accessed.")
+    products: List[str] = Field(default_factory=list, description="Products added to the Item.")
+    update_type: str = Field(default="background", description="background or user_present_required.")
+    webhook: Optional[str] = Field(default=None, description="Webhook URL for notifications.")
+    error: Optional[dict] = Field(default=None, description="Current error state. Null if healthy.")
+    created_at: str = Field(..., description="ISO 8601 datetime when created.")
+    consent_expiration_time: Optional[str] = Field(default=None, description="ISO 8601 consent expiry (EU/UK).")
 
 
-class RecurringStream(BaseModel):
-    """A recurring transaction stream (subscription, regular income, etc.)."""
-    stream_id: str = Field(..., description="Unique identifier for the stream")
-    account_id: str = Field(..., description="Account the stream belongs to")
-    category: List[str] = Field(default_factory=list, description="Category hierarchy")
-    description: str = Field(..., description="Description of the recurring stream")
-    merchant_name: Optional[str] = Field(default=None, description="Merchant name")
-    first_date: str = Field(..., description="First detected date (YYYY-MM-DD)")
-    last_date: str = Field(..., description="Last detected date (YYYY-MM-DD)")
-    frequency: str = Field(default="MONTHLY", description="Frequency: WEEKLY, BIWEEKLY, MONTHLY, SEMI_MONTHLY, ANNUAL")
-    average_amount: float = Field(..., description="Average transaction amount")
-    average_iso_currency_code: str = Field(default="USD", description="Currency code")
-    is_active: bool = Field(default=True, description="Whether the stream is currently active")
-    last_amount: float = Field(..., description="Most recent transaction amount")
+class LinkToken(BaseModel):
+    """A temporary token to initialize a Plaid Link session."""
+    link_token: str = Field(..., description="Token to pass to Plaid Link.")
+    expiration: str = Field(..., description="ISO 8601 expiration (4 hours after creation).")
+    link_token_id: str = Field(..., description="Permanent ID of the link token.")
+    created_at: str = Field(..., description="ISO 8601 creation time.")
+
+
+# ---------------------------------------------------------------------------
+# Main state model
+# ---------------------------------------------------------------------------
+
+# Sandbox institution reference data
+SANDBOX_INSTITUTIONS = {
+    "ins_109508": {"name": "First Platypus Bank", "available": True},
+    "ins_130016": {"name": "First Platypus Balance Bank", "available": True},
+    "ins_109509": {"name": "First Gingham Credit Union", "available": True},
+    "ins_109510": {"name": "Tattersall Federal Credit Union", "available": True},
+    "ins_109511": {"name": "Tartan Bank", "available": True},
+    "ins_109512": {"name": "Houndstooth Bank", "available": True},
+    "ins_135858": {"name": "Windowpane Bank", "available": True},
+    "ins_127287": {"name": "Platypus OAuth Bank", "available": True},
+    "ins_117650": {"name": "Royal Bank of Plaid", "available": True},
+    "ins_132361": {"name": "Unhealthy Platypus Bank - Down", "available": False},
+}
+
+# Default account data for the standard institution+user combination
+DEFAULT_INS_109508_ACCOUNTS = [
+    {
+        "name": "Plaid Checking",
+        "official_name": "Plaid Interest Checking",
+        "type": "depository",
+        "subtype": "checking",
+        "mask": "9606",
+        "balance_available": 100.0,
+        "balance_current": 110.0,
+        "balance_limit": None,
+    },
+    {
+        "name": "Plaid Saving",
+        "official_name": "Plaid Standard Savings",
+        "type": "depository",
+        "subtype": "savings",
+        "mask": "1111",
+        "balance_available": 200.0,
+        "balance_current": 210.0,
+        "balance_limit": None,
+    },
+    {
+        "name": "Plaid Credit Card",
+        "official_name": "Plaid Platinum Credit Card",
+        "type": "credit",
+        "subtype": "credit card",
+        "mask": "4444",
+        "balance_available": 500.0,
+        "balance_current": 500.0,
+        "balance_limit": 2000.0,
+    },
+]
+
+# Merchant templates for transaction generation
+MERCHANT_TEMPLATES = [
+    ("Amazon", "SHOPPING", "SHOPPING_ELECTRONICS", "online", 45.00, 120.00,
+     "https://www.amazon.com", "https://logo.plaid.com/amazon.png"),
+    ("Starbucks", "FOOD_AND_DRINK", "FOOD_AND_DRINK_COFFEE", "in store", 4.50, 12.00,
+     "https://www.starbucks.com", "https://logo.plaid.com/starbucks.png"),
+    ("Uber", "TRANSPORTATION", "TRANSPORTATION_RIDE_SHARE", "online", 8.00, 35.00,
+     "https://www.uber.com", "https://logo.plaid.com/uber.png"),
+    ("Netflix", "ENTERTAINMENT", "ENTERTAINMENT_TV_STREAMING", "online", 15.99, 15.99,
+     "https://www.netflix.com", "https://logo.plaid.com/netflix.png"),
+    ("Whole Foods", "FOOD_AND_DRINK", "FOOD_AND_DRINK_GROCERIES", "in store", 35.00, 120.00,
+     "https://www.wholefoods.com", "https://logo.plaid.com/wholefoods.png"),
+    ("Shell Gas", "TRANSPORTATION", "TRANSPORTATION_GAS", "in store", 35.00, 65.00,
+     "https://www.shell.com", "https://logo.plaid.com/shell.png"),
+    ("Target", "SHOPPING", "SHOPPING_CLOTHING", "in store", 25.00, 80.00,
+     "https://www.target.com", "https://logo.plaid.com/target.png"),
+    ("Apple.com", "SHOPPING", "SHOPPING_ELECTRONICS", "online", 9.99, 150.00,
+     "https://www.apple.com", "https://logo.plaid.com/apple.png"),
+    ("McDonald's", "FOOD_AND_DRINK", "FOOD_AND_DRINK_FAST_FOOD", "in store", 8.00, 18.00,
+     "https://www.mcdonalds.com", "https://logo.plaid.com/mcdonalds.png"),
+    ("Comcast", "UTILITIES", "UTILITIES_INTERNET", "online", 79.99, 79.99,
+     "https://www.comcast.com", "https://logo.plaid.com/comcast.png"),
+    ("CVS Pharmacy", "HEALTHCARE", "HEALTHCARE_PHARMACY", "in store", 5.00, 40.00,
+     "https://www.cvs.com", "https://logo.plaid.com/cvs.png"),
+    ("Planet Fitness", "PERSONAL_CARE", "PERSONAL_CARE_GROOMING", "in store", 10.00, 10.00,
+     "https://www.planetfitness.com", "https://logo.plaid.com/planetfitness.png"),
+    ("Delta Airlines", "TRAVEL", "TRAVEL_FLIGHTS", "online", 250.00, 600.00,
+     "https://www.delta.com", "https://logo.plaid.com/delta.png"),
+    ("HBO Max", "ENTERTAINMENT", "ENTERTAINMENT_TV_STREAMING", "online", 14.99, 14.99,
+     "https://www.hbomax.com", "https://logo.plaid.com/hbomax.png"),
+    ("DoorDash", "FOOD_AND_DRINK", "FOOD_AND_DRINK_RESTAURANT", "online", 15.00, 45.00,
+     "https://www.doordash.com", "https://logo.plaid.com/doordash.png"),
+    ("Walmart", "SHOPPING", "SHOPPING_PETS", "in store", 30.00, 100.00,
+     "https://www.walmart.com", "https://logo.plaid.com/walmart.png"),
+    ("Spotify", "ENTERTAINMENT", "ENTERTAINMENT_MUSIC", "online", 9.99, 9.99,
+     "https://www.spotify.com", "https://logo.plaid.com/spotify.png"),
+    ("Home Depot", "HOME", "HOME_IMPROVEMENT", "in store", 15.00, 200.00,
+     "https://www.homedepot.com", "https://logo.plaid.com/homedepot.png"),
+    ("Direct Deposit - Employer", "INCOME", "INCOME_SALARY", "other", 2000.00, 2000.00,
+     None, None),
+    ("Venmo Payment", "TRANSFER_IN", "TRANSFER_IN_CASH", "online", 25.00, 100.00,
+     "https://www.venmo.com", "https://logo.plaid.com/venmo.png"),
+]
 
 
 class PlaidScenario(BaseModel):
-    """Top-level scenario model holding the complete Plaid state."""
-    current_time: str = Field(default="2024-01-01T00:00:00Z", description="Current time as ISO-8601 string")
-    next_item_counter: int = Field(default=1, ge=1, description="Counter for generating item IDs")
-    next_account_counter: int = Field(default=1, ge=1, description="Counter for generating account IDs")
-    next_transaction_counter: int = Field(default=1, ge=1, description="Counter for generating transaction IDs")
-    request_counter: int = Field(default=0, ge=0, description="Counter for generating request IDs")
+    """Top-level scenario model holding the full Plaid sandbox state."""
+    current_time: str = Field(default="2024-01-01T00:00:00Z",
+                              description="Current sandbox time (ISO 8601).")
+    counter: int = Field(default=1, description="Auto-increment counter for IDs.")
 
-    items: Dict[str, Item] = Field(default_factory=dict, description="Current Items keyed by access_token")
-    invalidated_tokens: List[str] = Field(default_factory=list, description="Invalidated (removed/rotated) tokens")
+    # Item store — keyed by access_token
+    items: Dict[str, Item] = Field(default_factory=dict,
+                                   description="Items keyed by access_token.")
+    item_id_to_token: Dict[str, str] = Field(default_factory=dict,
+                                              description="item_id -> access_token mapping.")
+    removed_tokens: Set[str] = Field(default_factory=set,
+                                      description="Set of invalidated access_tokens.")
 
-    # Account storage: item_id -> list of Account
-    accounts_by_item: Dict[str, List[Account]] = Field(default_factory=dict,
-                                                       description="Accounts per Item (by item_id)")
-    # Transaction storage: item_id -> list of Transaction
-    transactions_by_item: Dict[str, List[Transaction]] = Field(default_factory=dict,
-                                                               description="Transactions per Item (by item_id)")
-    sync_version_by_item: Dict[str, int] = Field(default_factory=dict,
-                                                 description="Current sync version per Item")
-    transaction_added_version: Dict[str, int] = Field(default_factory=dict,
-                                                      description="transaction_id -> version when added")
-    transaction_modified_version: Dict[str, int] = Field(default_factory=dict,
-                                                         description="transaction_id -> version when last modified")
-    removed_transactions: List[Dict[str, Any]] = Field(default_factory=list,
-                                                       description="Removed transaction records [{transaction_id, item_id, version}]")
+    # Per-item stores
+    accounts_store: Dict[str, List[Account]] = Field(default_factory=dict,
+                                                      description="item_id -> list of Account.")
+    auth_numbers_store: Dict[str, AuthNumbers] = Field(default_factory=dict,
+                                                        description="item_id -> AuthNumbers.")
+    identity_store: Dict[str, Dict[str, List[IdentityOwner]]] = Field(
+        default_factory=dict,
+        description="item_id -> {account_id: [IdentityOwner]}."
+    )
+    transactions_store: Dict[str, List[Transaction]] = Field(
+        default_factory=dict,
+        description="item_id -> list of Transaction."
+    )
+    # Transaction sync state: item_id -> {cursor_str: {version, offset}}
+    transaction_versions: Dict[str, int] = Field(default_factory=dict,
+                                                  description="item_id -> current data version.")
+    transaction_cursors: Dict[str, Dict[str, dict]] = Field(
+        default_factory=dict,
+        description="item_id -> {cursor: {version, offset}}"
+    )
+    # Track items that have been forced into login-required
+    login_required_items: Set[str] = Field(default_factory=set,
+                                            description="item_ids forced into ITEM_LOGIN_REQUIRED.")
 
-    pending_refresh: Dict[str, bool] = Field(default_factory=dict,
-                                             description="access_token -> pending refresh flag")
-
-    # Identity data keyed by (item_id, account_id) stored as dict "item_id:account_id" -> IdentityOwner
-    identity_data: Dict[str, IdentityOwner] = Field(default_factory=dict,
-                                                    description="Identity data per account")
-
-    # Recurring streams data per Item
-    recurring_streams_data: Dict[str, List[RecurringStream]] = Field(default_factory=dict,
-                                                                     description="Recurring streams per Item (by item_id)")
-
+    # Link tokens
+    link_tokens: Dict[str, LinkToken] = Field(default_factory=dict,
+                                               description="link_token_id -> LinkToken.")
 
 DATABASE_SCHEMA = [
-    ACHNumber, EFTNumber, InternationalNumber, BacsNumber,
-    AccountBalance, Account, PersonalFinanceCategory,
-    TransactionLocation, PaymentMeta, Counterparty, Transaction,
-    PhoneNumber, Email, AddressData, Address, IdentityOwner,
-    ItemStatus, Item, RecurringStream,
+    AccountBalance, PersonalFinanceCategory, Transaction,
+    Account, AuthNumbers, IdentityOwner, Item, LinkToken,
     PlaidScenario,
 ]
 
 
 # ---------------------------------------------------------------------------
-# Environment class
+# Utility helpers (deterministic, no random / hash / clock)
+# ---------------------------------------------------------------------------
+
+def _parse_date(date_str: str) -> tuple:
+    """Parse YYYY-MM-DD from an ISO date or datetime string into a (y,m,d) tuple."""
+    day_part = date_str.split('T')[0]
+    parts = day_part.split('-')
+    return (int(parts[0]), int(parts[1]), int(parts[2]))
+
+
+def _days_between(later: str, earlier: str) -> int:
+    """Approximate days between two ISO date strings (day-level granularity)."""
+    ly, lm, ld = _parse_date(later)
+    ey, em, ed = _parse_date(earlier)
+    return (ly - ey) * 365 + (lm - em) * 30 + (ld - ed)
+
+
+def _format_iso_date(year: int, month: int, day: int) -> str:
+    """Format a date tuple as YYYY-MM-DD."""
+    return f"{year:04d}-{month:02d}-{day:02d}"
+
+
+def _advance_days(date_str: str, days: int) -> str:
+    """Return a new date string advanced by `days` (forward or backward) using proper calendar arithmetic."""
+    from datetime import datetime, timedelta
+    y, m, d = _parse_date(date_str)
+    dt = datetime(y, m, d) + timedelta(days=days)
+    return f"{dt.year:04d}-{dt.month:02d}-{dt.day:02d}"
+
+
+def _item_has_login_required(config: PlaidScenario, item_id: str) -> bool:
+    """Check if an item is in ITEM_LOGIN_REQUIRED state."""
+    if item_id in config.login_required_items:
+        return True
+    # 30-day auto rule in sandbox
+    item = config.items.get(config.item_id_to_token.get(item_id, ""))
+    if item is None:
+        return False
+    days_existed = _days_between(config.current_time, item.created_at)
+    if days_existed >= 30:
+        return True
+    return False
+
+
+def _check_item_available(config: PlaidScenario, access_token: str) -> Optional[str]:
+    """Validate access_token, return error code or None if OK."""
+    if not access_token or not isinstance(access_token, str) or access_token.strip() == "":
+        return "ITEM_NOT_FOUND"
+    if access_token in config.removed_tokens:
+        return "ITEM_NOT_FOUND"
+    if access_token not in config.items:
+        return "ITEM_NOT_FOUND"
+    item = config.items[access_token]
+    if _item_has_login_required(config, item.item_id):
+        return "ITEM_LOGIN_REQUIRED"
+    return None
+
+
+def _request_id(config: PlaidScenario) -> str:
+    """Generate a deterministic request_id."""
+    rid = f"request_{config.counter:06d}"
+    config.counter += 1
+    return rid
+
+
+def _next_item_id(config: PlaidScenario) -> str:
+    iid = f"item_sandbox_{config.counter:08d}"
+    config.counter += 1
+    return iid
+
+
+def _next_access_token(config: PlaidScenario) -> str:
+    tok = f"access-sandbox-{config.counter:032x}"
+    config.counter += 1
+    return tok
+
+
+def _next_link_token(config: PlaidScenario) -> str:
+    tok = f"link-sandbox-{config.counter:032x}"
+    config.counter += 1
+    return tok
+
+
+def _next_link_token_id(config: PlaidScenario) -> str:
+    lid = f"link_id_{config.counter:08d}"
+    config.counter += 1
+    return lid
+
+
+def _next_txn_id(config: PlaidScenario, item_id: str) -> str:
+    tid = f"txn_{item_id}_{config.counter:012d}"
+    config.counter += 1
+    return tid
+
+
+def _next_account_id(config: PlaidScenario, item_id: str, idx: int) -> str:
+    return f"acc_{item_id}_{idx:04d}"
+
+
+def _build_default_accounts(config: PlaidScenario, item_id: str,
+                             username: str, password: str,
+                             institution_id: str) -> list:
+    """Generate accounts for a given institution + username."""
+    if username == "user_custom":
+        # Custom accounts are handled separately via the password JSON
+        return []
+
+    # Use the default account templates for ins_109508
+    if institution_id == "ins_109508":
+        templates = DEFAULT_INS_109508_ACCOUNTS
+    else:
+        # Generic accounts for other institutions
+        templates = [
+            {
+                "name": "Plaid Checking",
+                "official_name": None,
+                "type": "depository",
+                "subtype": "checking",
+                "mask": "0001",
+                "balance_available": 500.0,
+                "balance_current": 550.0,
+                "balance_limit": None,
+            },
+            {
+                "name": "Plaid Savings",
+                "official_name": None,
+                "type": "depository",
+                "subtype": "savings",
+                "mask": "0002",
+                "balance_available": 1000.0,
+                "balance_current": 1050.0,
+                "balance_limit": None,
+            },
+        ]
+        # Add a credit card for some persona users
+        if username in ("user_yuppie", "user_credit_profile_good", "user_credit_profile_excellent"):
+            templates.append({
+                "name": "Plaid Credit Card",
+                "official_name": None,
+                "type": "credit",
+                "subtype": "credit card",
+                "mask": "0003",
+                "balance_available": 200.0,
+                "balance_current": 200.0,
+                "balance_limit": 5000.0,
+            })
+
+    accounts = []
+    for idx, tmpl in enumerate(templates):
+        aid = _next_account_id(config, item_id, idx)
+        balances = AccountBalance(
+            available=tmpl["balance_available"],
+            current=tmpl["balance_current"],
+            limit=tmpl["balance_limit"],
+            iso_currency_code="USD",
+        )
+        acc = Account(
+            account_id=aid,
+            name=tmpl["name"],
+            official_name=tmpl.get("official_name"),
+            type=tmpl["type"],
+            subtype=tmpl["subtype"],
+            mask=tmpl["mask"],
+            balances=balances,
+        )
+        accounts.append(acc)
+    return accounts
+
+
+def _build_auth_numbers(config: PlaidScenario, item_id: str,
+                         accounts: List[Account]) -> AuthNumbers:
+    """Build ACH numbers for depository accounts in the item."""
+    ach_list = []
+    for acc in accounts:
+        if acc.type == "depository":
+            # Derive ACH account number from account mask
+            ach_account = f"990000{acc.mask}" if acc.mask else None
+            ach_list.append({
+                "account_id": acc.account_id,
+                "account": ach_account,
+                "routing": "011401533",
+                "wire_routing": "011401533",
+                "is_tokenized_account_number": False,
+            })
+    return AuthNumbers(ach=ach_list)
+
+
+def _build_identity_owners(config: PlaidScenario, item_id: str,
+                            accounts: List[Account],
+                            username: str) -> Dict[str, List[IdentityOwner]]:
+    """Build identity owner data for each account."""
+    result = {}
+    for acc in accounts:
+        owners = [
+            IdentityOwner(
+                names=["John A. Doe"] if username != "user_small_business" else ["Jane B. Smith"],
+                phone_numbers=[
+                    {"data": "+1 555 123 4567", "primary": True, "type": "mobile"},
+                ],
+                emails=[
+                    {"data": "john.doe@example.com" if username != "user_small_business"
+                     else "jane.smith@example.com",
+                     "primary": True, "type": "primary"},
+                ],
+                addresses=[
+                    {
+                        "data": {
+                            "city": "San Francisco",
+                            "region": "CA",
+                            "street": "123 Main Street",
+                            "postal_code": "94105",
+                            "country": "US",
+                        },
+                        "primary": True,
+                    }
+                ],
+            )
+        ]
+        result[acc.account_id] = owners
+    return result
+
+
+def _generate_transactions(config: PlaidScenario, item_id: str,
+                            accounts: List[Account],
+                            days_requested: int,
+                            username: str) -> List[Transaction]:
+    """Generate deterministic transaction history."""
+    if days_requested < 1 or days_requested > 730:
+        return []
+
+    transactions = []
+    creation_date_str = config.current_time.split('T')[0]
+
+    # Pick which checking account to assign most transactions to
+    checking_accounts = [a for a in accounts if a.type == "depository" and a.subtype == "checking"]
+    savings_accounts = [a for a in accounts if a.type == "depository" and a.subtype == "savings"]
+    credit_accounts = [a for a in accounts if a.type == "credit"]
+
+    checking_id = checking_accounts[0].account_id if checking_accounts else None
+    savings_id = savings_accounts[0].account_id if savings_accounts else None
+    credit_id = credit_accounts[0].account_id if credit_accounts else None
+
+    if not checking_id:
+        return transactions
+
+    # Seed for deterministic but varying data
+    seed = sum(ord(c) for c in item_id)
+
+    for day_offset in range(days_requested - 1, -1, -1):
+        day_date = _advance_days(creation_date_str, -day_offset)
+
+        # Number of transactions varies by day (deterministic from seed+day)
+        day_seed = seed + day_offset
+        num_txns = 1 + (day_seed % 3)  # 1-3 transactions per day
+
+        for t in range(num_txns):
+            merch_idx = (day_seed + t * 7) % len(MERCHANT_TEMPLATES)
+            merch = MERCHANT_TEMPLATES[merch_idx]
+            name, prim_cat, det_cat, channel, min_amt, max_amt, merch_website, merch_logo_url = merch
+
+            # Vary amount deterministically
+            amount = min_amt + ((seed + day_offset * 3 + t * 11) % int((max_amt - min_amt) * 100 + 1)) / 100.0
+            # Round to 2 decimals
+            amount = round(amount, 2)
+
+            # Income goes to checking; most purchases from checking
+            if name == "Direct Deposit - Employer":
+                assigned_account = checking_id
+                amount = -amount  # negative = money in
+            elif name == "Venmo Payment":
+                assigned_account = checking_id
+            elif name in ("Amazon", "Apple.com") and day_seed % 3 == 0 and credit_id:
+                assigned_account = credit_id
+            elif name in ("Netflix", "HBO Max", "Spotify") and credit_id and day_seed % 2 == 0:
+                assigned_account = credit_id
+            else:
+                assigned_account = checking_id
+
+            # Build the personal finance category
+            pfc = PersonalFinanceCategory(
+                primary=prim_cat,
+                detailed=det_cat,
+                confidence_level="VERY_HIGH",
+            )
+
+            txn_id = _next_txn_id(config, item_id)
+            txn = Transaction(
+                transaction_id=txn_id,
+                account_id=assigned_account,
+                amount=amount,
+                iso_currency_code="USD",
+                date=day_date,
+                authorized_date=_advance_days(day_date, -1) if day_seed % 5 != 0 else None,
+                name=name,
+                merchant_name=name,
+                pending=False,
+                payment_channel=channel,
+                personal_finance_category=pfc,
+                location={"city": "San Francisco", "region": "CA", "country": "US"},
+                website=merch_website,
+                logo_url=merch_logo_url,
+            )
+            transactions.append(txn)
+
+    # Sort by date ascending
+    transactions.sort(key=lambda t: (t.date, t.transaction_id))
+    return transactions
+
+
+# ---------------------------------------------------------------------------
+# Environment Class
 # ---------------------------------------------------------------------------
 
 class Plaid:
-    """Plaid Financial Data Aggregation Environment (sandbox)."""
+    """Plaid Financial Data Aggregation Environment (Sandbox)."""
 
     def __init__(self, config: dict):
         self.config = PlaidScenario(**config)
 
-    # ── helpers ──────────────────────────────────────────────────────────
+    # ---- Internal helpers ----
 
-    def _next_item_id(self) -> str:
-        c = self.config.next_item_counter
-        self.config.next_item_counter += 1
-        return f"item_id_{c}"
+    def _validate_token(self, access_token: str) -> Optional[str]:
+        """Check if access_token is valid; return error code or None."""
+        error = _check_item_available(self.config, access_token)
+        if error:
+            return error
+        return None
 
-    def _next_access_token(self) -> str:
-        c = self.config.next_item_counter - 1  # already incremented
-        return f"access-sandbox-{c}"
-
-    def _next_account_id(self) -> str:
-        c = self.config.next_account_counter
-        self.config.next_account_counter += 1
-        return f"account_id_{c}"
-
-    def _next_transaction_id(self) -> str:
-        c = self.config.next_transaction_counter
-        self.config.next_transaction_counter += 1
-        return f"transaction_id_{c}"
-
-    def _next_request_id(self) -> str:
-        c = self.config.request_counter
-        self.config.request_counter += 1
-        return f"request_id_{c}"
-
-    def _get_item_by_token(self, access_token: str) -> Optional[Item]:
-        """Return the Item for a valid (non-invalidated) access_token, or None."""
-        if access_token in self.config.invalidated_tokens:
-            return None
-        return self.config.items.get(access_token)
-
-    def _assert_item_healthy(self, access_token: str, required_product: Optional[str] = None) -> Optional[Item]:
-        """Validate token exists, item not removed, no error, product enabled. Returns the Item or None on error."""
-        item = self._get_item_by_token(access_token)
-        if item is None:
-            return None
-        if item.error is not None:
-            return None
-        if required_product and required_product not in item.products:
-            return None
-        return item
-
-    def _health_error(self, access_token: str, required_product: Optional[str] = None) -> dict:
-        """Return the appropriate error dict for an unhealthy Item."""
-        if access_token in self.config.invalidated_tokens:
-            return self._make_api_error("ITEM_NOT_FOUND", "ITEM_NOT_FOUND",
-                                        "This Item has been removed")
+    def _check_product(self, access_token: str, product: str) -> Optional[str]:
+        """Check if a product is enabled for the item."""
         item = self.config.items.get(access_token)
         if item is None:
-            return self._make_api_error("ITEM_NOT_FOUND", "ITEM_NOT_FOUND",
-                                        "No Item found for the given access_token")
-        if item.error is not None:
-            err = item.error
-            return self._make_api_error(err.get("error_type", "ITEM_ERROR"),
-                                        err.get("error_code", "UNKNOWN"),
-                                        err.get("error_message", "Item has an error"))
-        if required_product and required_product not in item.products:
-            return self._make_api_error("PRODUCT_NOT_READY", "PRODUCT_NOT_READY",
-                                        f"The '{required_product}' product is not enabled on this Item")
-        return self._make_api_error("ITEM_NOT_FOUND", "ITEM_NOT_FOUND",
-                                    "Unknown error")
+            return "ITEM_NOT_FOUND"
+        if product not in item.products:
+            return "PRODUCT_NOT_READY"
+        # Also check login required
+        if _item_has_login_required(self.config, item.item_id):
+            return "ITEM_LOGIN_REQUIRED"
+        return None
 
-    def _make_api_error(self, error_type: str, error_code: str, message: str) -> Dict[str, Any]:
-        return {
-            "error_type": error_type,
-            "error_code": error_code,
-            "error_message": message,
-            "request_id": self._next_request_id(),
-        }
+    def _check_login_required(self, item_id: str) -> bool:
+        """Check if an item is in login-required state (for tools that should fail)."""
+        if item_id in self.config.login_required_items:
+            return True
+        item_token = self.config.item_id_to_token.get(item_id)
+        if item_token is None:
+            return False
+        item = self.config.items.get(item_token)
+        if item is None:
+            return False
+        days = _days_between(self.config.current_time, item.created_at)
+        return days >= 30
 
-    def _generate_transactions(self, item: Item) -> None:
-        """Generate and store default transactions for a newly created Item."""
-        templates = DEFAULT_TRANSACTION_TEMPLATES
-        accounts = self._accounts_for_item(item)
-
-        # Map account names to IDs
-        name_to_account_id: Dict[str, str] = {}
-        for acct in accounts:
-            name_to_account_id[acct.name] = acct.account_id
-
-        # Default: checking account gets all transactions, credit card gets a subset
-        checking_account_id = None
-        credit_account_id = None
-        for acct in accounts:
-            if acct.subtype == "checking" and acct.type == "depository":
-                checking_account_id = acct.account_id
-            elif acct.subtype == "credit card" and acct.type == "credit":
-                credit_account_id = acct.account_id
-
-        if not checking_account_id:
-            # Fallback to first account
-            checking_account_id = accounts[0].account_id if accounts else "unknown"
-
-        transactions: List[Transaction] = []
-        days_requested = item.transactions_days_requested
-
-        # Parse current_time to get a base date
-        base_date = self.config.current_time[:10]  # YYYY-MM-DD
-
-        try:
-            base_dt = datetime.date.fromisoformat(base_date)
-        except (ValueError, TypeError):
-            base_dt = datetime.date(2024, 1, 1)
-
-        # Create transactions from templates
-        for i, tpl in enumerate(templates):
-            days_ago = tpl.get("days_ago", i + 1)
-            if days_ago > days_requested:
-                continue
-            tx_date = base_dt - datetime.timedelta(days=days_ago)
-            tx_date_str = tx_date.isoformat()
-
-            # Determine which account
-            amt = tpl["amount"]
-            if amt > 0 and credit_account_id and days_ago % 3 == 0:
-                # Some purchases go on credit card
-                acct_id = credit_account_id
-            else:
-                acct_id = checking_account_id
-
-            tx_id = self._next_transaction_id()
-
-            category = PersonalFinanceCategory(
-                primary=tpl["category_primary"],
-                detailed=tpl["category_detailed"],
-                confidence_level="VERY_HIGH",
-            )
-
-            # Build counterparties
-            counterparties_list = []
-            merchant = tpl.get("merchant_name")
-            if merchant:
-                counterparties_list.append(
-                    Counterparty(name=merchant, type="merchant")
-                )
-
-            tx = Transaction(
-                transaction_id=tx_id,
-                account_id=acct_id,
-                amount=amt,
-                iso_currency_code="USD",
-                date=tx_date_str,
-                authorized_date=tx_date_str,
-                name=tpl["name"],
-                merchant_name=merchant,
-                payment_channel=tpl["payment_channel"],
-                personal_finance_category=category,
-                counterparties=counterparties_list,
-            )
-            transactions.append(tx)
-
-        # Store
-        item_id = item.item_id
-        self.config.transactions_by_item[item_id] = transactions
-
-        # Set sync version
-        version = len(transactions)
-        self.config.sync_version_by_item[item_id] = version
-        for tx in transactions:
-            self.config.transaction_added_version[tx.transaction_id] = tx.transaction_id  # use order
-
-        # Actually, let me assign versions properly (1-indexed)
-        self.config.sync_version_by_item[item_id] = version
-        for idx, tx in enumerate(transactions):
-            self.config.transaction_added_version[tx.transaction_id] = idx + 1
-
-        # Generate recurring streams
-        self._generate_recurring_streams(item)
-
-    def _generate_recurring_streams(self, item: Item) -> None:
-        """Generate default recurring transaction streams."""
-        accounts = self._accounts_for_item(item)
-        checking_id = None
-        for acct in accounts:
-            if acct.subtype == "checking" and acct.type == "depository":
-                checking_id = acct.account_id
-                break
-        if not checking_id and accounts:
-            checking_id = accounts[0].account_id
-        if not checking_id:
+    def _update_item_error(self, item_id: str):
+        """Update the item's error field based on login-required state."""
+        item_token = self.config.item_id_to_token.get(item_id)
+        if item_token is None:
             return
+        item = self.config.items.get(item_token)
+        if item is None:
+            return
+        if self._check_login_required(item_id):
+            item.error = {
+                "error_type": "ITEM_LOGIN_REQUIRED",
+                "error_code": "ITEM_LOGIN_REQUIRED",
+                "error_message": "the login details of this item have changed or are no longer valid",
+            }
+        else:
+            item.error = None
 
-        item_id = item.item_id
-        streams: List[RecurringStream] = [
-            RecurringStream(
-                stream_id=f"stream_{item_id}_1",
-                account_id=checking_id,
-                category=["INCOME", "INCOME_SALARY"],
-                description="Payroll deposit from Employer Inc",
-                merchant_name="Employer Inc",
-                first_date="2023-10-01",
-                last_date="2023-12-25",
-                frequency="BIWEEKLY",
-                average_amount=-2500.00,
-                average_iso_currency_code="USD",
-                is_active=True,
-                last_amount=-2500.00,
-            ),
-            RecurringStream(
-                stream_id=f"stream_{item_id}_2",
-                account_id=checking_id,
-                category=["ENTERTAINMENT", "ENTERTAINMENT_TV_STREAMING"],
-                description="Netflix subscription",
-                merchant_name="Netflix",
-                first_date="2023-01-15",
-                last_date="2023-12-24",
-                frequency="MONTHLY",
-                average_amount=15.99,
-                average_iso_currency_code="USD",
-                is_active=True,
-                last_amount=15.99,
-            ),
-            RecurringStream(
-                stream_id=f"stream_{item_id}_3",
-                account_id=checking_id,
-                category=["UTILITIES", "UTILITIES_ELECTRIC"],
-                description="PG&E electric bill",
-                merchant_name="PG&E",
-                first_date="2023-01-05",
-                last_date="2023-12-05",
-                frequency="MONTHLY",
-                average_amount=65.00,
-                average_iso_currency_code="USD",
-                is_active=True,
-                last_amount=65.00,
-            ),
-            RecurringStream(
-                stream_id=f"stream_{item_id}_4",
-                account_id=checking_id,
-                category=["HOME", "HOME_RENT"],
-                description="Monthly rent payment",
-                merchant_name="Landlord Properties",
-                first_date="2023-01-01",
-                last_date="2023-12-01",
-                frequency="MONTHLY",
-                average_amount=2200.00,
-                average_iso_currency_code="USD",
-                is_active=True,
-                last_amount=2200.00,
-            ),
-        ]
-        self.config.recurring_streams_data[item_id] = streams
-
-    def _accounts_for_item(self, item: Item) -> List[Account]:
-        """Get all accounts for an Item."""
-        return self.config.accounts_by_item.get(item.item_id, [])
-
-    def _set_accounts_for_item(self, item: Item, accounts: List[Account]) -> None:
-        """Store accounts for an Item."""
-        self.config.accounts_by_item[item.item_id] = accounts
-
-    def _create_default_accounts(self, item: Item) -> List[Account]:
-        """Create default accounts for a newly created Item based on institution and username."""
-        inst_id = item.institution_id_used
-        username = item.username
-
-        # Try to get account definitions
-        acct_defs = DEFAULT_ACCOUNT_DEFS.get(inst_id, {}).get(username, [])
-        if not acct_defs:
-            # Fallback: create a generic checking account
-            acct_defs = [
-                {
-                    "name": "Default Checking",
-                    "official_name": "Default Checking",
-                    "type": "depository",
-                    "subtype": "checking",
-                    "mask": "0000",
-                    "available": 500.0,
-                    "current": 525.0,
-                    "limit": None,
-                    "iso_currency_code": "USD",
-                },
-            ]
-
-        accounts: List[Account] = []
-        for defn in acct_defs:
-            acct_id = self._next_account_id()
-            bal = AccountBalance(
-                available=defn.get("available"),
-                current=defn.get("current"),
-                limit=defn.get("limit"),
-                iso_currency_code=defn.get("iso_currency_code", "USD"),
-            )
-            acct = Account(
-                account_id=acct_id,
-                name=defn["name"],
-                official_name=defn.get("official_name"),
-                type=defn["type"],
-                subtype=defn["subtype"],
-                mask=defn.get("mask"),
-                balances=bal,
-            )
-            accounts.append(acct)
-
-        self._set_accounts_for_item(item, accounts)
-
-        # Set up identity data
-        identity_info = DEFAULT_IDENTITY.get(inst_id, {}).get(username, {})
-        if identity_info:
-            for acct in accounts:
-                key = f"{item.item_id}:{acct.account_id}"
-                owner = IdentityOwner(
-                    names=identity_info.get("names", ["Unknown"]),
-                    phone_numbers=[
-                        PhoneNumber(**pn) for pn in identity_info.get("phone_numbers", [])
-                    ],
-                    emails=[
-                        Email(**em) for em in identity_info.get("emails", [])
-                    ],
-                    addresses=[
-                        Address(**addr) for addr in identity_info.get("addresses", [])
-                    ],
-                )
-                self.config.identity_data[key] = owner
-
-        return accounts
-
-    def _get_auth_numbers(self, item: Item, account_ids: Optional[List[str]] = None) -> Dict[str, Any]:
-        """Get auth numbers for an Item's accounts."""
-        accounts = self._accounts_for_item(item)
-        filtered = [a for a in accounts if account_ids is None or a.account_id in account_ids]
-
-        ach_list: List[ACHNumber] = []
-        eft_list: List[EFTNumber] = []
-        international_list: List[InternationalNumber] = []
-        bacs_list: List[BacsNumber] = []
-
-        inst_id = item.institution_id_used
-        username = item.username
-        ach_map = DEFAULT_ACH_NUMBERS.get(inst_id, {}).get(username, {})
-
-        for acct in filtered:
-            if acct.type == "depository":
-                # ACH numbers
-                ach_data = ach_map.get(acct.name)
-                if ach_data:
-                    ach_list.append(ACHNumber(
-                        account_id=acct.account_id,
-                        account=ach_data["account"],
-                        routing=ach_data["routing"],
-                        wire_routing=ach_data.get("wire_routing"),
-                    ))
-                else:
-                    # Generate deterministic ACH numbers
-                    ach_list.append(ACHNumber(
-                        account_id=acct.account_id,
-                        account=f"99{acct.mask or '0000'}",
-                        routing="011401533",
-                        wire_routing="011401533",
-                    ))
-
-                # EFT numbers (Canada) - generate placeholder
-                eft_list.append(EFTNumber(
-                    account_id=acct.account_id,
-                    account=f"EFT{acct.mask or '0000'}",
-                    institution="004",
-                    branch="12345",
-                ))
-
-                # International numbers (EU)
-                international_list.append(InternationalNumber(
-                    account_id=acct.account_id,
-                    iban=f"GB00{acct.mask or '0000'}12345678901234",
-                    bic="BOFAGB2B",
-                ))
-
-                # BACS numbers (UK)
-                bacs_list.append(BacsNumber(
-                    account_id=acct.account_id,
-                    account=f"99{acct.mask or '0000'}",
-                    sort_code="12-34-56",
-                ))
-
-        return {
-            "ach": [n.model_dump() for n in ach_list],
-            "eft": [n.model_dump() for n in eft_list],
-            "international": [n.model_dump() for n in international_list],
-            "bacs": [n.model_dump() for n in bacs_list],
-        }
-
-    # ── Tools ────────────────────────────────────────────────────────────
+    # ---- Tool methods ----
 
     @tool
-    def item_create(
-        self,
-        institution_id: str = "ins_109508",
-        initial_products: Optional[List[str]] = None,
-        username: str = "user_good",
-        password: str = "pass_good",
-        transactions_days_requested: int = 90,
-    ) -> dict:
-        """Create a new Sandbox Item by generating and exchanging a public_token.
-
-        Combines the two-step sandbox flow (public_token create + exchange)
-        into one atomic call.
+    def item_create(self, institution_id: str = "ins_109508",
+                     initial_products: list = None,
+                     username: str = "user_good",
+                     password: str = "pass_good",
+                     transactions_days_requested: int = 90) -> dict:
+        """Create a new Sandbox Item (public_token + exchange combined).
 
         Args:
-            institution_id: Sandbox institution ID (e.g. 'ins_109508').
-            initial_products: Products to enable (default ['transactions','auth','identity']).
-            username: Sandbox test username.
-            password: Sandbox test password.
-            transactions_days_requested: Days of transaction history (1-730).
+            institution_id: Sandbox institution ID. Default 'ins_109508'.
+            initial_products: Products to enable. Default ['transactions', 'auth', 'identity'].
+            username: Sandbox test username. Default 'user_good'.
+            password: Sandbox test password. Default 'pass_good'.
+            transactions_days_requested: Days of transaction history (1-730). Default 90.
 
         Returns:
-            Dictionary with access_token, item_id, institution_id, institution_name.
-
-        Raises:
-            ValueError with INVALID_INPUT if institution_id is unknown.
-            ValueError with INSTITUTION_ERROR if institution is not available.
+            Dictionary with access_token, item_id, institution_id, institution_name, request_id.
         """
         if initial_products is None:
             initial_products = ["transactions", "auth", "identity"]
 
-        # Validate institution
-        inst_info = SANDBOX_INSTITUTIONS.get(institution_id)
-        if inst_info is None:
-            return self._make_api_error("INVALID_INPUT", "INVALID_INSTITUTION_ID",
-                                        f"Unknown institution_id: {institution_id}")
+        # ---- Validate inputs first (no mutations) ----
+        if institution_id not in SANDBOX_INSTITUTIONS:
+            return {"error": "INVALID_INPUT",
+                    "error_message": f"Unknown institution_id: {institution_id}",
+                    "request_id": _request_id(self.config)}
 
-        # Check if institution is available (ins_132361 is always down)
-        if institution_id == "ins_132361":
-            return self._make_api_error("INSTITUTION_ERROR", "INSTITUTION_DOWN",
-                                        "This institution is currently unavailable")
+        inst_info = SANDBOX_INSTITUTIONS[institution_id]
+        if not inst_info["available"]:
+            return {"error": "INSTITUTION_ERROR",
+                    "error_message": f"Institution {institution_id} is currently unavailable",
+                    "request_id": _request_id(self.config)}
 
-        # Create Item
-        item_id = self._next_item_id()
-        access_token = self._next_access_token()
-        inst_name = inst_info["name"]
+        if transactions_days_requested is not None:
+            if not isinstance(transactions_days_requested, int) or transactions_days_requested < 1 or transactions_days_requested > 730:
+                return {"error": "INVALID_INPUT",
+                        "error_message": "transactions_days_requested must be between 1 and 730",
+                        "request_id": _request_id(self.config)}
 
+        # ---- Generate IDs ----
+        item_id = _next_item_id(self.config)
+        access_token = _next_access_token(self.config)
+        created_at = self.config.current_time
+
+        # ---- Build all data in memory (no store commits yet) ----
         item = Item(
             item_id=item_id,
             access_token=access_token,
             institution_id=institution_id,
-            institution_name=inst_name,
-            billed_products=list(initial_products),
+            institution_name=inst_info["name"],
+            billed_products=[],
             available_products=list(initial_products),
             products=list(initial_products),
-            created_at=self.config.current_time,
-            username=username,
-            institution_id_used=institution_id,
-            transactions_days_requested=min(max(transactions_days_requested, 1), 730),
+            update_type="background",
+            webhook=None,
+            error=None,
+            created_at=created_at,
+            consent_expiration_time=None,
         )
 
+        # Build accounts
+        if username == "user_custom":
+            import json
+            try:
+                custom_config = json.loads(password) if isinstance(password, str) else password
+            except (json.JSONDecodeError, TypeError):
+                custom_config = {}
+            accounts_config = custom_config.get("accounts", DEFAULT_INS_109508_ACCOUNTS)
+            accounts = []
+            for idx, acct_conf in enumerate(accounts_config):
+                aid = _next_account_id(self.config, item_id, idx)
+                balances = AccountBalance(
+                    available=acct_conf.get("balance_available", 0),
+                    current=acct_conf.get("balance_current", 0),
+                    limit=acct_conf.get("balance_limit"),
+                    iso_currency_code=acct_conf.get("iso_currency_code", "USD"),
+                )
+                acc = Account(
+                    account_id=aid,
+                    name=acct_conf.get("name", f"Account {idx}"),
+                    official_name=acct_conf.get("official_name"),
+                    type=acct_conf.get("type", "depository"),
+                    subtype=acct_conf.get("subtype", "checking"),
+                    mask=acct_conf.get("mask"),
+                    balances=balances,
+                )
+                accounts.append(acc)
+        else:
+            accounts = _build_default_accounts(self.config, item_id, username, password, institution_id)
+
+        # Build auth numbers
+        auth_nums = None
+        if "auth" in initial_products:
+            auth_nums = _build_auth_numbers(self.config, item_id, accounts)
+            if "auth" not in item.billed_products:
+                item.billed_products.append("auth")
+
+        # Build identity data
+        identity_map = None
+        if "identity" in initial_products:
+            identity_map = _build_identity_owners(self.config, item_id, accounts, username)
+            if "identity" not in item.billed_products:
+                item.billed_products.append("identity")
+
+        # Generate transactions
+        txns = None
+        if "transactions" in initial_products and transactions_days_requested is not None:
+            txns = _generate_transactions(self.config, item_id, accounts,
+                                           transactions_days_requested, username)
+            if "transactions" not in item.billed_products:
+                item.billed_products.append("transactions")
+
+        # ---- Commit all data to stores atomically ----
         self.config.items[access_token] = item
-
-        # Create default accounts
-        self._create_default_accounts(item)
-
-        # Generate transactions if 'transactions' in products
-        if "transactions" in initial_products:
-            self._generate_transactions(item)
+        self.config.item_id_to_token[item_id] = access_token
+        self.config.accounts_store[item_id] = accounts
+        if auth_nums is not None:
+            self.config.auth_numbers_store[item_id] = auth_nums
+        if identity_map is not None:
+            self.config.identity_store[item_id] = identity_map
+        if txns is not None:
+            self.config.transactions_store[item_id] = txns
+            self.config.transaction_versions[item_id] = 1
 
         return {
             "access_token": access_token,
             "item_id": item_id,
             "institution_id": institution_id,
-            "institution_name": inst_name,
-            "request_id": self._next_request_id(),
+            "institution_name": inst_info["name"],
+            "request_id": _request_id(self.config),
         }
 
     @tool
@@ -1027,498 +757,382 @@ class Plaid:
         """Retrieve details about an Item.
 
         Args:
-            access_token: The access token of the Item to retrieve.
+            access_token: Access token of the Item.
 
         Returns:
-            Dictionary with the full Item object including item_id, institution_id,
-            institution_name, available_products, billed_products, products,
-            error, update_type, consent_expiration_time, created_at, and status.
-
-        Raises:
-            ValueError with ITEM_NOT_FOUND if access_token is invalid or Item removed.
+            Dictionary with the full Item object and request_id.
         """
-        item = self._get_item_by_token(access_token)
-        if item is None:
-            return self._make_api_error("ITEM_NOT_FOUND", "ITEM_NOT_FOUND",
-                                        "No Item found for the given access_token")
+        err = self._validate_token(access_token)
+        if err:
+            return {"error": err,
+                    "error_message": "access_token not found or invalid",
+                    "request_id": _request_id(self.config)}
 
-        item_dict = {
-            "item_id": item.item_id,
-            "access_token": item.access_token,
-            "institution_id": item.institution_id,
-            "institution_name": item.institution_name,
-            "available_products": item.available_products,
-            "billed_products": item.billed_products,
-            "products": item.products,
-            "error": item.error,
-            "update_type": item.update_type,
-            "webhook": item.webhook,
-            "consent_expiration_time": item.consent_expiration_time,
-            "created_at": item.created_at,
-            "status": {
-                "transactions": {
-                    "last_successful_update": item.status.transactions_last_successful_update,
-                    "last_failed_update": item.status.transactions_last_failed_update,
-                },
-            },
+        item = self.config.items[access_token]
+        self._update_item_error(item.item_id)
+
+        # Build status object (simulated)
+        status = {
+            "transactions": {
+                "last_successful_update": self.config.current_time,
+                "last_failed_update": None,
+            }
         }
+
         return {
-            "item": item_dict,
-            "request_id": self._next_request_id(),
+            "item": item.model_dump(),
+            "status": status,
+            "request_id": _request_id(self.config),
         }
 
     @tool
-    def item_remove(
-        self,
-        access_token: str,
-        reason: Optional[str] = None,
-        reason_note: Optional[str] = None,
-    ) -> dict:
-        """Remove an Item, invalidating its access_token permanently.
+    def item_remove(self, access_token: str, reason: str = None,
+                     reason_note: str = None) -> dict:
+        """Remove an Item, invalidating its access_token.
+        Allows removal even if the Item is in ITEM_LOGIN_REQUIRED state.
 
         Args:
             access_token: Access token to invalidate.
-            reason: Optional removal reason from enum.
+            reason: Optional removal reason code.
             reason_note: Optional additional context (max 512 chars).
 
         Returns:
             Dictionary with request_id.
-
-        Raises:
-            ValueError with ITEM_NOT_FOUND if access_token is invalid.
         """
-        if access_token in self.config.invalidated_tokens:
-            return self._make_api_error("ITEM_NOT_FOUND", "ITEM_NOT_FOUND",
-                                        "Item has already been removed")
+        # Validate existence only — bypass login-required so stuck items can be removed
+        if not access_token or not isinstance(access_token, str) or access_token.strip() == "":
+            return {"error": "ITEM_NOT_FOUND",
+                    "error_message": "access_token not found or already removed",
+                    "request_id": _request_id(self.config)}
+        if access_token in self.config.removed_tokens:
+            return {"error": "ITEM_NOT_FOUND",
+                    "error_message": "access_token not found or already removed",
+                    "request_id": _request_id(self.config)}
+        if access_token not in self.config.items:
+            return {"error": "ITEM_NOT_FOUND",
+                    "error_message": "access_token not found or already removed",
+                    "request_id": _request_id(self.config)}
 
-        item = self.config.items.get(access_token)
-        if item is None:
-            return self._make_api_error("ITEM_NOT_FOUND", "ITEM_NOT_FOUND",
-                                        "No Item found for the given access_token")
+        item = self.config.items[access_token]
+        item_id = item.item_id
 
-        # Validate reason
-        valid_reasons = [
-            "FRAUD_FIRST_PARTY", "FRAUD_FALSE_IDENTITY", "FRAUD_ABUSE",
-            "FRAUD_OTHER", "CONNECTION_IS_NON_FUNCTIONAL", "OTHER",
-        ]
-        if reason is not None and reason not in valid_reasons:
-            return self._make_api_error("INVALID_INPUT", "INVALID_REASON",
-                                        f"Invalid reason: {reason}")
-
+        # Validate reason_note length
         if reason_note is not None and len(reason_note) > 512:
-            return self._make_api_error("INVALID_INPUT", "REASON_NOTE_TOO_LONG",
-                                        "Reason note exceeds 512 characters")
+            return {"error": "INVALID_INPUT",
+                    "error_message": "reason_note must not exceed 512 characters",
+                    "request_id": _request_id(self.config)}
 
-        # Invalidate the token
-        self.config.invalidated_tokens.append(access_token)
+        # Mark as removed
+        self.config.removed_tokens.add(access_token)
+        del self.config.items[access_token]
+        if item_id in self.config.item_id_to_token:
+            del self.config.item_id_to_token[item_id]
 
-        return {
-            "request_id": self._next_request_id(),
-        }
+        return {"request_id": _request_id(self.config)}
 
     @tool
     def item_rotate_access_token(self, access_token: str) -> dict:
-        """Rotate the access token for an Item, returning a new one.
-
-        The old token is invalidated; all subsequent calls must use the new token.
+        """Invalidate the current access_token and return a new one.
 
         Args:
             access_token: Current access token to rotate.
 
         Returns:
             Dictionary with new_access_token and request_id.
-
-        Raises:
-            ValueError with ITEM_NOT_FOUND if access_token is invalid.
         """
-        item = self._get_item_by_token(access_token)
-        if item is None:
-            return self._make_api_error("ITEM_NOT_FOUND", "ITEM_NOT_FOUND",
-                                        "No Item found for the given access_token")
+        err = self._validate_token(access_token)
+        if err:
+            return {"error": err,
+                    "error_message": "access_token not found",
+                    "request_id": _request_id(self.config)}
 
-        # Generate new token
-        new_token = f"access-sandbox-rotated-{self.config.next_item_counter}"
-        self.config.next_item_counter += 1
+        item = self.config.items[access_token]
+        new_token = _next_access_token(self.config)
 
-        # Invalidate old token
-        self.config.invalidated_tokens.append(access_token)
-
-        # Update item with new token
+        # Transfer item to new token
         item.access_token = new_token
         self.config.items[new_token] = item
+        self.config.item_id_to_token[item.item_id] = new_token
         del self.config.items[access_token]
+        self.config.removed_tokens.add(access_token)
 
         return {
             "new_access_token": new_token,
-            "request_id": self._next_request_id(),
+            "request_id": _request_id(self.config),
         }
 
     @tool
-    def item_list(
-        self,
-        limit: int = 25,
-        starting_after: Optional[str] = None,
-    ) -> dict:
-        """List all Items created in the current session with pagination.
+    def item_list(self, limit: int = 25, starting_after: str = None) -> dict:
+        """List all Items with pagination.
 
         Args:
-            limit: Maximum number of Items to return (1-100).
-            starting_after: Cursor for pagination (item_id to start after).
+            limit: Max records to return (1-100). Default 25.
+            starting_after: Cursor for pagination (item_id). Null for first page.
 
         Returns:
-            Dictionary with items list, total_count, and request_id.
+            Dictionary with items array, total_count, and request_id.
         """
-        limit = max(1, min(limit, 100))
+        if limit < 1:
+            limit = 1
+        if limit > 100:
+            limit = 100
 
-        # Get all non-invalidated items
-        all_items: List[Item] = []
+        # Collect all active items (not removed)
+        all_item_ids = []
         for token, item in self.config.items.items():
-            if token not in self.config.invalidated_tokens:
-                all_items.append(item)
+            if token not in self.config.removed_tokens:
+                all_item_ids.append(item.item_id)
 
-        # Sort by item_id for deterministic ordering
-        all_items.sort(key=lambda x: x.item_id)
+        all_item_ids.sort()
 
         # Apply starting_after cursor
-        start_idx = 0
         if starting_after is not None:
-            for i, item in enumerate(all_items):
-                if item.item_id == starting_after:
-                    start_idx = i + 1
-                    break
+            try:
+                idx = all_item_ids.index(starting_after) + 1
+                all_item_ids = all_item_ids[idx:]
+            except ValueError:
+                all_item_ids = []
 
-        # Paginate
-        page = all_items[start_idx:start_idx + limit]
+        # Apply limit
+        page_ids = all_item_ids[:limit]
 
-        item_dicts = []
-        for item in page:
-            item_dicts.append({
-                "item_id": item.item_id,
-                "access_token": item.access_token,
-                "institution_id": item.institution_id,
-                "institution_name": item.institution_name,
-                "available_products": item.available_products,
-                "billed_products": item.billed_products,
-                "products": item.products,
-                "error": item.error,
-                "update_type": item.update_type,
-                "webhook": item.webhook,
-                "consent_expiration_time": item.consent_expiration_time,
-                "created_at": item.created_at,
-            })
+        items_data = []
+        for iid in page_ids:
+            token = self.config.item_id_to_token.get(iid)
+            if token and token in self.config.items:
+                item = self.config.items[token]
+                items_data.append(item.model_dump())
 
         return {
-            "items": item_dicts,
-            "total_count": len(all_items),
-            "request_id": self._next_request_id(),
+            "items": items_data,
+            "total_count": len(self.config.items),
+            "request_id": _request_id(self.config),
         }
 
     @tool
-    def accounts_get(
-        self,
-        access_token: str,
-        account_ids: Optional[List[str]] = None,
-    ) -> dict:
-        """Retrieve accounts for an Item with cached balance information.
+    def accounts_get(self, access_token: str, account_ids: list = None) -> dict:
+        """Retrieve accounts for an Item with cached balances.
 
         Args:
             access_token: Item access token.
-            account_ids: Optional list of account_ids to filter.
+            account_ids: Optional filter to specific account_ids.
 
         Returns:
-            Dictionary with accounts list, item object, and request_id.
+            Dictionary with accounts array, item info, and request_id.
         """
-        item = self._assert_item_healthy(access_token)
-        if item is None:
-            return self._health_error(access_token)
+        err = self._validate_token(access_token)
+        if err:
+            return {"error": err,
+                    "error_message": "access_token not found or invalid",
+                    "request_id": _request_id(self.config)}
 
-        accounts = self._accounts_for_item(item)
-        filtered = [a for a in accounts if account_ids is None or a.account_id in account_ids]
+        item = self.config.items[access_token]
+        item_id = item.item_id
 
-        item_dict = {
-            "item_id": item.item_id,
-            "access_token": item.access_token,
-            "institution_id": item.institution_id,
-            "institution_name": item.institution_name,
-            "available_products": item.available_products,
-            "billed_products": item.billed_products,
-            "products": item.products,
-            "error": item.error,
-            "update_type": item.update_type,
-        }
+        # Check login required for product access
+        if self._check_login_required(item_id):
+            return {"error": "ITEM_LOGIN_REQUIRED",
+                    "error_message": "the login details of this item have changed",
+                    "request_id": _request_id(self.config)}
+
+        accounts = self.config.accounts_store.get(item_id, [])
+
+        # Filter by account_ids if provided
+        if account_ids is not None and len(account_ids) > 0:
+            id_set = set(account_ids)
+            accounts = [a for a in accounts if a.account_id in id_set]
 
         return {
-            "accounts": [a.model_dump() for a in filtered],
-            "item": item_dict,
-            "request_id": self._next_request_id(),
+            "accounts": [a.model_dump() for a in accounts],
+            "item": item.model_dump(),
+            "request_id": _request_id(self.config),
         }
 
     @tool
-    def auth_get(
-        self,
-        access_token: str,
-        account_ids: Optional[List[str]] = None,
-    ) -> dict:
-        """Retrieve bank account routing and account numbers for transfers.
+    def auth_get(self, access_token: str, account_ids: list = None) -> dict:
+        """Retrieve bank account and routing numbers for ACH transfers.
 
         Args:
             access_token: Item access token.
-            account_ids: Optional list of account_ids to filter.
+            account_ids: Optional filter to specific accounts.
 
         Returns:
             Dictionary with accounts, numbers (ach/eft/international/bacs), item, request_id.
         """
-        item = self._assert_item_healthy(access_token, required_product="auth")
-        if item is None:
-            return self._health_error(access_token, required_product="auth")
+        err = self._validate_token(access_token)
+        if err:
+            return {"error": err,
+                    "error_message": "access_token not found",
+                    "request_id": _request_id(self.config)}
 
-        accounts = self._accounts_for_item(item)
-        filtered = [a for a in accounts if account_ids is None or a.account_id in account_ids]
+        item = self.config.items[access_token]
+        item_id = item.item_id
 
-        numbers = self._get_auth_numbers(item, account_ids)
+        # Check product
+        prod_err = self._check_product(access_token, "auth")
+        if prod_err:
+            return {"error": prod_err,
+                    "error_message": "auth product not enabled for this Item",
+                    "request_id": _request_id(self.config)}
 
-        item_dict = {
-            "item_id": item.item_id,
-            "access_token": item.access_token,
-            "institution_id": item.institution_id,
-            "institution_name": item.institution_name,
-            "available_products": item.available_products,
-            "billed_products": item.billed_products,
-            "products": item.products,
-        }
+        accounts = self.config.accounts_store.get(item_id, [])
+        auth_nums = self.config.auth_numbers_store.get(item_id, AuthNumbers())
+
+        if account_ids is not None and len(account_ids) > 0:
+            id_set = set(account_ids)
+            accounts = [a for a in accounts if a.account_id in id_set]
+            # Filter ACH numbers too
+            filtered_ach = [n for n in auth_nums.ach if n.get("account_id") in id_set]
+            auth_nums = AuthNumbers(ach=filtered_ach)
 
         return {
-            "accounts": [a.model_dump() for a in filtered],
-            "numbers": numbers,
-            "item": item_dict,
-            "request_id": self._next_request_id(),
+            "accounts": [a.model_dump() for a in accounts],
+            "numbers": auth_nums.model_dump(),
+            "item": item.model_dump(),
+            "request_id": _request_id(self.config),
         }
 
     @tool
-    def transactions_sync(
-        self,
-        access_token: str,
-        cursor: Optional[str] = None,
-        count: int = 100,
-        include_original_description: bool = False,
-    ) -> dict:
-        """Retrieve incremental transaction updates since the last sync.
+    def transactions_sync(self, access_token: str, cursor: str = None,
+                           count: int = 100,
+                           include_original_description: bool = False,
+                           days_requested: int = 90) -> dict:
+        """Retrieve incremental transaction updates since last sync.
 
         Args:
             access_token: Item access token.
-            cursor: Last next_cursor from previous sync, or null for initial sync.
-            count: Number of updates per page (1-500).
-            include_original_description: Include raw description from institution.
+            cursor: Last cursor value. Use null for first call.
+            count: Number of updates to fetch (1-500). Default 100.
+            include_original_description: Include raw description. Default false.
+            days_requested: Days of history on first call (1-730). Default 90.
 
         Returns:
-            Dictionary with added, modified, removed transaction lists,
-            accounts, next_cursor, has_more, request_id.
+            Dictionary with added, modified, removed, accounts, next_cursor, has_more, request_id.
         """
-        item = self._assert_item_healthy(access_token, required_product="transactions")
-        if item is None:
-            return self._health_error(access_token, required_product="transactions")
+        err = self._validate_token(access_token)
+        if err:
+            return {"error": err,
+                    "error_message": "access_token not found",
+                    "request_id": _request_id(self.config)}
+
+        item = self.config.items[access_token]
         item_id = item.item_id
 
-        count = max(1, min(count, 500))
+        prod_err = self._check_product(access_token, "transactions")
+        if prod_err:
+            return {"error": prod_err,
+                    "error_message": "transactions product not enabled for this Item",
+                    "request_id": _request_id(self.config)}
 
-        # If refresh is pending, add some new transactions
-        if self.config.pending_refresh.get(access_token, False):
-            self.config.pending_refresh[access_token] = False
-            self._add_refresh_transactions(item)
+        if count < 1:
+            count = 1
+        if count > 500:
+            count = 500
 
-        # Get current version
-        current_version = self.config.sync_version_by_item.get(item_id, 0)
+        all_transactions = self.config.transactions_store.get(item_id, [])
+        current_version = self.config.transaction_versions.get(item_id, 0)
 
-        # Parse cursor: cursor is the highest add_version already consumed
-        # (null means no transactions consumed yet)
-        last_version = 0
-        if cursor is not None:
-            try:
-                last_version = int(cursor)
-            except (ValueError, TypeError):
-                last_version = 0
+        # Build cursor tracking data
+        if item_id not in self.config.transaction_cursors:
+            self.config.transaction_cursors[item_id] = {}
 
-        # Control: when paginating within a sync batch, we need to know when
-        # the cursor was set by a non-paginated completion vs. a paginated page.
-        # If the cursor equals current_version AND there are pending transactions
-        # at current_version, those were already returned in full — nothing new.
-        # But for pagination across pages we use the cursor as "highest version seen".
+        cursor_store = self.config.transaction_cursors[item_id]
 
-        # Get all transactions for this Item
-        all_txns = self.config.transactions_by_item.get(item_id, [])
+        # Handle first call (no cursor)
+        if cursor is None:
+            added = list(all_transactions)
+            modified = []
+            removed = []
 
-        # Collect all changes with version > last_version
-        all_added: List[Transaction] = []
-        for tx in all_txns:
-            tx_version = self.config.transaction_added_version.get(tx.transaction_id, 0)
-            if tx_version > last_version:
-                all_added.append(tx)
+            # Paginate
+            total = len(added)
+            page = added[:count]
+            has_more = total > count
 
-        all_modified: List[Transaction] = []
-        for tx in all_txns:
-            mod_version = self.config.transaction_modified_version.get(tx.transaction_id, 0)
-            add_version = self.config.transaction_added_version.get(tx.transaction_id, 0)
-            if mod_version > last_version and add_version <= last_version:
-                all_modified.append(tx)
-
-        all_removed: List[Dict[str, str]] = []
-        for rec in self.config.removed_transactions:
-            if rec.get("item_id") == item_id and rec.get("version", 0) > last_version:
-                all_removed.append({"transaction_id": rec["transaction_id"]})
-
-        # Interleave: added first, then modified, then removed
-        all_changes: List[tuple] = []  # (type, obj_or_version)
-        for tx in all_added:
-            all_changes.append(('added', tx))
-        for tx in all_modified:
-            all_changes.append(('modified', tx))
-        for rec in all_removed:
-            all_changes.append(('removed', rec))
-
-        # Paginate: take up to `count` items
-        page = all_changes[:count]
-        has_more = len(all_changes) > count
-
-        # Build the next cursor:
-        # - If there are more pages, use the max add_version of returned items
-        # - If all done, use the current sync version
-        if has_more:
-            # Find the highest add_version among returned added items
-            max_ret = last_version
-            for typ, obj in page:
-                if typ == 'added':
-                    v = self.config.transaction_added_version.get(obj.transaction_id, 0)
-                    if v > max_ret:
-                        max_ret = v
-                elif typ == 'modified':
-                    v = self.config.transaction_modified_version.get(obj.transaction_id, 0)
-                    if v > max_ret:
-                        max_ret = v
-                elif typ == 'removed':
-                    v = obj.get('version', 0)
-                    if v > max_ret:
-                        max_ret = v
-            # If no version info found, fall back to current_version
-            if max_ret == last_version:
-                next_cursor = str(current_version)
+            if has_more:
+                # Create offset cursor for pagination
+                pag_cursor = f"V{current_version}_I{count}"
+                cursor_store[pag_cursor] = {"version": current_version, "offset": count}
+                next_cursor = pag_cursor
             else:
-                next_cursor = str(max_ret)
+                # Sync complete
+                next_cursor = f"V{current_version}_END"
+                cursor_store[next_cursor] = {"version": current_version, "offset": total}
+
+            return {
+                "added": [self._txn_to_dict(t, include_original_description) for t in page],
+                "modified": modified,
+                "removed": removed,
+                "accounts": [a.model_dump() for a in self.config.accounts_store.get(item_id, [])],
+                "next_cursor": next_cursor,
+                "has_more": has_more,
+                "request_id": _request_id(self.config),
+            }
+
+        # Handle pagination / incremental call
+        cursor_info = cursor_store.get(cursor)
+        if cursor_info is None:
+            return {"error": "TRANSACTIONS_SYNC_MUTATION_DURING_PAGINATION",
+                    "error_message": "cursor is invalid or data was mutated during pagination",
+                    "request_id": _request_id(self.config)}
+
+        cursor_version = cursor_info["version"]
+        cursor_offset = cursor_info.get("offset", 0)
+
+        if cursor_version != current_version:
+            return {"error": "TRANSACTIONS_SYNC_MUTATION_DURING_PAGINATION",
+                    "error_message": "data version changed during pagination",
+                    "request_id": _request_id(self.config)}
+
+        # Check if this cursor already represents a complete sync
+        if cursor.endswith("_END"):
+            # Already synced to this version
+            return {
+                "added": [],
+                "modified": [],
+                "removed": [],
+                "accounts": [a.model_dump() for a in self.config.accounts_store.get(item_id, [])],
+                "next_cursor": cursor,
+                "has_more": False,
+                "request_id": _request_id(self.config),
+            }
+
+        # We're in pagination mode; return the next batch
+        added = list(all_transactions)
+        total = len(added)
+        page = added[cursor_offset:cursor_offset + count]
+        new_offset = cursor_offset + len(page)
+        has_more = total > new_offset
+
+        if has_more:
+            pag_cursor = f"V{current_version}_I{new_offset}"
+            cursor_store[pag_cursor] = {"version": current_version, "offset": new_offset}
+            next_cursor = pag_cursor
         else:
-            next_cursor = str(current_version)
-
-        added_out: List[Transaction] = []
-        modified_out: List[Transaction] = []
-        removed_out: List[Dict[str, str]] = []
-        for typ, obj in page:
-            if typ == 'added':
-                added_out.append(obj)
-            elif typ == 'modified':
-                modified_out.append(obj)
-            elif typ == 'removed':
-                removed_out.append(obj)
-
-        # Build response
-        added_dicts = []
-        for tx in added_out:
-            txd = tx.model_dump()
-            if not include_original_description:
-                txd.pop("original_description", None)
-            added_dicts.append(txd)
-
-        modified_dicts = [tx.model_dump() for tx in modified_out]
-
-        # Get accounts for response
-        accounts = self._accounts_for_item(item)
+            next_cursor = f"V{current_version}_END"
+            cursor_store[next_cursor] = {"version": current_version, "offset": total}
 
         return {
-            "added": added_dicts,
-            "modified": modified_dicts,
-            "removed": removed_out,
-            "accounts": [a.model_dump() for a in accounts],
+            "added": [self._txn_to_dict(t, include_original_description) for t in page],
+            "modified": [],
+            "removed": [],
+            "accounts": [a.model_dump() for a in self.config.accounts_store.get(item_id, [])],
             "next_cursor": next_cursor,
             "has_more": has_more,
-            "request_id": self._next_request_id(),
+            "request_id": _request_id(self.config),
         }
 
-    def _add_refresh_transactions(self, item: Item) -> None:
-        """Add a few new transactions when a refresh is triggered."""
-        item_id = item.item_id
-        accounts = self._accounts_for_item(item)
-        checking_id = None
-        for a in accounts:
-            if a.subtype == "checking" and a.type == "depository":
-                checking_id = a.account_id
-                break
-        if not checking_id and accounts:
-            checking_id = accounts[0].account_id
-        if not checking_id:
-            return
-
-        base_date = self.config.current_time[:10]
-        try:
-            base_dt = datetime.date.fromisoformat(base_date)
-        except (ValueError, TypeError):
-            base_dt = datetime.date(2024, 1, 1)
-
-        new_txns = [
-            {
-                "name": "Fresh Market",
-                "amount": 23.45,
-                "merchant_name": "Fresh Market",
-                "payment_channel": "in store",
-                "category_primary": "FOOD_AND_DRINK",
-                "category_detailed": "FOOD_AND_DRINK_GROCERIES",
-                "days_ago": 0,
-            },
-            {
-                "name": "Gas Station",
-                "amount": 38.12,
-                "merchant_name": "Shell",
-                "payment_channel": "in store",
-                "category_primary": "TRANSPORTATION",
-                "category_detailed": "TRANSPORTATION_GAS",
-                "days_ago": 0,
-            },
-        ]
-
-        current_ver = self.config.sync_version_by_item.get(item_id, 0)
-        all_txns = self.config.transactions_by_item.get(item_id, [])
-        for tpl in new_txns:
-            current_ver += 1
-            tx_id = self._next_transaction_id()
-            tx_date_str = base_dt.isoformat()
-            category = PersonalFinanceCategory(
-                primary=tpl["category_primary"],
-                detailed=tpl["category_detailed"],
-                confidence_level="VERY_HIGH",
-            )
-            counterparties_list = []
-            if tpl.get("merchant_name"):
-                counterparties_list.append(
-                    Counterparty(name=tpl["merchant_name"], type="merchant")
-                )
-            tx = Transaction(
-                transaction_id=tx_id,
-                account_id=checking_id,
-                amount=tpl["amount"],
-                iso_currency_code="USD",
-                date=tx_date_str,
-                authorized_date=tx_date_str,
-                name=tpl["name"],
-                merchant_name=tpl.get("merchant_name"),
-                payment_channel=tpl["payment_channel"],
-                personal_finance_category=category,
-                counterparties=counterparties_list,
-            )
-            all_txns.append(tx)
-            self.config.transaction_added_version[tx_id] = current_ver
-
-        self.config.sync_version_by_item[item_id] = current_ver
-        self.config.transactions_by_item[item_id] = all_txns
+    def _txn_to_dict(self, txn: Transaction, include_original: bool = False) -> dict:
+        """Convert transaction to dict, optionally including original_description."""
+        d = txn.model_dump()
+        if not include_original:
+            d.pop("original_description", None)
+            d["original_description"] = None
+        return d
 
     @tool
     def transactions_refresh(self, access_token: str) -> dict:
-        """Force an on-demand refresh of transaction data for an Item.
+        """Force an on-demand refresh of transaction data.
 
         Args:
             access_token: Item access token.
@@ -1526,323 +1140,366 @@ class Plaid:
         Returns:
             Dictionary with request_id.
         """
-        if self._assert_item_healthy(access_token, required_product="transactions") is None:
-            return self._health_error(access_token, required_product="transactions")
+        err = self._validate_token(access_token)
+        if err:
+            return {"error": err,
+                    "error_message": "access_token not found",
+                    "request_id": _request_id(self.config)}
 
-        self.config.pending_refresh[access_token] = True
+        item = self.config.items[access_token]
+        item_id = item.item_id
 
-        return {
-            "request_id": self._next_request_id(),
-        }
+        prod_err = self._check_product(access_token, "transactions")
+        if prod_err:
+            return {"error": prod_err,
+                    "error_message": "transactions product not enabled",
+                    "request_id": _request_id(self.config)}
+
+        # Increment version to simulate refreshed data
+        version = self.config.transaction_versions.get(item_id, 0)
+        self.config.transaction_versions[item_id] = version + 1
+
+        # Clear pagination cursors (they're now stale)
+        if item_id in self.config.transaction_cursors:
+            self.config.transaction_cursors[item_id] = {}
+
+        return {"request_id": _request_id(self.config)}
 
     @tool
-    def transactions_recurring_get(
-        self,
-        access_token: str,
-        account_ids: List[str],
-    ) -> dict:
-        """Retrieve recurring transaction streams for specified accounts.
+    def transactions_recurring_get(self, access_token: str,
+                                    account_ids: list) -> dict:
+        """Retrieve recurring transaction streams.
 
         Args:
             access_token: Item access token.
-            account_ids: List of account_ids to analyze.
+            account_ids: Accounts to analyze (required).
 
         Returns:
-            Dictionary with inflow_streams and outflow_streams lists.
+            Dictionary with inflow_streams, outflow_streams, request_id.
         """
-        item = self._assert_item_healthy(access_token, required_product="transactions")
-        if item is None:
-            return self._health_error(access_token, required_product="transactions")
+        err = self._validate_token(access_token)
+        if err:
+            return {"error": err,
+                    "error_message": "access_token not found",
+                    "request_id": _request_id(self.config)}
+
+        item = self.config.items[access_token]
         item_id = item.item_id
 
-        streams = self.config.recurring_streams_data.get(item_id, [])
+        prod_err = self._check_product(access_token, "transactions")
+        if prod_err:
+            return {"error": prod_err,
+                    "error_message": "transactions product not enabled",
+                    "request_id": _request_id(self.config)}
 
-        # Filter to requested accounts and split inflow/outflow
-        filtered = [s for s in streams if s.account_id in account_ids]
-        inflow = [s for s in filtered if s.average_amount < 0]
-        outflow = [s for s in filtered if s.average_amount >= 0]
+        if not account_ids or not isinstance(account_ids, list) or len(account_ids) == 0:
+            return {"error": "INVALID_INPUT",
+                    "error_message": "account_ids is required",
+                    "request_id": _request_id(self.config)}
+
+        # Analyze transactions for recurring patterns
+        txns = self.config.transactions_store.get(item_id, [])
+        account_set = set(account_ids)
+        relevant = [t for t in txns if t.account_id in account_set]
+
+        # Simple recurring detection: look for names that appear 3+ times
+        name_counts = {}
+        name_amounts = {}
+        for t in relevant:
+            n = t.name
+            if n not in name_counts:
+                name_counts[n] = 0
+                name_amounts[n] = []
+            name_counts[n] += 1
+            name_amounts[n].append(t.amount)
+
+        inflow = []
+        outflow = []
+
+        for name, count in name_counts.items():
+            if count >= 3:
+                amounts = name_amounts[name]
+                avg_amount = round(sum(amounts) / len(amounts), 2)
+                stream = {
+                    "description": name,
+                    "frequency": "MONTHLY",
+                    "average_amount": avg_amount,
+                    "last_amount": amounts[-1] if amounts else 0,
+                    "is_active": True,
+                }
+                if avg_amount < 0:
+                    inflow.append(stream)
+                else:
+                    outflow.append(stream)
 
         return {
-            "inflow_streams": [s.model_dump() for s in inflow],
-            "outflow_streams": [s.model_dump() for s in outflow],
-            "request_id": self._next_request_id(),
+            "inflow_streams": inflow,
+            "outflow_streams": outflow,
+            "request_id": _request_id(self.config),
         }
 
     @tool
-    def identity_get(
-        self,
-        access_token: str,
-        account_ids: Optional[List[str]] = None,
-    ) -> dict:
+    def identity_get(self, access_token: str, account_ids: list = None) -> dict:
         """Retrieve account holder identity information.
 
         Args:
             access_token: Item access token.
-            account_ids: Optional list of account_ids to filter.
+            account_ids: Optional filter to specific accounts.
 
         Returns:
-            Dictionary with accounts (each including 'owners' list), item, request_id.
+            Dictionary with accounts (including owners), item, request_id.
         """
-        item = self._assert_item_healthy(access_token, required_product="identity")
-        if item is None:
-            return self._health_error(access_token, required_product="identity")
+        err = self._validate_token(access_token)
+        if err:
+            return {"error": err,
+                    "error_message": "access_token not found",
+                    "request_id": _request_id(self.config)}
 
-        accounts = self._accounts_for_item(item)
-        filtered = [a for a in accounts if account_ids is None or a.account_id in account_ids]
+        item = self.config.items[access_token]
+        item_id = item.item_id
+
+        prod_err = self._check_product(access_token, "identity")
+        if prod_err:
+            return {"error": prod_err,
+                    "error_message": "identity product not enabled for this Item",
+                    "request_id": _request_id(self.config)}
+
+        accounts = self.config.accounts_store.get(item_id, [])
+        identity_map = self.config.identity_store.get(item_id, {})
+
+        if account_ids is not None and len(account_ids) > 0:
+            id_set = set(account_ids)
+            accounts = [a for a in accounts if a.account_id in id_set]
 
         accounts_with_owners = []
-        for acct in filtered:
-            acct_dict = acct.model_dump()
-            key = f"{item.item_id}:{acct.account_id}"
-            owner = self.config.identity_data.get(key)
-            if owner:
-                acct_dict["owners"] = [owner.model_dump()]
-            else:
-                # Default empty owner
-                acct_dict["owners"] = [IdentityOwner(names=["Unknown"]).model_dump()]
-            accounts_with_owners.append(acct_dict)
-
-        item_dict = {
-            "item_id": item.item_id,
-            "access_token": item.access_token,
-            "institution_id": item.institution_id,
-            "institution_name": item.institution_name,
-            "available_products": item.available_products,
-            "billed_products": item.billed_products,
-            "products": item.products,
-        }
+        for acc in accounts:
+            acc_dict = acc.model_dump()
+            owners = identity_map.get(acc.account_id, [])
+            acc_dict["owners"] = [o.model_dump() for o in owners]
+            accounts_with_owners.append(acc_dict)
 
         return {
             "accounts": accounts_with_owners,
-            "item": item_dict,
-            "request_id": self._next_request_id(),
+            "item": item.model_dump(),
+            "request_id": _request_id(self.config),
         }
 
     @tool
-    def sandbox_transactions_create(
-        self,
-        access_token: str,
-        transactions: List[dict],
-    ) -> dict:
-        """Create custom transactions for testing in sandbox.
-
-        All transactions are validated before any are committed. If any
-        transaction is invalid, the entire batch is rejected atomically
-        and no state is mutated.
+    def sandbox_transactions_create(self, access_token: str,
+                                     transactions: list) -> dict:
+        """Create custom transactions for testing in the sandbox.
 
         Args:
             access_token: Item access token.
-            transactions: List of transaction dicts (each must have
-                account_id, amount, date, name).
+            transactions: Array of transaction objects to create.
 
         Returns:
-            Dictionary with created transactions list and request_id.
+            Dictionary with created transactions and request_id.
         """
-        item = self._get_item_by_token(access_token)
-        if item is None:
-            return self._make_api_error("ITEM_NOT_FOUND", "ITEM_NOT_FOUND",
-                                        "No Item found for the given access_token")
+        err = self._validate_token(access_token)
+        if err:
+            return {"error": err,
+                    "error_message": "access_token not found",
+                    "request_id": _request_id(self.config)}
 
-        if item.error is not None:
-            err = item.error
-            return self._make_api_error("ITEM_ERROR", err.get("error_code", "UNKNOWN"),
-                                        err.get("error_message", "Item has an error"))
-
+        item = self.config.items[access_token]
         item_id = item.item_id
 
-        # Get accounts for validation
-        accounts = self._accounts_for_item(item)
-        valid_account_ids = {a.account_id for a in accounts}
+        if not transactions or not isinstance(transactions, list):
+            return {"error": "INVALID_INPUT",
+                    "error_message": "transactions must be a non-empty array",
+                    "request_id": _request_id(self.config)}
 
-        # ----------------------------------------------------------------
-        # Phase 1: Validate ALL transactions up front, build pending list.
-        # No state mutations happen in this phase.
-        # ----------------------------------------------------------------
-        pending: List[tuple] = []  # (Transaction, version)
-        next_tx_counter = self.config.next_transaction_counter
-        next_ver = self.config.sync_version_by_item.get(item_id, 0)
+        accounts = self.config.accounts_store.get(item_id, [])
+        account_ids = {a.account_id for a in accounts}
 
+        created_txns = []
         for txn_data in transactions:
-            # Validate required fields
-            if not all(k in txn_data for k in ("account_id", "amount", "date", "name")):
-                return self._make_api_error("INVALID_INPUT", "MISSING_REQUIRED_FIELDS",
-                                            "Each transaction must have account_id, amount, date, and name")
+            if not isinstance(txn_data, dict):
+                continue
+            acct_id = txn_data.get("account_id")
+            if acct_id not in account_ids:
+                return {"error": "SANDBOX_ERROR",
+                        "error_message": f"account_id {acct_id} does not belong to this Item",
+                        "request_id": _request_id(self.config)}
 
-            acct_id = txn_data["account_id"]
-            if acct_id not in valid_account_ids:
-                return self._make_api_error("INVALID_INPUT", "INVALID_ACCOUNT_ID",
-                                            f"Account {acct_id} does not belong to this Item")
-
-            # Pre-compute tx_id without mutating real counter yet
-            tx_id = f"transaction_id_{next_tx_counter}"
-            next_tx_counter += 1
-
-            next_ver += 1
-            version = next_ver
-
-            category = None
-            if "personal_finance_category" in txn_data:
-                cat_data = txn_data["personal_finance_category"]
-                if isinstance(cat_data, dict):
-                    category = PersonalFinanceCategory(**cat_data)
-            elif "category_primary" in txn_data:
-                category = PersonalFinanceCategory(
-                    primary=txn_data["category_primary"],
-                    detailed=txn_data.get("category_detailed", txn_data["category_primary"]),
-                    confidence_level=txn_data.get("confidence_level", "VERY_HIGH"),
-                )
-
-            # Build counterparties
-            counterparties_list: List[Counterparty] = []
-            if "counterparties" in txn_data:
-                for cp_data in txn_data["counterparties"]:
-                    if isinstance(cp_data, dict):
-                        counterparties_list.append(Counterparty(**cp_data))
-            elif txn_data.get("merchant_name"):
-                counterparties_list.append(
-                    Counterparty(name=txn_data["merchant_name"], type="merchant")
-                )
-
-            tx = Transaction(
-                transaction_id=tx_id,
+            txn_id = _next_txn_id(self.config, item_id)
+            txn = Transaction(
+                transaction_id=txn_id,
                 account_id=acct_id,
-                amount=txn_data["amount"],
+                amount=txn_data.get("amount", 0.0),
                 iso_currency_code=txn_data.get("iso_currency_code", "USD"),
-                date=txn_data["date"],
-                authorized_date=txn_data.get("authorized_date", txn_data["date"]),
-                name=txn_data["name"],
+                date=txn_data.get("date", self.config.current_time.split('T')[0]),
+                name=txn_data.get("name", "Custom Transaction"),
                 merchant_name=txn_data.get("merchant_name"),
-                payment_channel=txn_data.get("payment_channel", "other"),
                 pending=txn_data.get("pending", False),
-                personal_finance_category=category,
-                counterparties=counterparties_list,
+                payment_channel=txn_data.get("payment_channel", "other"),
             )
-            pending.append((tx, version))
+            created_txns.append(txn)
 
-        # ----------------------------------------------------------------
-        # Phase 2: All transactions validated — commit atomically.
-        # ----------------------------------------------------------------
-        # Update the real counters
-        self.config.next_transaction_counter = next_tx_counter
-        self.config.sync_version_by_item[item_id] = next_ver
+        # Add to store
+        if item_id not in self.config.transactions_store:
+            self.config.transactions_store[item_id] = []
+        self.config.transactions_store[item_id].extend(created_txns)
 
-        all_txns = self.config.transactions_by_item.get(item_id, [])
-        created: List[Transaction] = []
-        for tx, ver in pending:
-            all_txns.append(tx)
-            self.config.transaction_added_version[tx.transaction_id] = ver
-            created.append(tx)
+        # Increment version for sync
+        version = self.config.transaction_versions.get(item_id, 0)
+        self.config.transaction_versions[item_id] = version + 1
 
-        self.config.transactions_by_item[item_id] = all_txns
+        # Clear pagination cursors
+        if item_id in self.config.transaction_cursors:
+            self.config.transaction_cursors[item_id] = {}
 
         return {
-            "transactions": [tx.model_dump() for tx in created],
-            "request_id": self._next_request_id(),
+            "transactions": [t.model_dump() for t in created_txns],
+            "request_id": _request_id(self.config),
         }
 
     @tool
     def sandbox_item_reset_login(self, access_token: str) -> dict:
-        """Force an Item into ITEM_LOGIN_REQUIRED error state. Sandbox only.
+        """Toggle the ITEM_LOGIN_REQUIRED error state for an Item.
+        Calling it once sets the error; calling it again clears it.
 
         Args:
             access_token: Item access token.
 
         Returns:
-            Dictionary with reset_login and request_id.
-
-        Raises:
-            ValueError with ITEM_NOT_FOUND.
+            Dictionary with reset_login (True=set, False=cleared) and request_id.
         """
-        item = self._get_item_by_token(access_token)
-        if item is None:
-            return self._make_api_error("ITEM_NOT_FOUND", "ITEM_NOT_FOUND",
-                                        "No Item found for the given access_token")
+        err = self._validate_token(access_token)
+        if err and err != "ITEM_LOGIN_REQUIRED":
+            # Allow even if already login-required, but reject if not found
+            if err == "ITEM_NOT_FOUND":
+                return {"error": err,
+                        "error_message": "access_token not found",
+                        "request_id": _request_id(self.config)}
 
-        item.error = {
-            "error_type": "ITEM_LOGIN_REQUIRED",
-            "error_code": "ITEM_LOGIN_REQUIRED",
-            "error_message": (
-                "This Item requires user interaction to be updated. "
-                "The login credentials have changed or MFA is required."
-            ),
-        }
+        item = self.config.items[access_token]
+        item_id = item.item_id
 
-        return {
-            "reset_login": True,
-            "request_id": self._next_request_id(),
-        }
+        if item_id in self.config.login_required_items:
+            # Clear the login-required state
+            self.config.login_required_items.discard(item_id)
+            item.error = None
+            return {
+                "reset_login": False,
+                "request_id": _request_id(self.config),
+            }
+        else:
+            # Set the login-required state
+            self.config.login_required_items.add(item_id)
+            item.error = {
+                "error_type": "ITEM_LOGIN_REQUIRED",
+                "error_code": "ITEM_LOGIN_REQUIRED",
+                "error_message": "the login details of this item have changed or are no longer valid",
+            }
+            return {
+                "reset_login": True,
+                "request_id": _request_id(self.config),
+            }
 
     @tool
-    def sandbox_item_reset(self, access_token: str) -> dict:
-        """Reset an Item from ITEM_LOGIN_REQUIRED back to healthy state.
-
-        Sandbox only. Clears the Item's error state, simulating a successful
-        credential update through Link.
+    def link_token_create(self, institution_id: str = "ins_109508",
+                           user_id: str = "user_good",
+                           products: list = None) -> dict:
+        """Create a link token for initializing Plaid Link.
 
         Args:
-            access_token: Item access token.
+            institution_id: Sandbox institution ID. Default 'ins_109508'.
+            user_id: User identifier for the link session. Default 'user_good'.
+            products: Products to request access for. Default ['transactions', 'auth', 'identity'].
 
         Returns:
-            Dictionary with reset flag and request_id.
+            Dictionary with link_token, expiration, link_token_id, request_id.
         """
-        item = self._get_item_by_token(access_token)
-        if item is None:
-            return self._make_api_error("ITEM_NOT_FOUND", "ITEM_NOT_FOUND",
-                                        "No Item found for the given access_token")
+        if products is None:
+            products = ["transactions", "auth", "identity"]
 
-        item.error = None
+        # Validate institution_id
+        if institution_id not in SANDBOX_INSTITUTIONS:
+            return {"error": "INVALID_INPUT",
+                    "error_message": f"Unknown institution_id: {institution_id}",
+                    "request_id": _request_id(self.config)}
+
+        inst_info = SANDBOX_INSTITUTIONS[institution_id]
+        if not inst_info["available"]:
+            return {"error": "INSTITUTION_ERROR",
+                    "error_message": f"Institution {institution_id} is currently unavailable",
+                    "request_id": _request_id(self.config)}
+
+        link_token_str = _next_link_token(self.config)
+        link_token_id = _next_link_token_id(self.config)
+
+        # Expiration is 4 hours after creation
+        from datetime import datetime, timedelta
+        now_str = self.config.current_time
+        if 'T' in now_str:
+            dt_base = datetime.strptime(now_str.replace('Z', ''), '%Y-%m-%dT%H:%M:%S')
+        else:
+            dt_base = datetime.strptime(now_str, '%Y-%m-%d')
+        exp_dt = dt_base + timedelta(hours=4)
+        expiration = exp_dt.strftime('%Y-%m-%dT%H:%M:%SZ')
+
+        lt = LinkToken(
+            link_token=link_token_str,
+            expiration=expiration,
+            link_token_id=link_token_id,
+            created_at=self.config.current_time,
+        )
+
+        self.config.link_tokens[link_token_id] = lt
 
         return {
-            "reset": True,
-            "request_id": self._next_request_id(),
+            "link_token": link_token_str,
+            "expiration": expiration,
+            "link_token_id": link_token_id,
+            "request_id": _request_id(self.config),
         }
 
     @tool
-    def sandbox_item_set_verification_status(
-        self,
-        access_token: str,
-        account_id: str,
-        verification_status: str,
-    ) -> dict:
-        """Set micro-deposit verification status for an account. Sandbox only.
+    def sandbox_item_set_verification_status(self, access_token: str,
+                                              account_id: str,
+                                              verification_status: str) -> dict:
+        """Set micro-deposit verification status for an account.
 
         Args:
             access_token: Item access token.
             account_id: Account to set status on.
             verification_status: One of 'automatically_verified', 'verification_expired',
-                or 'verification_failed'.
+                                 or 'verification_failed'.
 
         Returns:
             Dictionary with request_id.
-
-        Raises:
-            ValueError with ITEM_NOT_FOUND or INVALID_INPUT.
         """
-        item = self._get_item_by_token(access_token)
-        if item is None:
-            return self._make_api_error("ITEM_NOT_FOUND", "ITEM_NOT_FOUND",
-                                        "No Item found for the given access_token")
+        err = self._validate_token(access_token)
+        if err:
+            return {"error": err,
+                    "error_message": "access_token not found",
+                    "request_id": _request_id(self.config)}
 
-        valid_statuses = ["automatically_verified", "verification_expired", "verification_failed"]
+        item = self.config.items[access_token]
+        item_id = item.item_id
+
+        valid_statuses = {"automatically_verified", "verification_expired", "verification_failed"}
         if verification_status not in valid_statuses:
-            return self._make_api_error("INVALID_INPUT", "INVALID_VERIFICATION_STATUS",
-                                        f"Verification status must be one of {valid_statuses}")
+            return {"error": "INVALID_INPUT",
+                    "error_message": f"verification_status must be one of {sorted(valid_statuses)}",
+                    "request_id": _request_id(self.config)}
 
-        accounts = self._accounts_for_item(item)
+        accounts = self.config.accounts_store.get(item_id, [])
         found = False
-        for acct in accounts:
-            if acct.account_id == account_id:
-                acct.verification_status = verification_status
+        for acc in accounts:
+            if acc.account_id == account_id:
+                acc.verification_status = verification_status
                 found = True
                 break
 
         if not found:
-            return self._make_api_error("INVALID_INPUT", "INVALID_ACCOUNT_ID",
-                                        f"Account {account_id} does not belong to this Item")
+            return {"error": "SANDBOX_ERROR",
+                    "error_message": f"account_id {account_id} not found for this Item",
+                    "request_id": _request_id(self.config)}
 
-        return {
-            "request_id": self._next_request_id(),
-        }
+        return {"request_id": _request_id(self.config)}
 
 
 TOOL_CLASS = Plaid

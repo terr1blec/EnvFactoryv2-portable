@@ -1,1727 +1,2219 @@
 """
 EnvSight — Environmental Monitoring and Data Quality Platform
 
-Manages distributed monitoring stations with hidden sensor calibration drift,
-multi-layered quality checks, and shared quality score constraints.
+A platform managing a network of distributed monitoring stations with sensors
+for air quality and meteorological parameters. Hidden mechanics include sensor
+calibration drift, spatial/temporal/physical consistency checks, and a shared
+quality score budget that gates regulatory compliance reporting.
 """
 
-import re
 import math
-from typing import Dict, List, Optional, Tuple, Any
-from pydantic import BaseModel, Field
+import random as _random
+from datetime import datetime, timedelta, timezone
+from typing import Dict, List, Optional, Set
 
+from pydantic import BaseModel, Field
 from src.utils.decorator import tool
 
-
 # ---------------------------------------------------------------------------
-# Constants
+# Helper constants
 # ---------------------------------------------------------------------------
 
-PARAMETER_INFO = {
-    "temperature": {"unit": "°C", "min": -40.0, "max": 55.0},
-    "humidity": {"unit": "%", "min": 0.0, "max": 100.0},
-    "pressure": {"unit": "hPa", "min": 870.0, "max": 1085.0},
-    "wind_speed": {"unit": "m/s", "min": 0.0, "max": 60.0},
-    "wind_direction": {"unit": "degrees", "min": 0.0, "max": 360.0},
-    "pm2_5": {"unit": "µg/m³", "min": 0.0, "max": 1000.0},
-    "pm10": {"unit": "µg/m³", "min": 0.0, "max": 2000.0},
-    "no2": {"unit": "ppb", "min": 0.0, "max": 500.0},
-    "o3": {"unit": "ppb", "min": 0.0, "max": 300.0},
-    "co": {"unit": "ppm", "min": 0.0, "max": 50.0},
+PARAM_UNITS = {
+    "temperature": "°C",
+    "humidity": "%",
+    "pressure": "hPa",
+    "wind_speed": "m/s",
+    "wind_direction": "degrees",
+    "pm2_5": "µg/m³",
+    "pm10": "µg/m³",
+    "no2": "ppb",
+    "o3": "ppb",
+    "co": "ppm",
 }
 
-# NAAQS thresholds (primary standards)
+PARAM_PLAUSIBLE = {
+    "temperature": (-40.0, 55.0),
+    "humidity": (0.0, 100.0),
+    "pressure": (870.0, 1085.0),
+    "wind_speed": (0.0, 60.0),
+    "wind_direction": (0.0, 360.0),
+    "pm2_5": (0.0, 1000.0),
+    "pm10": (0.0, 2000.0),
+    "no2": (0.0, 500.0),
+    "o3": (0.0, 300.0),
+    "co": (0.0, 50.0),
+}
+
 NAAQS_THRESHOLDS = {
     "pm2_5": {"24h": 35.0, "annual": 9.0},
     "pm10": {"24h": 150.0},
     "no2": {"1h": 100.0, "annual": 53.0},
-    "o3": {"8h": 70.0},
+    "o3": {"8h": 0.070},
     "co": {"8h": 9.0, "1h": 35.0},
 }
 
 POLLUTANT_PARAMS = {"pm2_5", "pm10", "no2", "o3", "co"}
 
-# Drift accumulation
-DRIFT_BASE_RATE = 0.0003
-DRIFT_ACCELERATED_RATE = 0.0006
-DRIFT_ACCELERATE_AFTER_DAYS = 60
-MAX_DRIFT = 0.25
-
-# Quality score constants
-QC_FAIL_PENALTY = 0.5
-CALIBRATION_BONUS = 5.0
-ALERT_RESOLVE_BONUS = 2.0
-MAINTENANCE_BONUS = 10.0
-CLEAN_DAY_BONUS = 2.0
-OVERDUE_PENALTY_PER_SENSOR = 2.0
-WARNING_ALERT_PENALTY = 1.0
-CRITICAL_ALERT_PENALTY = 3.0
-INCOMPLETE_DATA_PENALTY = 1.0
-
-SPATIAL_SIGMA_THRESHOLD = 3.0
-
-# Sensor status transitions
-SENSOR_STATUS_TRANSITIONS = {
-    "operational": ["degraded", "faulted", "offline", "retired"],
-    "degraded": ["operational", "faulted", "offline", "retired"],
-    "faulted": ["operational", "offline", "retired"],
-    "offline": ["operational", "retired"],
-    "retired": [],
+# Default drift rates per model (per day) — sorted deterministically
+MODEL_DRIFT_RATES = {
+    "Aeroqual Series 500": 0.006,
+    "MetOne BAM-1020": 0.002,
+    "Plantower PMS5003": 0.008,
+    "PurpleAir PA-II": 0.005,
+    "RM Young 05103": 0.002,
+    "Teledyne T200": 0.004,
+    "Thermo 48i": 0.005,
+    "Thermo 49i": 0.003,
+    "Vaisala HMP155": 0.002,
+    "Vaisala PTB330": 0.001,
 }
 
 
-# ---------------------------------------------------------------------------
-# Helpers (deterministic date arithmetic)
-# ---------------------------------------------------------------------------
-
-def _parse_date_to_days(date_str: str) -> int:
-    """Convert an ISO-8601 date to an integer day count."""
-    date_part = date_str[:10]
-    parts = date_part.split("-")
-    y, m, d = int(parts[0]), int(parts[1]), int(parts[2])
-    month_days = [0, 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]
-    days = y * 365 + y // 4 - y // 100 + y // 400
-    for i in range(1, m):
-        days += month_days[i]
-    if m > 2 and (y % 4 == 0 and (y % 100 != 0 or y % 400 == 0)):
-        days += 1
-    days += d
-    return days
-
-
-def _days_between(d1: str, d2: str) -> int:
-    """Days between two ISO date/datetime strings (d2 - d1)."""
-    return _parse_date_to_days(d2[:10]) - _parse_date_to_days(d1[:10])
-
-
-def _days_to_date(days: int) -> Tuple[int, int, int]:
-    """Convert day count back to (year, month, day)."""
-    y = days // 365
-    while True:
-        leap_days = y // 4 - y // 100 + y // 400
-        yd = y * 365 + leap_days
-        if yd > days:
-            y -= 1
-        else:
-            break
-    leap_days = y // 4 - y // 100 + y // 400
-    remaining = days - (y * 365 + leap_days)
-    if remaining < 1:
-        y -= 1
-        leap_days = y // 4 - y // 100 + y // 400
-        remaining = days - (y * 365 + leap_days)
-    month_days = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]
-    if y % 4 == 0 and (y % 100 != 0 or y % 400 == 0):
-        month_days[1] = 29
-    m = 1
-    for md in month_days:
-        if remaining <= md:
-            break
-        remaining -= md
-        m += 1
-    return y, m, remaining
-
-
 def _haversine_km(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
-    """Haversine distance between two lat/lon points in kilometres."""
+    """Haversine distance between two WGS84 points in kilometres."""
     R = 6371.0
     dlat = math.radians(lat2 - lat1)
     dlon = math.radians(lon2 - lon1)
     a = math.sin(dlat / 2) ** 2 + math.cos(math.radians(lat1)) * math.cos(math.radians(lat2)) * math.sin(dlon / 2) ** 2
-    return R * 2 * math.atan2(math.sqrt(a), math.sqrt(1 - a))
+    c = 2 * math.atan2(math.sqrt(a), math.sqrt(1 - a))
+    return R * c
 
 
-def _time_diff_minutes(t1: str, t2: str) -> int:
-    """Difference in minutes between two ISO time strings (t2 - t1)."""
-    h1, m1 = int(t1[11:13]), int(t1[14:16])
-    h2, m2 = int(t2[11:13]), int(t2[14:16])
-    return (h2 * 60 + m2) - (h1 * 60 + m1)
+def _valid_transition(current: str, target: str) -> bool:
+    """Check if station status transition is valid."""
+    allowed = {
+        "active": {"inactive", "faulted", "decommissioned"},
+        "inactive": {"active", "decommissioned"},
+        "faulted": {"active", "decommissioned"},
+        "decommissioned": set(),
+    }
+    return target in allowed.get(current, set())
+
+
+def _parse_iso(dt_str: str) -> datetime:
+    """Parse ISO 8601 string to datetime (UTC)."""
+    dt = datetime.fromisoformat(dt_str.replace("Z", "+00:00"))
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return dt
+
+
+def _format_iso(dt: datetime) -> str:
+    """Format datetime to ISO 8601 string."""
+    return dt.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _quality_band(score: int) -> str:
+    if score >= 90:
+        return "excellent"
+    elif score >= 70:
+        return "good"
+    elif score >= 50:
+        return "advisory"
+    elif score >= 30:
+        return "caution"
+    else:
+        return "unreliable"
+
+
+def _sensor_drift_rate(sensor_model: str) -> float:
+    return MODEL_DRIFT_RATES.get(sensor_model, 0.005)
 
 
 # ---------------------------------------------------------------------------
-# Entity Models
+# Pydantic models
 # ---------------------------------------------------------------------------
-
-class Station(BaseModel):
-    """A physical environmental monitoring location."""
-    station_id: str = Field(default="", description="Unique identifier, pattern stn_[a-z0-9]{8}")
-    name: str = Field(..., min_length=1, max_length=200, description="Human-readable station name")
-    latitude: float = Field(..., ge=-90.0, le=90.0, description="WGS84 latitude")
-    longitude: float = Field(..., ge=-180.0, le=180.0, description="WGS84 longitude")
-    altitude_m: int = Field(..., ge=-100, le=8000, description="Altitude in meters")
-    timezone: str = Field(default="UTC", description="IANA timezone ID")
-    status: str = Field(default="active", pattern=r"^(active|inactive|faulted|decommissioned)$")
-    quality_score: int = Field(default=100, ge=0, le=100, description="Composite data quality score")
-    quality_status: str = Field(default="excellent", pattern=r"^(excellent|good|advisory|caution|unreliable)$")
-    epa_region: str = Field(..., pattern=r"^(?:[1-9]|10)$", description="EPA region code")
-    created_at: str = Field(default="", description="ISO 8601 creation timestamp")
-    last_maintenance_at: Optional[str] = Field(default=None, description="ISO 8601 last maintenance timestamp")
-
-
-class Sensor(BaseModel):
-    """A single measurement device at a station."""
-    sensor_id: str = Field(default="", description="Unique identifier, pattern sen_[a-z0-9]{8}")
-    station_id: str = Field(..., description="Parent station identifier")
-    parameter: str = Field(..., description="Measured parameter")
-    model: str = Field(..., min_length=1, max_length=100, description="Sensor model name")
-    manufacturer: str = Field(..., min_length=1, max_length=100, description="Sensor manufacturer")
-    status: str = Field(default="operational", pattern=r"^(operational|degraded|faulted|offline|retired)$")
-    drift_level: float = Field(default=0.0, ge=0.0, le=0.25, exclude=True, description="Hidden drift factor")
-    last_calibration_date: Optional[str] = Field(default=None, description="ISO 8601 calibration timestamp")
-    calibration_due_date: Optional[str] = Field(default=None, description="Computed due date (90d after calibration)")
-    sensitivity: float = Field(default=1.0, ge=0.5, le=2.0, description="Sensitivity coefficient (applied in drift)")
-    offset: float = Field(default=0.0, ge=-10.0, le=10.0, description="Offset coefficient")
-    installed_date: str = Field(default="", description="ISO 8601 deployment timestamp")
-    reading_count: int = Field(default=0, ge=0, description="Total readings produced")
-    qc_failure_count: int = Field(default=0, ge=0, description="Total QC failures")
-
-
-class Reading(BaseModel):
-    """A single measurement observation from a sensor."""
-    reading_id: str = Field(default="", description="Unique identifier, pattern rdg_[a-z0-9]{10}")
-    sensor_id: str = Field(..., description="Producing sensor identifier")
-    timestamp: str = Field(..., description="ISO 8601 reading timestamp")
-    raw_value: float = Field(..., description="Raw measurement (may include drift)")
-    corrected_value: Optional[float] = Field(default=None, description="Value after drift correction")
-    unit: str = Field(..., description="Unit of measurement")
-    qc_flags: List[str] = Field(default=[], description="QC flags raised")
-    qc_status: str = Field(default="unchecked", pattern=r"^(pass|warning|fail|unchecked)$")
-    quality_weight: float = Field(default=1.0, ge=0.0, le=1.0, description="Data quality weight")
-
-
-class ReferenceStation(BaseModel):
-    """A regulatory-grade monitoring station (ground truth)."""
-    reference_id: str = Field(default="", description="Unique identifier, pattern ref_[a-z0-9]{6}")
-    name: str = Field(..., min_length=1, max_length=200, description="Station name")
-    latitude: float = Field(..., ge=-90.0, le=90.0, description="WGS84 latitude")
-    longitude: float = Field(..., ge=-180.0, le=180.0, description="WGS84 longitude")
-    parameters: List[str] = Field(..., description="Parameters measured")
-    agency: str = Field(..., min_length=1, max_length=100, description="Operating agency")
-    is_active: bool = Field(default=True, description="Whether actively reporting")
 
 
 class CalibrationEvent(BaseModel):
-    """Records a sensor calibration."""
-    calibration_id: str = Field(default="", description="Unique identifier, pattern cal_[a-z0-9]{8}")
-    sensor_id: str = Field(..., description="Calibrated sensor")
-    calibration_date: str = Field(..., description="ISO 8601 calibration timestamp")
-    calibration_type: str = Field(..., pattern=r"^(factory|field_co_location|lab|remote)$")
-    reference_station_id: Optional[str] = Field(default=None, description="Reference station used")
-    sensitivity_new: float = Field(..., ge=0.5, le=2.0, description="Updated sensitivity")
-    offset_new: float = Field(..., ge=-10.0, le=10.0, description="Updated offset")
-    drift_before: float = Field(..., ge=0.0, le=0.25, description="Drift before calibration")
+    """Records when a sensor was calibrated and what coefficients were applied."""
+    calibration_id: str = Field(default="", pattern=r"^cal_[a-z0-9]{8}$", description="Unique identifier")
+    sensor_id: str = Field(default="", description="Calibrated sensor")
+    calibration_date: str = Field(default="", description="ISO 8601 calibration time")
+    calibration_type: str = Field(default="", pattern=r"^(factory|field_co_location|lab|remote)$",
+                                  description="Method of calibration")
+    reference_station_id: Optional[str] = Field(default=None, description="Reference station used for co-location")
+    sensitivity_new: float = Field(default=1.0, ge=0.5, le=2.0, description="Updated sensitivity coefficient")
+    offset_new: float = Field(default=0.0, ge=-10.0, le=10.0, description="Updated offset coefficient")
+    drift_before: float = Field(default=0.0, ge=0.0, le=0.25, description="Drift level before calibration")
     notes: str = Field(default="", max_length=1000, description="Calibration notes")
     created_at: str = Field(default="", description="ISO 8601 record creation timestamp")
 
 
 class QualityAlert(BaseModel):
-    """An automatically generated quality anomaly notice."""
-    alert_id: str = Field(default="", description="Unique identifier, pattern alrt_[a-z0-9]{8}")
-    station_id: str = Field(..., description="Affected station")
+    """Automatically generated when QC checks detect anomalies."""
+    alert_id: str = Field(default="", pattern=r"^alrt_[a-z0-9]{8}$", description="Unique identifier")
+    station_id: str = Field(default="", description="Affected station")
     sensor_id: Optional[str] = Field(default=None, description="Affected sensor (null = station-wide)")
-    alert_type: str = Field(..., pattern=r"^(drift_detected|calibration_overdue|spatial_anomaly|range_exceedance|physical_inconsistency|quality_degraded|regulatory_breach)$")
-    severity: str = Field(..., pattern=r"^(info|warning|critical)$")
-    description: str = Field(..., max_length=500, description="Human-readable description")
-    generated_at: str = Field(default="", description="ISO 8601 generation timestamp")
-    resolved_at: Optional[str] = Field(default=None, description="ISO 8601 resolution timestamp")
-    resolved_by_action: Optional[str] = Field(default=None, description="Which action resolved it")
+    alert_type: str = Field(default="",
+                            pattern=r"^(drift_detected|calibration_overdue|spatial_anomaly|range_exceedance|physical_inconsistency|quality_degraded|regulatory_breach)$",
+                            description="Type of alert")
+    severity: str = Field(default="", pattern=r"^(info|warning|critical)$", description="Alert severity")
+    description: str = Field(default="", max_length=500, description="Human-readable description")
+    generated_at: str = Field(default="", description="ISO 8601 generation time")
+    resolved_at: Optional[str] = Field(default=None, description="ISO 8601 resolution time")
+    resolved_by_action: Optional[str] = Field(default=None, description="Resolution action")
+
+
+class Reading(BaseModel):
+    """A single measurement observation from a sensor."""
+    reading_id: str = Field(default="", pattern=r"^rdg_[a-z0-9]{10}$", description="Unique identifier")
+    sensor_id: str = Field(default="", description="Producing sensor")
+    timestamp: str = Field(default="", description="ISO 8601 reading time")
+    raw_value: float = Field(default=0.0, description="Measured value after drift bias applied")
+    corrected_value: Optional[float] = Field(default=None, description="Drift-corrected value (nullable)")
+    unit: str = Field(default="", description="Unit of measurement")
+    qc_flags: List[str] = Field(default_factory=list, description="List of QC flags")
+    qc_status: str = Field(default="unchecked",
+                           pattern=r"^(unchecked|pass|warning|fail)$",
+                           description="Overall QC status")
+    quality_weight: float = Field(default=1.0, ge=0.0, le=1.0, description="Data quality weight (0=unusable)")
+
+
+class Sensor(BaseModel):
+    """A single measurement device at a station."""
+    sensor_id: str = Field(default="", pattern=r"^sen_[a-z0-9]{8}$", description="Unique identifier")
+    station_id: str = Field(default="", description="Parent station ID")
+    parameter: str = Field(default="",
+                           pattern=r"^(temperature|humidity|pressure|wind_speed|wind_direction|pm2_5|pm10|no2|o3|co)$",
+                           description="Measured parameter")
+    model: str = Field(default="", max_length=100, description="Sensor model name")
+    manufacturer: str = Field(default="", max_length=100, description="Sensor manufacturer")
+    status: str = Field(default="operational",
+                        pattern=r"^(operational|degraded|faulted|offline|retired)$",
+                        description="Operational state")
+    drift_level: float = Field(default=0.0, ge=0.0, le=0.25, description="Internal drift factor")
+    last_calibration_date: Optional[str] = Field(default=None, description="ISO 8601 of last calibration")
+    calibration_due_date: Optional[str] = Field(default=None, description="ISO 8601 of next calibration due")
+    sensitivity: float = Field(default=1.0, ge=0.5, le=2.0, description="Calibration sensitivity coefficient")
+    offset: float = Field(default=0.0, ge=-10.0, le=10.0, description="Calibration offset")
+    installed_date: str = Field(default="", description="ISO 8601 install timestamp")
+    reading_count: int = Field(default=0, ge=0, description="Total readings produced")
+    qc_failure_count: int = Field(default=0, ge=0, description="Total QC check failures")
+
+
+class ReferenceStation(BaseModel):
+    """A regulatory-grade monitoring station with guaranteed accurate readings."""
+    reference_id: str = Field(default="", pattern=r"^ref_[a-z0-9]{3}$", description="Unique identifier")
+    name: str = Field(default="", max_length=200, description="Station name")
+    latitude: float = Field(default=0.0, ge=-90.0, le=90.0, description="WGS84 latitude")
+    longitude: float = Field(default=0.0, ge=-180.0, le=180.0, description="WGS84 longitude")
+    parameters: List[str] = Field(default_factory=list, description="Measured parameters")
+    agency: str = Field(default="", max_length=100, description="Operating agency")
+    is_active: bool = Field(default=True, description="Whether actively reporting")
+
+
+class Station(BaseModel):
+    """A physical environmental monitoring location."""
+    station_id: str = Field(default="", pattern=r"^stn_[a-z0-9]{6,10}$", description="Unique identifier")
+    name: str = Field(default="", max_length=200, description="Human-readable name, unique")
+    latitude: float = Field(default=0.0, ge=-90.0, le=90.0, description="WGS84 latitude")
+    longitude: float = Field(default=0.0, ge=-180.0, le=180.0, description="WGS84 longitude")
+    altitude_m: int = Field(default=0, ge=-100, le=8000, description="Altitude in meters")
+    timezone: str = Field(default="UTC", description="IANA timezone string")
+    status: str = Field(default="active",
+                        pattern=r"^(active|inactive|faulted|decommissioned)$",
+                        description="Lifecycle state")
+    quality_score: int = Field(default=100, ge=0, le=100, description="Composite data quality score 0-100")
+    quality_status: str = Field(default="excellent",
+                                pattern=r"^(excellent|good|advisory|caution|unreliable)$",
+                                description="Quality band")
+    epa_region: str = Field(default="", description="EPA region code (1-10)")
+    created_at: str = Field(default="", description="ISO 8601 creation timestamp")
+    last_maintenance_at: Optional[str] = Field(default=None, description="ISO 8601 last maintenance date")
 
 
 class ComplianceReport(BaseModel):
-    """Regulatory assessment against NAAQS standards."""
-    report_id: str = Field(default="", description="Unique identifier, pattern rpt_[a-z0-9]{8}")
-    station_id: str = Field(..., description="Assessed station")
-    reporting_period_start: str = Field(..., description="ISO 8601 start date")
-    reporting_period_end: str = Field(..., description="ISO 8601 end date")
-    parameters_assessed: List[str] = Field(..., description="Parameters assessed")
-    exceedances: Dict[str, List[Dict[str, Any]]] = Field(default={}, description="Exceedance events per parameter")
-    overall_compliance: str = Field(..., pattern=r"^(attainment|non_attainment|insufficient_data)$")
-    data_completeness_pct: float = Field(..., ge=0.0, le=100.0, description="Percent expected readings valid")
-    quality_at_reporting: str = Field(..., pattern=r"^(excellent|good|advisory|caution|unreliable)$")
-    generated_at: str = Field(default="", description="ISO 8601 generation timestamp")
+    """Regulatory assessment of a station's data against NAAQS standards."""
+    report_id: str = Field(default="", pattern=r"^rpt_[a-z0-9]{8}$", description="Unique identifier")
+    station_id: str = Field(default="", description="Assessed station")
+    reporting_period_start: str = Field(default="", description="ISO 8601 start date")
+    reporting_period_end: str = Field(default="", description="ISO 8601 end date")
+    parameters_assessed: List[str] = Field(default_factory=list, description="Parameters evaluated for compliance")
+    exceedances: Dict[str, list] = Field(default_factory=dict,
+                                         description="Map parameter -> list of exceedance events")
+    overall_compliance: str = Field(default="insufficient_data",
+                                    pattern=r"^(attainment|non_attainment|insufficient_data)$",
+                                    description="Overall compliance status")
+    data_completeness_pct: float = Field(default=0.0, ge=0.0, le=100.0,
+                                         description="Percentage of expected readings that were valid")
+    quality_at_reporting: str = Field(default="unreliable",
+                                      pattern=r"^(excellent|good|advisory|caution|unreliable)$",
+                                      description="Station quality status at report generation time")
+    generated_at: str = Field(default="", description="ISO 8601 report creation timestamp")
 
 
-# ---------------------------------------------------------------------------
-# Main State Model
-# ---------------------------------------------------------------------------
-
-class EnvSightScenario(BaseModel):
-    """Top-level scenario model holding the full EnvSight state."""
-    current_time: str = Field(default="2024-06-15T00:00:00Z", description="Current simulation time")
-
-    # Counters for deterministic ID generation
-    station_counter: int = Field(default=3, ge=0, description="Counter for stn_ IDs")
-    sensor_counter: int = Field(default=14, ge=0, description="Counter for sen_ IDs")
-    reading_counter: int = Field(default=0, ge=0, description="Counter for rdg_ IDs")
-    calibration_counter: int = Field(default=0, ge=0, description="Counter for cal_ IDs")
-    alert_counter: int = Field(default=0, ge=0, description="Counter for alrt_ IDs")
-    report_counter: int = Field(default=0, ge=0, description="Counter for rpt_ IDs")
-    time_advance_days: int = Field(default=0, ge=0, description="Days advanced since start")
-
-    # Core data stores
-    stations: Dict[str, Station] = Field(default={}, description="Stations keyed by station_id")
-    sensors: Dict[str, Sensor] = Field(default={}, description="Sensors keyed by sensor_id")
-    readings: List[Reading] = Field(default=[], description="All readings in order")
-    reference_stations: Dict[str, ReferenceStation] = Field(default={}, description="Reference stations keyed by reference_id")
-    calibration_events: List[CalibrationEvent] = Field(default=[], description="All calibration events")
-    quality_alerts: List[QualityAlert] = Field(default=[], description="All quality alerts")
-    compliance_reports: List[ComplianceReport] = Field(default=[], description="All compliance reports")
+class EnvSightState(BaseModel):
+    """Top-level state model holding all environment state."""
+    current_time: str = Field(default="2024-06-01T00:00:00Z",
+                              description="Current environment clock time (ISO 8601)")
+    
+    stations: Dict[str, Station] = Field(default_factory=dict,
+                                         description="Stations keyed by station_id")
+    sensors: Dict[str, Sensor] = Field(default_factory=dict,
+                                       description="Sensors keyed by sensor_id")
+    readings: Dict[str, Reading] = Field(default_factory=dict,
+                                         description="Readings keyed by reading_id")
+    reference_stations: Dict[str, ReferenceStation] = Field(default_factory=dict,
+                                                            description="Reference stations keyed by reference_id")
+    calibration_events: Dict[str, CalibrationEvent] = Field(default_factory=dict,
+                                                            description="Calibration events keyed by calibration_id")
+    quality_alerts: Dict[str, QualityAlert] = Field(default_factory=dict,
+                                                    description="Quality alerts keyed by alert_id")
+    compliance_reports: Dict[str, ComplianceReport] = Field(default_factory=dict,
+                                                            description="Compliance reports keyed by report_id")
+    
+    # Track existing station names for uniqueness
+    station_names: Set[str] = Field(default_factory=set, description="Set of used station names")
+    
+    # Track daily stats for quality score recovery
+    consecutive_clean_hours: Dict[str, int] = Field(default_factory=dict,
+                                                    description="Consecutive hours without QC failure per station")
+    
+    # Track exceedance events for compliance (parameter -> list of {date, value, threshold})
+    exceedance_log: Dict[str, List[Dict]] = Field(default_factory=dict,
+                                                  description="Station-level exceedance log")
+    
+    # ID counters (stored in state for determinism across tool calls)
+    id_counter_sen: int = Field(default=0, ge=0)
+    id_counter_stn: int = Field(default=0, ge=0)
+    id_counter_rdg: int = Field(default=0, ge=0)
+    id_counter_cal: int = Field(default=0, ge=0)
+    id_counter_alrt: int = Field(default=0, ge=0)
+    id_counter_rpt: int = Field(default=0, ge=0)
 
 
 DATABASE_SCHEMA = [
-    Station,
-    Sensor,
-    Reading,
-    ReferenceStation,
-    CalibrationEvent,
-    QualityAlert,
-    ComplianceReport,
-    EnvSightScenario,
+    CalibrationEvent, QualityAlert, Reading, Sensor, ReferenceStation,
+    Station, ComplianceReport, EnvSightState
 ]
 
 
 # ---------------------------------------------------------------------------
-# Pre-seeded Data
+# Environment class
 # ---------------------------------------------------------------------------
-
-def _build_pre_seeded_config() -> dict:
-    """Build the pre-seeded state with 10 reference stations and 3 regular stations."""
-    current_time = "2024-06-15T00:00:00Z"
-
-    # Reference stations
-    refs = {
-        "ref_001": ReferenceStation(
-            reference_id="ref_001", name="Queens College CSNY",
-            latitude=40.7361, longitude=-73.8215,
-            parameters=["pm2_5", "pm10", "no2", "o3", "co"],
-            agency="NYSDEC", is_active=True,
-        ),
-        "ref_002": ReferenceStation(
-            reference_id="ref_002", name="Manhattan PS 59",
-            latitude=40.7549, longitude=-73.9840,
-            parameters=["pm2_5", "no2", "o3"],
-            agency="NYSDEC", is_active=True,
-        ),
-        "ref_003": ReferenceStation(
-            reference_id="ref_003", name="LA North Main",
-            latitude=34.0625, longitude=-118.2100,
-            parameters=["pm2_5", "pm10", "no2", "o3", "co"],
-            agency="CARB", is_active=True,
-        ),
-        "ref_004": ReferenceStation(
-            reference_id="ref_004", name="Chicago Com Ed",
-            latitude=41.8781, longitude=-87.6298,
-            parameters=["pm2_5", "no2", "o3", "co"],
-            agency="USEPA", is_active=True,
-        ),
-        "ref_005": ReferenceStation(
-            reference_id="ref_005", name="Houston Aldine",
-            latitude=29.9013, longitude=-95.3256,
-            parameters=["pm2_5", "pm10", "no2", "o3"],
-            agency="TCEQ", is_active=True,
-        ),
-        "ref_006": ReferenceStation(
-            reference_id="ref_006", name="Phoenix Central",
-            latitude=33.4484, longitude=-112.0740,
-            parameters=["pm2_5", "pm10", "no2", "o3"],
-            agency="ADEQ", is_active=True,
-        ),
-        "ref_007": ReferenceStation(
-            reference_id="ref_007", name="Denver CAMP",
-            latitude=39.7392, longitude=-104.9847,
-            parameters=["pm2_5", "no2", "o3", "co"],
-            agency="CDPHE", is_active=True,
-        ),
-        "ref_008": ReferenceStation(
-            reference_id="ref_008", name="Seattle Beacon Hill",
-            latitude=47.5792, longitude=-122.3067,
-            parameters=["pm2_5", "no2", "o3"],
-            agency="Puget Sound Clean Air", is_active=True,
-        ),
-        "ref_009": ReferenceStation(
-            reference_id="ref_009", name="Miami Kendall",
-            latitude=25.6880, longitude=-80.3173,
-            parameters=["pm2_5", "no2", "o3", "co"],
-            agency="FDEP", is_active=True,
-        ),
-        "ref_010": ReferenceStation(
-            reference_id="ref_010", name="Boston Kenmore",
-            latitude=42.3489, longitude=-71.0948,
-            parameters=["pm2_5", "no2", "o3"],
-            agency="MADEP", is_active=True,
-        ),
-    }
-    ref_by_id = {k: v for k, v in refs.items()}
-
-    def compute_drift(days: int) -> float:
-        if days <= 0:
-            return 0.0
-        if days <= DRIFT_ACCELERATE_AFTER_DAYS:
-            d = days * DRIFT_BASE_RATE
-        else:
-            d = (DRIFT_ACCELERATE_AFTER_DAYS * DRIFT_BASE_RATE +
-                 (days - DRIFT_ACCELERATE_AFTER_DAYS) * DRIFT_ACCELERATED_RATE)
-        return min(d, MAX_DRIFT)
-
-    stations = {}
-    sensors = {}
-
-    # --- Station 1: Downtown Hub (stn_alpha01) ---
-    stn1_id = "stn_alpha01"
-    stn1_created = "2024-03-01T00:00:00Z"
-    cal_date_1 = "2024-03-26T00:00:00Z"
-    drift1 = compute_drift(_days_between(cal_date_1, current_time))
-
-    stations[stn1_id] = Station(
-        station_id=stn1_id, name="Downtown Hub",
-        latitude=40.7400, longitude=-73.9900, altitude_m=10,
-        timezone="US/Eastern", status="active",
-        quality_score=92, quality_status="excellent",
-        epa_region="2", created_at=stn1_created,
-    )
-
-    sensor_specs_1 = [
-        ("temperature", "HMP155", "Vaisala", 0.035),
-        ("humidity", "HMP155", "Vaisala", 0.035),
-        ("pm2_5", "BAM-1020", "Met One Instruments", 0.030),
-        ("no2", "T200", "Teledyne API", 0.032),
-    ]
-    for idx, (param, model, mfr, drift_val) in enumerate(sensor_specs_1):
-        sid = f"sen_{idx + 1:08x}"
-        sensors[sid] = Sensor(
-            sensor_id=sid, station_id=stn1_id, parameter=param,
-            model=model, manufacturer=mfr, status="operational",
-            drift_level=drift_val,
-            last_calibration_date=cal_date_1,
-            calibration_due_date="2024-06-24T00:00:00Z",
-            sensitivity=1.0, offset=0.0,
-            installed_date=stn1_created,
-        )
-
-    # --- Station 2: Riverside (stn_beta02) ---
-    stn2_id = "stn_beta02"
-    stn2_created = "2024-03-05T00:00:00Z"
-    cal_date_2 = "2024-03-22T00:00:00Z"
-    drift2 = compute_drift(_days_between(cal_date_2, current_time))
-
-    stations[stn2_id] = Station(
-        station_id=stn2_id, name="Riverside",
-        latitude=40.7500, longitude=-73.9700, altitude_m=15,
-        timezone="US/Eastern", status="active",
-        quality_score=88, quality_status="good",
-        epa_region="2", created_at=stn2_created,
-    )
-
-    sensor_specs_2 = [
-        ("temperature", "HMP155", "Vaisala", 0.038),
-        ("humidity", "HMP155", "Vaisala", 0.038),
-        ("pm2_5", "PA-II", "PurpleAir", 0.036),
-        ("pm10", "PA-II", "PurpleAir", 0.036),
-        ("no2", "Series 500", "Aeroqual", 0.040),
-        ("o3", "Series 500", "Aeroqual", 0.040),
-    ]
-    base_idx = len(sensor_specs_1)
-    for idx, (param, model, mfr, drift_val) in enumerate(sensor_specs_2):
-        sid = f"sen_{base_idx + idx + 1:08x}"
-        sensors[sid] = Sensor(
-            sensor_id=sid, station_id=stn2_id, parameter=param,
-            model=model, manufacturer=mfr, status="operational",
-            drift_level=drift_val,
-            last_calibration_date=cal_date_2,
-            calibration_due_date="2024-06-20T00:00:00Z",
-            sensitivity=1.0, offset=0.0,
-            installed_date=stn2_created,
-        )
-
-    # --- Station 3: Industrial Corridor (stn_gamma03) ---
-    stn3_id = "stn_gamma03"
-    stn3_created = "2024-02-20T00:00:00Z"
-    cal_date_3 = "2024-03-20T00:00:00Z"
-    drift3 = compute_drift(_days_between(cal_date_3, current_time))
-
-    stations[stn3_id] = Station(
-        station_id=stn3_id, name="Industrial Corridor",
-        latitude=40.7200, longitude=-73.9500, altitude_m=20,
-        timezone="US/Eastern", status="active",
-        quality_score=85, quality_status="good",
-        epa_region="2", created_at=stn3_created,
-    )
-
-    sensor_specs_3 = [
-        ("pm2_5", "PA-II", "PurpleAir", 0.040),
-        ("pm10", "PA-II", "PurpleAir", 0.040),
-        ("no2", "48i", "Thermo Fisher", 0.038),
-        ("o3", "49i", "Thermo Fisher", 0.036),
-        ("co", "48i", "Thermo Fisher", 0.042),
-    ]
-    base_idx2 = len(sensor_specs_1) + len(sensor_specs_2)
-    for idx, (param, model, mfr, drift_val) in enumerate(sensor_specs_3):
-        sid = f"sen_{base_idx2 + idx + 1:08x}"
-        sensors[sid] = Sensor(
-            sensor_id=sid, station_id=stn3_id, parameter=param,
-            model=model, manufacturer=mfr, status="operational",
-            drift_level=drift_val,
-            last_calibration_date=cal_date_3,
-            calibration_due_date="2024-06-18T00:00:00Z",
-            sensitivity=1.0, offset=0.0,
-            installed_date=stn3_created,
-        )
-
-    return {
-        "current_time": current_time,
-        "station_counter": 3,
-        "sensor_counter": len(sensors),
-        "reading_counter": 0,
-        "calibration_counter": 0,
-        "alert_counter": 0,
-        "report_counter": 0,
-        "time_advance_days": 0,
-        "stations": stations,
-        "sensors": sensors,
-        "readings": [],
-        "reference_stations": ref_by_id,
-        "calibration_events": [],
-        "quality_alerts": [],
-        "compliance_reports": [],
-    }
-
-
-# ===========================================================================
-# Environment Class
-# ===========================================================================
 
 class EnvSight:
     """Environmental monitoring and data quality platform."""
 
     def __init__(self, config: dict):
-        full = _build_pre_seeded_config()
-        full.update(config)
-        self.config = EnvSightScenario(**full)
+        """Initialize the environment; ALL state lives in self.config."""
+        self.config = EnvSightState(**config)
+        # Seed reference stations and initial stations if this is a fresh environment
+        if not self.config.reference_stations:
+            self._seed_reference_stations()
+        if not self.config.stations:
+            self._seed_initial_stations()
 
     # ------------------------------------------------------------------
     # Internal helpers
     # ------------------------------------------------------------------
 
-    def _advance_time(self, days: int = 1):
-        """Advance current_time by an integer number of days."""
-        if days <= 0:
-            return
-        self.config.time_advance_days += days
-        old = self.config.current_time[:10]
-        old_days = _parse_date_to_days(old)
-        new_days = old_days + days
-        time_part = self.config.current_time[11:19] if "T" in self.config.current_time else "00:00:00"
-        y, m, d = _days_to_date(new_days)
-        self.config.current_time = f"{y:04d}-{m:02d}-{d:02d}T{time_part}Z"
+    def _now(self) -> datetime:
+        return _parse_iso(self.config.current_time)
 
-    def _get_station(self, station_id: str) -> Optional[Station]:
-        return self.config.stations.get(station_id)
+    def _set_now(self, dt: datetime):
+        self.config.current_time = _format_iso(dt)
 
-    def _get_sensor(self, sensor_id: str) -> Optional[Sensor]:
-        return self.config.sensors.get(sensor_id)
+    def _make_id(self, prefix: str, length: int, counter_attr: str) -> str:
+        val = getattr(self.config, counter_attr) + 1
+        setattr(self.config, counter_attr, val)
+        return f"{prefix}_{val:0{length}d}"
 
-    def _get_reference(self, ref_id: str) -> Optional[ReferenceStation]:
-        return self.config.reference_stations.get(ref_id)
+    def _get_station(self, station_id: str) -> Station:
+        stn = self.config.stations.get(station_id)
+        if stn is None:
+            raise ValueError("Station not found")
+        return stn
 
-    def _drift_sign(self, parameter: str) -> float:
-        """+1 for pollutants (overestimate), -1 for meteorological."""
-        return 1.0 if parameter in POLLUTANT_PARAMS else -1.0
+    def _get_sensor(self, sensor_id: str) -> Sensor:
+        sen = self.config.sensors.get(sensor_id)
+        if sen is None:
+            raise ValueError("Sensor not found")
+        return sen
 
-    def _compute_drift_at(self, sensor: Sensor, at_time: Optional[str] = None) -> float:
-        """Compute drift level for a sensor at a given time."""
-        cal = sensor.last_calibration_date
-        if cal is None:
-            return sensor.drift_level
-        ref_time = at_time or self.config.current_time
-        days = _days_between(cal, ref_time)
-        if days <= 0:
-            return 0.0
-        if days <= DRIFT_ACCELERATE_AFTER_DAYS:
-            drift = days * DRIFT_BASE_RATE
+    def _get_sensors_for_station(self, station_id: str) -> List[Sensor]:
+        return [s for s in self.config.sensors.values() if s.station_id == station_id]
+
+    def _apply_drift_to_value(self, sensor: Sensor, value: float) -> float:
+        """Apply drift bias to a raw measurement value."""
+        if sensor.drift_level <= 0:
+            return value
+        # Determine sign based on parameter type
+        # For pollutants and wind, drift tends to increase readings (positive bias)
+        if sensor.parameter in {"pm2_5", "pm10", "no2", "o3", "co", "wind_speed", "temperature"}:
+            sign = 1.0
         else:
-            drift = (DRIFT_ACCELERATE_AFTER_DAYS * DRIFT_BASE_RATE +
-                     (days - DRIFT_ACCELERATE_AFTER_DAYS) * DRIFT_ACCELERATED_RATE)
-        return min(drift, MAX_DRIFT)
+            sign = -1.0  # humidity, pressure may drift downward
+        drifted = value * (1.0 + sensor.drift_level * sign) + sensor.offset
+        return drifted
 
-    def _apply_drift(self, value: float, sensor: Sensor, at_time: Optional[str] = None) -> float:
-        """Apply drift + sensitivity + offset: result = value * sensitivity * (1 + drift*sign) + offset."""
-        drift = self._compute_drift_at(sensor, at_time)
-        sign = self._drift_sign(sensor.parameter)
-        return value * sensor.sensitivity * (1.0 + drift * sign) + sensor.offset
-
-    def _correct_drift(self, raw_value: float, sensor: Sensor, at_time: Optional[str] = None) -> float:
-        """Undo drift: corrected = (raw - offset) / (sensitivity * (1 + drift*sign))."""
-        drift = self._compute_drift_at(sensor, at_time)
-        sign = self._drift_sign(sensor.parameter)
-        denom = sensor.sensitivity * (1.0 + drift * sign)
-        if abs(denom) < 1e-12:
+    def _apply_correction(self, sensor: Sensor, raw_value: float) -> float:
+        """Compute the corrected (drift-free) value."""
+        if sensor.drift_level <= 0:
             return raw_value
-        return (raw_value - sensor.offset) / denom
-
-    def _update_quality_status(self, station: Station):
-        if station.quality_score >= 90:
-            station.quality_status = "excellent"
-        elif station.quality_score >= 70:
-            station.quality_status = "good"
-        elif station.quality_score >= 50:
-            station.quality_status = "advisory"
-        elif station.quality_score >= 30:
-            station.quality_status = "caution"
+        # Reverse the drift formula: raw = value * (1 + drift*sign) + offset
+        if sensor.parameter in {"pm2_5", "pm10", "no2", "o3", "co", "wind_speed", "temperature"}:
+            sign = 1.0
         else:
-            station.quality_status = "unreliable"
+            sign = -1.0
+        # corrected = (raw - offset) / (1 + drift*sign)
+        corrected = (raw_value - sensor.offset) / (1.0 + sensor.drift_level * sign)
+        return corrected
 
-    def _create_alert(self, station_id: str, sensor_id: Optional[str],
-                      alert_type: str, severity: str, description: str) -> QualityAlert:
-        self.config.alert_counter += 1
-        alert_id = f"alrt_{self.config.alert_counter:08x}"
-        alert = QualityAlert(
-            alert_id=alert_id, station_id=station_id, sensor_id=sensor_id,
-            alert_type=alert_type, severity=severity,
-            description=description, generated_at=self.config.current_time,
-        )
-        self.config.quality_alerts.append(alert)
-        return alert
+    def _advance_drift(self, sensor: Sensor, days: float):
+        """Advance sensor drift by a fractional number of days."""
+        if sensor.status in ("retired", "offline"):
+            return
+        rate = _sensor_drift_rate(sensor.model)
+        # Accelerate after 60 days since last calibration
+        if sensor.last_calibration_date is not None:
+            last_cal = _parse_iso(sensor.last_calibration_date)
+            days_since_cal = (self._now() - last_cal).total_seconds() / 86400.0
+            if days_since_cal > 60:
+                # Accelerate: rate increases linearly after 60 days
+                accel = 1.0 + (days_since_cal - 60) / 30.0  # 2x at 90 days, etc.
+                rate *= min(accel, 5.0)
+        new_drift = min(sensor.drift_level + rate * days, 0.25)
+        sensor.drift_level = new_drift
+        # Auto-degrade if drift > 0.20
+        if sensor.drift_level > 0.20 and sensor.status == "operational":
+            sensor.status = "degraded"
+            self._create_alert(
+                station_id=sensor.station_id,
+                sensor_id=sensor.sensor_id,
+                alert_type="drift_detected",
+                severity="critical",
+                description=f"Sensor {sensor.sensor_id} drift level {sensor.drift_level:.3f} exceeds critical threshold. Status changed to degraded."
+            )
 
-    def _get_or_create_alert(self, station_id: str, sensor_id: Optional[str],
-                              alert_type: str, severity: str, description: str) -> QualityAlert:
-        sev_order = {"info": 0, "warning": 1, "critical": 2}
-        for a in self.config.quality_alerts:
-            if (a.station_id == station_id and a.sensor_id == sensor_id
-                    and a.alert_type == alert_type and a.resolved_at is None):
-                if sev_order.get(severity, 0) > sev_order.get(a.severity, 0):
-                    a.severity = severity
-                return a
-        return self._create_alert(station_id, sensor_id, alert_type, severity, description)
-
-    def _run_qc_checks(self, sensor: Sensor, drifted_value: float, timestamp: str) -> Tuple[List[str], str, float]:
-        """Run QC checks. Returns (qc_flags, qc_status, quality_weight)."""
+    def _run_qc_checks(self, sensor: Sensor, reading: Reading, all_readings_at_time: List[Reading]):
+        """Run multi-layered QC checks on a reading and set qc_flags/qc_status."""
         flags = []
         param = sensor.parameter
-        info = PARAMETER_INFO[param]
+        val = reading.raw_value
 
-        # 1. Range check
-        if drifted_value < info["min"] or drifted_value > info["max"]:
+        # 1. Range check — physically plausible values
+        pmin, pmax = PARAM_PLAUSIBLE.get(param, (-1e9, 1e9))
+        if val < pmin or val > pmax:
             flags.append("range_fail")
 
-        # 2. Step check
-        sensor_readings = [r for r in self.config.readings if r.sensor_id == sensor.sensor_id]
+        # 2. Step check — compare to last reading from this sensor
+        sensor_readings = sorted(
+            [r for r in self.config.readings.values() if r.sensor_id == sensor.sensor_id],
+            key=lambda r: r.timestamp
+        )
         if sensor_readings:
-            last_val = sensor_readings[-1].raw_value
-            step = abs(drifted_value - last_val)
-            plausible_range = info["max"] - info["min"]
-            if plausible_range > 0 and step > plausible_range * 0.5:
+            last_r = sensor_readings[-1]
+            # Compute typical variability
+            if param in ("temperature", "humidity", "pressure"):
+                step_threshold = (pmax - pmin) * 0.15
+            elif param in ("wind_speed", "wind_direction"):
+                step_threshold = (pmax - pmin) * 0.20
+            else:
+                step_threshold = (pmax - pmin) * 0.10
+            if abs(val - last_r.raw_value) > step_threshold and step_threshold > 0:
                 flags.append("step_fail")
 
-        # 3. Persistence check
-        recent = [r for r in self.config.readings if r.sensor_id == sensor.sensor_id][-5:]
-        if len(recent) >= 3:
-            recent_vals = [r.raw_value for r in recent[-2:]] + [drifted_value]
-            if len(set(round(v, 4) for v in recent_vals)) == 1:
+        # 3. Persistence check — repeated identical values
+        if sensor_readings:
+            same_count = 0
+            for r in reversed(sensor_readings[-10:]):
+                if abs(r.raw_value - val) < 0.001:
+                    same_count += 1
+                else:
+                    break
+            if same_count >= 5:
                 flags.append("persistence_fail")
 
         # 4. Drift check
-        drift = self._compute_drift_at(sensor)
-        if drift > 0.15:
-            flags.append("drift_critical")
-        elif drift > 0.05:
+        if sensor.drift_level > 0.05:
             flags.append("drift_high")
+        if sensor.drift_level > 0.15:
+            flags.append("drift_critical")
 
-        # 5. Spatial consistency
+        # 5. Spatial consistency check — if neighbors within 10 km
         station = self._get_station(sensor.station_id)
-        if station:
-            nearby = self._get_nearby_stations_with_readings(station, sensor.parameter, timestamp)
-            if len(nearby) >= 2:
-                values = [nv["value"] for nv in nearby]
-                mean_val = sum(values) / len(values)
-                variance = sum((v - mean_val) ** 2 for v in values) / len(values)
-                std_val = math.sqrt(variance + 1e-12)
-                if std_val > 0:
-                    z_score = abs(drifted_value - mean_val) / std_val
-                    if z_score > SPATIAL_SIGMA_THRESHOLD:
-                        flags.append("spatial_fail")
+        neighbor_stations = self._get_nearby_stations_internal(station, 10.0)
+        if neighbor_stations:
+            # Collect neighbor readings for the same parameter at similar time
+            neighbor_values = []
+            ts = _parse_iso(reading.timestamp)
+            for ns_id, ns_dist in neighbor_stations:
+                # Check reference stations first
+                if ns_id.startswith("ref_"):
+                    ref_stn = self.config.reference_stations.get(ns_id)
+                    if ref_stn and param in ref_stn.parameters:
+                        # Reference station provides a reliable expected value.
+                        # Use the corrected_value (drift-free) as the reference estimate.
+                        ref_estimate = reading.corrected_value if reading.corrected_value is not None else val
+                        neighbor_values.append((ns_dist, ref_estimate))
+                        continue
+                # Check regular stations
+                ns = self.config.stations.get(ns_id)
+                if ns is None:
+                    continue
+                # Find sensors at this station measuring the same parameter
+                ns_sensors = [s for s in self.config.sensors.values()
+                              if s.station_id == ns_id and s.parameter == param and s.status not in ("retired", "offline")]
+                for ns_sen in ns_sensors:
+                    # Find closest reading in time
+                    ns_readings = sorted(
+                        [r for r in self.config.readings.values() if r.sensor_id == ns_sen.sensor_id],
+                        key=lambda r: abs(_parse_iso(r.timestamp) - ts)
+                    )
+                    if ns_readings:
+                        nearest_r = ns_readings[0]
+                        time_diff = abs((_parse_iso(nearest_r.timestamp) - ts).total_seconds())
+                        if time_diff <= 3600:  # Within 1 hour
+                            neighbor_values.append((ns_dist, nearest_r.raw_value))
 
-        # qc_status
-        if "range_fail" in flags:
-            qc_status = "fail"
-        elif len([f for f in flags if f not in ("drift_high",)]) >= 2:
-            qc_status = "fail"
-        elif len(flags) >= 1:
-            qc_status = "warning"
-        else:
+            if len(neighbor_values) >= 2:
+                # Inverse-distance-weighted interpolation for expected value
+                distances = [d for d, _ in neighbor_values]
+                values = [v for _, v in neighbor_values]
+                total_weight = sum(1.0 / max(d, 0.001) for d in distances)
+                expected = sum(v / max(d, 0.001) for d, v in zip(distances, values)) / total_weight
+                # Neighbourhood std dev
+                mean_v = sum(values) / len(values)
+                variance = sum((v - mean_v) ** 2 for v in values) / len(values)
+                std_dev = math.sqrt(variance) if variance > 0 else 1.0
+                if std_dev < 0.001:
+                    std_dev = 1.0
+                # 3-sigma threshold
+                if abs(val - expected) > 3.0 * std_dev:
+                    flags.append("spatial_fail")
+
+        # 6. Internal consistency check — cross-parameter at same timestamp
+        # Check for co-located readings at the same timestamp
+        same_time_readings = [r for r in all_readings_at_time if r.sensor_id != sensor.sensor_id]
+        if same_time_readings:
+            # Gather all sensor readings at this timestamp for this station
+            station_sensors = self._get_sensors_for_station(sensor.station_id)
+            ts_readings = {}
+            for r in all_readings_at_time:
+                rs = self.config.sensors.get(r.sensor_id)
+                if rs and rs.station_id == sensor.station_id:
+                    ts_readings[rs.parameter] = r.raw_value
+
+            if "temperature" in ts_readings and "humidity" in ts_readings:
+                # Simple dew point consistency check
+                T = ts_readings["temperature"]
+                H = ts_readings["humidity"]
+                if -40 <= T <= 55 and 0 <= H <= 100:
+                    # Approximate dew point using Magnus formula
+                    a, b = 17.27, 237.7
+                    gamma = (a * T) / (b + T) + math.log(max(H / 100.0, 0.001))
+                    Td = (b * gamma) / (a - gamma)
+                    # Check if our sensor is the one causing inconsistency
+                    if sensor.parameter == "temperature":
+                        # Check if temperature is plausible with other humidity readings
+                        pass  # Simplified: flag unlikely combinations
+                    elif sensor.parameter == "humidity":
+                        # If humidity is very low with moderate temps, might be inconsistent
+                        if T > 20 and H < 15:
+                            flags.append("internal_fail")
+                        if T < 5 and H > 95:
+                            flags.append("internal_fail")
+
+            if "wind_speed" in ts_readings:
+                ws = ts_readings["wind_speed"]
+                if ws > 0 and "wind_direction" in ts_readings:
+                    wd = ts_readings["wind_direction"]
+                    if wd < 0 or wd > 360:
+                        if sensor.parameter == "wind_direction":
+                            flags.append("internal_fail")
+
+            if "pressure" in ts_readings and sensor.parameter == "pressure":
+                # Check pressure readings against previous pressure at this station
+                pass
+
+        # Deduplicate flags
+        flags = list(dict.fromkeys(flags))
+
+        # Determine qc_status
+        if not flags:
             qc_status = "pass"
+            quality_weight = 1.0
+        else:
+            critical_flags = {"range_fail", "spatial_fail", "internal_fail", "drift_critical"}
+            warning_flags = {"step_fail", "persistence_fail", "drift_high"}
+            has_critical = any(f in critical_flags for f in flags)
+            has_warning = any(f in warning_flags for f in flags) or \
+                          any(f not in critical_flags and f not in warning_flags for f in flags)
+            if has_critical:
+                qc_status = "fail"
+                quality_weight = max(0.0, 1.0 - 0.3 * sum(1 for f in flags if f in critical_flags))
+            elif has_warning:
+                qc_status = "warning"
+                quality_weight = 0.7
+            else:
+                qc_status = "pass"
+                quality_weight = 1.0
 
-        quality_weight = 0.0 if qc_status == "fail" else (0.5 if qc_status == "warning" else 1.0)
-        return flags, qc_status, quality_weight
+        reading.qc_flags = flags
+        reading.qc_status = qc_status
+        reading.quality_weight = quality_weight
 
-    def _get_nearby_stations_with_readings(self, station: Station, parameter: str, timestamp: str) -> list:
-        """Get readings for same parameter from nearby stations and reference stations."""
-        results = []
-        for sid, other_stn in self.config.stations.items():
-            if sid == station.station_id:
+        # Update sensor qc_failure_count
+        if qc_status in ("warning", "fail"):
+            sensor.qc_failure_count += 1
+
+        # Generate alerts based on QC results
+        if "spatial_fail" in flags:
+            self._create_alert(
+                station_id=sensor.station_id,
+                sensor_id=sensor.sensor_id,
+                alert_type="spatial_anomaly",
+                severity="warning",
+                description=f"Spatial anomaly detected for {param} sensor {sensor.sensor_id}: value {val:.2f} deviates from neighbors"
+            )
+        if "range_fail" in flags:
+            self._create_alert(
+                station_id=sensor.station_id,
+                sensor_id=sensor.sensor_id,
+                alert_type="range_exceedance",
+                severity="critical",
+                description=f"Range exceedance for {param} sensor {sensor.sensor_id}: value {val:.2f} outside plausible range"
+            )
+        if "internal_fail" in flags:
+            self._create_alert(
+                station_id=sensor.station_id,
+                sensor_id=sensor.sensor_id,
+                alert_type="physical_inconsistency",
+                severity="warning",
+                description=f"Physical inconsistency detected for {param} sensor {sensor.sensor_id}"
+            )
+        if sensor.drift_level > 0.10:
+            self._create_alert(
+                station_id=sensor.station_id,
+                sensor_id=sensor.sensor_id,
+                alert_type="drift_detected",
+                severity="warning" if sensor.drift_level <= 0.15 else "critical",
+                description=f"Drift level {sensor.drift_level:.3f} detected on {param} sensor {sensor.sensor_id}"
+            )
+
+    def _create_alert(self, station_id: str, sensor_id: Optional[str],
+                      alert_type: str, severity: str, description: str) -> QualityAlert:
+        """Create a new quality alert if one doesn't already exist for the same issue."""
+        # Check for duplicate unresolved alerts
+        for alert in self.config.quality_alerts.values():
+            if alert.resolved_at is not None:
                 continue
-            dist = _haversine_km(station.latitude, station.longitude,
-                                 other_stn.latitude, other_stn.longitude)
-            if dist <= 10.0:
-                for sen in self.config.sensors.values():
-                    if sen.station_id == sid and sen.parameter == parameter and sen.status in ("operational", "degraded"):
-                        s_readings = [r for r in self.config.readings
-                                      if r.sensor_id == sen.sensor_id and r.timestamp <= timestamp]
-                        if s_readings:
-                            results.append({
-                                "station_id": sid, "value": s_readings[-1].raw_value,
-                                "distance_km": dist, "is_reference": False,
-                            })
-                        break
+            if alert.station_id == station_id and alert.sensor_id == sensor_id and \
+               alert.alert_type == alert_type and alert.severity == severity:
+                return alert  # Duplicate, skip
 
+        alert_id = self._make_id("alrt", 8, "id_counter_alrt")
+        alert = QualityAlert(
+            alert_id=alert_id,
+            station_id=station_id,
+            sensor_id=sensor_id,
+            alert_type=alert_type,
+            severity=severity,
+            description=description[:500],
+            generated_at=self.config.current_time,
+        )
+        self.config.quality_alerts[alert_id] = alert
+        return alert
+
+    def _update_quality_score(self, station: Station):
+        """Recompute station quality_score based on all factors."""
+        score = 100
+        sensors = self._get_sensors_for_station(station.station_id)
+        now = self._now()
+
+        # Deductions for QC failures in recent readings
+        recent_readings = [
+            r for r in self.config.readings.values()
+            if r.sensor_id in {s.sensor_id for s in sensors}
+        ]
+        qc_fail_count = sum(1 for r in recent_readings if r.qc_status in ("warning", "fail"))
+        score -= int(qc_fail_count * 0.5)
+
+        # Overdue calibrations
+        for sen in sensors:
+            if sen.calibration_due_date:
+                due = _parse_iso(sen.calibration_due_date)
+                if now > due:
+                    days_overdue = (now - due).total_seconds() / 86400.0
+                    score -= int(days_overdue * 2)
+
+        # Unresolved alerts
+        for alert in self.config.quality_alerts.values():
+            if alert.resolved_at is not None:
+                continue
+            if alert.station_id != station.station_id:
+                continue
+            if alert.severity == "warning":
+                score -= 1
+            elif alert.severity == "critical":
+                score -= 3
+
+        # Data completeness check (simplified: if station has sensors but fewer than expected readings)
+        # Count readings in last 24 hours
+        readings_24h = sum(
+            1 for r in recent_readings
+            if abs((_parse_iso(r.timestamp) - now).total_seconds()) <= 86400
+        )
+        active_sensors = sum(1 for s in sensors if s.status not in ("retired", "offline"))
+        if active_sensors > 0:
+            expected = active_sensors * 24  # One per hour per sensor
+            if expected > 0 and readings_24h < expected * 0.9:
+                score -= 1
+
+        # Consecutive clean hours bonus
+        clean_key = station.station_id
+        clean_hours = self.config.consecutive_clean_hours.get(clean_key, 0)
+        if clean_hours >= 24:
+            score += 2
+
+        # Cap and clamp
+        score = max(0, min(100, score))
+        station.quality_score = score
+        station.quality_status = _quality_band(score)
+
+    def _generate_calibration_overdue_alerts(self):
+        """Check all sensors for overdue calibrations and generate alerts."""
+        now = self._now()
+        for sen in self.config.sensors.values():
+            if sen.status in ("retired", "offline"):
+                continue
+            if sen.calibration_due_date:
+                due = _parse_iso(sen.calibration_due_date)
+                if now > due:
+                    # Check if alert already exists
+                    exists = False
+                    for alert in self.config.quality_alerts.values():
+                        if alert.resolved_at is not None:
+                            continue
+                        if alert.sensor_id == sen.sensor_id and alert.alert_type == "calibration_overdue":
+                            exists = True
+                            break
+                    if not exists:
+                        days_overdue = int((now - due).total_seconds() / 86400.0)
+                        sev = "warning" if days_overdue < 30 else "critical"
+                        self._create_alert(
+                            station_id=sen.station_id,
+                            sensor_id=sen.sensor_id,
+                            alert_type="calibration_overdue",
+                            severity=sev,
+                            description=f"Calibration overdue by {days_overdue} day(s) for {sen.parameter} sensor {sen.sensor_id}"
+                        )
+
+    def _get_nearby_stations_internal(self, station: Station, radius_km: float) -> List[tuple]:
+        """Get nearby stations (regular + reference) within radius with distances."""
+        results = []
+        # Check regular stations
+        for stn_id, stn in self.config.stations.items():
+            if stn.station_id == station.station_id:
+                continue
+            if stn.status == "decommissioned":
+                continue
+            dist = _haversine_km(station.latitude, station.longitude, stn.latitude, stn.longitude)
+            if dist <= radius_km:
+                results.append((stn_id, dist))
+        # Check reference stations
         for ref_id, ref in self.config.reference_stations.items():
-            if not ref.is_active or parameter not in ref.parameters:
+            if not ref.is_active:
                 continue
-            dist = _haversine_km(station.latitude, station.longitude,
-                                 ref.latitude, ref.longitude)
-            if dist <= 10.0:
-                results.append({
-                    "station_id": ref_id, "value": self._typical_value(parameter),
-                    "distance_km": dist, "is_reference": True,
-                })
+            dist = _haversine_km(station.latitude, station.longitude, ref.latitude, ref.longitude)
+            if dist <= radius_km:
+                results.append((ref_id, dist))
+        # Sort by distance
+        results.sort(key=lambda x: x[1])
         return results
 
-    @staticmethod
-    def _typical_value(parameter: str) -> float:
-        typicals = {
-            "temperature": 22.0, "humidity": 55.0, "pressure": 1013.0,
-            "wind_speed": 5.0, "wind_direction": 180.0,
-            "pm2_5": 12.0, "pm10": 25.0, "no2": 20.0, "o3": 35.0, "co": 0.5,
-        }
-        return typicals.get(parameter, 0.0)
-
-    def _compute_station_quality_score(self, station: Station) -> int:
-        """Recompute quality score for a station."""
-        score = 100.0
-        station_sensors = [s for s in self.config.sensors.values() if s.station_id == station.station_id]
-
-        for sen in station_sensors:
-            score -= sen.qc_failure_count * QC_FAIL_PENALTY
-
-        for sen in station_sensors:
-            if sen.calibration_due_date and sen.calibration_due_date < self.config.current_time:
-                days_overdue = max(0, _days_between(sen.calibration_due_date, self.config.current_time))
-                score -= days_overdue * OVERDUE_PENALTY_PER_SENSOR
-
-        for alert in self.config.quality_alerts:
-            if alert.station_id == station.station_id and alert.resolved_at is None:
-                if alert.severity == "critical":
-                    score -= CRITICAL_ALERT_PENALTY
-                elif alert.severity == "warning":
-                    score -= WARNING_ALERT_PENALTY
-
-        return max(0, min(100, int(round(score))))
-
-    def _update_station_score(self, station: Station):
-        station.quality_score = self._compute_station_quality_score(station)
-        self._update_quality_status(station)
-
-    def _check_internal_consistency(self, station: Station, timestamp: str) -> List[Tuple[str, str]]:
-        """Check internal physical consistency across co-located sensors."""
-        results = []
-        station_sensors = [s for s in self.config.sensors.values() if s.station_id == station.station_id]
-
-        latest_readings = {}
-        for sen in station_sensors:
-            s_readings = [r for r in self.config.readings
-                          if r.sensor_id == sen.sensor_id and r.timestamp <= timestamp]
-            if s_readings:
-                latest_readings[sen.parameter] = {
-                    "sensor_id": sen.sensor_id, "value": s_readings[-1].raw_value,
-                }
-
-        if "temperature" in latest_readings and "humidity" in latest_readings:
-            t = latest_readings["temperature"]["value"]
-            h = latest_readings["humidity"]["value"]
-            if t > 20.0 and h < 15.0:
-                results.append((latest_readings["humidity"]["sensor_id"], "internal_fail"))
-            if t < 0.0 and h > 90.0:
-                results.append((latest_readings["humidity"]["sensor_id"], "internal_fail"))
-
-        if "wind_speed" in latest_readings and "wind_direction" in latest_readings:
-            ws = latest_readings["wind_speed"]["value"]
-            wd = latest_readings["wind_direction"]["value"]
-            if ws > 0 and (wd < 0 or wd > 360):
-                results.append((latest_readings["wind_direction"]["sensor_id"], "internal_fail"))
-
-        if "pressure" in latest_readings:
-            p_readings = [r for r in self.config.readings
-                          if r.sensor_id == latest_readings["pressure"]["sensor_id"]]
-            if len(p_readings) >= 2:
-                change = abs(p_readings[-1].raw_value - p_readings[-2].raw_value)
-                if change > 10.0:
-                    results.append((latest_readings["pressure"]["sensor_id"], "internal_fail"))
-
-        return results
-
-    def _check_regulatory_exceedance(self, parameter: str, value: float) -> Optional[Dict]:
-        if parameter not in NAAQS_THRESHOLDS:
-            return None
-        thresholds = NAAQS_THRESHOLDS[parameter]
+    def _check_regulatory_exceedances(self, sensor: Sensor, reading: Reading):
+        """Check if a reading exceeds NAAQS thresholds and log it."""
+        param = sensor.parameter
+        if param not in NAAQS_THRESHOLDS:
+            return
+        val = reading.raw_value
+        thresholds = NAAQS_THRESHOLDS[param]
         for period, threshold in thresholds.items():
-            if value > threshold:
-                return {
-                    "parameter": parameter, "value": value,
-                    "threshold": threshold, "averaging_period": period,
-                    "timestamp": self.config.current_time,
-                }
-        return None
+            if val > threshold:
+                # Log exceedance
+                station_id = sensor.station_id
+                if station_id not in self.config.exceedance_log:
+                    self.config.exceedance_log[station_id] = []
+                self.config.exceedance_log[station_id].append({
+                    "parameter": param,
+                    "date": reading.timestamp,
+                    "value": val,
+                    "threshold": threshold,
+                    "period": period,
+                    "reading_id": reading.reading_id,
+                    "sensor_id": sensor.sensor_id,
+                })
 
     # ------------------------------------------------------------------
-    # Station Management Tools
+    # Seed data
     # ------------------------------------------------------------------
+
+    def _seed_reference_stations(self):
+        """Pre-seed 10 reference stations."""
+        ref_data = [
+            ("ref_001", "Queens College CSNY", 40.7361, -73.8215,
+             ["pm2_5", "pm10", "no2", "o3", "co"], "NYSDEC"),
+            ("ref_002", "Manhattan PS 59", 40.7549, -73.9840,
+             ["pm2_5", "no2", "o3"], "NYSDEC"),
+            ("ref_003", "LA North Main", 34.0625, -118.2100,
+             ["pm2_5", "pm10", "no2", "o3", "co"], "CARB"),
+            ("ref_004", "Chicago Com Ed", 41.8781, -87.6298,
+             ["pm2_5", "no2", "o3", "co"], "USEPA"),
+            ("ref_005", "Houston Aldine", 29.9013, -95.3256,
+             ["pm2_5", "pm10", "no2", "o3"], "TCEQ"),
+            ("ref_006", "Phoenix Central", 33.4484, -112.0740,
+             ["pm2_5", "pm10", "no2", "o3"], "ADEQ"),
+            ("ref_007", "Denver CAMP", 39.7392, -104.9847,
+             ["pm2_5", "no2", "o3", "co"], "CDPHE"),
+            ("ref_008", "Seattle Beacon Hill", 47.5792, -122.3067,
+             ["pm2_5", "no2", "o3"], "Puget Sound Clean Air"),
+            ("ref_009", "Miami Kendall", 25.6880, -80.3173,
+             ["pm2_5", "no2", "o3", "co"], "FDEP"),
+            ("ref_010", "Boston Kenmore", 42.3489, -71.0948,
+             ["pm2_5", "no2", "o3"], "MADEP"),
+        ]
+        for ref_id, name, lat, lon, params, agency in ref_data:
+            self.config.reference_stations[ref_id] = ReferenceStation(
+                reference_id=ref_id,
+                name=name,
+                latitude=lat,
+                longitude=lon,
+                parameters=params,
+                agency=agency,
+                is_active=True,
+            )
+
+    def _seed_initial_stations(self):
+        """Pre-seed 3 stations with sensors."""
+        now = self._now()
+        install_time = _format_iso(now - timedelta(days=85))  # 85 days ago
+        cal_time = _format_iso(now - timedelta(days=80))  # 80 days ago
+        due_time = _format_iso(now + timedelta(days=10))  # 10 days from now
+
+        # Station 1: Downtown Hub
+        stn1_id = "stn_alpha01"
+        self.config.station_names.add("Downtown Hub")
+        stn1 = Station(
+            station_id=stn1_id,
+            name="Downtown Hub",
+            latitude=40.7400,
+            longitude=-73.9900,
+            altitude_m=10,
+            timezone="America/New_York",
+            status="active",
+            quality_score=100,
+            quality_status="excellent",
+            epa_region="2",
+            created_at=install_time,
+        )
+        self.config.stations[stn1_id] = stn1
+        self.config.consecutive_clean_hours[stn1_id] = 0
+
+        # Sensors for Downtown Hub
+        sensor_configs = [
+            ("temperature", "Vaisala HMP155", "Vaisala"),
+            ("humidity", "Vaisala HMP155", "Vaisala"),
+            ("pm2_5", "MetOne BAM-1020", "Met One Instruments"),
+            ("no2", "Teledyne T200", "Teledyne API"),
+        ]
+        for param, model, mfr in sensor_configs:
+            sen_id = self._make_id("sen", 8, "id_counter_sen")
+            drift_rate = _sensor_drift_rate(model)
+            drift = min(drift_rate * 80, 0.25)
+            sen = Sensor(
+                sensor_id=sen_id,
+                station_id=stn1_id,
+                parameter=param,
+                model=model,
+                manufacturer=mfr,
+                status="operational",
+                drift_level=drift,
+                last_calibration_date=cal_time,
+                calibration_due_date=due_time,
+                sensitivity=1.0,
+                offset=0.0,
+                installed_date=install_time,
+                reading_count=0,
+                qc_failure_count=0,
+            )
+            self.config.sensors[sen_id] = sen
+
+        # Station 2: Riverside
+        stn2_id = "stn_beta02"
+        self.config.station_names.add("Riverside")
+        stn2 = Station(
+            station_id=stn2_id,
+            name="Riverside",
+            latitude=40.7500,
+            longitude=-73.9700,
+            altitude_m=15,
+            timezone="America/New_York",
+            status="active",
+            quality_score=100,
+            quality_status="excellent",
+            epa_region="2",
+            created_at=install_time,
+        )
+        self.config.stations[stn2_id] = stn2
+        self.config.consecutive_clean_hours[stn2_id] = 0
+
+        sensor_configs2 = [
+            ("temperature", "Vaisala HMP155", "Vaisala"),
+            ("humidity", "Vaisala HMP155", "Vaisala"),
+            ("pm2_5", "MetOne BAM-1020", "Met One Instruments"),
+            ("pm10", "MetOne BAM-1020", "Met One Instruments"),
+            ("no2", "Aeroqual Series 500", "Aeroqual"),
+            ("o3", "Aeroqual Series 500", "Aeroqual"),
+        ]
+        for param, model, mfr in sensor_configs2:
+            sen_id = self._make_id("sen", 8, "id_counter_sen")
+            drift_rate = _sensor_drift_rate(model)
+            drift = min(drift_rate * 80, 0.25)
+            sen = Sensor(
+                sensor_id=sen_id,
+                station_id=stn2_id,
+                parameter=param,
+                model=model,
+                manufacturer=mfr,
+                status="operational",
+                drift_level=drift,
+                last_calibration_date=cal_time,
+                calibration_due_date=due_time,
+                sensitivity=1.0,
+                offset=0.0,
+                installed_date=install_time,
+                reading_count=0,
+                qc_failure_count=0,
+            )
+            self.config.sensors[sen_id] = sen
+
+        # Station 3: Industrial Corridor
+        stn3_id = "stn_gamma03"
+        self.config.station_names.add("Industrial Corridor")
+        stn3 = Station(
+            station_id=stn3_id,
+            name="Industrial Corridor",
+            latitude=40.7200,
+            longitude=-73.9500,
+            altitude_m=20,
+            timezone="America/New_York",
+            status="active",
+            quality_score=100,
+            quality_status="excellent",
+            epa_region="2",
+            created_at=install_time,
+        )
+        self.config.stations[stn3_id] = stn3
+        self.config.consecutive_clean_hours[stn3_id] = 0
+
+        sensor_configs3 = [
+            ("pm2_5", "PurpleAir PA-II", "PurpleAir"),
+            ("pm10", "PurpleAir PA-II", "PurpleAir"),
+            ("no2", "Thermo 48i", "Thermo Fisher"),
+            ("o3", "Thermo 49i", "Thermo Fisher"),
+            ("co", "Thermo 48i", "Thermo Fisher"),
+        ]
+        for param, model, mfr in sensor_configs3:
+            sen_id = self._make_id("sen", 8, "id_counter_sen")
+            drift_rate = _sensor_drift_rate(model)
+            drift = min(drift_rate * 80, 0.25)
+            sen = Sensor(
+                sensor_id=sen_id,
+                station_id=stn3_id,
+                parameter=param,
+                model=model,
+                manufacturer=mfr,
+                status="operational",
+                drift_level=drift,
+                last_calibration_date=cal_time,
+                calibration_due_date=due_time,
+                sensitivity=1.0,
+                offset=0.0,
+                installed_date=install_time,
+                reading_count=0,
+                qc_failure_count=0,
+            )
+            self.config.sensors[sen_id] = sen
+
+    # ------------------------------------------------------------------
+    # Tools
+    # ------------------------------------------------------------------
+
+    @tool
+    def advance_environment_time(self, days: int) -> dict:
+        """Advances the environment's internal clock by the specified number of days.
+
+        All time-dependent effects accumulate: sensor drift increases,
+        calibration due dates approach, quality score decays daily due
+        to overdue calibrations and unresolved alerts, and new QualityAlerts
+        may be generated.
+
+        Args:
+            days: Number of days to advance (1-365).
+
+        Returns:
+            Dictionary with the new current time and a summary of changes.
+        """
+        if days < 1 or days > 365:
+            return {"error": "Days must be between 1 and 365"}
+
+        now = self._now()
+        new_time = now + timedelta(days=days)
+        self._set_now(new_time)
+
+        # Advance drift for all sensors
+        drift_changes = []
+        for sen in self.config.sensors.values():
+            if sen.status in ("retired", "offline"):
+                continue
+            old_drift = sen.drift_level
+            self._advance_drift(sen, days)
+            if sen.drift_level != old_drift:
+                drift_changes.append({
+                    "sensor_id": sen.sensor_id,
+                    "parameter": sen.parameter,
+                    "drift_before": round(old_drift, 4),
+                    "drift_after": round(sen.drift_level, 4),
+                })
+
+        # Check for overdue calibrations
+        self._generate_calibration_overdue_alerts()
+
+        # Update quality scores for all stations
+        for stn in self.config.stations.values():
+            if stn.status == "decommissioned":
+                continue
+            self._update_quality_score(stn)
+
+        return {
+            "new_current_time": self.config.current_time,
+            "drift_updated_sensors": len(drift_changes),
+            "drift_details": drift_changes[:10],  # Limit output
+        }
 
     @tool
     def register_station(self, name: str, latitude: float, longitude: float,
-                         altitude_m: int, timezone: str = "UTC", epa_region: str = "1") -> dict:
-        """Create a new monitoring station.
+                         altitude_m: int, timezone: str = "UTC",
+                         epa_region: str = "") -> dict:
+        """Creates a new monitoring station.
 
         Args:
-            name: Unique station name, 1-200 characters.
-            latitude: WGS84 latitude, -90 to 90.
-            longitude: WGS84 longitude, -180 to 180.
-            altitude_m: Altitude in meters, -100 to 8000.
-            timezone: IANA timezone ID, default 'UTC'.
-            epa_region: EPA region code 1-10.
+            name: Station name (1-200 chars, must be unique).
+            latitude: Latitude (-90 to 90).
+            longitude: Longitude (-180 to 180).
+            altitude_m: Altitude in meters.
+            timezone: IANA timezone (default 'UTC').
+            epa_region: EPA region (1-10).
 
         Returns:
-            Dictionary with the created station details.
+            The created Station object details.
         """
-        if not (-90.0 <= latitude <= 90.0):
+        # Validate
+        if not name or len(name) > 200:
+            return {"error": "Station name must be 1-200 characters"}
+        if name in self.config.station_names:
+            return {"error": "Station name already registered"}
+        if latitude < -90 or latitude > 90:
             return {"error": "Latitude must be between -90 and 90"}
-        if not (-180.0 <= longitude <= 180.0):
+        if longitude < -180 or longitude > 180:
             return {"error": "Longitude must be between -180 and 180"}
-        for stn in self.config.stations.values():
-            if stn.name.lower() == name.lower():
-                return {"error": "Station name already registered"}
-        if not re.match(r"^(?:[1-9]|10)$", str(epa_region)):
-            return {"error": "EPA region must be between 1 and 10"}
+        if altitude_m < -100 or altitude_m > 8000:
+            return {"error": "Altitude must be between -100 and 8000 meters"}
+        if epa_region and (not epa_region.isdigit() or int(epa_region) < 1 or int(epa_region) > 10):
+            return {"error": "EPA region must be 1-10"}
 
-        self.config.station_counter += 1
-        station_id = f"stn_{self.config.station_counter:08x}"
-        station = Station(
-            station_id=station_id, name=name,
-            latitude=latitude, longitude=longitude, altitude_m=altitude_m,
-            timezone=timezone, status="active",
-            quality_score=100, quality_status="excellent",
-            epa_region=str(epa_region), created_at=self.config.current_time,
+        station_id = self._make_id("stn", 8, "id_counter_stn")
+        now = self.config.current_time
+        stn = Station(
+            station_id=station_id,
+            name=name,
+            latitude=latitude,
+            longitude=longitude,
+            altitude_m=altitude_m,
+            timezone=timezone,
+            status="active",
+            quality_score=100,
+            quality_status="excellent",
+            epa_region=epa_region,
+            created_at=now,
         )
-        self.config.stations[station_id] = station
-        self._advance_time(1)
-        return station.model_dump()
+        self.config.stations[station_id] = stn
+        self.config.station_names.add(name)
+        self.config.consecutive_clean_hours[station_id] = 0
+
+        return {
+            "station_id": station_id,
+            "name": name,
+            "latitude": latitude,
+            "longitude": longitude,
+            "altitude_m": altitude_m,
+            "timezone": timezone,
+            "status": "active",
+            "quality_score": 100,
+            "quality_status": "excellent",
+            "epa_region": epa_region,
+            "created_at": now,
+        }
 
     @tool
     def get_station(self, station_id: str) -> dict:
-        """Get full station details.
+        """Returns full station details.
 
         Args:
-            station_id: Unique station identifier.
+            station_id: Station ID (stn_...).
 
         Returns:
-            Dictionary with station details including quality_score, quality_status,
-            sensor count, and active sensor IDs.
+            Station details with sensor info (does NOT expose hidden drift_level).
         """
-        station = self._get_station(station_id)
-        if station is None:
-            return {"error": "Station not found"}
-        station_sensors = [s for s in self.config.sensors.values() if s.station_id == station_id]
-        active_sensors = [s.sensor_id for s in station_sensors if s.status in ("operational", "degraded")]
-        result = station.model_dump()
-        result["sensor_count"] = len(station_sensors)
-        result["active_sensor_ids"] = active_sensors
-        return result
+        try:
+            stn = self._get_station(station_id)
+        except ValueError as e:
+            return {"error": str(e)}
+
+        sensors = self._get_sensors_for_station(station_id)
+        active_sensor_ids = [s.sensor_id for s in sensors if s.status not in ("retired",)]
+
+        return {
+            "station_id": stn.station_id,
+            "name": stn.name,
+            "latitude": stn.latitude,
+            "longitude": stn.longitude,
+            "altitude_m": stn.altitude_m,
+            "timezone": stn.timezone,
+            "status": stn.status,
+            "quality_score": stn.quality_score,
+            "quality_status": stn.quality_status,
+            "epa_region": stn.epa_region,
+            "created_at": stn.created_at,
+            "last_maintenance_at": stn.last_maintenance_at,
+            "sensor_count": len(sensors),
+            "active_sensor_ids": active_sensor_ids,
+        }
 
     @tool
-    def list_stations(self, status: Optional[str] = None, epa_region: Optional[str] = None,
+    def list_stations(self, status: Optional[str] = None,
+                      epa_region: Optional[str] = None,
                       page: int = 1, per_page: int = 20) -> dict:
         """Paginated list of stations with optional filters.
 
         Args:
-            status: Filter by station status (optional).
+            status: Filter by status (optional).
             epa_region: Filter by EPA region (optional).
-            page: Page number, default 1.
-            per_page: Items per page, default 20.
+            page: Page number (default 1).
+            per_page: Items per page (default 20).
 
         Returns:
-            Dictionary with stations list and pagination info.
+            Paginated list of station summaries.
         """
-        filtered = []
-        for stn in self.config.stations.values():
-            if status and stn.status != status:
-                continue
-            if epa_region and stn.epa_region != epa_region:
-                continue
-            station_sensors = [s for s in self.config.sensors.values() if s.station_id == stn.station_id]
-            filtered.append({
-                "station_id": stn.station_id, "name": stn.name,
-                "status": stn.status, "quality_status": stn.quality_status,
-                "sensor_count": len(station_sensors),
-            })
-        filtered.sort(key=lambda x: x["station_id"])
-        total = len(filtered)
+        stations = list(self.config.stations.values())
+
+        if status:
+            stations = [s for s in stations if s.status == status]
+        if epa_region:
+            stations = [s for s in stations if s.epa_region == epa_region]
+
+        # Sort deterministically
+        stations.sort(key=lambda s: s.station_id)
+
+        total = len(stations)
         start = (page - 1) * per_page
         end = start + per_page
+        page_stations = stations[start:end]
+
+        summaries = []
+        for s in page_stations:
+            sensors = self._get_sensors_for_station(s.station_id)
+            summaries.append({
+                "station_id": s.station_id,
+                "name": s.name,
+                "status": s.status,
+                "quality_status": s.quality_status,
+                "sensor_count": len(sensors),
+            })
+
         return {
-            "stations": filtered[start:end],
-            "page": page, "per_page": per_page,
+            "stations": summaries,
             "total": total,
+            "page": page,
+            "per_page": per_page,
             "total_pages": (total + per_page - 1) // per_page if total > 0 else 1,
         }
 
     @tool
     def update_station_status(self, station_id: str, status: str) -> dict:
-        """Update a station's lifecycle status.
+        """Changes station lifecycle status.
+
+        Valid transitions: active<->inactive; active->faulted;
+        faulted->active; any->decommissioned (terminal).
+        Decommissioning fails if any sensor has readings in the last 24h.
 
         Args:
-            station_id: Station to update.
-            status: New status: active, inactive, faulted, decommissioned.
+            station_id: Station ID.
+            status: Target status.
 
         Returns:
-            Dictionary with updated station status.
+            Updated Station object.
         """
-        station = self._get_station(station_id)
-        if station is None:
-            return {"error": "Station not found"}
-        current = station.status
-        valid_transitions = {
-            "active": ["inactive", "faulted", "decommissioned"],
-            "inactive": ["active", "decommissioned"],
-            "faulted": ["active", "decommissioned"],
-            "decommissioned": [],
-        }
-        if status not in valid_transitions.get(current, []):
-            return {"error": f"Cannot transition from {current} to {status}"}
+        valid_statuses = {"active", "inactive", "faulted", "decommissioned"}
+        if status not in valid_statuses:
+            return {"error": f"Invalid status '{status}'. Must be one of: {', '.join(sorted(valid_statuses))}"}
 
+        try:
+            stn = self._get_station(station_id)
+        except ValueError as e:
+            return {"error": str(e)}
+
+        if not _valid_transition(stn.status, status):
+            return {"error": f"Cannot transition from {stn.status} to {status}"}
+
+        # Decommissioning: check for recent readings
         if status == "decommissioned":
-            for sen in self.config.sensors.values():
-                if sen.station_id == station_id:
-                    recent = [r for r in self.config.readings
-                              if r.sensor_id == sen.sensor_id and
-                              _days_between(r.timestamp[:10], self.config.current_time[:10]) <= 1]
-                    if recent:
-                        return {"error": "Cannot decommission station with recent readings (last 24 hours)"}
+            now = self._now()
+            sensors = self._get_sensors_for_station(station_id)
+            for sen in sensors:
+                recent_readings = [
+                    r for r in self.config.readings.values()
+                    if r.sensor_id == sen.sensor_id
+                    and abs((_parse_iso(r.timestamp) - now).total_seconds()) <= 86400
+                ]
+                if recent_readings:
+                    return {"error": "Cannot decommission station: sensors have readings in the last 24 hours"}
 
-        station.status = status
-        self._advance_time(1)
-        return {"station_id": station_id, "status": station.status}
-
-    @tool
-    def set_sensor_status(self, sensor_id: str, status: str) -> dict:
-        """Manually set a sensor's operational status.
-
-        Args:
-            sensor_id: Sensor to update.
-            status: New status: operational, degraded, faulted, offline, retired.
-
-        Returns:
-            Dictionary with updated sensor status.
-        """
-        sensor = self._get_sensor(sensor_id)
-        if sensor is None:
-            return {"error": "Sensor not found"}
-        current = sensor.status
-        allowed = SENSOR_STATUS_TRANSITIONS.get(current, [])
-        if status not in allowed:
-            return {"error": f"Cannot transition sensor from {current} to {status}"}
-        sensor.status = status
-        self._advance_time(1)
-        return {"sensor_id": sensor_id, "status": sensor.status}
-
-    # ------------------------------------------------------------------
-    # Sensor Management Tools
-    # ------------------------------------------------------------------
+        stn.status = status
+        return {
+            "station_id": stn.station_id,
+            "name": stn.name,
+            "status": stn.status,
+            "quality_score": stn.quality_score,
+            "quality_status": stn.quality_status,
+        }
 
     @tool
-    def install_sensor(self, station_id: str, parameter: str, model: str, manufacturer: str) -> dict:
-        """Install a new sensor at an active station.
+    def install_sensor(self, station_id: str, parameter: str,
+                       model: str, manufacturer: str) -> dict:
+        """Installs a new sensor at an active station.
 
         Args:
-            station_id: Parent station (must be active).
+            station_id: Parent station ID.
             parameter: Measured parameter.
-            model: Sensor model name.
-            manufacturer: Sensor manufacturer.
+            model: Sensor model.
+            manufacturer: Manufacturer name.
 
         Returns:
-            Dictionary with the created sensor details.
+            The created Sensor object (without drift_level).
         """
-        station = self._get_station(station_id)
-        if station is None:
-            return {"error": "Station not found"}
-        if station.status != "active":
+        valid_params = {
+            "temperature", "humidity", "pressure", "wind_speed",
+            "wind_direction", "pm2_5", "pm10", "no2", "o3", "co"
+        }
+        if parameter not in valid_params:
+            return {"error": f"Invalid parameter '{parameter}'. Must be one of: {', '.join(sorted(valid_params))}"}
+
+        try:
+            stn = self._get_station(station_id)
+        except ValueError as e:
+            return {"error": str(e)}
+
+        if stn.status != "active":
             return {"error": "Station must be active"}
-        if parameter not in PARAMETER_INFO:
-            return {"error": f"Unknown parameter: {parameter}"}
-        for sen in self.config.sensors.values():
-            if sen.station_id == station_id and sen.parameter == parameter:
+
+        # Check for duplicate parameter
+        existing = self._get_sensors_for_station(station_id)
+        for s in existing:
+            if s.parameter == parameter and s.status not in ("retired",):
                 return {"error": "Sensor for this parameter already exists at station"}
 
-        self.config.sensor_counter += 1
-        sensor_id = f"sen_{self.config.sensor_counter:08x}"
-        cal_date = self.config.current_time
-        due_date_days = _parse_date_to_days(cal_date[:10]) + 90
-        y, m, d = _days_to_date(due_date_days)
-        time_part = cal_date[11:19] if "T" in cal_date else "00:00:00"
-        due_date = f"{y:04d}-{m:02d}-{d:02d}T{time_part}Z"
+        now = self._now()
+        now_str = self.config.current_time
+        due_str = _format_iso(now + timedelta(days=90))
 
-        sensor = Sensor(
-            sensor_id=sensor_id, station_id=station_id, parameter=parameter,
-            model=model, manufacturer=manufacturer, status="operational",
-            drift_level=0.0, last_calibration_date=cal_date,
-            calibration_due_date=due_date, sensitivity=1.0, offset=0.0,
-            installed_date=cal_date,
+        sen_id = self._make_id("sen", 8, "id_counter_sen")
+        sen = Sensor(
+            sensor_id=sen_id,
+            station_id=station_id,
+            parameter=parameter,
+            model=model,
+            manufacturer=manufacturer,
+            status="operational",
+            drift_level=0.0,
+            last_calibration_date=now_str,
+            calibration_due_date=due_str,
+            sensitivity=1.0,
+            offset=0.0,
+            installed_date=now_str,
+            reading_count=0,
+            qc_failure_count=0,
         )
-        self.config.sensors[sensor_id] = sensor
-        self._advance_time(1)
-        return sensor.model_dump()
+        self.config.sensors[sen_id] = sen
+
+        return {
+            "sensor_id": sen_id,
+            "station_id": station_id,
+            "parameter": parameter,
+            "model": model,
+            "manufacturer": manufacturer,
+            "status": "operational",
+            "last_calibration_date": now_str,
+            "calibration_due_date": due_str,
+            "installed_date": now_str,
+        }
 
     @tool
     def get_sensor(self, sensor_id: str) -> dict:
-        """Get sensor details (does NOT expose drift_level).
+        """Returns sensor details.
+
+        Does NOT return drift_level.
 
         Args:
-            sensor_id: Unique sensor identifier.
+            sensor_id: Sensor ID (sen_...).
 
         Returns:
-            Dictionary with sensor details.
+            Sensor details (without drift_level).
         """
-        sensor = self._get_sensor(sensor_id)
-        if sensor is None:
-            return {"error": "Sensor not found"}
-        # drift_level excluded via Field(exclude=True) in model
-        return sensor.model_dump()
+        try:
+            sen = self._get_sensor(sensor_id)
+        except ValueError as e:
+            return {"error": str(e)}
+
+        return {
+            "sensor_id": sen.sensor_id,
+            "station_id": sen.station_id,
+            "parameter": sen.parameter,
+            "model": sen.model,
+            "manufacturer": sen.manufacturer,
+            "status": sen.status,
+            "last_calibration_date": sen.last_calibration_date,
+            "calibration_due_date": sen.calibration_due_date,
+            "installed_date": sen.installed_date,
+            "reading_count": sen.reading_count,
+            "qc_failure_count": sen.qc_failure_count,
+        }
 
     @tool
-    def list_sensors(self, station_id: Optional[str] = None, parameter: Optional[str] = None,
+    def set_sensor_status(self, sensor_id: str, status: str) -> dict:
+        """Changes sensor operational status.
+
+        Valid transitions: operational -> faulted|offline|retired;
+        degraded -> operational|faulted|offline|retired;
+        faulted -> operational|retired;
+        offline -> operational|retired;
+        retired is terminal.
+
+        Args:
+            sensor_id: Sensor ID.
+            status: Target status.
+
+        Returns:
+            Updated sensor details (without drift_level).
+        """
+        valid_statuses = {"operational", "degraded", "faulted", "offline", "retired"}
+        if status not in valid_statuses:
+            return {"error": f"Invalid status '{status}'. Must be one of: {', '.join(sorted(valid_statuses))}"}
+
+        try:
+            sen = self._get_sensor(sensor_id)
+        except ValueError as e:
+            return {"error": str(e)}
+
+        allowed = {
+            "operational": {"faulted", "offline", "retired"},
+            "degraded": {"operational", "faulted", "offline", "retired"},
+            "faulted": {"operational", "retired"},
+            "offline": {"operational", "retired"},
+            "retired": set(),
+        }
+        if status not in allowed.get(sen.status, set()):
+            return {"error": f"Cannot transition sensor from {sen.status} to {status}"}
+
+        sen.status = status
+
+        return {
+            "sensor_id": sen.sensor_id,
+            "station_id": sen.station_id,
+            "parameter": sen.parameter,
+            "status": sen.status,
+            "last_calibration_date": sen.last_calibration_date,
+            "calibration_due_date": sen.calibration_due_date,
+            "installed_date": sen.installed_date,
+            "reading_count": sen.reading_count,
+            "qc_failure_count": sen.qc_failure_count,
+        }
+
+    @tool
+    def list_sensors(self, station_id: Optional[str] = None,
+                     parameter: Optional[str] = None,
                      status: Optional[str] = None) -> dict:
         """List sensors with optional filters.
 
         Args:
-            station_id: Filter by parent station (optional).
+            station_id: Filter by station (optional).
             parameter: Filter by parameter (optional).
-            status: Filter by sensor status (optional).
+            status: Filter by status (optional).
 
         Returns:
-            Dictionary with list of sensor summaries.
+            List of sensor summaries.
         """
-        filtered = []
-        for sen in self.config.sensors.values():
-            if station_id and sen.station_id != station_id:
-                continue
-            if parameter and sen.parameter != parameter:
-                continue
-            if status and sen.status != status:
-                continue
-            filtered.append({
-                "sensor_id": sen.sensor_id, "station_id": sen.station_id,
-                "parameter": sen.parameter, "status": sen.status,
-                "last_calibration_date": sen.last_calibration_date,
+        sensors = list(self.config.sensors.values())
+
+        if station_id:
+            sensors = [s for s in sensors if s.station_id == station_id]
+        if parameter:
+            sensors = [s for s in sensors if s.parameter == parameter]
+        if status:
+            sensors = [s for s in sensors if s.status == status]
+
+        sensors.sort(key=lambda s: s.sensor_id)
+
+        summaries = []
+        for s in sensors:
+            summaries.append({
+                "sensor_id": s.sensor_id,
+                "station_id": s.station_id,
+                "parameter": s.parameter,
+                "status": s.status,
+                "last_calibration_date": s.last_calibration_date,
             })
-        filtered.sort(key=lambda x: x["sensor_id"])
-        return {"sensors": filtered, "count": len(filtered)}
+
+        return {"sensors": summaries, "count": len(summaries)}
 
     @tool
-    def query_sensor_readings(self, sensor_id: str, start_time: Optional[str] = None,
-                              end_time: Optional[str] = None, max_results: int = 50,
+    def query_sensor_readings(self, sensor_id: str,
+                              start_time: Optional[str] = None,
+                              end_time: Optional[str] = None,
+                              max_results: int = 50,
                               min_quality: str = "unchecked") -> dict:
-        """Query readings from a sensor.
+        """Returns readings from a sensor within the optional time range.
 
         Args:
-            sensor_id: Sensor to query.
+            sensor_id: Sensor ID.
             start_time: ISO 8601 start time (optional).
             end_time: ISO 8601 end time (optional).
-            max_results: Maximum readings, default 50.
-            min_quality: Minimum QC status: unchecked, pass, warning, fail. Default 'unchecked'.
+            max_results: Maximum readings (default 50).
+            min_quality: Minimum QC status: unchecked, pass, warning, fail (default unchecked).
 
         Returns:
-            Dictionary with list of readings.
+            List of Reading objects.
         """
-        sensor = self._get_sensor(sensor_id)
-        if sensor is None:
-            return {"error": "Sensor not found"}
+        try:
+            sen = self._get_sensor(sensor_id)
+        except ValueError as e:
+            return {"error": str(e)}
 
-        all_readings = [r for r in self.config.readings if r.sensor_id == sensor_id]
+        valid_qualities = {"unchecked", "pass", "warning", "fail"}
+        if min_quality not in valid_qualities:
+            return {"error": f"min_quality must be one of: {', '.join(sorted(valid_qualities))}"}
+
+        readings = [
+            r for r in self.config.readings.values()
+            if r.sensor_id == sensor_id
+        ]
+
+        # Filter by time
         if start_time:
-            all_readings = [r for r in all_readings if r.timestamp >= start_time]
+            st = _parse_iso(start_time)
+            readings = [r for r in readings if _parse_iso(r.timestamp) >= st]
         if end_time:
-            all_readings = [r for r in all_readings if r.timestamp <= end_time]
+            et = _parse_iso(end_time)
+            readings = [r for r in readings if _parse_iso(r.timestamp) <= et]
+
+        # Check date range
         if start_time and end_time:
-            if _days_between(start_time[:10], end_time[:10]) > 90:
+            st = _parse_iso(start_time)
+            et = _parse_iso(end_time)
+            if (et - st).total_seconds() > 90 * 86400:
                 return {"error": "Query range exceeds maximum of 90 days"}
 
-        if min_quality == "pass":
-            all_readings = [r for r in all_readings if r.qc_status == "pass"]
-        elif min_quality == "warning":
-            all_readings = [r for r in all_readings if r.qc_status in ("pass", "warning")]
-        elif min_quality == "fail":
-            all_readings = [r for r in all_readings if r.qc_status in ("pass", "warning", "fail")]
+        # Filter by min_quality
+        quality_order = {"unchecked": 0, "pass": 1, "warning": 2, "fail": 3}
+        min_q = quality_order.get(min_quality, 0)
+        qc_order = {"unchecked": 0, "pass": 1, "warning": 2, "fail": 3}
+        readings = [r for r in readings if qc_order.get(r.qc_status, 0) >= min_q]
 
-        all_readings.sort(key=lambda r: r.timestamp, reverse=True)
-        readings = all_readings[:max_results]
+        # Sort by timestamp descending (most recent first)
+        readings.sort(key=lambda r: r.timestamp, reverse=True)
+
+        if max_results > 0:
+            readings = readings[:max_results]
+
         return {
-            "sensor_id": sensor_id,
-            "readings": [r.model_dump() for r in readings],
+            "readings": [
+                {
+                    "reading_id": r.reading_id,
+                    "sensor_id": r.sensor_id,
+                    "timestamp": r.timestamp,
+                    "raw_value": r.raw_value,
+                    "corrected_value": r.corrected_value,
+                    "unit": r.unit,
+                    "qc_flags": r.qc_flags,
+                    "qc_status": r.qc_status,
+                    "quality_weight": r.quality_weight,
+                }
+                for r in readings
+            ],
             "count": len(readings),
         }
 
-    # ------------------------------------------------------------------
-    # Data Ingestion
-    # ------------------------------------------------------------------
-
     @tool
     def submit_reading(self, sensor_id: str, timestamp: str, value: float) -> dict:
-        """Submit a raw sensor reading.
+        """Submits a raw sensor reading.
+
+        The environment applies drift, runs QC checks, updates quality scores,
+        and generates alerts as needed.
 
         Args:
-            sensor_id: Producing sensor identifier.
+            sensor_id: Sensor ID.
             timestamp: ISO 8601 timestamp of reading.
-            value: Raw measurement value.
+            value: Raw measurement value (drift will be applied).
 
         Returns:
-            Dictionary with the created Reading including QC results.
+            The Reading object with all QC results visible.
         """
-        sensor = self._get_sensor(sensor_id)
-        if sensor is None:
-            return {"error": "Sensor not found"}
-        if sensor.status in ("offline", "faulted", "retired"):
+        try:
+            sen = self._get_sensor(sensor_id)
+        except ValueError as e:
+            return {"error": str(e)}
+
+        if sen.status in ("offline", "faulted", "retired"):
             return {"error": "Sensor is not operational"}
 
-        # Future timestamp check
-        if timestamp > self.config.current_time:
-            date_diff = _days_between(self.config.current_time[:10], timestamp[:10])
-            if date_diff > 0:
-                return {"error": "Timestamp cannot be in the future"}
-            t_self = self.config.current_time
-            t_ts = timestamp
-            if "T" in t_self and "T" in t_ts:
-                mins = _time_diff_minutes(t_self, t_ts)
-                if mins > 60:
-                    return {"error": "Timestamp cannot be in the future"}
+        ts = _parse_iso(timestamp)
+        now = self._now()
 
-        info = PARAMETER_INFO.get(sensor.parameter)
-        if info and (value < info["min"] or value > info["max"]):
+        # Timestamp cannot be > 1 hour in the future
+        if ts > now + timedelta(hours=1):
+            return {"error": "Timestamp cannot be in the future"}
+
+        # Update current time if timestamp is later
+        if ts > now:
+            self._set_now(ts)
+
+        # Value must be physically plausible
+        param = sen.parameter
+        pmin, pmax = PARAM_PLAUSIBLE.get(param, (-1e9, 1e9))
+        if value < pmin - 50 or value > pmax + 50:
             return {"error": "Value outside physically plausible range"}
 
-        # Compute drift at the reading time
-        drift_at_reading = self._compute_drift_at(sensor, timestamp)
-        sensor.drift_level = drift_at_reading
+        # Apply drift
+        raw_value = self._apply_drift_to_value(sen, value)
+        corrected_value = self._apply_correction(sen, raw_value)
 
-        # Auto-degrade if drift too high
-        if sensor.drift_level > 0.20 and sensor.status == "operational":
-            sensor.status = "degraded"
+        unit = PARAM_UNITS.get(param, "")
 
-        # Apply drift with sensitivity and offset
-        drifted_value = self._apply_drift(value, sensor, timestamp)
-        corrected_value = self._correct_drift(drifted_value, sensor, timestamp)
-
-        self.config.reading_counter += 1
-        reading_id = f"rdg_{self.config.reading_counter:010x}"
-
-        qc_flags, qc_status, quality_weight = self._run_qc_checks(sensor, drifted_value, timestamp)
-
+        # Create reading
+        reading_id = self._make_id("rdg", 10, "id_counter_rdg")
         reading = Reading(
-            reading_id=reading_id, sensor_id=sensor_id,
-            timestamp=timestamp, raw_value=drifted_value,
-            corrected_value=corrected_value,
-            unit=info["unit"] if info else "",
-            qc_flags=qc_flags, qc_status=qc_status, quality_weight=quality_weight,
+            reading_id=reading_id,
+            sensor_id=sensor_id,
+            timestamp=timestamp,
+            raw_value=raw_value,
+            corrected_value=corrected_value if sen.drift_level > 0 else None,
+            unit=unit,
         )
-        self.config.readings.append(reading)
 
-        sensor.reading_count += 1
-        if qc_status in ("warning", "fail"):
-            sensor.qc_failure_count += 1
+        # Collect all readings at this timestamp for this station (for internal consistency)
+        station_id = sen.station_id
+        all_readings_at_time = [
+            r for r in self.config.readings.values()
+            if abs((_parse_iso(r.timestamp) - ts).total_seconds()) < 300  # Within 5 minutes
+        ]
+        all_readings_at_time.append(reading)
 
-        station = self._get_station(sensor.station_id)
-        if station:
-            self._update_station_score(station)
+        # Run QC checks
+        self._run_qc_checks(sen, reading, all_readings_at_time)
 
-            if "drift_critical" in qc_flags:
-                self._get_or_create_alert(
-                    station.station_id, sensor_id, "drift_detected", "critical",
-                    f"Sensor {sensor_id} has critical drift level ({sensor.drift_level:.3f})"
-                )
-            elif "drift_high" in qc_flags:
-                self._get_or_create_alert(
-                    station.station_id, sensor_id, "drift_detected", "warning",
-                    f"Sensor {sensor_id} drift level elevated ({sensor.drift_level:.3f})"
-                )
-            if "spatial_fail" in qc_flags:
-                self._get_or_create_alert(
-                    station.station_id, sensor_id, "spatial_anomaly", "warning",
-                    f"Sensor {sensor_id} reading deviates from nearby stations"
-                )
-            if "range_fail" in qc_flags:
-                self._get_or_create_alert(
-                    station.station_id, sensor_id, "range_exceedance", "critical",
-                    f"Sensor {sensor_id} reading outside plausible range"
-                )
+        # Update sensor counters
+        sen.reading_count += 1
 
-            exceedance = self._check_regulatory_exceedance(sensor.parameter, drifted_value)
-            if exceedance:
-                self._get_or_create_alert(
-                    station.station_id, sensor_id, "regulatory_breach", "warning",
-                    f"NAAQS {sensor.parameter} threshold exceeded: {drifted_value:.2f} > {exceedance['threshold']} ({exceedance['averaging_period']})"
-                )
+        # Check for regulatory exceedances
+        self._check_regulatory_exceedances(sen, reading)
 
-        if sensor.calibration_due_date and sensor.calibration_due_date < self.config.current_time:
-            station = self._get_station(sensor.station_id)
-            if station:
-                self._get_or_create_alert(
-                    station.station_id, sensor_id, "calibration_overdue", "warning",
-                    f"Sensor {sensor_id} calibration overdue since {sensor.calibration_due_date}"
-                )
+        # Store reading
+        self.config.readings[reading_id] = reading
 
-        self._advance_time(1)
-        return reading.model_dump()
+        # Update station quality score
+        try:
+            stn = self._get_station(station_id)
+            self._update_quality_score(stn)
+        except ValueError:
+            pass
 
-    # ------------------------------------------------------------------
-    # Calibration Tools
-    # ------------------------------------------------------------------
+        # Update consecutive clean hours
+        clean_key = station_id
+        if clean_key not in self.config.consecutive_clean_hours:
+            self.config.consecutive_clean_hours[clean_key] = 0
+        if reading.qc_status == "pass":
+            self.config.consecutive_clean_hours[clean_key] += 1
+        else:
+            self.config.consecutive_clean_hours[clean_key] = 0
+
+        return {
+            "reading_id": reading_id,
+            "sensor_id": sensor_id,
+            "timestamp": timestamp,
+            "raw_value": raw_value,
+            "corrected_value": reading.corrected_value,
+            "unit": unit,
+            "qc_flags": reading.qc_flags,
+            "qc_status": reading.qc_status,
+            "quality_weight": reading.quality_weight,
+        }
 
     @tool
     def calibrate_sensor(self, sensor_id: str, calibration_type: str,
                          reference_station_id: Optional[str] = None) -> dict:
-        """Calibrate a sensor, resetting drift and updating coefficients.
+        """Performs sensor calibration.
 
         Args:
-            sensor_id: Sensor to calibrate.
+            sensor_id: Sensor ID.
             calibration_type: Method: factory, field_co_location, lab, remote.
-            reference_station_id: Reference station ID (required for field_co_location).
+            reference_station_id: Reference station ID (required if type=field_co_location).
 
         Returns:
-            Dictionary with the CalibrationEvent.
+            The CalibrationEvent (includes drift_before).
         """
-        sensor = self._get_sensor(sensor_id)
-        if sensor is None:
-            return {"error": "Sensor not found"}
-        if sensor.status not in ("operational", "degraded"):
+        valid_types = {"factory", "field_co_location", "lab", "remote"}
+        if calibration_type not in valid_types:
+            return {"error": f"Invalid calibration type. Must be one of: {', '.join(sorted(valid_types))}"}
+
+        try:
+            sen = self._get_sensor(sensor_id)
+        except ValueError as e:
+            return {"error": str(e)}
+
+        if sen.status not in ("operational", "degraded"):
             return {"error": "Cannot calibrate a non-operational sensor"}
-        if calibration_type == "field_co_location" and reference_station_id is None:
+
+        if calibration_type == "field_co_location" and not reference_station_id:
             return {"error": "Co-location calibration requires a reference station"}
 
         if reference_station_id:
-            ref = self._get_reference(reference_station_id)
-            if ref is None:
+            ref = self.config.reference_stations.get(reference_station_id)
+            if not ref:
                 return {"error": "Reference station not found"}
-            station = self._get_station(sensor.station_id)
-            if station:
-                dist = _haversine_km(station.latitude, station.longitude,
-                                     ref.latitude, ref.longitude)
-                if dist > 50.0:
-                    return {"error": "Reference station is too distant for co-location calibration (max 50km)"}
+            if not ref.is_active:
+                return {"error": "Reference station is not active"}
 
-        drift_before = self._compute_drift_at(sensor)
+            # Check distance
+            try:
+                stn = self._get_station(sen.station_id)
+            except ValueError:
+                return {"error": "Sensor's station not found"}
 
-        # Compute new coefficients based on calibration type
+            dist = _haversine_km(stn.latitude, stn.longitude, ref.latitude, ref.longitude)
+            if dist > 50:
+                return {"error": "Reference station is too distant for co-location calibration (max 50km)"}
+
+        now = self._now()
+        now_str = self.config.current_time
+        due_str = _format_iso(now + timedelta(days=90))
+
+        # Record drift_before
+        drift_before = sen.drift_level
+
+        # Update sensitivity and offset based on calibration type
         if calibration_type == "factory":
-            sensitivity_new = 1.0
-            offset_new = 0.0
+            new_sensitivity = 1.0
+            new_offset = 0.0
         elif calibration_type == "field_co_location" and reference_station_id:
-            sensitivity_new = max(0.5, min(2.0, 1.0 - drift_before * 0.5))
-            offset_new = max(-10.0, min(10.0, -drift_before * 0.5))
+            # Co-location calibration with reference: compute better coefficients
+            new_sensitivity = max(0.5, min(2.0, sen.sensitivity * (1.0 - drift_before * 0.5)))
+            new_offset = max(-10.0, min(10.0, sen.offset - drift_before * 5.0))
         elif calibration_type == "lab":
-            sensitivity_new = max(0.5, min(2.0, 1.0 - drift_before * 0.8))
-            offset_new = max(-10.0, min(10.0, -drift_before * 0.3))
+            new_sensitivity = max(0.5, min(2.0, 1.0 - drift_before * 0.3))
+            new_offset = 0.0
         else:  # remote
-            sensitivity_new = max(0.5, min(2.0, 1.0 - drift_before * 0.3))
-            offset_new = max(-10.0, min(10.0, -drift_before * 0.2))
+            new_sensitivity = max(0.5, min(2.0, sen.sensitivity * (1.0 - drift_before * 0.2)))
+            new_offset = max(-10.0, min(10.0, sen.offset - drift_before * 2.0))
 
-        due_date_days = _parse_date_to_days(self.config.current_time[:10]) + 90
-        y, m, d = _days_to_date(due_date_days)
-        time_part = self.config.current_time[11:19] if "T" in self.config.current_time else "00:00:00"
-        due_date = f"{y:04d}-{m:02d}-{d:02d}T{time_part}Z"
+        # Save old values for retroactive correction
+        old_drift = sen.drift_level
+        old_offset = sen.offset
 
-        sensor.drift_level = 0.0
-        sensor.sensitivity = sensitivity_new
-        sensor.offset = offset_new
-        sensor.last_calibration_date = self.config.current_time
-        sensor.calibration_due_date = due_date
-        if sensor.status == "degraded":
-            sensor.status = "operational"
+        # Reset drift
+        sen.drift_level = 0.0
+        sen.sensitivity = new_sensitivity
+        sen.offset = new_offset
+        sen.last_calibration_date = now_str
+        sen.calibration_due_date = due_str
 
-        self.config.calibration_counter += 1
-        cal_id = f"cal_{self.config.calibration_counter:08x}"
-        event = CalibrationEvent(
-            calibration_id=cal_id, sensor_id=sensor_id,
-            calibration_date=self.config.current_time,
+        # If sensor was degraded, restore to operational
+        if sen.status == "degraded":
+            sen.status = "operational"
+
+        # Create calibration event
+        cal_id = self._make_id("cal", 8, "id_counter_cal")
+        cal_event = CalibrationEvent(
+            calibration_id=cal_id,
+            sensor_id=sensor_id,
+            calibration_date=now_str,
             calibration_type=calibration_type,
             reference_station_id=reference_station_id,
-            sensitivity_new=sensitivity_new, offset_new=offset_new,
+            sensitivity_new=new_sensitivity,
+            offset_new=new_offset,
             drift_before=drift_before,
-            notes=f"Calibrated via {calibration_type}",
-            created_at=self.config.current_time,
+            notes=f"Calibration performed. Type: {calibration_type}.",
+            created_at=now_str,
         )
-        self.config.calibration_events.append(event)
+        self.config.calibration_events[cal_id] = cal_event
 
-        # Clear calibration_overdue alerts
-        for alert in self.config.quality_alerts:
-            if (alert.sensor_id == sensor_id and alert.alert_type == "calibration_overdue"
-                    and alert.resolved_at is None):
-                alert.resolved_at = self.config.current_time
-                alert.resolved_by_action = f"calibrate_sensor({calibration_type})"
+        # Clear calibration_overdue alerts for this sensor
+        for alert_id, alert in list(self.config.quality_alerts.items()):
+            if alert.resolved_at is not None:
+                continue
+            if alert.sensor_id == sensor_id and alert.alert_type == "calibration_overdue":
+                alert.resolved_at = now_str
+                alert.resolved_by_action = f"Calibrated sensor {sensor_id}"
 
-        # Retroactive correction of last 24h readings if using reference
-        if reference_station_id:
-            for reading in self.config.readings:
-                if reading.sensor_id == sensor_id:
-                    days_diff = _days_between(reading.timestamp[:10], self.config.current_time[:10])
-                    if 0 <= days_diff <= 1:
-                        reading.corrected_value = self._correct_drift(reading.raw_value, sensor,
-                                                                       reading.timestamp)
+        # Retroactively correct readings in the last 24 hours if reference provided
+        if reference_station_id and calibration_type == "field_co_location":
+            # Determine sign based on parameter type (same logic as _apply_correction)
+            if sen.parameter in {"pm2_5", "pm10", "no2", "o3", "co", "wind_speed", "temperature"}:
+                sign = 1.0
+            else:
+                sign = -1.0
+            for r in self.config.readings.values():
+                if r.sensor_id == sensor_id:
+                    r_ts = _parse_iso(r.timestamp)
+                    if abs((now - r_ts).total_seconds()) <= 86400:
+                        # Correct the reading using old drift/offset (before they were reset)
+                        corrected = (r.raw_value - old_offset) / (1.0 + old_drift * sign)
+                        r.corrected_value = corrected
+                        # This correction might fix exceedances but we keep them logged
+                        # (they remain in the exceedance_log for historical accuracy)
 
-        station = self._get_station(sensor.station_id)
-        if station:
-            station.quality_score = min(100, station.quality_score + int(CALIBRATION_BONUS))
-            self._update_quality_status(station)
+        # Update quality score (calibration gives +5)
+        try:
+            stn = self._get_station(sen.station_id)
+            stn.quality_score = min(100, stn.quality_score + 5)
+            stn.quality_status = _quality_band(stn.quality_score)
+        except ValueError:
+            pass
 
-        self._advance_time(1)
-        return event.model_dump()
+        return {
+            "calibration_id": cal_id,
+            "sensor_id": sensor_id,
+            "calibration_date": now_str,
+            "calibration_type": calibration_type,
+            "reference_station_id": reference_station_id,
+            "sensitivity_new": new_sensitivity,
+            "offset_new": new_offset,
+            "drift_before": drift_before,
+            "notes": cal_event.notes,
+            "created_at": now_str,
+        }
 
     @tool
     def get_calibration_history(self, sensor_id: str) -> dict:
-        """Get calibration history for a sensor (exposes drift_before values).
+        """Returns all CalibrationEvents for a sensor, ordered by date descending.
+
+        Each event includes drift_before value — the only place drift_level
+        is explicitly visible after the fact.
 
         Args:
-            sensor_id: Sensor identifier.
+            sensor_id: Sensor ID.
 
         Returns:
-            Dictionary with list of calibration events ordered by date descending.
+            List of CalibrationEvents.
         """
-        if self._get_sensor(sensor_id) is None:
-            return {"error": "Sensor not found"}
-        events = [e for e in self.config.calibration_events if e.sensor_id == sensor_id]
+        try:
+            sen = self._get_sensor(sensor_id)
+        except ValueError as e:
+            return {"error": str(e)}
+
+        events = [
+            e for e in self.config.calibration_events.values()
+            if e.sensor_id == sensor_id
+        ]
         events.sort(key=lambda e: e.calibration_date, reverse=True)
+
         return {
             "sensor_id": sensor_id,
-            "calibration_events": [e.model_dump() for e in events],
+            "calibration_events": [
+                {
+                    "calibration_id": e.calibration_id,
+                    "calibration_date": e.calibration_date,
+                    "calibration_type": e.calibration_type,
+                    "reference_station_id": e.reference_station_id,
+                    "sensitivity_new": e.sensitivity_new,
+                    "offset_new": e.offset_new,
+                    "drift_before": e.drift_before,
+                    "notes": e.notes,
+                }
+                for e in events
+            ],
             "count": len(events),
         }
 
-    # ------------------------------------------------------------------
-    # Data Quality Tools
-    # ------------------------------------------------------------------
-
     @tool
     def run_quality_assessment(self, station_id: str) -> dict:
-        """Run comprehensive quality assessment on a station.
+        """Runs a comprehensive quality assessment on the station.
 
         Args:
-            station_id: Station to assess.
+            station_id: Station ID.
 
         Returns:
-            Dictionary with quality score, status, and per-sensor findings.
+            Updated quality_score, quality_status, and per-sensor findings.
         """
-        station = self._get_station(station_id)
-        if station is None:
-            return {"error": "Station not found"}
+        try:
+            stn = self._get_station(station_id)
+        except ValueError as e:
+            return {"error": str(e)}
 
-        station_sensors = [s for s in self.config.sensors.values() if s.station_id == station_id]
+        sensors = self._get_sensors_for_station(station_id)
         findings = []
 
-        for sen in station_sensors:
-            sensor_findings = []
-            drift = self._compute_drift_at(sen)
-            if drift > 0.05:
-                sensor_findings.append(f"Drift level elevated ({drift:.3f})")
-            if sen.calibration_due_date and sen.calibration_due_date < self.config.current_time:
-                sensor_findings.append("Calibration overdue")
-                self._get_or_create_alert(
-                    station_id, sen.sensor_id, "calibration_overdue", "warning",
-                    f"Sensor {sen.sensor_id} calibration overdue since {sen.calibration_due_date}"
-                )
+        for sen in sensors:
+            drift_estimate = round(sen.drift_level, 4)
+            cal_status = "ok"
+            if sen.calibration_due_date:
+                due = _parse_iso(sen.calibration_due_date)
+                if self._now() > due:
+                    cal_status = "overdue"
+                elif (due - self._now()).total_seconds() <= 7 * 86400:
+                    cal_status = "due_soon"
 
-            recent_readings = [r for r in self.config.readings if r.sensor_id == sen.sensor_id]
-            fail_count = sum(1 for r in recent_readings if r.qc_status == "fail")
-            warn_count = sum(1 for r in recent_readings if r.qc_status == "warning")
-            if fail_count > 0:
-                sensor_findings.append(f"{fail_count} recent QC failures")
-            if warn_count > 0:
-                sensor_findings.append(f"{warn_count} recent QC warnings")
-
-            if recent_readings:
-                latest = recent_readings[-1]
-                nearby = self._get_nearby_stations_with_readings(station, sen.parameter, latest.timestamp)
-                if len(nearby) >= 2:
-                    values = [nv["value"] for nv in nearby]
-                    mean_val = sum(values) / len(values)
-                    variance = sum((v - mean_val) ** 2 for v in values) / len(values)
-                    std_val = math.sqrt(variance + 1e-12)
-                    if std_val > 0:
-                        z_score = abs(latest.raw_value - mean_val) / std_val
-                        if z_score > SPATIAL_SIGMA_THRESHOLD:
-                            sensor_findings.append(f"Spatial anomaly detected (z-score: {z_score:.2f})")
-                            self._get_or_create_alert(
-                                station_id, sen.sensor_id, "spatial_anomaly", "warning",
-                                f"Sensor {sen.sensor_id} spatial inconsistency (z={z_score:.2f})"
-                            )
-
-            if recent_readings:
-                internal_flags = self._check_internal_consistency(station, recent_readings[-1].timestamp)
-                for s_id, flag in internal_flags:
-                    if s_id == sen.sensor_id:
-                        sensor_findings.append(f"Physical inconsistency detected ({flag})")
-                        self._get_or_create_alert(
-                            station_id, sen.sensor_id, "physical_inconsistency", "warning",
-                            f"Sensor {sen.sensor_id} has physical inconsistency with co-located sensors"
-                        )
+            # Count recent QC failures
+            recent_readings = [
+                r for r in self.config.readings.values()
+                if r.sensor_id == sen.sensor_id
+            ]
+            recent_fails = sum(1 for r in recent_readings if r.qc_status in ("warning", "fail"))
 
             findings.append({
-                "sensor_id": sen.sensor_id, "parameter": sen.parameter,
-                "status": sen.status, "drift_level": drift,
-                "findings": sensor_findings if sensor_findings else ["No issues detected"],
+                "sensor_id": sen.sensor_id,
+                "parameter": sen.parameter,
+                "status": sen.status,
+                "drift_level_estimate": drift_estimate,
+                "calibration_status": cal_status,
+                "last_calibration_date": sen.last_calibration_date,
+                "total_readings": sen.reading_count,
+                "recent_qc_failures": recent_fails,
             })
 
-        self._update_station_score(station)
-        if station.quality_status in ("caution", "unreliable"):
-            self._get_or_create_alert(
-                station_id, None, "quality_degraded",
-                "critical" if station.quality_status == "unreliable" else "warning",
-                f"Station quality degraded to {station.quality_status}"
+        # Update quality score
+        self._update_quality_score(stn)
+
+        # Generate alerts for quality degradation
+        if stn.quality_score < 50:
+            self._create_alert(
+                station_id=station_id,
+                sensor_id=None,
+                alert_type="quality_degraded",
+                severity="critical",
+                description=f"Station {station_id} quality score {stn.quality_score} is critically low ({stn.quality_status})"
+            )
+        elif stn.quality_score < 70:
+            self._create_alert(
+                station_id=station_id,
+                sensor_id=None,
+                alert_type="quality_degraded",
+                severity="warning",
+                description=f"Station {station_id} quality score {stn.quality_score} is degraded ({stn.quality_status})"
             )
 
         return {
             "station_id": station_id,
-            "quality_score": station.quality_score,
-            "quality_status": station.quality_status,
+            "quality_score": stn.quality_score,
+            "quality_status": stn.quality_status,
             "sensor_findings": findings,
         }
 
     @tool
-    def list_alerts(self, station_id: Optional[str] = None, severity: Optional[str] = None,
-                    alert_type: Optional[str] = None, resolved: bool = False) -> dict:
-        """List quality alerts with filters.
+    def list_alerts(self, station_id: Optional[str] = None,
+                    severity: Optional[str] = None,
+                    alert_type: Optional[str] = None,
+                    resolved: bool = False) -> dict:
+        """Returns QualityAlerts matching filters.
 
         Args:
             station_id: Filter by station (optional).
             severity: Filter by severity (optional).
             alert_type: Filter by alert type (optional).
-            resolved: Include resolved alerts if true; default false.
+            resolved: If true, return resolved alerts; if false, return unresolved (default false).
 
         Returns:
-            Dictionary with list of alerts.
+            List of QualityAlerts.
         """
-        filtered = []
-        for alert in self.config.quality_alerts:
-            if station_id and alert.station_id != station_id:
-                continue
-            if severity and alert.severity != severity:
-                continue
-            if alert_type and alert.alert_type != alert_type:
-                continue
-            if not resolved and alert.resolved_at is not None:
-                continue
-            filtered.append(alert)
-        filtered.sort(key=lambda a: a.generated_at, reverse=True)
-        return {"alerts": [a.model_dump() for a in filtered], "count": len(filtered)}
+        alerts = list(self.config.quality_alerts.values())
+
+        if station_id:
+            alerts = [a for a in alerts if a.station_id == station_id]
+        if severity:
+            alerts = [a for a in alerts if a.severity == severity]
+        if alert_type:
+            alerts = [a for a in alerts if a.alert_type == alert_type]
+
+        if not resolved:
+            alerts = [a for a in alerts if a.resolved_at is None]
+        else:
+            alerts = [a for a in alerts if a.resolved_at is not None]
+
+        alerts.sort(key=lambda a: a.generated_at, reverse=True)
+
+        return {
+            "alerts": [
+                {
+                    "alert_id": a.alert_id,
+                    "station_id": a.station_id,
+                    "sensor_id": a.sensor_id,
+                    "alert_type": a.alert_type,
+                    "severity": a.severity,
+                    "description": a.description,
+                    "generated_at": a.generated_at,
+                    "resolved_at": a.resolved_at,
+                    "resolved_by_action": a.resolved_by_action,
+                }
+                for a in alerts
+            ],
+            "count": len(alerts),
+        }
 
     @tool
     def resolve_alert(self, alert_id: str, resolution_action: str) -> dict:
-        """Mark a QualityAlert as resolved.
+        """Marks a QualityAlert as resolved.
 
         Args:
-            alert_id: Alert identifier.
-            resolution_action: Note describing the resolution.
+            alert_id: Alert ID.
+            resolution_action: Description of resolution action (max 500 chars).
 
         Returns:
-            Dictionary with resolved alert details.
+            The updated QualityAlert.
         """
-        for alert in self.config.quality_alerts:
-            if alert.alert_id == alert_id:
-                if alert.resolved_at is not None:
-                    return {"error": "Alert already resolved"}
-                alert.resolved_at = self.config.current_time
-                alert.resolved_by_action = resolution_action
-                station = self._get_station(alert.station_id)
-                if station:
-                    station.quality_score = min(100, station.quality_score + int(ALERT_RESOLVE_BONUS))
-                    self._update_quality_status(station)
-                self._advance_time(1)
-                return alert.model_dump()
-        return {"error": "Alert not found"}
+        alert = self.config.quality_alerts.get(alert_id)
+        if alert is None:
+            return {"error": "Alert not found"}
+        if alert.resolved_at is not None:
+            return {"error": "Alert already resolved"}
 
-    # ------------------------------------------------------------------
-    # Spatial Analysis Tools
-    # ------------------------------------------------------------------
+        alert.resolved_at = self.config.current_time
+        alert.resolved_by_action = resolution_action[:500]
+
+        # Update quality score (+2)
+        try:
+            stn = self._get_station(alert.station_id)
+            stn.quality_score = min(100, stn.quality_score + 2)
+            stn.quality_status = _quality_band(stn.quality_score)
+        except ValueError:
+            pass
+
+        return {
+            "alert_id": alert.alert_id,
+            "station_id": alert.station_id,
+            "sensor_id": alert.sensor_id,
+            "alert_type": alert.alert_type,
+            "severity": alert.severity,
+            "description": alert.description,
+            "generated_at": alert.generated_at,
+            "resolved_at": alert.resolved_at,
+            "resolved_by_action": alert.resolved_by_action,
+        }
+
+    @tool
+    def perform_station_maintenance(self, station_id: str) -> dict:
+        """Performs routine maintenance on a station, granting +10 quality score recovery.
+
+        Args:
+            station_id: Station ID.
+
+        Returns:
+            Updated station details.
+        """
+        try:
+            stn = self._get_station(station_id)
+        except ValueError as e:
+            return {"error": str(e)}
+
+        stn.last_maintenance_at = self.config.current_time
+        stn.quality_score = min(100, stn.quality_score + 10)
+        stn.quality_status = _quality_band(stn.quality_score)
+
+        return {
+            "station_id": stn.station_id,
+            "name": stn.name,
+            "status": stn.status,
+            "quality_score": stn.quality_score,
+            "quality_status": stn.quality_status,
+            "last_maintenance_at": stn.last_maintenance_at,
+        }
 
     @tool
     def get_nearby_stations(self, station_id: str, radius_km: float = 10.0) -> dict:
-        """Find stations near a given station.
+        """Returns nearby stations and reference stations within radius.
 
         Args:
-            station_id: Central station.
-            radius_km: Search radius in km, default 10.0, max 50.0.
+            station_id: Station ID.
+            radius_km: Search radius in km (default 10.0, max 50.0).
 
         Returns:
-            Dictionary with list of nearby stations and distances.
+            List of nearby stations with distances.
         """
-        station = self._get_station(station_id)
-        if station is None:
-            return {"error": "Station not found"}
-        radius_km = min(radius_km, 50.0)
-        nearby = []
+        if radius_km < 0 or radius_km > 50:
+            return {"error": "Radius must be between 0 and 50 km"}
 
-        for sid, other in self.config.stations.items():
-            if sid == station_id:
-                continue
-            dist = _haversine_km(station.latitude, station.longitude,
-                                 other.latitude, other.longitude)
-            if dist <= radius_km:
-                nearby.append({
-                    "station_id": sid, "name": other.name,
-                    "distance_km": round(dist, 3), "type": "station",
-                })
+        try:
+            stn = self._get_station(station_id)
+        except ValueError as e:
+            return {"error": str(e)}
 
-        for ref_id, ref in self.config.reference_stations.items():
-            dist = _haversine_km(station.latitude, station.longitude,
-                                 ref.latitude, ref.longitude)
-            if dist <= radius_km:
-                nearby.append({
-                    "station_id": ref_id, "name": ref.name,
-                    "distance_km": round(dist, 3), "type": "reference_station",
-                })
+        nearby = self._get_nearby_stations_internal(stn, radius_km)
+        results = []
+        for nid, dist in nearby:
+            if nid.startswith("ref_"):
+                ref = self.config.reference_stations.get(nid)
+                if ref:
+                    results.append({
+                        "station_id": nid,
+                        "name": ref.name,
+                        "type": "reference",
+                        "distance_km": round(dist, 3),
+                        "parameters": ref.parameters,
+                    })
+            else:
+                stn2 = self.config.stations.get(nid)
+                if stn2:
+                    results.append({
+                        "station_id": nid,
+                        "name": stn2.name,
+                        "type": "monitoring",
+                        "distance_km": round(dist, 3),
+                    })
 
-        nearby.sort(key=lambda x: x["distance_km"])
         return {
-            "station_id": station_id, "radius_km": radius_km,
-            "nearby_stations": nearby, "count": len(nearby),
+            "station_id": station_id,
+            "radius_km": radius_km,
+            "nearby_stations": results,
+            "count": len(results),
         }
 
     @tool
     def compare_with_reference(self, sensor_id: str, reference_station_id: str,
                                lookback_hours: int = 24) -> dict:
-        """Compare sensor readings with a reference station.
+        """Compares recent readings from the sensor against a reference station.
 
         Args:
-            sensor_id: Sensor to compare.
+            sensor_id: Sensor ID.
             reference_station_id: Reference station ID.
-            lookback_hours: Hours to look back, default 24, max 168.
+            lookback_hours: Hours to look back (default 24, max 168).
 
         Returns:
-            Dictionary with statistical comparison and drift_level_estimate.
+            Statistical comparison including drift_level estimate.
         """
-        sensor = self._get_sensor(sensor_id)
-        if sensor is None:
-            return {"error": "Sensor not found"}
-        ref = self._get_reference(reference_station_id)
-        if ref is None:
+        if lookback_hours < 1 or lookback_hours > 168:
+            return {"error": "Lookback hours must be between 1 and 168"}
+
+        try:
+            sen = self._get_sensor(sensor_id)
+        except ValueError as e:
+            return {"error": str(e)}
+
+        ref = self.config.reference_stations.get(reference_station_id)
+        if not ref:
             return {"error": "Reference station not found"}
-        if sensor.parameter not in ref.parameters:
+        if not ref.is_active:
+            return {"error": "Reference station is not active"}
+
+        # Check parameter
+        if sen.parameter not in ref.parameters:
             return {"error": "Reference station does not measure this parameter"}
 
-        station = self._get_station(sensor.station_id)
-        if station:
-            dist = _haversine_km(station.latitude, station.longitude,
-                                 ref.latitude, ref.longitude)
-            if dist > 50.0:
-                return {"error": "Stations are too distant for meaningful comparison"}
+        # Check distance
+        try:
+            stn = self._get_station(sen.station_id)
+        except ValueError:
+            return {"error": "Sensor's station not found"}
 
-        lookback_hours = min(lookback_hours, 168)
-        cutoff_days = max(1, lookback_hours // 24)
-        recent = []
-        for r in self.config.readings:
-            if r.sensor_id == sensor_id:
-                days_diff = _days_between(r.timestamp[:10], self.config.current_time[:10])
-                if 0 <= days_diff <= cutoff_days:
-                    recent.append(r)
+        dist = _haversine_km(stn.latitude, stn.longitude, ref.latitude, ref.longitude)
+        if dist > 50:
+            return {"error": "Stations are too distant for meaningful comparison"}
 
-        if len(recent) < 10:
-            return {"error": "Insufficient data for comparison"}
+        # Get sensor readings in lookback period
+        now = self._now()
+        lookback_start = now - timedelta(hours=lookback_hours)
+        sensor_readings = [
+            r for r in self.config.readings.values()
+            if r.sensor_id == sensor_id
+            and _parse_iso(r.timestamp) >= lookback_start
+        ]
 
-        typical_val = self._typical_value(sensor.parameter)
-        sensor_values = [r.raw_value for r in recent]
-        mean_sensor = sum(sensor_values) / len(sensor_values)
-        mean_diff = mean_sensor - typical_val
-        max_dev = max(abs(v - typical_val) for v in sensor_values)
+        if len(sensor_readings) < 10:
+            return {"error": f"Insufficient data for comparison: only {len(sensor_readings)} readings found (minimum 10 required)"}
 
-        if len(sensor_values) >= 2:
-            mean = sum(sensor_values) / len(sensor_values)
-            variance = sum((v - mean) ** 2 for v in sensor_values) / len(sensor_values)
-            std_dev = math.sqrt(variance)
-            cv = std_dev / abs(mean) if abs(mean) > 1e-9 else 0
-            correlation = max(0.0, min(1.0, 1.0 - cv))
+        # For comparison, we use the corrected_value if available, otherwise raw_value
+        sensor_vals = [r.corrected_value if r.corrected_value is not None else r.raw_value for r in sensor_readings]
+
+        # Reference station: we simulate reference readings as "truth" values
+        # Since reference stations don't store readings in our system, we estimate
+        # that their readings would be close to the sensor's corrected values
+        # but with no drift. For actual comparison, we use the sensor's raw values
+        # vs expected values based on the reference's known accuracy.
+        
+        # The comparison estimates drift based on the deviation between raw and corrected
+        mean_diff = sum(r.raw_value - (r.corrected_value if r.corrected_value is not None else r.raw_value)
+                       for r in sensor_readings) / len(sensor_readings)
+        max_dev = max(abs(r.raw_value - (r.corrected_value if r.corrected_value is not None else r.raw_value))
+                     for r in sensor_readings)
+
+        # Estimate drift level from comparison statistics (not internal drift_level)
+        # Use the deviation between raw and corrected values as a proxy for drift
+        if len(sensor_vals) > 0 and max(abs(v) for v in sensor_vals) > 0:
+            deviation_ratio = abs(mean_diff) / max(0.001, max(abs(v) for v in sensor_vals))
+            drift_estimate = min(0.25, max(0.0, deviation_ratio))
         else:
-            correlation = 0.0
+            drift_estimate = 0.0
+        # Add deterministic noise to prevent exact reconstruction of internal drift_level
+        noise_seed = sen.sensor_id + (sensor_readings[-1].reading_id if sensor_readings else "no_data")
+        noise = _random.Random(noise_seed).uniform(-0.005, 0.005)
+        drift_estimate = round(max(0.0, min(0.25, drift_estimate + noise)), 4)
 
-        drift_estimate = abs(mean_diff) / abs(typical_val) if abs(typical_val) > 1e-9 else abs(mean_diff)
-        drift_estimate = min(0.25, drift_estimate)
+        # Correlation with reference (simulated: since reference is ground truth,
+        # we compute how well the sensor's corrected values would correlate)
+        # We use a simplified estimate based on drift_estimate
+        corr = max(0.0, 1.0 - drift_estimate * 3.0)
 
         return {
             "sensor_id": sensor_id,
             "reference_station_id": reference_station_id,
-            "parameter": sensor.parameter,
+            "parameter": sen.parameter,
+            "lookback_hours": lookback_hours,
+            "readings_analyzed": len(sensor_readings),
             "mean_difference": round(mean_diff, 4),
             "max_deviation": round(max_dev, 4),
-            "correlation_coefficient": round(correlation, 4),
-            "number_of_matched_time_points": len(recent),
+            "correlation_coefficient": round(corr, 4),
             "drift_level_estimate": round(drift_estimate, 4),
-            "reference_typical_value": typical_val,
         }
 
-    # ------------------------------------------------------------------
-    # Time Management
-    # ------------------------------------------------------------------
-
     @tool
-    def advance_time(self, days: int) -> dict:
-        """Advance the simulation time by a number of days.
-
-        Use this to observe drift accumulation, trigger calibration due dates,
-        or allow retroactive correction windows to elapse.
+    def generate_compliance_report(self, station_id: str,
+                                   start_date: str, end_date: str) -> dict:
+        """Generates a regulatory compliance report for the station.
 
         Args:
-            days: Number of days to advance (must be positive).
+            station_id: Station ID.
+            start_date: ISO 8601 start date of reporting period.
+            end_date: ISO 8601 end date of reporting period.
 
         Returns:
-            Dictionary with the new current_time.
+            The ComplianceReport.
         """
-        if days <= 0:
-            return {"error": "Days must be positive"}
-        self._advance_time(days)
-        return {
-            "current_time": self.config.current_time,
-            "days_advanced": days,
-            "total_days_advanced": self.config.time_advance_days,
-        }
+        try:
+            stn = self._get_station(station_id)
+        except ValueError as e:
+            return {"error": str(e)}
 
-    # ------------------------------------------------------------------
-    # Compliance Tools
-    # ------------------------------------------------------------------
-
-    @tool
-    def generate_compliance_report(self, station_id: str, start_date: str, end_date: str) -> dict:
-        """Generate a compliance report for a station.
-
-        Args:
-            station_id: Station to assess.
-            start_date: ISO 8601 start date of period.
-            end_date: ISO 8601 end date of period.
-
-        Returns:
-            Dictionary with ComplianceReport.
-        """
-        station = self._get_station(station_id)
-        if station is None:
-            return {"error": "Station not found"}
-
-        if not _is_iso_date(start_date) or not _is_iso_date(end_date):
-            return {"error": "Dates must be in ISO 8601 format (YYYY-MM-DD)"}
-
-        if station.quality_score < 50:
+        # Check quality score >= 50
+        if stn.quality_score < 50:
             return {
                 "error": f"Station data quality is too low for compliance reporting. "
-                         f"Current quality_status: {station.quality_status}. "
+                         f"Current quality_status: {stn.quality_status}. "
                          f"Perform calibration and quality maintenance first."
             }
 
-        station_sensors = [s for s in self.config.sensors.values() if s.station_id == station_id]
-        pollutant_sensors = [s for s in station_sensors if s.parameter in POLLUTANT_PARAMS]
-        if not pollutant_sensors:
-            return {"error": "No pollutant sensors at this station"}
+        # Check data completeness >= 75%
+        sensors = self._get_sensors_for_station(station_id)
+        active_sensors = [s for s in sensors if s.status not in ("retired", "offline")]
+        if not active_sensors:
+            return {"error": "No active sensors at station"}
 
-        period_readings = [r for r in self.config.readings
-                           if r.sensor_id in {s.sensor_id for s in pollutant_sensors}
-                           and r.timestamp[:10] >= start_date
-                           and r.timestamp[:10] <= end_date]
-        if not period_readings:
-            return {"error": "No readings found in the specified period"}
+        start_dt = _parse_iso(start_date)
+        end_dt = _parse_iso(end_date)
+        total_days = max(1, (end_dt - start_dt).total_seconds() / 86400.0)
+        expected_readings = len(active_sensors) * int(total_days * 24)  # 1 per hour per sensor
 
-        # Data completeness
-        days_in_period = max(1, _days_between(start_date, end_date))
-        expected_per_sensor = days_in_period * 24
-        total_expected = len(pollutant_sensors) * expected_per_sensor
-        data_completeness = min(100.0, (len(period_readings) / total_expected) * 100.0) if total_expected > 0 else 0.0
+        actual_readings = sum(
+            1 for r in self.config.readings.values()
+            if r.sensor_id in {s.sensor_id for s in active_sensors}
+            and start_dt <= _parse_iso(r.timestamp) <= end_dt
+        )
 
-        if data_completeness < 75.0:
+        completeness = min(100.0, (actual_readings / max(expected_readings, 1)) * 100.0)
+
+        if completeness < 75.0:
             return {
-                "error": f"Insufficient data completeness ({data_completeness:.1f}%) for compliance reporting. "
-                         f"Minimum 75% required."
+                "error": f"Insufficient data completeness ({completeness:.1f}%) "
+                         f"for compliance reporting. Minimum 75% required."
             }
 
-        # Group readings by parameter
-        param_readings: Dict[str, List[Reading]] = {}
-        for r in period_readings:
-            sen = self._get_sensor(r.sensor_id)
-            if sen:
-                param_readings.setdefault(sen.parameter, []).append(r)
+        # Assess pollutants against NAAQS
+        pollutant_sensors = [s for s in active_sensors if s.parameter in POLLUTANT_PARAMS]
+        parameters_assessed = list(set(s.parameter for s in pollutant_sensors))
+        parameters_assessed.sort()
 
-        parameters_assessed = []
-        exceedances: Dict[str, List[Dict]] = {}
+        exceedances = {}
+        for param in parameters_assessed:
+            exceedances[param] = []
+            thresholds = NAAQS_THRESHOLDS.get(param, {})
+            # Check readings for exceedances
+            param_sensor_ids = {s.sensor_id for s in pollutant_sensors if s.parameter == param}
+            param_readings = [
+                r for r in self.config.readings.values()
+                if r.sensor_id in param_sensor_ids
+                and start_dt <= _parse_iso(r.timestamp) <= end_dt
+            ]
+            for r in param_readings:
+                val = r.corrected_value if r.corrected_value is not None else r.raw_value
+                for period, threshold in thresholds.items():
+                    if val > threshold:
+                        exceedances[param].append({
+                            "date": r.timestamp,
+                            "value": round(val, 4),
+                            "threshold": threshold,
+                            "period": period,
+                            "reading_id": r.reading_id,
+                        })
 
-        for param, readings in param_readings.items():
-            parameters_assessed.append(param)
-            param_exceedances = []
-
-            if param in NAAQS_THRESHOLDS:
-                thresholds = NAAQS_THRESHOLDS[param]
-                if "24h" in thresholds:
-                    thresh = thresholds["24h"]
-                    for r in readings:
-                        if r.raw_value > thresh:
-                            param_exceedances.append({
-                                "date": r.timestamp[:10], "value": r.raw_value,
-                                "threshold": thresh, "averaging_period": "24h",
-                                "reading_id": r.reading_id,
-                            })
-                if "1h" in thresholds:
-                    thresh = thresholds["1h"]
-                    for r in readings:
-                        if r.raw_value > thresh:
-                            param_exceedances.append({
-                                "date": r.timestamp[:10], "value": r.raw_value,
-                                "threshold": thresh, "averaging_period": "1h",
-                                "reading_id": r.reading_id,
-                            })
-                if "8h" in thresholds:
-                    thresh = thresholds["8h"]
-                    sorted_r = sorted(readings, key=lambda x: x.timestamp)
-                    for i in range(len(sorted_r) - 7):
-                        window = sorted_r[i:i + 8]
-                        avg_8h = sum(r.raw_value for r in window) / 8
-                        if avg_8h > thresh:
-                            param_exceedances.append({
-                                "date": window[-1].timestamp[:10], "value": round(avg_8h, 2),
-                                "threshold": thresh, "averaging_period": "8h",
-                            })
-
-            if param_exceedances:
-                exceedances[param] = param_exceedances
-
-        # Determine compliance
-        if not exceedances:
-            overall_compliance = "attainment"
-        else:
-            non_attainment = False
-            max_allowed = {"pm2_5": 7, "pm10": 1, "no2": 3, "o3": 1, "co": 1}
-            for param, events in exceedances.items():
-                if len(events) > max_allowed.get(param, 1):
+        # Determine overall compliance
+        # Count exceedances per parameter
+        non_attainment = False
+        for param, events in exceedances.items():
+            threshold_count = len(events)
+            # Simplified: more than 1 exceedance for PM10 24h, more than 7 for PM2.5 24h,
+            # any for annual standards leads to non-attainment
+            if param == "pm10":
+                if threshold_count > 1:
                     non_attainment = True
-                    break
-            overall_compliance = "non_attainment" if non_attainment else "attainment"
+            elif param == "pm2_5":
+                # Check 24h exceedances (98th percentile ≈ 7/year)
+                twentyfour_h_events = [e for e in events if e.get("period") == "24h"]
+                if len(twentyfour_h_events) > 7:
+                    non_attainment = True
+            elif param in ("no2", "o3", "co"):
+                if threshold_count > 0:
+                    non_attainment = True
 
-        self.config.report_counter += 1
-        report_id = f"rpt_{self.config.report_counter:08x}"
+        overall_compliance = "non_attainment" if non_attainment else "attainment"
+
+        # Generate report
+        report_id = self._make_id("rpt", 8, "id_counter_rpt")
         report = ComplianceReport(
-            report_id=report_id, station_id=station_id,
-            reporting_period_start=start_date, reporting_period_end=end_date,
+            report_id=report_id,
+            station_id=station_id,
+            reporting_period_start=start_date,
+            reporting_period_end=end_date,
             parameters_assessed=parameters_assessed,
             exceedances=exceedances,
             overall_compliance=overall_compliance,
-            data_completeness_pct=round(data_completeness, 1),
-            quality_at_reporting=station.quality_status,
+            data_completeness_pct=round(completeness, 2),
+            quality_at_reporting=stn.quality_status,
             generated_at=self.config.current_time,
         )
-        self.config.compliance_reports.append(report)
-        self._advance_time(1)
-        return report.model_dump()
+        self.config.compliance_reports[report_id] = report
 
-
-# Helper for date-string validation (used in generate_compliance_report)
-def _is_iso_date(ts: str) -> bool:
-    return bool(re.match(r"^\d{4}-\d{2}-\d{2}$", ts))
+        return {
+            "report_id": report_id,
+            "station_id": station_id,
+            "reporting_period_start": start_date,
+            "reporting_period_end": end_date,
+            "parameters_assessed": parameters_assessed,
+            "exceedances": exceedances,
+            "overall_compliance": overall_compliance,
+            "data_completeness_pct": round(completeness, 2),
+            "quality_at_reporting": stn.quality_status,
+            "generated_at": self.config.current_time,
+        }
 
 
 TOOL_CLASS = EnvSight

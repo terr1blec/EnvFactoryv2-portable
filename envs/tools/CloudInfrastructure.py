@@ -1,521 +1,620 @@
+"""
+CloudInfrastructure — A simulated AWS-like cloud platform.
 
-import json
-import re
+Users manage VPCs, subnets, security groups, EC2 instances, EBS volumes,
+snapshots, and key pairs. Resources have lifecycle states, dependencies,
+and quota limits. The agent must reason about the dependency graph and
+state-machine orchestration.
+"""
+
 import hashlib
-import uuid
-from typing import List, Optional, Dict, Any
-from pydantic import BaseModel, Field, field_validator, model_validator
+import random
+import re
+import struct
+from typing import Dict, List, Optional, Union
+
+from pydantic import BaseModel, Field
 from src.utils.decorator import tool
 
-# ============================================================
-# Database Schema
-# ============================================================
+# ---------------------------------------------------------------------------
+# CIDR / IP helpers (deterministic, no external deps)
+# ---------------------------------------------------------------------------
+
+def _ip_to_int(ip: str) -> int:
+    """Convert dotted IPv4 string to an integer."""
+    parts = ip.split(".")
+    return (int(parts[0]) << 24) | (int(parts[1]) << 16) | (int(parts[2]) << 8) | int(parts[3])
+
+def _int_to_ip(val: int) -> str:
+    """Convert an integer back to dotted IPv4 string."""
+    return ".".join(str((val >> shift) & 0xFF) for shift in (24, 16, 8, 0))
+
+def _cidr_to_range(cidr: str):
+    """Return (network_int, broadcast_int, prefix_len) for a CIDR block."""
+    m = re.match(r'^(\d+\.\d+\.\d+\.\d+)/(\d+)$', cidr)
+    if not m:
+        raise ValueError(f"Invalid CIDR: {cidr}")
+    ip_int = _ip_to_int(m.group(1))
+    prefix_len = int(m.group(2))
+    mask = (0xFFFFFFFF << (32 - prefix_len)) & 0xFFFFFFFF
+    network = ip_int & mask
+    broadcast = network | (0xFFFFFFFF >> prefix_len)
+    return network, broadcast, prefix_len
+
+def _is_cidr_subnet_of(subnet_cidr: str, vpc_cidr: str) -> bool:
+    """Return True if subnet_cidr is fully contained within vpc_cidr."""
+    net_s, broad_s, prefix_s = _cidr_to_range(subnet_cidr)
+    net_v, broad_v, prefix_v = _cidr_to_range(vpc_cidr)
+    return prefix_s >= prefix_v and net_s >= net_v and broad_s <= broad_v
+
+def _cidrs_overlap(cidr1: str, cidr2: str) -> bool:
+    """Return True if two CIDR blocks overlap."""
+    n1, b1, _ = _cidr_to_range(cidr1)
+    n2, b2, _ = _cidr_to_range(cidr2)
+    return n1 <= b2 and n2 <= b1
+
+def _available_ip_count(cidr: str) -> int:
+    """Return number of usable IPs in a CIDR (AWS reserves 5 per subnet)."""
+    _, _, prefix = _cidr_to_range(cidr)
+    total = (1 << (32 - prefix))
+    # AWS reserves first 4 and last 1 in each subnet
+    usable = total - 5
+    return max(usable, 0)
+
+def _next_available_ip(subnet_cidr: str, used_ips: set) -> Optional[str]:
+    """Find the next available private IP in a subnet CIDR."""
+    net, broad, prefix = _cidr_to_range(subnet_cidr)
+    # AWS reserves: network, network+1, network+2, network+3, broadcast
+    start = net + 4  # first usable is network+4
+    end = broad - 1   # last usable is broadcast-1
+    for ip_int in range(start, end + 1):
+        ip_str = _int_to_ip(ip_int)
+        if ip_str not in used_ips:
+            return ip_str
+    return None
+
+def _is_valid_cidr_format(cidr: str) -> bool:
+    """Validate CIDR format and prefix range /16-/28."""
+    m = re.match(r'^(\d+\.\d+\.\d+\.\d+)/(\d+)$', cidr)
+    if not m:
+        return False
+    prefix = int(m.group(2))
+    if prefix < 16 or prefix > 28:
+        return False
+    # Validate each octet
+    for octet in m.group(1).split("."):
+        val = int(octet)
+        if val < 0 or val > 255:
+            return False
+    # Verify the host bits are zero
+    ip_int = _ip_to_int(m.group(1))
+    mask = (0xFFFFFFFF << (32 - prefix)) & 0xFFFFFFFF
+    if (ip_int & ~mask) != 0:
+        return False
+    return True
+
+# ---------------------------------------------------------------------------
+# Helper: generate deterministic hex ID
+# ---------------------------------------------------------------------------
+
+def _hex_id(prefix: str, counter: int, length: int = 8) -> str:
+    """Generate a deterministic resource ID like 'vpc-00000001'."""
+    return f"{prefix}-{counter:0{length}x}"
+
+# ---------------------------------------------------------------------------
+# Helper: compute MD5 fingerprint for SSH keys
+# ---------------------------------------------------------------------------
+
+def _compute_fingerprint(public_key: str) -> str:
+    """Compute an MD5 fingerprint for an SSH RSA public key."""
+    # Extract the base64-encoded key part
+    parts = public_key.strip().split()
+    if len(parts) >= 2:
+        key_bytes = parts[1].encode("ascii")
+    else:
+        key_bytes = public_key.encode("ascii")
+    # Try base64 decoding
+    import base64
+    try:
+        decoded = base64.b64decode(key_bytes)
+    except Exception:
+        decoded = key_bytes
+    md5 = hashlib.md5(decoded).hexdigest()
+    return ":".join(md5[i:i+2] for i in range(0, len(md5), 2))
+
+# ---------------------------------------------------------------------------
+# Reference-data models (embedded in state, never mutated)
+# ---------------------------------------------------------------------------
+
+class ReferenceInstanceType(BaseModel):
+    """An instance type specification (reference data)."""
+    type_name: str = Field(..., description="Instance type code, e.g. 't2.micro'")
+    vcpus: int = Field(..., ge=1, description="Number of vCPUs")
+    memory_gib: float = Field(..., ge=0.5, description="Memory in GiB")
+    network_performance: str = Field(default="Moderate", description="Network performance description")
+    ebs_optimized: bool = Field(default=False, description="Whether EBS optimization is supported by default")
+
+class ReferenceAmi(BaseModel):
+    """An AMI image specification (reference data)."""
+    image_id: str = Field(..., description="AMI ID, e.g. 'ami-0abcdef1234567890'")
+    name: str = Field(..., description="Image name, e.g. 'ubuntu-22.04-lts'")
+    platform: str = Field(default="Linux", description="Operating system platform")
+    root_device_type: str = Field(default="ebs", description="Root device type")
+    description: str = Field(default="", description="Image description")
+
+# ---------------------------------------------------------------------------
+# Entity models
+# ---------------------------------------------------------------------------
 
 class Region(BaseModel):
-    """An AWS region where resources can be created."""
-    region_name: str = Field(..., description="AWS-style region code (e.g., us-east-1)")
-    display_name: str = Field(..., description="Human-readable name")
+    """A geographical region containing resources. Immutable reference data."""
+    region_name: str = Field(..., description="AWS-style region code, e.g. 'us-east-1'")
+    display_name: str = Field(..., max_length=100, description="Human-readable name")
     is_active: bool = Field(default=True, description="Whether new resources can be created here")
 
-
 class AvailabilityZone(BaseModel):
-    """An availability zone within a region."""
-    zone_id: str = Field(..., description="AZ identifier (e.g., us-east-1a)")
+    """An isolated location within a region."""
+    zone_id: str = Field(..., description="AZ identifier, e.g. 'us-east-1a'")
     region_name: str = Field(..., description="Parent region")
     is_active: bool = Field(default=True, description="Whether new resources can use this AZ")
 
-
 class Vpc(BaseModel):
-    """A Virtual Private Cloud."""
-    vpc_id: str = Field(..., description="Unique identifier (vpc-xxxxxxxx)")
-    name: str = Field(default="", description="User-assigned name tag")
-    cidr_block: str = Field(..., description="Primary IPv4 CIDR block")
-    region_name: str = Field(..., description="Region this VPC lives in")
-    state: str = Field(default="pending", description="pending or available")
-    instance_tenancy: str = Field(default="default", description="default or dedicated")
+    """A logically isolated virtual network."""
+    vpc_id: str = Field(..., description="Auto-generated unique identifier")
+    name: Optional[str] = Field(default=None, max_length=128, description="User-assigned name tag")
+    cidr_block: str = Field(..., description="Primary IPv4 CIDR block, /16 to /28")
+    region_name: str = Field(..., description="Region this VPC belongs to")
+    state: str = Field(default="pending", pattern="^(pending|available)$", description="Lifecycle state")
+    instance_tenancy: str = Field(default="default", pattern="^(default|dedicated)$", description="Tenancy of launched instances")
     is_default: bool = Field(default=False, description="Whether this is the region default VPC")
     enable_dns_support: bool = Field(default=True, description="DNS resolution enabled")
     enable_dns_hostnames: bool = Field(default=False, description="DNS hostnames assigned")
-    created_at: str = Field(..., description="Creation timestamp")
-
+    created_at: str = Field(default="", description="ISO 8601 timestamp")
 
 class Subnet(BaseModel):
-    """A subnet within a VPC."""
-    subnet_id: str = Field(..., description="Unique identifier (subnet-xxxxxxxx)")
-    name: str = Field(default="", description="User-assigned name tag")
+    """A segmented IP range within a VPC, tied to one availability zone."""
+    subnet_id: str = Field(..., description="Auto-generated unique identifier")
+    name: Optional[str] = Field(default=None, max_length=128, description="User-assigned name tag")
     vpc_id: str = Field(..., description="Parent VPC")
-    cidr_block: str = Field(..., description="IP range for this subnet")
-    availability_zone: str = Field(..., description="AZ where this subnet lives")
+    cidr_block: str = Field(..., description="IPv4 CIDR block")
+    availability_zone: str = Field(..., description="AZ zone ID")
     map_public_ip_on_launch: bool = Field(default=False, description="Auto-assign public IP to instances")
-    available_ip_count: int = Field(default=0, ge=0, description="Number of usable IPs")
-    state: str = Field(default="pending", description="pending or available")
-    created_at: str = Field(..., description="Creation timestamp")
-
+    available_ip_count: int = Field(default=0, description="Number of usable IPs")
+    state: str = Field(default="pending", pattern="^(pending|available)$", description="Lifecycle state")
+    created_at: str = Field(default="", description="ISO 8601 timestamp")
 
 class SecurityGroup(BaseModel):
-    """A security group for controlling traffic."""
-    security_group_id: str = Field(..., description="Unique identifier (sg-xxxxxxxx)")
-    name: str = Field(..., description="Security group name (unique within VPC)")
-    description: str = Field(..., description="Human-readable description")
+    """A virtual firewall controlling traffic to/from resources."""
+    security_group_id: str = Field(..., description="Auto-generated unique identifier")
+    name: str = Field(..., max_length=255, description="Security group name, unique within VPC")
+    description: str = Field(..., max_length=255, description="Human-readable description")
     vpc_id: str = Field(..., description="VPC this SG belongs to")
     is_default: bool = Field(default=False, description="Whether this is the VPC default SG")
-    created_at: str = Field(..., description="Creation timestamp")
-
+    created_at: str = Field(default="", description="ISO 8601 timestamp")
 
 class SecurityGroupRule(BaseModel):
-    """A rule within a security group."""
-    rule_id: str = Field(..., description="Unique identifier (sgr-xxxxxxxx)")
-    security_group_id: str = Field(..., description="Parent SG")
-    is_egress: bool = Field(..., description="false=inbound, true=outbound")
-    ip_protocol: str = Field(..., description="tcp, udp, icmp, -1")
-    from_port: int = Field(..., ge=0, description="Start of port range")
-    to_port: int = Field(..., ge=0, description="End of port range")
-    cidr_ipv4: Optional[str] = Field(default=None, description="Source/dest CIDR (nullable)")
-    referenced_sg_id: Optional[str] = Field(default=None, description="Source/dest SG reference (nullable)")
-    description: str = Field(default="", description="Rule description")
-
+    """A single allow rule for inbound or outbound traffic."""
+    rule_id: str = Field(..., description="Auto-generated unique identifier")
+    security_group_id: str = Field(..., description="Parent security group")
+    is_egress: bool = Field(default=False, description="false=inbound, true=outbound")
+    ip_protocol: str = Field(default="tcp", pattern="^(tcp|udp|icmp|-1)$", description="Protocol")
+    from_port: int = Field(default=0, ge=0, le=65535, description="Start of port range")
+    to_port: int = Field(default=65535, ge=0, le=65535, description="End of port range")
+    cidr_ipv4: Optional[str] = Field(default=None, description="Source/dest CIDR")
+    referenced_sg_id: Optional[str] = Field(default=None, description="Source/dest security group ID")
+    description: Optional[str] = Field(default=None, max_length=255, description="Rule description")
 
 class KeyPair(BaseModel):
-    """An SSH key pair."""
-    key_name: str = Field(..., description="Key pair name (unique per region)")
+    """An SSH public key used for instance access."""
+    key_name: str = Field(..., description="Unique key pair name")
     public_key: str = Field(..., description="SSH RSA public key")
-    fingerprint: str = Field(..., description="MD5 hash fingerprint")
-    created_at: str = Field(..., description="Creation timestamp")
-
+    fingerprint: str = Field(default="", description="MD5 hash of public key")
+    created_at: str = Field(default="", description="ISO 8601 timestamp")
 
 class Instance(BaseModel):
-    """An EC2 virtual machine."""
-    instance_id: str = Field(..., description="Unique identifier (i-xxxxxxxx)")
-    name: str = Field(default="", description="User-assigned name tag")
-    instance_type: str = Field(..., description="Hardware specification")
-    image_id: str = Field(..., description="Machine image ID")
-    state: str = Field(default="pending", description="Lifecycle state")
+    """A virtual machine (EC2-like)."""
+    instance_id: str = Field(..., description="Auto-generated unique identifier")
+    name: Optional[str] = Field(default=None, max_length=128, description="User-assigned name tag")
+    instance_type: str = Field(default="t2.micro", description="Hardware specification")
+    image_id: str = Field(..., description="Machine image used to boot")
+    state: str = Field(default="pending", pattern="^(pending|running|stopping|stopped|shutting-down|terminated)$", description="Lifecycle state")
     vpc_id: str = Field(..., description="VPC this instance belongs to")
     subnet_id: str = Field(..., description="Subnet for primary ENI")
-    security_group_ids: List[str] = Field(default_factory=list, description="SGs applied at launch (max 5)")
-    key_name: Optional[str] = Field(default=None, description="SSH key pair name (nullable)")
-    private_ip_address: str = Field(..., description="Primary private IPv4")
-    public_ip_address: Optional[str] = Field(default=None, description="Public IPv4 (nullable)")
-    availability_zone: str = Field(..., description="AZ where the instance runs")
-    root_device_type: str = Field(default="ebs", description="Always ebs")
+    security_group_ids: List[str] = Field(default_factory=list, description="SGs applied at launch")
+    key_name: Optional[str] = Field(default=None, description="SSH key for access")
+    private_ip_address: str = Field(default="", description="Primary private IPv4")
+    public_ip_address: Optional[str] = Field(default=None, description="Public IPv4")
+    availability_zone: str = Field(default="", description="AZ where the instance runs")
+    root_device_type: str = Field(default="ebs", description="Root volume type")
     disable_api_termination: bool = Field(default=False, description="Termination protection")
-    instance_initiated_shutdown_behavior: str = Field(default="stop", description="stop or terminate")
-    launch_time: str = Field(..., description="Launch timestamp")
-
+    instance_initiated_shutdown_behavior: str = Field(default="stop", pattern="^(stop|terminate)$", description="Behavior on OS shutdown")
+    launch_time: str = Field(default="", description="ISO 8601 timestamp")
 
 class Volume(BaseModel):
-    """An EBS block storage volume."""
-    volume_id: str = Field(..., description="Unique identifier (vol-xxxxxxxx)")
-    name: str = Field(default="", description="User-assigned name tag")
-    size_gb: int = Field(..., ge=1, description="Size in GiB")
-    volume_type: str = Field(..., description="gp2, gp3, io1, io2, st1, sc1")
-    iops: int = Field(default=0, ge=0, description="Provisioned IOPS")
-    throughput: int = Field(default=0, ge=0, description="MiB/s throughput (gp3 only)")
-    availability_zone: str = Field(..., description="AZ where volume resides")
-    state: str = Field(default="creating", description="creating, available, in-use, deleting, deleted, error")
-    encrypted: bool = Field(default=False, description="Encryption status")
-    snapshot_id: Optional[str] = Field(default=None, description="Source snapshot (nullable)")
+    """A block storage device (EBS-like)."""
+    volume_id: str = Field(..., description="Auto-generated unique identifier")
+    name: Optional[str] = Field(default=None, max_length=128, description="User-assigned name tag")
+    size_gb: int = Field(default=8, ge=1, le=65536, description="Size in GiB")
+    volume_type: str = Field(default="gp2", pattern="^(gp2|gp3|io1|io2|st1|sc1)$", description="Performance type")
+    iops: Optional[int] = Field(default=None, description="Provisioned IOPS")
+    throughput: Optional[int] = Field(default=None, description="Throughput in MiB/s (gp3 only)")
+    availability_zone: str = Field(default="", description="AZ")
+    state: str = Field(default="creating", pattern="^(creating|available|in-use|deleting|deleted|error)$", description="Lifecycle state")
+    encrypted: bool = Field(default=False, description="Encryption at rest")
+    snapshot_id: Optional[str] = Field(default=None, description="Source snapshot ID")
     multi_attach_enabled: bool = Field(default=False, description="Allow attach to multiple instances")
-    delete_on_termination: bool = Field(default=False, description="Auto-delete with instance")
-    created_at: str = Field(..., description="Creation timestamp")
-
+    delete_on_termination: bool = Field(default=True, description="Auto-delete when instance terminates")
+    created_at: str = Field(default="", description="ISO 8601 timestamp")
 
 class VolumeAttachment(BaseModel):
-    """An attachment of a volume to an instance."""
-    attachment_id: str = Field(..., description="Unique identifier")
+    """Links a volume to an instance at a device name."""
+    attachment_id: str = Field(..., description="Auto-generated unique identifier")
     volume_id: str = Field(..., description="The volume")
     instance_id: str = Field(..., description="The instance")
-    device: str = Field(..., description="Block device name (e.g., /dev/sdf)")
-    state: str = Field(default="attaching", description="attaching, attached, detaching, detached")
-    attach_time: str = Field(..., description="When attachment was initiated")
+    device: str = Field(default="/dev/sdf", description="Block device name")
+    state: str = Field(default="attaching", pattern="^(attaching|attached|detaching|detached)$", description="Attachment state")
+    attach_time: str = Field(default="", description="ISO 8601 timestamp")
     delete_on_termination: bool = Field(default=False, description="Whether to delete volume with instance")
 
-
 class Snapshot(BaseModel):
-    """A point-in-time snapshot of an EBS volume."""
-    snapshot_id: str = Field(..., description="Unique identifier (snap-xxxxxxxx)")
-    name: str = Field(default="", description="User-assigned name tag")
+    """A point-in-time backup of a volume."""
+    snapshot_id: str = Field(..., description="Auto-generated unique identifier")
+    name: Optional[str] = Field(default=None, max_length=128, description="User-assigned name tag")
     volume_id: str = Field(..., description="Source volume")
-    size_gb: int = Field(..., ge=0, description="Size of source volume at snapshot time")
-    state: str = Field(default="pending", description="pending, completed, error")
-    description: str = Field(default="", description="User-provided description")
+    size_gb: int = Field(default=0, ge=0, description="Size of source volume at snapshot time")
+    state: str = Field(default="pending", pattern="^(pending|completed|error)$", description="Lifecycle state")
+    description: Optional[str] = Field(default=None, max_length=255, description="User-provided description")
     encrypted: bool = Field(default=False, description="Encryption status")
-    start_time: str = Field(..., description="When snapshot was initiated")
-    completed_time: Optional[str] = Field(default=None, description="When snapshot completed (nullable)")
-
+    start_time: str = Field(default="", description="ISO 8601 timestamp")
+    completed_time: Optional[str] = Field(default=None, description="ISO 8601 timestamp when completed")
 
 class Tag(BaseModel):
-    """A key-value tag attached to a resource."""
-    resource_type: str = Field(..., description="Type of tagged resource")
+    """A key-value label attached to any resource."""
+    resource_type: str = Field(..., pattern="^(vpc|subnet|security_group|instance|volume|snapshot)$", description="Type of tagged resource")
     resource_id: str = Field(..., description="ID of the tagged resource")
-    key: str = Field(..., max_length=128, description="Tag key (max 128 chars)")
-    value: str = Field(..., max_length=256, description="Tag value (max 256 chars)")
+    key: str = Field(..., max_length=128, description="Tag key")
+    value: str = Field(default="", max_length=256, description="Tag value")
 
+# ---------------------------------------------------------------------------
+# Main state model
+# ---------------------------------------------------------------------------
 
 class CloudInfrastructureScenario(BaseModel):
     """Top-level scenario model holding the full cloud infrastructure state."""
-    current_time: str = Field(default="2024-01-01T00:00:00Z", description="Current time as an ISO-8601 string")
-    
+    current_time: str = Field(default="2024-01-01T00:00:00Z", description="Current simulation time (ISO-8601)")
+
+    # ID generation counters
+    vpc_counter: int = Field(default=0, ge=0)
+    subnet_counter: int = Field(default=0, ge=0)
+    sg_counter: int = Field(default=0, ge=0)
+    sgr_counter: int = Field(default=0, ge=0)
+    instance_counter: int = Field(default=0, ge=0)
+    volume_counter: int = Field(default=0, ge=0)
+    attachment_counter: int = Field(default=0, ge=0)
+    snapshot_counter: int = Field(default=0, ge=0)
+    keypair_counter: int = Field(default=0, ge=0)
+    # For deterministic public IP generation
+    public_ip_counter: int = Field(default=0, ge=0)
+
+    # Random seed for deterministic "chance" operations
+    random_seed: int = Field(default=42, ge=0)
+
     # Reference data
-    regions: Dict[str, Region] = Field(default={
+    regions: Dict[str, Region] = Field(default_factory=lambda: {
         "us-east-1": Region(region_name="us-east-1", display_name="US East (N. Virginia)", is_active=True),
         "us-west-2": Region(region_name="us-west-2", display_name="US West (Oregon)", is_active=True),
-        "eu-west-1": Region(region_name="eu-west-1", display_name="EU (Ireland)", is_active=True),
-    }, description="Available regions")
-    
-    availability_zones: Dict[str, AvailabilityZone] = Field(default={
+        "eu-west-1": Region(region_name="eu-west-1", display_name="EU West (Ireland)", is_active=True),
+        "eu-central-1": Region(region_name="eu-central-1", display_name="EU Central (Frankfurt)", is_active=True),
+    })
+    availability_zones: Dict[str, AvailabilityZone] = Field(default_factory=lambda: {
         "us-east-1a": AvailabilityZone(zone_id="us-east-1a", region_name="us-east-1", is_active=True),
         "us-east-1b": AvailabilityZone(zone_id="us-east-1b", region_name="us-east-1", is_active=True),
         "us-east-1c": AvailabilityZone(zone_id="us-east-1c", region_name="us-east-1", is_active=True),
         "us-west-2a": AvailabilityZone(zone_id="us-west-2a", region_name="us-west-2", is_active=True),
         "us-west-2b": AvailabilityZone(zone_id="us-west-2b", region_name="us-west-2", is_active=True),
+        "us-west-2c": AvailabilityZone(zone_id="us-west-2c", region_name="us-west-2", is_active=True),
         "eu-west-1a": AvailabilityZone(zone_id="eu-west-1a", region_name="eu-west-1", is_active=True),
         "eu-west-1b": AvailabilityZone(zone_id="eu-west-1b", region_name="eu-west-1", is_active=True),
         "eu-west-1c": AvailabilityZone(zone_id="eu-west-1c", region_name="eu-west-1", is_active=True),
-    }, description="Available availability zones")
-    
-    # Instance types reference
-    # max_volumes represents the total allowed volumes (including root).
-    # t2.micro: root + 1 extra = 2 total; m5.large: root + 3 extra = 4 total.
-    instance_types: Dict[str, Dict[str, Any]] = Field(default={
-        "t2.micro": {"vcpus": 1, "memory_gb": 1, "max_volumes": 2, "description": "Burstable, 1 vCPU, 1 GiB RAM"},
-        "t2.small": {"vcpus": 1, "memory_gb": 2, "max_volumes": 2, "description": "Burstable, 1 vCPU, 2 GiB RAM"},
-        "t2.medium": {"vcpus": 2, "memory_gb": 4, "max_volumes": 2, "description": "Burstable, 2 vCPU, 4 GiB RAM"},
-        "t2.large": {"vcpus": 2, "memory_gb": 8, "max_volumes": 2, "description": "Burstable, 2 vCPU, 8 GiB RAM"},
-        "m5.large": {"vcpus": 2, "memory_gb": 8, "max_volumes": 4, "description": "General purpose, 2 vCPU, 8 GiB RAM"},
-        "m5.xlarge": {"vcpus": 4, "memory_gb": 16, "max_volumes": 4, "description": "General purpose, 4 vCPU, 16 GiB RAM"},
-    }, description="Reference instance type specifications")
-    
-    # Resources
-    vpcs: Dict[str, Vpc] = Field(default={}, description="VPCs keyed by vpc_id")
-    subnets: Dict[str, Subnet] = Field(default={}, description="Subnets keyed by subnet_id")
-    security_groups: Dict[str, SecurityGroup] = Field(default={}, description="Security groups keyed by sg_id")
-    security_group_rules: Dict[str, SecurityGroupRule] = Field(default={}, description="Security group rules keyed by rule_id")
-    key_pairs: Dict[str, KeyPair] = Field(default={}, description="Key pairs keyed by key_name")
-    instances: Dict[str, Instance] = Field(default={}, description="EC2 instances keyed by instance_id")
-    volumes: Dict[str, Volume] = Field(default={}, description="EBS volumes keyed by volume_id")
-    volume_attachments: Dict[str, VolumeAttachment] = Field(default={}, description="Volume attachments keyed by attachment_id")
-    snapshots: Dict[str, Snapshot] = Field(default={}, description="Snapshots keyed by snapshot_id")
-    tags: List[Tag] = Field(default_factory=list, description="All resource tags")
-    
-    # Counters for generating IDs — stored INSIDE the config for single-source-of-truth
-    vpc_counter: int = Field(default=0, ge=0, description="Counter for VPC ID generation")
-    subnet_counter: int = Field(default=0, ge=0, description="Counter for subnet ID generation")
-    sg_counter: int = Field(default=0, ge=0, description="Counter for security group ID generation")
-    sgr_counter: int = Field(default=0, ge=0, description="Counter for security group rule ID generation")
-    instance_counter: int = Field(default=0, ge=0, description="Counter for instance ID generation")
-    volume_counter: int = Field(default=0, ge=0, description="Counter for volume ID generation")
-    attachment_counter: int = Field(default=0, ge=0, description="Counter for attachment ID generation")
-    snapshot_counter: int = Field(default=0, ge=0, description="Counter for snapshot ID generation")
+        "eu-central-1a": AvailabilityZone(zone_id="eu-central-1a", region_name="eu-central-1", is_active=True),
+        "eu-central-1b": AvailabilityZone(zone_id="eu-central-1b", region_name="eu-central-1", is_active=True),
+        "eu-central-1c": AvailabilityZone(zone_id="eu-central-1c", region_name="eu-central-1", is_active=True),
+    })
+    instance_types: Dict[str, ReferenceInstanceType] = Field(default_factory=lambda: {
+        "t2.micro": ReferenceInstanceType(type_name="t2.micro", vcpus=1, memory_gib=1.0, network_performance="Low to Moderate", ebs_optimized=False),
+        "t2.small": ReferenceInstanceType(type_name="t2.small", vcpus=1, memory_gib=2.0, network_performance="Low to Moderate", ebs_optimized=False),
+        "t2.medium": ReferenceInstanceType(type_name="t2.medium", vcpus=2, memory_gib=4.0, network_performance="Low to Moderate", ebs_optimized=False),
+        "t2.large": ReferenceInstanceType(type_name="t2.large", vcpus=2, memory_gib=8.0, network_performance="Low to Moderate", ebs_optimized=False),
+        "m5.large": ReferenceInstanceType(type_name="m5.large", vcpus=2, memory_gib=8.0, network_performance="Up to 10 Gbps", ebs_optimized=True),
+        "m5.xlarge": ReferenceInstanceType(type_name="m5.xlarge", vcpus=4, memory_gib=16.0, network_performance="Up to 10 Gbps", ebs_optimized=True),
+        "m5.2xlarge": ReferenceInstanceType(type_name="m5.2xlarge", vcpus=8, memory_gib=32.0, network_performance="Up to 10 Gbps", ebs_optimized=True),
+        "c5.large": ReferenceInstanceType(type_name="c5.large", vcpus=2, memory_gib=4.0, network_performance="Up to 10 Gbps", ebs_optimized=True),
+        "c5.xlarge": ReferenceInstanceType(type_name="c5.xlarge", vcpus=4, memory_gib=8.0, network_performance="Up to 10 Gbps", ebs_optimized=True),
+        "r5.large": ReferenceInstanceType(type_name="r5.large", vcpus=2, memory_gib=16.0, network_performance="Up to 10 Gbps", ebs_optimized=True),
+    })
+    ami_images: Dict[str, ReferenceAmi] = Field(default_factory=lambda: {
+        "ami-0abcdef1234567890": ReferenceAmi(image_id="ami-0abcdef1234567890", name="ubuntu-22.04-lts", platform="Linux", root_device_type="ebs", description="Ubuntu 22.04 LTS (Jammy)"),
+        "ami-1abcdef1234567891": ReferenceAmi(image_id="ami-1abcdef1234567891", name="ubuntu-24.04-lts", platform="Linux", root_device_type="ebs", description="Ubuntu 24.04 LTS (Noble)"),
+        "ami-2abcdef1234567892": ReferenceAmi(image_id="ami-2abcdef1234567892", name="amazon-linux-2023", platform="Linux", root_device_type="ebs", description="Amazon Linux 2023"),
+        "ami-3abcdef1234567893": ReferenceAmi(image_id="ami-3abcdef1234567893", name="rhel-9", platform="Linux", root_device_type="ebs", description="Red Hat Enterprise Linux 9"),
+        "ami-4abcdef1234567894": ReferenceAmi(image_id="ami-4abcdef1234567894", name="windows-server-2022", platform="Windows", root_device_type="ebs", description="Windows Server 2022"),
+        "ami-5abcdef1234567895": ReferenceAmi(image_id="ami-5abcdef1234567895", name="debian-12", platform="Linux", root_device_type="ebs", description="Debian 12 (Bookworm)"),
+    })
 
+    # User-created resources
+    vpcs: Dict[str, Vpc] = Field(default_factory=dict)
+    subnets: Dict[str, Subnet] = Field(default_factory=dict)
+    security_groups: Dict[str, SecurityGroup] = Field(default_factory=dict)
+    security_group_rules: Dict[str, SecurityGroupRule] = Field(default_factory=dict)
+    key_pairs: Dict[str, KeyPair] = Field(default_factory=dict)
+    instances: Dict[str, Instance] = Field(default_factory=dict)
+    volumes: Dict[str, Volume] = Field(default_factory=dict)
+    volume_attachments: Dict[str, VolumeAttachment] = Field(default_factory=dict)
+    snapshots: Dict[str, Snapshot] = Field(default_factory=dict)
+    tags: List[Tag] = Field(default_factory=list)
+
+    # Track used private IPs per subnet for deterministic allocation
+    used_private_ips: Dict[str, List[str]] = Field(default_factory=dict)
 
 DATABASE_SCHEMA = [
-    Region, AvailabilityZone, Vpc, Subnet, SecurityGroup, SecurityGroupRule,
-    KeyPair, Instance, Volume, VolumeAttachment, Snapshot, Tag,
-    CloudInfrastructureScenario
+    Region, AvailabilityZone, ReferenceInstanceType, ReferenceAmi,
+    Vpc, Subnet, SecurityGroup, SecurityGroupRule, KeyPair,
+    Instance, Volume, VolumeAttachment, Snapshot, Tag,
+    CloudInfrastructureScenario,
 ]
 
 
-# ============================================================
-# Helper Functions
-# ============================================================
+# ---------------------------------------------------------------------------
+# Environment class
+# ---------------------------------------------------------------------------
 
-def _cidr_to_prefix_len(cidr: str) -> int:
-    """Extract prefix length from CIDR notation."""
-    return int(cidr.split('/')[1])
+def _advance_time(current: str) -> str:
+    """Advance time deterministically by one second."""
+    # Parse basic ISO format YYYY-MM-DDTHH:MM:SSZ
+    m = re.match(r'^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}):(\d{2})Z$', current)
+    if m:
+        sec = int(m.group(2))
+        sec += 1
+        if sec >= 60:
+            sec = 0
+        return f"{m.group(1)}:{sec:02d}Z"
+    return current  # fallback
 
-
-def _ip_to_int(ip: str) -> int:
-    """Convert an IPv4 address string to an integer."""
-    parts = [int(x) for x in ip.split('.')]
-    return (parts[0] << 24) + (parts[1] << 16) + (parts[2] << 8) + parts[3]
-
-
-def _int_to_ip(val: int) -> str:
-    """Convert an integer to an IPv4 address string."""
-    return f"{(val >> 24) & 0xFF}.{(val >> 16) & 0xFF}.{(val >> 8) & 0xFF}.{val & 0xFF}"
-
-
-def _network_address(cidr: str) -> int:
-    """Get the network address as integer from a CIDR block."""
-    ip_str, prefix_str = cidr.split('/')
-    prefix = int(prefix_str)
-    ip_int = _ip_to_int(ip_str)
-    mask = (0xFFFFFFFF << (32 - prefix)) & 0xFFFFFFFF
-    return ip_int & mask
-
-
-def _broadcast_address(cidr: str) -> int:
-    """Get the broadcast address as integer from a CIDR block."""
-    ip_str, prefix_str = cidr.split('/')
-    prefix = int(prefix_str)
-    ip_int = _ip_to_int(ip_str)
-    mask = (0xFFFFFFFF << (32 - prefix)) & 0xFFFFFFFF
-    return ip_int | (~mask & 0xFFFFFFFF)
-
-
-def _is_cidr_subset(sub_cidr: str, super_cidr: str) -> bool:
-    """Check if sub_cidr is a subset of (or equal to) super_cidr."""
-    super_net = _network_address(super_cidr)
-    super_broadcast = _broadcast_address(super_cidr)
-    sub_net = _network_address(sub_cidr)
-    sub_broadcast = _broadcast_address(sub_cidr)
-    
-    # Sub prefix must be >= super prefix (smaller network)
-    sub_prefix = _cidr_to_prefix_len(sub_cidr)
-    super_prefix = _cidr_to_prefix_len(super_cidr)
-    if sub_prefix < super_prefix:
-        return False
-    
-    return super_net <= sub_net and sub_broadcast <= super_broadcast
-
-
-def _cidrs_overlap(cidr1: str, cidr2: str) -> bool:
-    """Check if two CIDR blocks overlap."""
-    net1 = _network_address(cidr1)
-    bcast1 = _broadcast_address(cidr1)
-    net2 = _network_address(cidr2)
-    bcast2 = _broadcast_address(cidr2)
-    return not (bcast1 < net2 or bcast2 < net1)
-
-
-def _validate_cidr(cidr: str) -> None:
-    """Validate CIDR format and range (must be /16 to /28)."""
-    pattern = r'^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})/(\d{1,2})$'
-    m = re.match(pattern, cidr)
-    if not m:
-        raise ValueError(f"Invalid CIDR format: {cidr}")
-    for i in range(4):
-        val = int(m.group(i + 1))
-        if val < 0 or val > 255:
-            raise ValueError(f"Invalid CIDR octet: {cidr}")
-    prefix = int(m.group(5))
-    if prefix < 16 or prefix > 28:
-        raise ValueError(f"Prefix length must be between /16 and /28, got /{prefix}")
-
-
-def _compute_fingerprint(public_key: str) -> str:
-    """Compute MD5 fingerprint from an RSA public key."""
-    parts = public_key.strip().split()
-    if len(parts) >= 2:
-        key_material = parts[1].encode('ascii')
-    else:
-        key_material = public_key.strip().encode('ascii')
-    
-    import base64
-    try:
-        decoded = base64.b64decode(key_material)
-    except Exception:
-        decoded = key_material
-    
-    md5 = hashlib.md5(decoded).hexdigest()
-    return ':'.join(md5[i:i+2] for i in range(0, len(md5), 2))
-
-
-def _generate_private_key() -> str:
-    """Generate a simulated RSA private key material."""
-    import random
-    import string
-    chars = string.ascii_letters + string.digits + '+/'
-    key_body = ''.join(random.choice(chars) for _ in range(300))
-    return f"-----BEGIN RSA PRIVATE KEY-----\n{key_body}\n-----END RSA PRIVATE KEY-----"
-
-
-def _generate_public_key() -> str:
-    """Generate a simulated RSA public key in OpenSSH format."""
-    import random
-    import string
-    chars = string.ascii_letters + string.digits + '+/'
-    key_body = ''.join(random.choice(chars) for _ in range(200))
-    return f"ssh-rsa {key_body} simulated-key@example.com"
-
-
-def _get_timestamp() -> str:
-    """Get a simulated current timestamp."""
-    return "2024-06-15T12:00:00Z"
-
-
-# ============================================================
-# Environment Class
-# ============================================================
 
 class CloudInfrastructure:
-    """A simulated AWS-like cloud provider environment."""
+    """A simulated AWS-like cloud platform.
+
+    Users manage VPCs, subnets, security groups, EC2 instances, EBS volumes,
+    snapshots, and key pairs. Resources have lifecycle states, dependencies
+    on other resources, and quota limits.
+    """
 
     def __init__(self, config: dict):
         """Initialize the environment; ALL state lives in self.config."""
         self.config = CloudInfrastructureScenario(**config)
 
-    # ----------------------------------------------------------
-    # ID generation helpers — all counters live in self.config
-    # ----------------------------------------------------------
+    # -----------------------------------------------------------------------
+    # Internal helpers
+    # -----------------------------------------------------------------------
 
-    def _next_vpc_id(self) -> str:
-        self.config.vpc_counter += 1
-        return f"vpc-{self.config.vpc_counter:08x}"
+    def _rng(self) -> random.Random:
+        """Deterministic random generator seeded from state."""
+        return random.Random(self.config.random_seed)
 
-    def _next_subnet_id(self) -> str:
-        self.config.subnet_counter += 1
-        return f"subnet-{self.config.subnet_counter:08x}"
+    def _now(self) -> str:
+        """Return current simulation time."""
+        return self.config.current_time
 
-    def _next_sg_id(self) -> str:
-        self.config.sg_counter += 1
-        return f"sg-{self.config.sg_counter:08x}"
+    def _tick(self):
+        """Advance simulation time by one step."""
+        self.config.current_time = _advance_time(self.config.current_time)
 
-    def _next_sgr_id(self) -> str:
-        self.config.sgr_counter += 1
-        return f"sgr-{self.config.sgr_counter:08x}"
+    def _get_region(self, region_name: str) -> Region:
+        """Look up a region, raising an error if not found."""
+        region = self.config.regions.get(region_name)
+        if region is None:
+            raise ValueError(f"InvalidRegion.NotFound: Region '{region_name}' not found")
+        return region
 
-    def _next_instance_id(self) -> str:
-        self.config.instance_counter += 1
-        return f"i-{self.config.instance_counter:08x}"
-
-    def _next_volume_id(self) -> str:
-        self.config.volume_counter += 1
-        return f"vol-{self.config.volume_counter:08x}"
-
-    def _next_attachment_id(self) -> str:
-        self.config.attachment_counter += 1
-        return f"attach-{self.config.attachment_counter:08x}"
-
-    def _next_snapshot_id(self) -> str:
-        self.config.snapshot_counter += 1
-        return f"snap-{self.config.snapshot_counter:08x}"
-
-    # ----------------------------------------------------------
-    # Miscellaneous helpers
-    # ----------------------------------------------------------
-
-    def _get_region_for_vpc(self, vpc_id: str) -> str:
-        """Get the region name for a VPC."""
+    def _get_vpc(self, vpc_id: str) -> Vpc:
+        """Look up a VPC, raising an error if not found."""
         vpc = self.config.vpcs.get(vpc_id)
-        if not vpc:
-            raise ValueError(f"VPC not found: {vpc_id}")
-        return vpc.region_name
+        if vpc is None:
+            raise ValueError(f"InvalidVpcId.NotFound: VPC '{vpc_id}' not found")
+        return vpc
 
-    def _get_tags_for_resource(self, resource_type: str, resource_id: str) -> Dict[str, str]:
-        """Get all tags for a specific resource as a dict."""
-        result = {}
-        for tag in self.config.tags:
-            if tag.resource_type == resource_type and tag.resource_id == resource_id:
-                result[tag.key] = tag.value
-        return result
+    def _get_subnet(self, subnet_id: str) -> Subnet:
+        """Look up a subnet, raising an error if not found."""
+        subnet = self.config.subnets.get(subnet_id)
+        if subnet is None:
+            raise ValueError(f"InvalidSubnetId.NotFound: Subnet '{subnet_id}' not found")
+        return subnet
+
+    def _get_security_group(self, sg_id: str) -> SecurityGroup:
+        """Look up a security group, raising an error if not found."""
+        sg = self.config.security_groups.get(sg_id)
+        if sg is None:
+            raise ValueError(f"InvalidGroup.NotFound: Security group '{sg_id}' not found")
+        return sg
+
+    def _get_instance(self, instance_id: str) -> Instance:
+        """Look up an instance, raising an error if not found."""
+        inst = self.config.instances.get(instance_id)
+        if inst is None:
+            raise ValueError(f"InvalidInstanceId.NotFound: Instance '{instance_id}' not found")
+        return inst
+
+    def _get_volume(self, volume_id: str) -> Volume:
+        """Look up a volume, raising an error if not found."""
+        vol = self.config.volumes.get(volume_id)
+        if vol is None:
+            raise ValueError(f"InvalidVolume.NotFound: Volume '{volume_id}' not found")
+        return vol
+
+    def _get_snapshot(self, snapshot_id: str) -> Snapshot:
+        """Look up a snapshot, raising an error if not found."""
+        snap = self.config.snapshots.get(snapshot_id)
+        if snap is None:
+            raise ValueError(f"InvalidSnapshot.NotFound: Snapshot '{snapshot_id}' not found")
+        return snap
+
+    def _get_key_pair(self, key_name: str) -> KeyPair:
+        """Look up a key pair, raising an error if not found."""
+        kp = self.config.key_pairs.get(key_name)
+        if kp is None:
+            raise ValueError(f"InvalidKeyPair.NotFound: Key pair '{key_name}' not found")
+        return kp
 
     def _vpc_count_in_region(self, region_name: str) -> int:
-        """Count VPCs in a region."""
+        """Count VPCs in a given region."""
         return sum(1 for v in self.config.vpcs.values() if v.region_name == region_name)
 
-    def _instance_count_in_region(self, region_name: str) -> int:
-        """Count instances in a region (non-terminated)."""
-        count = 0
-        for inst in self.config.instances.values():
-            if inst.state not in ("terminated",):
-                vpc = self.config.vpcs.get(inst.vpc_id)
-                if vpc and vpc.region_name == region_name:
-                    count += 1
-        return count
+    def _instances_in_subnet(self, subnet_id: str) -> List[Instance]:
+        """Return all non-terminated instances in a subnet."""
+        return [
+            inst for inst in self.config.instances.values()
+            if inst.subnet_id == subnet_id and inst.state != "terminated"
+        ]
 
-    def _count_subnets_in_vpc(self, vpc_id: str) -> int:
-        """Count subnets in a VPC."""
-        return sum(1 for s in self.config.subnets.values() if s.vpc_id == vpc_id)
+    def _instances_using_key(self, key_name: str) -> List[Instance]:
+        """Return all running instances using a given key pair."""
+        return [
+            inst for inst in self.config.instances.values()
+            if inst.key_name == key_name and inst.state in ("pending", "running", "stopping", "stopped")
+        ]
 
-    def _count_instances_in_subnet(self, subnet_id: str) -> int:
-        """Count non-terminated instances in a subnet."""
-        return sum(1 for i in self.config.instances.values() 
-                   if i.subnet_id == subnet_id and i.state not in ("terminated",))
+    def _instances_with_sg(self, sg_id: str) -> List[Instance]:
+        """Return all non-terminated instances associated with a security group."""
+        return [
+            inst for inst in self.config.instances.values()
+            if sg_id in inst.security_group_ids and inst.state != "terminated"
+        ]
 
-    def _count_attachments_for_volume(self, volume_id: str) -> int:
-        """Count active attachments for a volume."""
-        return sum(1 for a in self.config.volume_attachments.values()
-                   if a.volume_id == volume_id and a.state in ("attaching", "attached"))
+    def _sgs_referencing(self, sg_id: str) -> List[SecurityGroupRule]:
+        """Return all rules in any SG that reference the given SG ID."""
+        return [
+            rule for rule in self.config.security_group_rules.values()
+            if rule.referenced_sg_id == sg_id
+        ]
 
-    def _count_attachments_for_instance(self, instance_id: str) -> int:
-        """Count active attachments for an instance."""
-        return sum(1 for a in self.config.volume_attachments.values()
-                   if a.instance_id == instance_id and a.state in ("attaching", "attached"))
+    def _tags_for_resource(self, resource_type: str, resource_id: str) -> Dict[str, str]:
+        """Get all tags for a resource as a dict."""
+        result = {}
+        for t in self.config.tags:
+            if t.resource_type == resource_type and t.resource_id == resource_id:
+                result[t.key] = t.value
+        return result
 
-    def _count_pending_snapshots_for_volume(self, volume_id: str) -> int:
-        """Count pending snapshots for a volume."""
-        return sum(1 for s in self.config.snapshots.values()
-                   if s.volume_id == volume_id and s.state == "pending")
+    def _count_tags_for_resource(self, resource_type: str, resource_id: str) -> int:
+        """Count tags on a specific resource."""
+        return sum(1 for t in self.config.tags
+                   if t.resource_type == resource_type and t.resource_id == resource_id)
 
-    def _get_available_ip_count(self, cidr: str) -> int:
-        """Calculate available IPs in a subnet CIDR (network + broadcast + AWS reserved)."""
-        prefix = _cidr_to_prefix_len(cidr)
-        total = 2 ** (32 - prefix)
-        return total - 5
+    def _tag_resource(self, resource_type: str, resource_id: str, key: str, value: str):
+        """Add or overwrite a tag on a resource."""
+        # Remove existing tag with same key
+        self.config.tags = [
+            t for t in self.config.tags
+            if not (t.resource_type == resource_type and t.resource_id == resource_id and t.key == key)
+        ]
+        self.config.tags.append(Tag(
+            resource_type=resource_type,
+            resource_id=resource_id,
+            key=key,
+            value=value,
+        ))
 
-    # ============================================================
-    # VPC Tools
-    # ============================================================
+    def _delete_tag(self, resource_type: str, resource_id: str, key: str):
+        """Delete a specific tag from a resource."""
+        self.config.tags = [
+            t for t in self.config.tags
+            if not (t.resource_type == resource_type and t.resource_id == resource_id and t.key == key)
+        ]
 
-    @tool
-    def create_vpc(self, cidr_block: str, name: str = "", instance_tenancy: str = "default",
-                   enable_dns_support: bool = True, enable_dns_hostnames: bool = False) -> dict:
-        """Create a VPC with the specified CIDR block.
+    def _resource_type_from_id(self, resource_id: str) -> Optional[str]:
+        """Infer resource type from its ID prefix."""
+        if resource_id.startswith("vpc-"):
+            return "vpc"
+        elif resource_id.startswith("subnet-"):
+            return "subnet"
+        elif resource_id.startswith("sg-"):
+            return "security_group"
+        elif resource_id.startswith("i-"):
+            return "instance"
+        elif resource_id.startswith("vol-"):
+            return "volume"
+        elif resource_id.startswith("snap-"):
+            return "snapshot"
+        return None
 
-        Args:
-            cidr_block: IPv4 CIDR (e.g., 10.0.0.0/16); must be /16 to /28.
-            name: Name tag for the VPC.
-            instance_tenancy: 'default' or 'dedicated'.
-            enable_dns_support: Enable DNS resolution.
-            enable_dns_hostnames: Enable DNS hostnames.
+    def _resource_exists(self, resource_id: str) -> bool:
+        """Check if a resource exists by its ID."""
+        rtype = self._resource_type_from_id(resource_id)
+        if rtype is None:
+            return False
+        if rtype == "vpc":
+            return resource_id in self.config.vpcs
+        elif rtype == "subnet":
+            return resource_id in self.config.subnets
+        elif rtype == "security_group":
+            return resource_id in self.config.security_groups
+        elif rtype == "instance":
+            return resource_id in self.config.instances
+        elif rtype == "volume":
+            return resource_id in self.config.volumes
+        elif rtype == "snapshot":
+            return resource_id in self.config.snapshots
+        return False
 
-        Returns:
-            The created VPC object as a dictionary.
-        """
-        # Validate CIDR
-        _validate_cidr(cidr_block)
+    def _validate_volume_type_params(self, volume_type: str, size_gb: int, iops: Optional[int], throughput: Optional[int]):
+        """Validate volume type constraints."""
+        if volume_type == "gp2":
+            if size_gb < 1 or size_gb > 16384:
+                raise ValueError(f"InvalidParameterValue: gp2 size must be 1-16384 GiB")
+        elif volume_type == "gp3":
+            if size_gb < 1 or size_gb > 65536:
+                raise ValueError(f"InvalidParameterValue: gp3 size must be 1-65536 GiB")
+            if iops is not None and (iops < 3000 or iops > 80000):
+                raise ValueError(f"InvalidParameterValue: gp3 iops must be 3000-80000")
+            if throughput is not None and (throughput < 125 or throughput > 2000):
+                raise ValueError(f"InvalidParameterValue: gp3 throughput must be 125-2000 MiB/s")
+        elif volume_type in ("io1", "io2"):
+            if size_gb < 4 or size_gb > 16384:
+                raise ValueError(f"InvalidParameterValue: {volume_type} size must be 4-16384 GiB")
+            if iops is None:
+                raise ValueError(f"InvalidParameterValue: {volume_type} requires iops")
+            if volume_type == "io1" and (iops < 100 or iops > 64000):
+                raise ValueError(f"InvalidParameterValue: io1 iops must be 100-64000")
+            if volume_type == "io2" and (iops < 100 or iops > 256000):
+                raise ValueError(f"InvalidParameterValue: io2 iops must be 100-256000")
+        elif volume_type == "st1":
+            if size_gb < 125 or size_gb > 16384:
+                raise ValueError(f"InvalidParameterValue: st1 size must be 125-16384 GiB")
+        elif volume_type == "sc1":
+            if size_gb < 125 or size_gb > 16384:
+                raise ValueError(f"InvalidParameterValue: sc1 size must be 125-16384 GiB")
 
-        # Validate tenancy
-        if instance_tenancy not in ("default", "dedicated"):
-            raise ValueError(f"Instance tenancy must be 'default' or 'dedicated', got '{instance_tenancy}'")
-
-        # Find a default region (us-east-1 if active)
-        region_name = None
-        for rname, region in self.config.regions.items():
-            if region.is_active:
-                region_name = rname
-                break
-        if not region_name:
-            raise ValueError("No active region available")
-
-        # Check VPC quota per region
-        if self._vpc_count_in_region(region_name) >= 5:
-            raise ValueError(f"Cannot create more than 5 VPCs in region {region_name}")
-
-        # Create VPC
-        vpc_id = self._next_vpc_id()
-        now = _get_timestamp()
-        vpc = Vpc(
-            vpc_id=vpc_id,
-            name=name,
-            cidr_block=cidr_block,
-            region_name=region_name,
-            state="available",
-            instance_tenancy=instance_tenancy,
-            is_default=False,
-            enable_dns_support=enable_dns_support,
-            enable_dns_hostnames=enable_dns_hostnames,
-            created_at=now
-        )
-        self.config.vpcs[vpc_id] = vpc
-
+    def _make_vpc_defaults(self, vpc: Vpc):
+        """Create default resources for a new VPC."""
         # Create default security group
-        sg_id = self._next_sg_id()
+        sg_counter = self.config.sg_counter + 1
+        self.config.sg_counter = sg_counter
+        sg_id = _hex_id("sg", sg_counter)
         default_sg = SecurityGroup(
             security_group_id=sg_id,
             name="default",
-            description=f"default VPC security group for vpc-{vpc_id.split('-')[1]}",
-            vpc_id=vpc_id,
+            description=f"default VPC security group for {vpc.vpc_id}",
+            vpc_id=vpc.vpc_id,
             is_default=True,
-            created_at=now
+            created_at=self._now(),
         )
         self.config.security_groups[sg_id] = default_sg
 
-        # Add default egress allow-all rule
-        rule_id = self._next_sgr_id()
-        default_egress = SecurityGroupRule(
+        # Create default egress rule (allow all outbound)
+        sgr_counter = self.config.sgr_counter + 1
+        self.config.sgr_counter = sgr_counter
+        rule_id = _hex_id("sgr", sgr_counter)
+        egress_rule = SecurityGroupRule(
             rule_id=rule_id,
             security_group_id=sg_id,
             is_egress=True,
@@ -523,159 +622,266 @@ class CloudInfrastructure:
             from_port=0,
             to_port=65535,
             cidr_ipv4="0.0.0.0/0",
-            referenced_sg_id=None,
-            description="default egress allow all"
+            description="Default outbound allow all",
         )
-        self.config.security_group_rules[rule_id] = default_egress
+        self.config.security_group_rules[rule_id] = egress_rule
 
+    def _assign_public_ip(self, subnet: Subnet) -> Optional[str]:
+        """Deterministically assign a public IP if the subnet maps public IP on launch."""
+        if not subnet.map_public_ip_on_launch:
+            return None
+        self.config.public_ip_counter += 1
+        # Use the 203.0.113.0/24 documentation range
+        base = _ip_to_int("203.0.113.0")
+        ip_int = base + (self.config.public_ip_counter % 254) + 1
+        return _int_to_ip(ip_int)
+
+    # -----------------------------------------------------------------------
+    # Tools
+    # -----------------------------------------------------------------------
+
+    @tool
+    def describe_regions(self) -> list:
+        """Lists all regions and their statuses.
+
+        Returns:
+            List of Region objects.
+        """
+        result = []
+        for r in sorted(self.config.regions.values(), key=lambda x: x.region_name):
+            result.append(r.model_dump())
+        return result
+
+    @tool
+    def describe_availability_zones(self, region_name: Optional[str] = None) -> list:
+        """Lists availability zones, optionally filtered by region.
+
+        Args:
+            region_name: If provided, only return AZs in this region.
+
+        Returns:
+            List of AvailabilityZone objects.
+        """
+        if region_name is not None and region_name not in self.config.regions:
+            raise ValueError(f"InvalidRegion.NotFound: Region '{region_name}' not found")
+        result = []
+        for az in sorted(self.config.availability_zones.values(), key=lambda x: x.zone_id):
+            if region_name is None or az.region_name == region_name:
+                result.append(az.model_dump())
+        return result
+
+    @tool
+    def create_vpc(
+        self,
+        cidr_block: str,
+        name: Optional[str] = None,
+        instance_tenancy: str = "default",
+        enable_dns_support: bool = True,
+        enable_dns_hostnames: bool = False,
+    ) -> dict:
+        """Creates a VPC with the specified CIDR block.
+
+        Args:
+            cidr_block: IPv4 CIDR (e.g., '10.0.0.0/16'); must be /16 to /28.
+            name: Optional name tag, max 128 chars.
+            instance_tenancy: 'default' or 'dedicated'.
+            enable_dns_support: Enable DNS resolution.
+            enable_dns_hostnames: Enable DNS hostnames.
+
+        Returns:
+            The created VPC object.
+        """
+        # Validate CIDR format
+        if not _is_valid_cidr_format(cidr_block):
+            raise ValueError(f"InvalidCidrBlock: '{cidr_block}' is not a valid /16-/28 CIDR")
+
+        # Determine region (use us-east-1 as default since no region param)
+        # For simplicity, pick the first active region
+        active_regions = [r for r in self.config.regions.values() if r.is_active]
+        if not active_regions:
+            raise ValueError("No active regions available")
+        region_name = active_regions[0].region_name
+
+        # Check VPC quota: max 5 per region
+        if self._vpc_count_in_region(region_name) >= 5:
+            raise ValueError(f"VpcLimitExceeded: Maximum 5 VPCs per region in {region_name}")
+
+        # Validate instance_tenancy
+        if instance_tenancy not in ("default", "dedicated"):
+            raise ValueError(f"InvalidParameterValue: instance_tenancy must be 'default' or 'dedicated'")
+
+        # Create VPC
+        self.config.vpc_counter += 1
+        vpc_id = _hex_id("vpc", self.config.vpc_counter)
+        self._tick()
+        now = self._now()
+
+        vpc = Vpc(
+            vpc_id=vpc_id,
+            name=name,
+            cidr_block=cidr_block,
+            region_name=region_name,
+            state="pending",
+            instance_tenancy=instance_tenancy,
+            is_default=False,
+            enable_dns_support=enable_dns_support,
+            enable_dns_hostnames=enable_dns_hostnames,
+            created_at=now,
+        )
+        self.config.vpcs[vpc_id] = vpc
+
+        # Auto-transition to available
+        vpc.state = "available"
+
+        # Create default security group and default route table (G1)
+        self._make_vpc_defaults(vpc)
+
+        self._tick()
         return vpc.model_dump()
 
     @tool
     def delete_vpc(self, vpc_id: str) -> dict:
-        """Delete a VPC.
+        """Deletes a VPC.
 
         Args:
             vpc_id: VPC to delete.
 
         Returns:
-            Confirmation message.
+            Confirmation dict.
         """
-        vpc = self.config.vpcs.get(vpc_id)
-        if not vpc:
-            raise ValueError(f"VPC not found: {vpc_id}")
+        vpc = self._get_vpc(vpc_id)
 
-        # Check for subnets
+        # G2: Check dependencies
+        # Check subnets
         subnets_in_vpc = [s for s in self.config.subnets.values() if s.vpc_id == vpc_id]
         if subnets_in_vpc:
-            raise ValueError(f"Cannot delete VPC {vpc_id}: it has {len(subnets_in_vpc)} subnet(s) still active. Delete them first.")
+            raise ValueError(f"DependencyViolation: Cannot delete VPC '{vpc_id}' while {len(subnets_in_vpc)} subnet(s) exist")
 
-        # Check for instances
-        instances_in_vpc = [i for i in self.config.instances.values() if i.vpc_id == vpc_id and i.state not in ("terminated",)]
+        # Check instances
+        instances_in_vpc = [i for i in self.config.instances.values() if i.vpc_id == vpc_id and i.state != "terminated"]
         if instances_in_vpc:
-            raise ValueError(f"Cannot delete VPC {vpc_id}: it has {len(instances_in_vpc)} instance(s) still active.")
+            raise ValueError(f"DependencyViolation: Cannot delete VPC '{vpc_id}' while {len(instances_in_vpc)} instance(s) exist")
 
-        # Check for non-default security groups
-        non_default_sgs = [sg for sg in self.config.security_groups.values() 
-                          if sg.vpc_id == vpc_id and not sg.is_default]
+        # Check non-default security groups
+        non_default_sgs = [sg for sg in self.config.security_groups.values() if sg.vpc_id == vpc_id and not sg.is_default]
         if non_default_sgs:
-            raise ValueError(f"Cannot delete VPC {vpc_id}: it has {len(non_default_sgs)} non-default security group(s). Delete them first.")
+            raise ValueError(f"DependencyViolation: Cannot delete VPC '{vpc_id}' while {len(non_default_sgs)} non-default security group(s) exist")
 
-        # Remove default SG and its rules
-        default_sgs = [sg for sg in self.config.security_groups.values() 
-                      if sg.vpc_id == vpc_id and sg.is_default]
+        # Delete default security group and its rules
+        default_sgs = [sg for sg in self.config.security_groups.values() if sg.vpc_id == vpc_id and sg.is_default]
         for sg in default_sgs:
-            rules_to_delete = [r for r in self.config.security_group_rules.values()
-                              if r.security_group_id == sg.security_group_id]
-            for r in rules_to_delete:
-                del self.config.security_group_rules[r.rule_id]
+            # Remove all rules for this SG
+            self.config.security_group_rules = {
+                rid: r for rid, r in self.config.security_group_rules.items()
+                if r.security_group_id != sg.security_group_id
+            }
             del self.config.security_groups[sg.security_group_id]
 
-        # Remove tags for the VPC
-        self.config.tags = [t for t in self.config.tags if not (t.resource_type == "vpc" and t.resource_id == vpc_id)]
-
-        # Delete the VPC
+        # Remove VPC
         del self.config.vpcs[vpc_id]
 
-        return {"message": f"Successfully deleted VPC {vpc_id}"}
+        self._tick()
+        return {"message": f"Successfully deleted VPC '{vpc_id}'"}
 
     @tool
-    def describe_vpcs(self, vpc_ids: Optional[List[str]] = None, filters: Optional[Dict[str, str]] = None) -> dict:
-        """List VPCs with optional filters.
+    def describe_vpcs(
+        self,
+        vpc_ids: Optional[list] = None,
+        filters: Optional[dict] = None,
+    ) -> list:
+        """Lists VPCs with optional filters.
 
         Args:
             vpc_ids: Filter by specific VPC IDs.
-            filters: Key-value filters (e.g., state=available).
+            filters: Key-value filter pairs (e.g., state='available').
 
         Returns:
-            Dictionary with list of VPCs.
+            List of VPC objects.
         """
-        result = list(self.config.vpcs.values())
-
-        if vpc_ids:
-            result = [v for v in result if v.vpc_id in vpc_ids]
-
-        if filters:
-            for key, value in filters.items():
-                if key == "state":
-                    result = [v for v in result if v.state == value]
-                elif key in ("is-default", "is_default"):
-                    val = value.lower() == "true"
-                    result = [v for v in result if v.is_default == val]
-                elif key in ("cidr", "cidr-block", "cidr_block"):
-                    result = [v for v in result if v.cidr_block == value]
-                elif key in ("region", "region-name", "region_name"):
-                    result = [v for v in result if v.region_name == value]
-                elif key in ("tag:Name", "name"):
-                    result = [v for v in result if v.name == value]
-                else:
-                    tag_key = key
-                    if key.startswith("tag:"):
-                        tag_key = key[4:]
-                    filtered = []
-                    for v in result:
-                        tags = self._get_tags_for_resource("vpc", v.vpc_id)
-                        if tag_key in tags and tags[tag_key] == value:
-                            filtered.append(v)
-                    result = filtered
-
-        return {"vpcs": [v.model_dump() for v in result]}
-
-    # ============================================================
-    # Subnet Tools
-    # ============================================================
+        result = []
+        for vpc in self.config.vpcs.values():
+            if vpc_ids is not None and vpc.vpc_id not in vpc_ids:
+                continue
+            if filters is not None:
+                match = True
+                for key, val in filters.items():
+                    if key == "state" and vpc.state != val:
+                        match = False
+                        break
+                    elif key == "isDefault" and vpc.is_default != bool(val):
+                        match = False
+                        break
+                    elif key == "vpcId" and vpc.vpc_id != val:
+                        match = False
+                        break
+                if not match:
+                    continue
+            result.append(vpc.model_dump())
+        # Sort for determinism
+        result.sort(key=lambda x: x["vpc_id"])
+        return result
 
     @tool
-    def create_subnet(self, vpc_id: str, cidr_block: str, availability_zone: str,
-                      name: str = "", map_public_ip_on_launch: bool = False) -> dict:
-        """Create a subnet within a VPC.
+    def create_subnet(
+        self,
+        vpc_id: str,
+        cidr_block: str,
+        availability_zone: str,
+        name: Optional[str] = None,
+        map_public_ip_on_launch: bool = False,
+    ) -> dict:
+        """Creates a subnet within a VPC.
 
         Args:
-            vpc_id: Parent VPC ID.
+            vpc_id: Parent VPC.
             cidr_block: IPv4 CIDR within VPC CIDR.
-            availability_zone: AZ (e.g., us-east-1a).
-            name: Name tag.
+            availability_zone: AZ zone ID.
+            name: Optional name tag.
             map_public_ip_on_launch: Auto-assign public IP.
 
         Returns:
-            The created subnet object as a dictionary.
+            The created Subnet object.
         """
-        vpc = self.config.vpcs.get(vpc_id)
-        if not vpc:
-            raise ValueError(f"VPC not found: {vpc_id}")
+        vpc = self._get_vpc(vpc_id)
 
+        # G33: VPC must be available
         if vpc.state != "available":
-            raise ValueError(f"VPC {vpc_id} is not available (state: {vpc.state})")
+            raise ValueError(f"IncorrectVpcState: VPC '{vpc_id}' is in '{vpc.state}' state, must be 'available'")
 
         # Validate CIDR format
-        _validate_cidr(cidr_block)
+        if not re.match(r'^(\d+\.\d+\.\d+\.\d+)/(\d+)$', cidr_block):
+            raise ValueError(f"InvalidCidrBlock: '{cidr_block}' is not a valid CIDR")
 
-        # Validate CIDR is within VPC CIDR
-        if not _is_cidr_subset(cidr_block, vpc.cidr_block):
-            raise ValueError(f"CIDR {cidr_block} is not within VPC CIDR {vpc.cidr_block}")
+        # G8: CIDR must be within VPC CIDR
+        if not _is_cidr_subnet_of(cidr_block, vpc.cidr_block):
+            raise ValueError(f"InvalidCidrBlock: Subnet CIDR '{cidr_block}' is not within VPC CIDR '{vpc.cidr_block}'")
 
-        # Check for overlap with existing subnets
-        for sub in self.config.subnets.values():
-            if sub.vpc_id == vpc_id:
-                if _cidrs_overlap(cidr_block, sub.cidr_block):
-                    raise ValueError(f"CIDR {cidr_block} overlaps with existing subnet {sub.subnet_id} ({sub.cidr_block})")
+        # G7: CIDR must not overlap existing subnets
+        for subnet in self.config.subnets.values():
+            if subnet.vpc_id == vpc_id and _cidrs_overlap(cidr_block, subnet.cidr_block):
+                raise ValueError(f"InvalidCidrBlock: CIDR '{cidr_block}' overlaps with existing subnet '{subnet.subnet_id}' ({subnet.cidr_block})")
 
-        # Validate AZ exists and is active in the VPC's region
+        # G30: AZ must belong to VPC's region
         az = self.config.availability_zones.get(availability_zone)
-        if not az:
-            raise ValueError(f"Availability zone not found: {availability_zone}")
-        if not az.is_active:
-            raise ValueError(f"Availability zone {availability_zone} is not active")
+        if az is None:
+            raise ValueError(f"InvalidAvailabilityZone: AZ '{availability_zone}' not found")
         if az.region_name != vpc.region_name:
-            raise ValueError(f"AZ {availability_zone} is not in region {vpc.region_name}")
+            raise ValueError(
+                f"InvalidAvailabilityZone: AZ '{availability_zone}' is in region '{az.region_name}', "
+                f"but VPC is in region '{vpc.region_name}'"
+            )
 
-        # Check subnet quota per VPC
-        if self._count_subnets_in_vpc(vpc_id) >= 200:
-            raise ValueError(f"Cannot create more than 200 subnets in VPC {vpc_id}")
+        # G24: Subnet quota check
+        subnets_in_vpc = sum(1 for s in self.config.subnets.values() if s.vpc_id == vpc_id)
+        if subnets_in_vpc >= 200:
+            raise ValueError(f"SubnetLimitExceeded: Maximum 200 subnets per VPC")
 
         # Create subnet
-        subnet_id = self._next_subnet_id()
-        now = _get_timestamp()
-        available_ips = self._get_available_ip_count(cidr_block)
+        self.config.subnet_counter += 1
+        subnet_id = _hex_id("subnet", self.config.subnet_counter)
+        self._tick()
+        now = self._now()
+        avail_ip_count = _available_ip_count(cidr_block)
 
         subnet = Subnet(
             subnet_id=subnet_id,
@@ -684,273 +890,302 @@ class CloudInfrastructure:
             cidr_block=cidr_block,
             availability_zone=availability_zone,
             map_public_ip_on_launch=map_public_ip_on_launch,
-            available_ip_count=available_ips,
-            state="available",
-            created_at=now
+            available_ip_count=avail_ip_count,
+            state="pending",
+            created_at=now,
         )
         self.config.subnets[subnet_id] = subnet
 
+        # Auto-transition to available
+        subnet.state = "available"
+
+        # Initialize used IP tracking for this subnet
+        if subnet_id not in self.config.used_private_ips:
+            self.config.used_private_ips[subnet_id] = []
+
+        self._tick()
         return subnet.model_dump()
 
     @tool
     def delete_subnet(self, subnet_id: str) -> dict:
-        """Delete a subnet.
+        """Deletes a subnet.
 
         Args:
             subnet_id: Subnet to delete.
 
         Returns:
-            Confirmation message.
+            Confirmation dict.
         """
-        subnet = self.config.subnets.get(subnet_id)
-        if not subnet:
-            raise ValueError(f"Subnet not found: {subnet_id}")
+        subnet = self._get_subnet(subnet_id)
 
-        # Check for instances in the subnet
-        instances = [i for i in self.config.instances.values()
-                     if i.subnet_id == subnet_id and i.state not in ("terminated",)]
+        # G3: No instances in subnet
+        instances = self._instances_in_subnet(subnet_id)
         if instances:
-            raise ValueError(f"Cannot delete subnet {subnet_id}: it has {len(instances)} instance(s) still active. Terminate them first.")
+            raise ValueError(
+                f"DependencyViolation: Cannot delete subnet '{subnet_id}' while "
+                f"{len(instances)} instance(s) exist in it"
+            )
 
-        # Remove tags
-        self.config.tags = [t for t in self.config.tags 
-                           if not (t.resource_type == "subnet" and t.resource_id == subnet_id)]
+        # Clean up used IP tracking
+        if subnet_id in self.config.used_private_ips:
+            del self.config.used_private_ips[subnet_id]
 
         del self.config.subnets[subnet_id]
-        return {"message": f"Successfully deleted subnet {subnet_id}"}
+        self._tick()
+        return {"message": f"Successfully deleted subnet '{subnet_id}'"}
 
     @tool
-    def describe_subnets(self, subnet_ids: Optional[List[str]] = None, 
-                         filters: Optional[Dict[str, str]] = None) -> dict:
-        """List subnets with optional filters.
+    def describe_subnets(
+        self,
+        subnet_ids: Optional[list] = None,
+        filters: Optional[dict] = None,
+    ) -> list:
+        """Lists subnets with optional filters.
 
         Args:
             subnet_ids: Filter by subnet IDs.
-            filters: Key-value filters.
+            filters: Key-value filter pairs (e.g., vpcId, availabilityZone, state).
 
         Returns:
-            Dictionary with list of subnets.
+            List of Subnet objects.
         """
-        result = list(self.config.subnets.values())
-
-        if subnet_ids:
-            result = [s for s in result if s.subnet_id in subnet_ids]
-
-        if filters:
-            for key, value in filters.items():
-                if key in ("vpc-id", "vpc_id"):
-                    result = [s for s in result if s.vpc_id == value]
-                elif key == "state":
-                    result = [s for s in result if s.state == value]
-                elif key in ("availability-zone", "availability_zone", "zone"):
-                    result = [s for s in result if s.availability_zone == value]
-                elif key in ("cidr", "cidr-block", "cidr_block"):
-                    result = [s for s in result if s.cidr_block == value]
-                else:
-                    tag_key = key
-                    if key.startswith("tag:"):
-                        tag_key = key[4:]
-                    filtered = []
-                    for s in result:
-                        tags = self._get_tags_for_resource("subnet", s.subnet_id)
-                        if tag_key in tags and tags[tag_key] == value:
-                            filtered.append(s)
-                    result = filtered
-
-        return {"subnets": [s.model_dump() for s in result]}
-
-    # ============================================================
-    # Security Group Tools
-    # ============================================================
+        result = []
+        for subnet in self.config.subnets.values():
+            if subnet_ids is not None and subnet.subnet_id not in subnet_ids:
+                continue
+            if filters is not None:
+                match = True
+                for key, val in filters.items():
+                    if key == "vpcId" and subnet.vpc_id != val:
+                        match = False
+                        break
+                    elif key == "availabilityZone" and subnet.availability_zone != val:
+                        match = False
+                        break
+                    elif key == "state" and subnet.state != val:
+                        match = False
+                        break
+                    elif key == "subnetId" and subnet.subnet_id != val:
+                        match = False
+                        break
+                if not match:
+                    continue
+            result.append(subnet.model_dump())
+        result.sort(key=lambda x: x["subnet_id"])
+        return result
 
     @tool
-    def create_security_group(self, name: str, description: str, vpc_id: str) -> dict:
-        """Create a security group in a VPC.
+    def create_security_group(
+        self,
+        name: str,
+        description: str,
+        vpc_id: str,
+    ) -> dict:
+        """Creates a security group.
 
         Args:
-            name: Name (unique within VPC, cannot start with sg-).
-            description: Description (max 255 chars).
+            name: SG name, unique within VPC, cannot start with 'sg-'.
+            description: Description, max 255 chars.
             vpc_id: VPC to create in.
 
         Returns:
-            The created security group object as a dictionary.
+            The created SecurityGroup object.
         """
-        vpc = self.config.vpcs.get(vpc_id)
-        if not vpc:
-            raise ValueError(f"VPC not found: {vpc_id}")
+        vpc = self._get_vpc(vpc_id)
 
+        # Validate name doesn't start with sg-
         if name.startswith("sg-"):
-            raise ValueError("Security group name cannot start with 'sg-'")
+            raise ValueError(f"InvalidParameterValue: Security group name cannot start with 'sg-'")
 
+        # Validate description length
         if len(description) > 255:
-            raise ValueError("Description must be 255 characters or fewer")
+            raise ValueError(f"InvalidParameterValue: Description max 255 characters")
 
-        # Check name uniqueness within VPC
+        # G6: Name must be unique within VPC
         for sg in self.config.security_groups.values():
             if sg.vpc_id == vpc_id and sg.name == name:
-                raise ValueError(f"Security group with name '{name}' already exists in VPC {vpc_id}")
+                raise ValueError(f"InvalidGroup.Duplicate: Security group '{name}' already exists in VPC '{vpc_id}'")
 
-        # Check SG quota per region
-        region_sgs = sum(1 for sg in self.config.security_groups.values() 
-                        if sg.vpc_id in self.config.vpcs and 
-                        self.config.vpcs[sg.vpc_id].region_name == vpc.region_name)
-        if region_sgs >= 2500:
-            raise ValueError(f"Cannot create more than 2500 security groups in region {vpc.region_name}")
+        # Check SG quota per region (simplified: check total SGs in VPC's region)
+        sgs_in_region = sum(1 for sg in self.config.security_groups.values()
+                           if self.config.vpcs.get(sg.vpc_id) and self.config.vpcs[sg.vpc_id].region_name == vpc.region_name)
+        if sgs_in_region >= 2500:
+            raise ValueError(f"SecurityGroupLimitExceeded: Maximum 2500 security groups per region")
 
-        sg_id = self._next_sg_id()
-        now = _get_timestamp()
+        # Create SG
+        self.config.sg_counter += 1
+        sg_id = _hex_id("sg", self.config.sg_counter)
+        self._tick()
+        now = self._now()
+
         sg = SecurityGroup(
             security_group_id=sg_id,
             name=name,
             description=description,
             vpc_id=vpc_id,
             is_default=False,
-            created_at=now
+            created_at=now,
         )
         self.config.security_groups[sg_id] = sg
 
-        # Add default egress allow-all rule
-        rule_id = self._next_sgr_id()
-        default_egress = SecurityGroupRule(
-            rule_id=rule_id,
-            security_group_id=sg_id,
-            is_egress=True,
-            ip_protocol="-1",
-            from_port=0,
-            to_port=65535,
-            cidr_ipv4="0.0.0.0/0",
-            referenced_sg_id=None,
-            description="default egress allow all"
-        )
-        self.config.security_group_rules[rule_id] = default_egress
-
+        self._tick()
         return sg.model_dump()
 
     @tool
     def delete_security_group(self, security_group_id: str) -> dict:
-        """Delete a security group.
+        """Deletes a security group.
 
         Args:
-            security_group_id: SG to delete.
+            security_group_id: Security group to delete.
 
         Returns:
-            Confirmation message.
+            Confirmation dict.
         """
-        sg = self.config.security_groups.get(security_group_id)
-        if not sg:
-            raise ValueError(f"Security group not found: {security_group_id}")
+        sg = self._get_security_group(security_group_id)
 
+        # G4: Cannot delete default SG
         if sg.is_default:
-            raise ValueError(f"Cannot delete default security group {security_group_id}")
+            raise ValueError(f"CannotDeleteDefaultSecurityGroup: Cannot delete the default security group for VPC '{sg.vpc_id}'")
 
-        # Check if any instance references this SG
-        for inst in self.config.instances.values():
-            if inst.state not in ("terminated",) and security_group_id in inst.security_group_ids:
-                raise ValueError(f"Cannot delete security group {security_group_id}: it is associated with instance {inst.instance_id}")
+        # G4/G5: Check if any instance is associated with it
+        associated_instances = self._instances_with_sg(security_group_id)
+        if associated_instances:
+            raise ValueError(
+                f"DependencyViolation: Cannot delete security group '{security_group_id}' while "
+                f"{len(associated_instances)} instance(s) are associated with it"
+            )
 
-        # Check if any SG rule in another SG references this SG
-        for rule in self.config.security_group_rules.values():
-            if rule.referenced_sg_id == security_group_id:
-                raise ValueError(f"Cannot delete security group {security_group_id}: it is referenced by rule {rule.rule_id} in SG {rule.security_group_id}")
+        # G4/G5: Check if any rule in any other SG references this SG
+        referencing_rules = self._sgs_referencing(security_group_id)
+        if referencing_rules:
+            raise ValueError(
+                f"DependencyViolation: Cannot delete security group '{security_group_id}' while "
+                f"{len(referencing_rules)} rule(s) in other security groups reference it"
+            )
 
-        # Remove all rules for this SG
-        rules_to_delete = [r for r in self.config.security_group_rules.values()
-                          if r.security_group_id == security_group_id]
-        for r in rules_to_delete:
-            del self.config.security_group_rules[r.rule_id]
-
-        # Remove tags
-        self.config.tags = [t for t in self.config.tags 
-                           if not (t.resource_type == "security-group" and t.resource_id == security_group_id)]
+        # Remove all rules belonging to this SG
+        self.config.security_group_rules = {
+            rid: r for rid, r in self.config.security_group_rules.items()
+            if r.security_group_id != security_group_id
+        }
 
         del self.config.security_groups[security_group_id]
-        return {"message": f"Successfully deleted security group {security_group_id}"}
+        self._tick()
+        return {"message": f"Successfully deleted security group '{security_group_id}'"}
 
     @tool
-    def describe_security_groups(self, security_group_ids: Optional[List[str]] = None,
-                                  filters: Optional[Dict[str, str]] = None) -> dict:
-        """List security groups with optional filters.
+    def describe_security_groups(
+        self,
+        security_group_ids: Optional[list] = None,
+        filters: Optional[dict] = None,
+    ) -> list:
+        """Lists security groups with optional filters.
 
         Args:
-            security_group_ids: Filter by IDs.
-            filters: Key-value filters.
+            security_group_ids: Filter by SG IDs.
+            filters: Key-value filter pairs (e.g., vpcId, name, isDefault).
 
         Returns:
-            Dictionary with list of security groups.
+            List of SecurityGroup objects with their rules included.
         """
-        result = list(self.config.security_groups.values())
-
-        if security_group_ids:
-            result = [sg for sg in result if sg.security_group_id in security_group_ids]
-
-        if filters:
-            for key, value in filters.items():
-                if key in ("vpc-id", "vpc_id"):
-                    result = [sg for sg in result if sg.vpc_id == value]
-                elif key in ("group-name", "group_name", "name"):
-                    result = [sg for sg in result if sg.name == value]
-                elif key in ("is-default", "is_default"):
-                    val = value.lower() == "true"
-                    result = [sg for sg in result if sg.is_default == val]
-                else:
-                    tag_key = key
-                    if key.startswith("tag:"):
-                        tag_key = key[4:]
-                    filtered = []
-                    for sg in result:
-                        tags = self._get_tags_for_resource("security-group", sg.security_group_id)
-                        if tag_key in tags and tags[tag_key] == value:
-                            filtered.append(sg)
-                    result = filtered
-
-        # Include rules in each SG
-        result_data = []
-        for sg in result:
+        result = []
+        for sg in self.config.security_groups.values():
+            if security_group_ids is not None and sg.security_group_id not in security_group_ids:
+                continue
+            if filters is not None:
+                match = True
+                for key, val in filters.items():
+                    if key == "vpcId" and sg.vpc_id != val:
+                        match = False
+                        break
+                    elif key == "name" and sg.name != val:
+                        match = False
+                        break
+                    elif key == "isDefault" and sg.is_default != bool(val):
+                        match = False
+                        break
+                    elif key == "groupId" and sg.security_group_id != val:
+                        match = False
+                        break
+                if not match:
+                    continue
             sg_dict = sg.model_dump()
-            sg_rules = [r.model_dump() for r in self.config.security_group_rules.values()
-                       if r.security_group_id == sg.security_group_id]
-            sg_dict["rules"] = sg_rules
-            result_data.append(sg_dict)
+            # Include rules
+            rules = []
+            for rule in self.config.security_group_rules.values():
+                if rule.security_group_id == sg.security_group_id:
+                    rules.append(rule.model_dump())
+            rules.sort(key=lambda x: x["rule_id"])
+            sg_dict["rules"] = rules
+            result.append(sg_dict)
+        result.sort(key=lambda x: x["security_group_id"])
+        return result
 
-        return {"security_groups": result_data}
+    def _authorize_rule(self, security_group_id: str, rules: list, is_egress: bool) -> dict:
+        """Internal helper for authorizing ingress/egress rules."""
+        sg = self._get_security_group(security_group_id)
 
-    # ============================================================
-    # Security Group Rule Tools
-    # ============================================================
+        # Count existing rules of this direction
+        existing_count = sum(
+            1 for r in self.config.security_group_rules.values()
+            if r.security_group_id == security_group_id and r.is_egress == is_egress
+        )
 
-    def _add_rules(self, security_group_id: str, rules: List[Dict[str, Any]], is_egress: bool) -> dict:
-        """Internal helper to add rules to a security group."""
-        sg = self.config.security_groups.get(security_group_id)
-        if not sg:
-            raise ValueError(f"Security group not found: {security_group_id}")
+        # G25: Check rule quota
+        if existing_count + len(rules) > 60:
+            raise ValueError(
+                f"RulesPerSecurityGroupLimitExceeded: Maximum 60 {'outbound' if is_egress else 'inbound'} rules per security group"
+            )
 
-        # Check rule count limits
-        existing_rules = [r for r in self.config.security_group_rules.values()
-                         if r.security_group_id == security_group_id and r.is_egress == is_egress]
-        max_rules = 60
-        if len(existing_rules) + len(rules) > max_rules:
-            raise ValueError(f"Cannot add {len(rules)} rules: security group {security_group_id} already has {len(existing_rules)} {'egress' if is_egress else 'ingress'} rules (max {max_rules})")
-
-        added_rules = []
+        # C6 fix: validate ALL rules before writing ANY
+        validated_rules = []
         for rule_spec in rules:
-            ip_protocol = rule_spec.get("ip_protocol", "-1")
+            ip_protocol = rule_spec.get("ip_protocol", "tcp")
             from_port = rule_spec.get("from_port", 0)
             to_port = rule_spec.get("to_port", 65535)
             cidr_ipv4 = rule_spec.get("cidr_ipv4")
             referenced_sg_id = rule_spec.get("referenced_sg_id")
-            description = rule_spec.get("description", "")
+            description = rule_spec.get("description")
 
+            # Validate protocol
+            if ip_protocol not in ("tcp", "udp", "icmp", "-1"):
+                raise ValueError(f"InvalidParameterValue: Invalid protocol '{ip_protocol}'")
+
+            # Validate port range
+            if not (0 <= from_port <= 65535 and 0 <= to_port <= 65535 and to_port >= from_port):
+                raise ValueError(f"InvalidParameterValue: Invalid port range {from_port}-{to_port}")
+
+            # Must specify one of cidr_ipv4 or referenced_sg_id
             if not cidr_ipv4 and not referenced_sg_id:
-                raise ValueError("Each rule must specify either cidr_ipv4 or referenced_sg_id")
+                raise ValueError(f"InvalidParameterValue: Each rule must specify either cidr_ipv4 or referenced_sg_id")
 
+            if cidr_ipv4 and not re.match(r'^(\d+\.\d+\.\d+\.\d+)/(\d+)$', cidr_ipv4):
+                raise ValueError(f"InvalidParameterValue: Invalid CIDR '{cidr_ipv4}'")
+
+            # Validate referenced SG exists in same VPC
             if referenced_sg_id:
                 ref_sg = self.config.security_groups.get(referenced_sg_id)
-                if not ref_sg:
-                    raise ValueError(f"Referenced security group not found: {referenced_sg_id}")
+                if ref_sg is None:
+                    raise ValueError(f"InvalidSecurityGroup.NotFound: Referenced security group '{referenced_sg_id}' not found")
                 if ref_sg.vpc_id != sg.vpc_id:
-                    raise ValueError(f"Referenced SG {referenced_sg_id} is not in the same VPC ({sg.vpc_id})")
+                    raise ValueError(
+                        f"InvalidParameterValue: Referenced security group '{referenced_sg_id}' is in a different VPC"
+                    )
 
-            rule_id = self._next_sgr_id()
+            validated_rules.append(rule_spec)
+
+        # All validations passed — now write the rules atomically
+        added_rules = []
+        for rule_spec in validated_rules:
+            ip_protocol = rule_spec.get("ip_protocol", "tcp")
+            from_port = rule_spec.get("from_port", 0)
+            to_port = rule_spec.get("to_port", 65535)
+            cidr_ipv4 = rule_spec.get("cidr_ipv4")
+            referenced_sg_id = rule_spec.get("referenced_sg_id")
+            description = rule_spec.get("description")
+
+            self.config.sgr_counter += 1
+            rule_id = _hex_id("sgr", self.config.sgr_counter)
             rule = SecurityGroupRule(
                 rule_id=rule_id,
                 security_group_id=security_group_id,
@@ -960,910 +1195,970 @@ class CloudInfrastructure:
                 to_port=to_port,
                 cidr_ipv4=cidr_ipv4,
                 referenced_sg_id=referenced_sg_id,
-                description=description
+                description=description,
             )
             self.config.security_group_rules[rule_id] = rule
             added_rules.append(rule.model_dump())
 
-        return {"rules": added_rules}
+        self._tick()
+        return {"message": "Rules added successfully", "rules": added_rules}
 
-    def _remove_rules(self, security_group_id: str, rules: List[Dict[str, Any]], is_egress: bool) -> dict:
-        """Internal helper to remove rules from a security group."""
-        sg = self.config.security_groups.get(security_group_id)
-        if not sg:
-            raise ValueError(f"Security group not found: {security_group_id}")
+    def _revoke_rule(self, security_group_id: str, rules: list, is_egress: bool) -> dict:
+        """Internal helper for revoking ingress/egress rules."""
+        sg = self._get_security_group(security_group_id)
 
-        removed_rules = []
+        # C6 fix: validate all rules exist before removing any
+        to_remove_ids = []
         for rule_spec in rules:
-            ip_protocol = rule_spec.get("ip_protocol", "-1")
+            ip_protocol = rule_spec.get("ip_protocol", "tcp")
             from_port = rule_spec.get("from_port", 0)
             to_port = rule_spec.get("to_port", 65535)
             cidr_ipv4 = rule_spec.get("cidr_ipv4")
             referenced_sg_id = rule_spec.get("referenced_sg_id")
 
-            matching_rules = []
-            for r in self.config.security_group_rules.values():
-                if (r.security_group_id == security_group_id and 
-                    r.is_egress == is_egress and
-                    r.ip_protocol == ip_protocol and
-                    r.from_port == from_port and
-                    r.to_port == to_port and
-                    r.cidr_ipv4 == cidr_ipv4 and
-                    r.referenced_sg_id == referenced_sg_id):
-                    matching_rules.append(r)
+            # Find matching rules
+            found = False
+            for rid, r in self.config.security_group_rules.items():
+                if r.security_group_id != security_group_id:
+                    continue
+                if r.is_egress != is_egress:
+                    continue
+                if r.ip_protocol != ip_protocol:
+                    continue
+                if r.from_port != from_port or r.to_port != to_port:
+                    continue
+                if r.cidr_ipv4 != cidr_ipv4:
+                    continue
+                if r.referenced_sg_id != referenced_sg_id:
+                    continue
+                to_remove_ids.append(rid)
+                found = True
 
-            for r in matching_rules:
-                removed_rules.append(r.model_dump())
-                del self.config.security_group_rules[r.rule_id]
+            if not found:
+                raise ValueError(f"InvalidParameterValue: No matching rule found for revoke")
 
-        return {"removed_rules": removed_rules}
+        # All validations passed — now remove the rules
+        removed_rules = []
+        for rid in to_remove_ids:
+            removed_rules.append(self.config.security_group_rules[rid].model_dump())
+            del self.config.security_group_rules[rid]
 
-    @tool
-    def authorize_security_group_ingress(self, security_group_id: str, 
-                                          rules: List[Dict[str, Any]]) -> dict:
-        """Add inbound rules to a security group.
-
-        Args:
-            security_group_id: Target SG.
-            rules: List of rule dicts with ip_protocol, from_port, to_port, 
-                   cidr_ipv4 or referenced_sg_id, and optional description.
-
-        Returns:
-            Dictionary with added rules.
-        """
-        return self._add_rules(security_group_id, rules, is_egress=False)
+        self._tick()
+        return {"message": "Rules removed successfully", "rules": removed_rules}
 
     @tool
-    def authorize_security_group_egress(self, security_group_id: str,
-                                         rules: List[Dict[str, Any]]) -> dict:
-        """Add outbound rules to a security group.
+    def authorize_security_group_ingress(self, security_group_id: str, rules: list) -> dict:
+        """Adds inbound rules to a security group.
 
         Args:
-            security_group_id: Target SG.
+            security_group_id: Target security group.
             rules: List of rule dicts.
 
         Returns:
-            Dictionary with added rules.
+            Confirmation with added rules.
         """
-        return self._add_rules(security_group_id, rules, is_egress=True)
+        return self._authorize_rule(security_group_id, rules, is_egress=False)
 
     @tool
-    def revoke_security_group_ingress(self, security_group_id: str,
-                                       rules: List[Dict[str, Any]]) -> dict:
-        """Remove inbound rules from a security group.
+    def authorize_security_group_egress(self, security_group_id: str, rules: list) -> dict:
+        """Adds outbound rules to a security group.
 
         Args:
-            security_group_id: SG to modify.
-            rules: Rules to remove.
+            security_group_id: Target security group.
+            rules: List of rule dicts.
 
         Returns:
-            Dictionary with removed rules.
+            Confirmation with added rules.
         """
-        return self._remove_rules(security_group_id, rules, is_egress=False)
+        return self._authorize_rule(security_group_id, rules, is_egress=True)
 
     @tool
-    def revoke_security_group_egress(self, security_group_id: str,
-                                      rules: List[Dict[str, Any]]) -> dict:
-        """Remove outbound rules from a security group.
+    def revoke_security_group_ingress(self, security_group_id: str, rules: list) -> dict:
+        """Removes inbound rules from a security group.
 
         Args:
-            security_group_id: SG to modify.
-            rules: Rules to remove.
+            security_group_id: Target security group.
+            rules: List of rule dicts to match and remove.
 
         Returns:
-            Dictionary with removed rules.
+            Confirmation with removed rules.
         """
-        return self._remove_rules(security_group_id, rules, is_egress=True)
+        return self._revoke_rule(security_group_id, rules, is_egress=False)
 
-    # ============================================================
-    # Key Pair Tools
-    # ============================================================
+    @tool
+    def revoke_security_group_egress(self, security_group_id: str, rules: list) -> dict:
+        """Removes outbound rules from a security group.
+
+        Args:
+            security_group_id: Target security group.
+            rules: List of rule dicts to match and remove.
+
+        Returns:
+            Confirmation with removed rules.
+        """
+        return self._revoke_rule(security_group_id, rules, is_egress=True)
 
     @tool
     def create_key_pair(self, key_name: str) -> dict:
-        """Create an SSH key pair.
+        """Creates an SSH key pair.
 
         Args:
-            key_name: Unique per region; alphanumeric and hyphens.
+            key_name: Name for the key pair, alphanumeric and hyphens only.
 
         Returns:
-            Dictionary with key pair details including private key.
+            Dict with private key, public key, and key pair object.
         """
         if not re.match(r'^[a-zA-Z0-9\-]+$', key_name):
-            raise ValueError(f"Key name '{key_name}' can only contain alphanumeric characters and hyphens")
+            raise ValueError(f"InvalidParameterValue: Key name must contain only alphanumeric characters and hyphens")
 
         if key_name in self.config.key_pairs:
-            raise ValueError(f"Key pair '{key_name}' already exists in this region")
+            raise ValueError(f"InvalidKeyPair.Duplicate: Key pair '{key_name}' already exists")
 
-        private_key = _generate_private_key()
-        public_key = _generate_public_key()
+        self.config.keypair_counter += 1
+        self._tick()
+        now = self._now()
+
+        # Generate deterministic RSA-like key material (simulated)
+        # We generate a deterministic "private key" and "public key" for testing
+        seed = f"rsa-key-{key_name}-{self.config.random_seed}"
+        rng = random.Random(seed)
+        # Generate a deterministic "key" representation
+        key_id = hashlib.sha256(seed.encode()).hexdigest()[:32]
+        # Use the key_id as the "key material"
+        import base64
+        key_bytes = key_id.encode()
+        b64_key = base64.b64encode(key_bytes).decode()
+
+        public_key = f"ssh-rsa {b64_key} simulated-key@{key_name}"
         fingerprint = _compute_fingerprint(public_key)
-        now = _get_timestamp()
 
         kp = KeyPair(
             key_name=key_name,
             public_key=public_key,
             fingerprint=fingerprint,
-            created_at=now
+            created_at=now,
         )
         self.config.key_pairs[key_name] = kp
 
+        # Private key shown only once
+        private_key = (
+            f"-----BEGIN RSA PRIVATE KEY-----\n"
+            f"{b64_key}\n"
+            f"-----END RSA PRIVATE KEY-----\n"
+        )
+
+        self._tick()
         return {
-            "key_name": key_name,
-            "fingerprint": fingerprint,
+            "key_pair": kp.model_dump(),
             "private_key": private_key,
-            "created_at": now
         }
 
     @tool
     def import_key_pair(self, key_name: str, public_key_material: str) -> dict:
-        """Import an existing public key.
+        """Imports an existing public key.
 
         Args:
-            key_name: Unique per region.
+            key_name: Name for the key pair.
             public_key_material: RSA public key in OpenSSH format.
 
         Returns:
-            Dictionary with key pair details (no private key).
+            The imported KeyPair object.
         """
         if not re.match(r'^[a-zA-Z0-9\-]+$', key_name):
-            raise ValueError(f"Key name '{key_name}' can only contain alphanumeric characters and hyphens")
+            raise ValueError(f"InvalidParameterValue: Key name must contain only alphanumeric characters and hyphens")
 
         if key_name in self.config.key_pairs:
-            raise ValueError(f"Key pair '{key_name}' already exists in this region")
+            raise ValueError(f"InvalidKeyPair.Duplicate: Key pair '{key_name}' already exists")
 
-        if not public_key_material.strip().startswith("ssh-rsa"):
-            raise ValueError("Public key material must be in OpenSSH format (starts with 'ssh-rsa')")
+        # Validate format (must start with ssh-rsa)
+        if not public_key_material.strip().startswith("ssh-rsa "):
+            raise ValueError(f"InvalidKeyPair.Format: Public key must be in OpenSSH format (starts with 'ssh-rsa ')")
 
-        fingerprint = _compute_fingerprint(public_key_material)
-        now = _get_timestamp()
+        # Compute fingerprint
+        try:
+            fingerprint = _compute_fingerprint(public_key_material)
+        except Exception as e:
+            raise ValueError(f"InvalidKeyPair.Format: Could not compute fingerprint: {e}")
 
+        self._tick()
+        now = self._now()
         kp = KeyPair(
             key_name=key_name,
-            public_key=public_key_material,
+            public_key=public_key_material.strip(),
             fingerprint=fingerprint,
-            created_at=now
+            created_at=now,
         )
         self.config.key_pairs[key_name] = kp
 
-        return {
-            "key_name": key_name,
-            "fingerprint": fingerprint,
-            "created_at": now
-        }
+        self._tick()
+        return kp.model_dump()
+
+    @tool
+    def describe_key_pairs(
+        self,
+        key_names: Optional[list] = None,
+        filters: Optional[dict] = None,
+    ) -> list:
+        """Lists key pairs with optional filters.
+
+        Args:
+            key_names: Filter by key pair names.
+            filters: Key-value filter pairs (e.g., keyName).
+
+        Returns:
+            List of KeyPair objects.
+        """
+        result = []
+        for kp in self.config.key_pairs.values():
+            if key_names is not None and kp.key_name not in key_names:
+                continue
+            if filters is not None:
+                match = True
+                for key, val in filters.items():
+                    if key == "keyName" and kp.key_name != val:
+                        match = False
+                        break
+                if not match:
+                    continue
+            result.append(kp.model_dump())
+        result.sort(key=lambda x: x["key_name"])
+        return result
 
     @tool
     def delete_key_pair(self, key_name: str) -> dict:
-        """Delete a key pair.
+        """Deletes a key pair.
 
         Args:
             key_name: Key pair to delete.
 
         Returns:
-            Confirmation message.
+            Confirmation dict.
         """
-        kp = self.config.key_pairs.get(key_name)
-        if not kp:
-            raise ValueError(f"Key pair not found: {key_name}")
+        self._get_key_pair(key_name)
 
-        # Check if any running instance uses this key
-        for inst in self.config.instances.values():
-            if inst.key_name == key_name and inst.state not in ("terminated", "shutting-down"):
-                raise ValueError(f"Cannot delete key pair '{key_name}': it is used by running instance {inst.instance_id}")
+        # G29: Check no running instances use this key
+        instances_using = self._instances_using_key(key_name)
+        if instances_using:
+            raise ValueError(
+                f"DependencyViolation: Cannot delete key pair '{key_name}' while "
+                f"{len(instances_using)} instance(s) are using it"
+            )
 
         del self.config.key_pairs[key_name]
-        return {"message": f"Successfully deleted key pair {key_name}"}
-
-    # ============================================================
-    # Instance Tools
-    # ============================================================
+        self._tick()
+        return {"message": f"Successfully deleted key pair '{key_name}'"}
 
     @tool
-    def run_instances(self, image_id: str, instance_type: str = "t2.micro",
-                      subnet_id: str = None, security_group_ids: Optional[List[str]] = None,
-                      key_name: Optional[str] = None, min_count: int = 1, max_count: int = 1,
-                      disable_api_termination: bool = False,
-                      instance_initiated_shutdown_behavior: str = "stop",
-                      private_ip_address: Optional[str] = None,
-                      block_device_mappings: Optional[List[Dict[str, Any]]] = None,
-                      name: str = "") -> dict:
-        """Launch one or more EC2 instances.
+    def run_instances(
+        self,
+        image_id: str,
+        subnet_id: str,
+        instance_type: str = "t2.micro",
+        security_group_ids: Optional[list] = None,
+        key_name: Optional[str] = None,
+        min_count: int = 1,
+        max_count: int = 1,
+        disable_api_termination: bool = False,
+        instance_initiated_shutdown_behavior: str = "stop",
+        private_ip_address: Optional[str] = None,
+        block_device_mappings: Optional[list] = None,
+        name: Optional[str] = None,
+    ) -> list:
+        """Launches one or more EC2 instances.
 
         Args:
-            image_id: AMI identifier.
-            instance_type: Hardware type.
+            image_id: AMI ID from reference table.
             subnet_id: Subnet to launch into.
-            security_group_ids: SGs to assign (max 5, at least 1 required).
-            key_name: SSH key pair name.
-            min_count: Minimum instances (1-10).
-            max_count: Maximum instances (1-10).
+            instance_type: Instance type from reference table.
+            security_group_ids: List of security group IDs (max 5).
+            key_name: Optional SSH key pair name.
+            min_count: Minimum number of instances (1-10).
+            max_count: Maximum number of instances (1-10).
             disable_api_termination: Enable termination protection.
-            instance_initiated_shutdown_behavior: stop or terminate.
+            instance_initiated_shutdown_behavior: 'stop' or 'terminate'.
             private_ip_address: Specific primary IPv4 (must be from subnet range).
             block_device_mappings: Additional EBS volumes to attach at launch.
-            name: Name tag.
+            name: Name tag for the instances.
 
         Returns:
-            Dictionary with list of created instances.
+            List of created Instance objects.
         """
+        # Validate AMI
+        ami = self.config.ami_images.get(image_id)
+        if ami is None:
+            raise ValueError(f"InvalidParameterValue: Image ID '{image_id}' not found")
+
         # Validate instance type
-        if instance_type not in self.config.instance_types:
-            raise ValueError(f"Unknown instance type: {instance_type}")
+        itype = self.config.instance_types.get(instance_type)
+        if itype is None:
+            raise ValueError(f"InvalidParameterValue: Instance type '{instance_type}' not found")
 
         # Validate subnet
-        subnet = self.config.subnets.get(subnet_id)
-        if not subnet:
-            raise ValueError(f"Subnet not found: {subnet_id}")
+        subnet = self._get_subnet(subnet_id)
         if subnet.state != "available":
-            raise ValueError(f"Subnet {subnet_id} is not available (state: {subnet.state})")
+            raise ValueError(f"InvalidSubnetId.NotFound: Subnet '{subnet_id}' is not available")
+
+        # Validate and resolve security groups
+        if security_group_ids is None:
+            # Use VPC default SG
+            vpc = self._get_vpc(subnet.vpc_id)
+            default_sgs = [sg for sg in self.config.security_groups.values()
+                          if sg.vpc_id == subnet.vpc_id and sg.is_default]
+            if default_sgs:
+                security_group_ids = [default_sgs[0].security_group_id]
+            else:
+                security_group_ids = []
+        else:
+            # G26: Max 5 SGs
+            if len(security_group_ids) > 5:
+                raise ValueError(f"InvalidParameterValue: Maximum 5 security groups per instance")
+            # Validate each SG exists and belongs to same VPC
+            for sg_id in security_group_ids:
+                sg = self.config.security_groups.get(sg_id)
+                if sg is None:
+                    raise ValueError(f"InvalidGroup.NotFound: Security group '{sg_id}' not found")
+                if sg.vpc_id != subnet.vpc_id:
+                    raise ValueError(
+                        f"InvalidGroup.NotFound: Security group '{sg_id}' does not belong to VPC '{subnet.vpc_id}'"
+                    )
+
+        # Validate key if provided
+        if key_name is not None and key_name not in self.config.key_pairs:
+            raise ValueError(f"InvalidKeyPair.NotFound: Key pair '{key_name}' not found")
 
         # Validate min/max count
-        if min_count < 1 or min_count > 10:
-            raise ValueError("min_count must be between 1 and 10")
-        if max_count < 1 or max_count > 10:
-            raise ValueError("max_count must be between 1 and 10")
+        if min_count < 1 or max_count < 1 or min_count > 10 or max_count > 10:
+            raise ValueError(f"InvalidParameterValue: min_count and max_count must be between 1 and 10")
         if min_count > max_count:
-            raise ValueError("min_count cannot exceed max_count")
+            raise ValueError(f"InvalidParameterValue: min_count cannot exceed max_count")
 
-        # Validate shutdown behavior
-        if instance_initiated_shutdown_behavior not in ("stop", "terminate"):
-            raise ValueError("instance_initiated_shutdown_behavior must be 'stop' or 'terminate'")
+        actual_count = max(min_count, max_count)  # simplified: launch max_count
 
-        # --- Rubric 21: At least one security group is required ---
-        sg_ids = security_group_ids or []
-        if len(sg_ids) < 1:
-            raise ValueError("At least one security group is required to launch an instance")
-        if len(sg_ids) > 5:
-            raise ValueError("Cannot assign more than 5 security groups to an instance")
+        # Check instance quota (max 20 per region)
+        vpc = self._get_vpc(subnet.vpc_id)
+        instances_in_region = sum(
+            1 for i in self.config.instances.values()
+            if self.config.vpcs.get(i.vpc_id) and self.config.vpcs[i.vpc_id].region_name == vpc.region_name
+            and i.state != "terminated"
+        )
+        if instances_in_region + actual_count > 20:
+            raise ValueError(f"InstanceLimitExceeded: Cannot launch {actual_count} instances, would exceed limit of 20 in region")
 
-        # Validate SGs exist and belong to same VPC as subnet
-        vpc = self.config.vpcs.get(subnet.vpc_id)
-        if not vpc:
-            raise ValueError(f"VPC not found for subnet {subnet_id}")
-        
-        for sg_id in sg_ids:
-            sg = self.config.security_groups.get(sg_id)
-            if not sg:
-                raise ValueError(f"Security group not found: {sg_id}")
-            if sg.vpc_id != subnet.vpc_id:
-                raise ValueError(f"Security group {sg_id} is not in the same VPC as subnet {subnet_id}")
+        # G27: 5% chance of insufficient capacity (deterministic)
+        rng = self._rng()
+        if rng.random() < 0.05:
+            raise ValueError(f"InsufficientInstanceCapacity: Insufficient capacity for instance type '{instance_type}' in availability zone")
 
-        # Validate key pair if provided
-        if key_name and key_name not in self.config.key_pairs:
-            raise ValueError(f"Key pair not found: {key_name}")
-
-        # Validate private IP if provided
-        if private_ip_address:
+        # Validate private IP if specified
+        if private_ip_address is not None:
+            # Check it's within subnet range
+            net, broad, _ = _cidr_to_range(subnet.cidr_block)
             ip_int = _ip_to_int(private_ip_address)
-            net = _network_address(subnet.cidr_block)
-            bcast = _broadcast_address(subnet.cidr_block)
-            if ip_int <= net or ip_int >= bcast:
-                raise ValueError(f"Private IP {private_ip_address} is outside subnet CIDR {subnet.cidr_block}")
+            if ip_int < net + 4 or ip_int > broad - 1:
+                raise ValueError(f"InvalidParameterValue: Private IP '{private_ip_address}' is not in subnet CIDR '{subnet.cidr_block}'")
+            # Check it's not already in use
+            used_ips = set(self.config.used_private_ips.get(subnet_id, []))
+            if private_ip_address in used_ips:
+                raise ValueError(f"InvalidParameterValue: Private IP '{private_ip_address}' is already in use")
 
-        # Check region instance quota
-        region_name = vpc.region_name
-        current_instances = self._instance_count_in_region(region_name)
-        if current_instances + max_count > 20:
-            raise ValueError(f"Cannot launch {max_count} more instances: region {region_name} already has {current_instances} (max 20)")
+        launched = []
+        used_ips = set(self.config.used_private_ips.get(subnet_id, []))
 
-        # Get AZ from subnet
-        az = subnet.availability_zone
+        for _ in range(actual_count):
+            self.config.instance_counter += 1
+            instance_id = _hex_id("i", self.config.instance_counter)
+            self._tick()
+            now = self._now()
 
-        # Instance type volume limit
-        instance_type_info = self.config.instance_types.get(instance_type, {})
-        max_volumes = instance_type_info.get("max_volumes", 2)
-
-        # Build instances
-        created_instances = []
-        count = max_count
-
-        for i in range(count):
-            instance_id = self._next_instance_id()
-            now = _get_timestamp()
-
-            # Generate private IP
-            if private_ip_address and i == 0:
+            # Assign private IP
+            if private_ip_address is not None:
                 priv_ip = private_ip_address
             else:
-                net = _network_address(subnet.cidr_block)
-                bcast = _broadcast_address(subnet.cidr_block)
-                offset = 10 + i
-                candidate = net + offset
-                if candidate >= bcast:
-                    candidate = net + 10 + i
-                priv_ip = _int_to_ip(candidate)
+                priv_ip = _next_available_ip(subnet.cidr_block, used_ips)
+                if priv_ip is None:
+                    raise ValueError(f"InsufficientFreeAddresses: No available IP addresses in subnet '{subnet_id}'")
 
-            # Generate public IP
-            pub_ip = _int_to_ip((10 << 24) + (i + 1))
+            used_ips.add(priv_ip)
+
+            # Assign public IP if subnet maps it
+            pub_ip = self._assign_public_ip(subnet)
 
             inst = Instance(
                 instance_id=instance_id,
-                name=name if not i else f"{name}-{i}" if name else "",
+                name=name,
                 instance_type=instance_type,
                 image_id=image_id,
-                state="running",
+                state="pending",
                 vpc_id=subnet.vpc_id,
                 subnet_id=subnet_id,
-                security_group_ids=sg_ids,
+                security_group_ids=list(security_group_ids),
                 key_name=key_name,
                 private_ip_address=priv_ip,
                 public_ip_address=pub_ip,
-                availability_zone=az,
+                availability_zone=subnet.availability_zone,
                 root_device_type="ebs",
                 disable_api_termination=disable_api_termination,
                 instance_initiated_shutdown_behavior=instance_initiated_shutdown_behavior,
-                launch_time=now
+                launch_time=now,
             )
             self.config.instances[instance_id] = inst
 
+            # Auto-transition to running
+            inst.state = "running"
+
             # Create root volume (8 GiB gp2)
-            vol_id = self._next_volume_id()
+            self.config.volume_counter += 1
+            vol_id = _hex_id("vol", self.config.volume_counter)
             root_vol = Volume(
                 volume_id=vol_id,
                 name=f"root-{instance_id}",
                 size_gb=8,
                 volume_type="gp2",
-                iops=100,
-                throughput=0,
-                availability_zone=az,
-                state="in-use",
+                availability_zone=subnet.availability_zone,
+                state="creating",
                 encrypted=False,
-                snapshot_id=None,
-                multi_attach_enabled=False,
                 delete_on_termination=True,
-                created_at=now
+                created_at=now,
             )
             self.config.volumes[vol_id] = root_vol
+            root_vol.state = "available"
 
-            # Create root volume attachment
-            attach_id = self._next_attachment_id()
-            root_attach = VolumeAttachment(
-                attachment_id=attach_id,
+            # Attach root volume
+            self.config.attachment_counter += 1
+            att_id = _hex_id("att", self.config.attachment_counter)
+            attachment = VolumeAttachment(
+                attachment_id=att_id,
                 volume_id=vol_id,
                 instance_id=instance_id,
                 device="/dev/sda1",
                 state="attached",
                 attach_time=now,
-                delete_on_termination=True
+                delete_on_termination=True,
             )
-            self.config.volume_attachments[attach_id] = root_attach
+            self.config.volume_attachments[att_id] = attachment
+            root_vol.state = "in-use"
 
-            # Track total volumes attached to this instance (including root)
-            total_volumes_for_instance = 1  # root
-
-            # Process additional block device mappings
-            extra_volumes_attached = 0
+            # Handle block_device_mappings for additional volumes
             if block_device_mappings:
                 for bdm in block_device_mappings:
-                    # --- Rubric 12: enforce volume limit per instance type ---
-                    if total_volumes_for_instance + 1 > max_volumes:
-                        raise ValueError(
-                            f"Instance type '{instance_type}' supports at most {max_volumes} total volumes "
-                            f"(including root). Cannot attach more."
-                        )
-                    
-                    device_name = bdm.get("device_name", "/dev/sdf")
-                    vol_size = bdm.get("volume_size", 8)
-                    delete_on_term = bdm.get("delete_on_termination", True)
-                    
-                    extra_vol_id = self._next_volume_id()
+                    bdm_size = bdm.get("size_gb", 8)
+                    bdm_device = bdm.get("device", "/dev/sdf")
+                    bdm_delete = bdm.get("delete_on_termination", False)
+                    bdm_type = bdm.get("volume_type", "gp2")
+
+                    self.config.volume_counter += 1
+                    extra_vol_id = _hex_id("vol", self.config.volume_counter)
                     extra_vol = Volume(
                         volume_id=extra_vol_id,
-                        name=f"data-{instance_id}-{device_name.replace('/', '_')}",
-                        size_gb=vol_size,
-                        volume_type="gp2",
-                        iops=100,
-                        throughput=0,
-                        availability_zone=az,
-                        state="in-use",
+                        name=f"data-{instance_id}",
+                        size_gb=bdm_size,
+                        volume_type=bdm_type,
+                        availability_zone=subnet.availability_zone,
+                        state="creating",
                         encrypted=False,
-                        snapshot_id=None,
-                        multi_attach_enabled=False,
-                        delete_on_termination=delete_on_term,
-                        created_at=now
+                        delete_on_termination=bdm_delete,
+                        created_at=now,
                     )
                     self.config.volumes[extra_vol_id] = extra_vol
+                    extra_vol.state = "available"
 
-                    extra_attach_id = self._next_attachment_id()
-                    extra_attach = VolumeAttachment(
-                        attachment_id=extra_attach_id,
+                    # Attach additional volume
+                    self.config.attachment_counter += 1
+                    att_id2 = _hex_id("att", self.config.attachment_counter)
+                    att2 = VolumeAttachment(
+                        attachment_id=att_id2,
                         volume_id=extra_vol_id,
                         instance_id=instance_id,
-                        device=device_name,
+                        device=bdm_device,
                         state="attached",
                         attach_time=now,
-                        delete_on_termination=delete_on_term
+                        delete_on_termination=bdm_delete,
                     )
-                    self.config.volume_attachments[extra_attach_id] = extra_attach
-                    total_volumes_for_instance += 1
-                    extra_volumes_attached += 1
+                    self.config.volume_attachments[att_id2] = att2
+                    extra_vol.state = "in-use"
 
-            created_instances.append(inst.model_dump())
+            launched.append(inst.model_dump())
 
-        return {"instances": created_instances}
+        # Update used IPs tracking
+        self.config.used_private_ips[subnet_id] = list(used_ips)
+
+        self._tick()
+        return launched
 
     @tool
-    def stop_instances(self, instance_ids: List[str], force: bool = False) -> dict:
-        """Stop one or more running instances.
+    def stop_instances(self, instance_ids: list, force: bool = False) -> list:
+        """Stops one or more running instances.
 
         Args:
             instance_ids: Instances to stop.
-            force: Force stop (skip OS shutdown).
+            force: Force stop, skip OS shutdown.
 
         Returns:
-            Dictionary with updated instances.
+            List of updated Instance objects.
         """
-        stopped = []
-        for inst_id in instance_ids:
-            inst = self.config.instances.get(inst_id)
-            if not inst:
-                raise ValueError(f"Instance not found: {inst_id}")
-            
-            # --- Rubric 33: verify EBS-backed ---
-            if inst.root_device_type != "ebs":
-                raise ValueError(f"Instance {inst_id} has root device type '{inst.root_device_type}'. Only EBS-backed instances can be stopped.")
-            
-            if inst.state == "stopped":
-                stopped.append(inst.model_dump())
-                continue
-            if inst.state != "running":
-                raise ValueError(f"Cannot stop instance {inst_id} in state '{inst.state}'")
-            
-            inst.state = "stopping"
-            inst.state = "stopped"
-            stopped.append(inst.model_dump())
+        results = []
+        for iid in instance_ids:
+            inst = self._get_instance(iid)
 
-        return {"stopping_instances": stopped}
+            # G18: Must be running
+            if inst.state != "running":
+                raise ValueError(f"IncorrectInstanceState: Instance '{iid}' is in '{inst.state}' state (must be 'running')")
+
+            # Transition: running -> stopping -> stopped
+            inst.state = "stopping"
+            self._tick()
+            inst.state = "stopped"
+            results.append(inst.model_dump())
+
+        self._tick()
+        return results
 
     @tool
-    def start_instances(self, instance_ids: List[str]) -> dict:
-        """Start one or more stopped instances.
+    def start_instances(self, instance_ids: list) -> list:
+        """Starts one or more stopped instances.
 
         Args:
             instance_ids: Instances to start.
 
         Returns:
-            Dictionary with updated instances.
+            List of updated Instance objects.
         """
-        started = []
-        for inst_id in instance_ids:
-            inst = self.config.instances.get(inst_id)
-            if not inst:
-                raise ValueError(f"Instance not found: {inst_id}")
-            if inst.state == "running":
-                started.append(inst.model_dump())
-                continue
-            if inst.state != "stopped":
-                raise ValueError(f"Cannot start instance {inst_id} in state '{inst.state}'")
-            
-            inst.state = "pending"
-            inst.state = "running"
-            # May change public IP
-            import random
-            new_ip = _int_to_ip((10 << 24) + random.randint(1, 254))
-            inst.public_ip_address = new_ip
-            started.append(inst.model_dump())
+        results = []
+        for iid in instance_ids:
+            inst = self._get_instance(iid)
 
-        return {"starting_instances": started}
+            # G19: Must be stopped
+            if inst.state != "stopped":
+                raise ValueError(f"IncorrectInstanceState: Instance '{iid}' is in '{inst.state}' state (must be 'stopped')")
+
+            # G22: Public IP changes on start (if auto-assigned)
+            subnet = self.config.subnets.get(inst.subnet_id)
+            if subnet and subnet.map_public_ip_on_launch:
+                inst.public_ip_address = self._assign_public_ip(subnet)
+
+            # Transition: stopped -> pending -> running
+            inst.state = "pending"
+            self._tick()
+            inst.state = "running"
+            results.append(inst.model_dump())
+
+        self._tick()
+        return results
 
     @tool
-    def terminate_instances(self, instance_ids: List[str]) -> dict:
-        """Terminate one or more instances.
+    def terminate_instances(self, instance_ids: list) -> list:
+        """Terminates one or more instances.
 
         Args:
             instance_ids: Instances to terminate.
 
         Returns:
-            Dictionary with terminated instances.
+            List of updated Instance objects.
         """
-        terminated = []
-        for inst_id in instance_ids:
-            inst = self.config.instances.get(inst_id)
-            if not inst:
-                raise ValueError(f"Instance not found: {inst_id}")
-            if inst.state in ("terminated", "shutting-down"):
-                terminated.append(inst.model_dump())
-                continue
+        results = []
+        for iid in instance_ids:
+            inst = self._get_instance(iid)
 
-            # Check termination protection
+            # G20: Check termination protection
             if inst.disable_api_termination:
-                raise ValueError(f"Instance {inst_id} has termination protection enabled. Disable it first.")
+                raise ValueError(f"OperationNotPermitted: Instance '{iid}' has termination protection enabled")
+
+            # Check state
+            if inst.state == "terminated":
+                raise ValueError(f"IncorrectInstanceState: Instance '{iid}' is already terminated")
+            if inst.state not in ("running", "stopped", "stopping"):
+                raise ValueError(f"IncorrectInstanceState: Instance '{iid}' is in '{inst.state}' state (must be 'running' or 'stopped')")
+
+            # G21: Handle root and attached volumes
+            attachments_to_remove = []
+            for att in list(self.config.volume_attachments.values()):
+                if att.instance_id == iid:
+                    vol = self.config.volumes.get(att.volume_id)
+                    if vol:
+                        if att.delete_on_termination:
+                            # Delete the volume
+                            vol.state = "deleting"
+                            self._tick()
+                            vol.state = "deleted"
+                            del self.config.volumes[att.volume_id]
+                        else:
+                            # Detach but don't delete
+                            vol.state = "available"
+                    attachments_to_remove.append(att.attachment_id)
+
+            for aid in attachments_to_remove:
+                del self.config.volume_attachments[aid]
 
             # Transition
             inst.state = "shutting-down"
+            self._tick()
             inst.state = "terminated"
+            results.append(inst.model_dump())
 
-            # Handle volumes with delete_on_termination
-            attachments_to_remove = [a for a in self.config.volume_attachments.values()
-                                    if a.instance_id == inst_id]
-            for attach in attachments_to_remove:
-                vol = self.config.volumes.get(attach.volume_id)
-                if vol and attach.delete_on_termination:
-                    vol.state = "deleting"
-                    vol.state = "deleted"
-                    self.config.volume_attachments.pop(attach.attachment_id, None)
-                    self.config.volumes.pop(attach.volume_id, None)
-                elif vol:
-                    self.config.volume_attachments.pop(attach.attachment_id, None)
-                    vol.state = "available"
-
-            terminated.append(inst.model_dump())
-
-        return {"terminating_instances": terminated}
+        self._tick()
+        return results
 
     @tool
-    def modify_instance_attribute(self, instance_id: str, attribute: str, value: bool) -> dict:
-        """Modify an instance attribute.
+    def describe_instances(
+        self,
+        instance_ids: Optional[list] = None,
+        filters: Optional[dict] = None,
+    ) -> list:
+        """Lists instances with optional filters.
 
         Args:
-            instance_id: Instance ID.
-            attribute: Attribute to modify (e.g., disableApiTermination).
-            value: New value.
+            instance_ids: Filter by instance IDs.
+            filters: Key-value filter pairs (e.g., state, vpcId, subnetId, instanceType).
 
         Returns:
-            Dictionary with updated attribute.
+            List of Instance objects.
         """
-        inst = self.config.instances.get(instance_id)
-        if not inst:
-            raise ValueError(f"Instance not found: {instance_id}")
-
-        if attribute in ("disableApiTermination", "disable_api_termination"):
-            inst.disable_api_termination = bool(value)
-            return {"instance_id": instance_id, "attribute": "disableApiTermination", "value": inst.disable_api_termination}
-        else:
-            raise ValueError(f"Unknown attribute: {attribute}")
+        result = []
+        for inst in self.config.instances.values():
+            if instance_ids is not None and inst.instance_id not in instance_ids:
+                continue
+            if filters is not None:
+                match = True
+                for key, val in filters.items():
+                    if key == "state" and inst.state != val:
+                        match = False
+                        break
+                    elif key == "vpcId" and inst.vpc_id != val:
+                        match = False
+                        break
+                    elif key == "subnetId" and inst.subnet_id != val:
+                        match = False
+                        break
+                    elif key == "instanceType" and inst.instance_type != val:
+                        match = False
+                        break
+                    elif key == "instanceId" and inst.instance_id != val:
+                        match = False
+                        break
+                if not match:
+                    continue
+            result.append(inst.model_dump())
+        result.sort(key=lambda x: x["instance_id"])
+        return result
 
     @tool
-    def describe_instances(self, instance_ids: Optional[List[str]] = None,
-                           filters: Optional[Dict[str, str]] = None) -> dict:
-        """List instances with optional filters.
+    def create_volume(
+        self,
+        availability_zone: str,
+        size_gb: Optional[int] = None,
+        volume_type: str = "gp2",
+        iops: Optional[int] = None,
+        throughput: Optional[int] = None,
+        snapshot_id: Optional[str] = None,
+        encrypted: bool = False,
+        name: Optional[str] = None,
+    ) -> dict:
+        """Creates an EBS volume.
 
         Args:
-            instance_ids: Filter by IDs.
-            filters: Key-value filters.
-
-        Returns:
-            Dictionary with list of instances.
-        """
-        result = list(self.config.instances.values())
-
-        if instance_ids:
-            result = [i for i in result if i.instance_id in instance_ids]
-
-        if filters:
-            for key, value in filters.items():
-                if key in ("state", "instance-state-name"):
-                    result = [i for i in result if i.state == value]
-                elif key in ("vpc-id", "vpc_id"):
-                    result = [i for i in result if i.vpc_id == value]
-                elif key in ("subnet-id", "subnet_id"):
-                    result = [i for i in result if i.subnet_id == value]
-                elif key in ("instance-type", "instance_type"):
-                    result = [i for i in result if i.instance_type == value]
-                elif key in ("image-id", "image_id"):
-                    result = [i for i in result if i.image_id == value]
-                elif key in ("availability-zone", "availability_zone"):
-                    result = [i for i in result if i.availability_zone == value]
-                else:
-                    tag_key = key
-                    if key.startswith("tag:"):
-                        tag_key = key[4:]
-                    filtered = []
-                    for inst in result:
-                        tags = self._get_tags_for_resource("instance", inst.instance_id)
-                        if tag_key in tags and tags[tag_key] == value:
-                            filtered.append(inst)
-                    result = filtered
-
-        return {"instances": [i.model_dump() for i in result]}
-
-    # ============================================================
-    # Volume Tools
-    # ============================================================
-
-    @tool
-    def create_volume(self, size_gb: int = 8, availability_zone: str = None,
-                      volume_type: str = "gp2", iops: Optional[int] = None,
-                      throughput: Optional[int] = None, snapshot_id: Optional[str] = None,
-                      encrypted: bool = False, name: str = "") -> dict:
-        """Create an EBS volume.
-
-        Args:
-            size_gb: Size in GiB.
             availability_zone: AZ for the volume.
-            volume_type: gp2, gp3, io1, io2, st1, sc1.
-            iops: IOPS (required for io1/io2; optional for gp3).
-            throughput: gp3 only (125-2000 MiB/s).
-            snapshot_id: Create from snapshot.
-            encrypted: Encryption at rest.
+            size_gb: Size in GiB.
+            volume_type: Performance type.
+            iops: Provisioned IOPS.
+            throughput: Throughput in MiB/s (gp3 only).
+            snapshot_id: Source snapshot to create from.
+            encrypted: Enable encryption.
             name: Name tag.
 
         Returns:
-            The created volume object as a dictionary.
+            The created Volume object.
         """
-        if not availability_zone:
-            for az in self.config.availability_zones.values():
-                if az.is_active:
-                    availability_zone = az.zone_id
-                    break
-            if not availability_zone:
-                raise ValueError("No active availability zone available")
-
+        # Validate AZ
         az = self.config.availability_zones.get(availability_zone)
-        if not az:
-            raise ValueError(f"Availability zone not found: {availability_zone}")
-        if not az.is_active:
-            raise ValueError(f"Availability zone {availability_zone} is not active")
+        if az is None:
+            raise ValueError(f"InvalidParameterValue: Availability zone '{availability_zone}' not found")
 
-        if size_gb < 1:
-            raise ValueError("Volume size must be at least 1 GiB")
-        if size_gb > 16384:
-            raise ValueError("Volume size must be at most 16 TiB (16384 GiB)")
-
-        valid_types = ["gp2", "gp3", "io1", "io2", "st1", "sc1"]
-        if volume_type not in valid_types:
-            raise ValueError(f"Invalid volume type: {volume_type}. Must be one of {valid_types}")
-
-        iops_value = iops or 0
-        if volume_type in ("io1", "io2"):
-            if not iops or iops < 100:
-                raise ValueError(f"Volume type {volume_type} requires at least 100 IOPS")
-        elif volume_type == "gp3":
-            if iops is not None and (iops < 3000 or iops > 16000):
-                raise ValueError("gp3 IOPS must be between 3000 and 16000")
-            if iops is None:
-                iops_value = 3000
-        elif volume_type == "gp2":
-            iops_value = min(100 + (size_gb * 3), 16000)
-            if iops is not None:
-                iops_value = iops
-
-        if throughput is not None:
-            if volume_type != "gp3":
-                raise ValueError("Throughput is only supported for gp3 volumes")
-            if throughput < 125 or throughput > 2000:
-                raise ValueError("gp3 throughput must be between 125 and 2000 MiB/s")
-        else:
-            throughput = 125 if volume_type == "gp3" else 0
-
-        if snapshot_id:
-            snap = self.config.snapshots.get(snapshot_id)
-            if not snap:
-                raise ValueError(f"Snapshot not found: {snapshot_id}")
+        # G28: If creating from snapshot, use snapshot's size as default
+        if snapshot_id is not None:
+            snap = self._get_snapshot(snapshot_id)
             if snap.state != "completed":
-                raise ValueError(f"Snapshot {snapshot_id} is not in completed state (state: {snap.state})")
-            if self._count_pending_snapshots_for_volume(snap.volume_id) >= 5:
-                raise ValueError(f"Volume {snap.volume_id} already has 5 pending snapshots")
+                raise ValueError(f"InvalidSnapshot.NotFound: Snapshot '{snapshot_id}' is in '{snap.state}' state")
+            encrypted = encrypted or snap.encrypted
+            if size_gb is None:
+                size_gb = snap.size_gb
+        if size_gb is None:
+            size_gb = 8
 
-        vol_id = self._next_volume_id()
-        now = _get_timestamp()
+        # Validate volume type parameters
+        self._validate_volume_type_params(volume_type, size_gb, iops, throughput)
 
-        volume = Volume(
+        # Create volume
+        self.config.volume_counter += 1
+        vol_id = _hex_id("vol", self.config.volume_counter)
+        self._tick()
+        now = self._now()
+
+        # Set default IOPS for io1/io2 if not specified
+        if volume_type in ("io1", "io2") and iops is None:
+            iops = max(100, min(size_gb * 50, 64000 if volume_type == "io1" else 256000))
+
+        vol = Volume(
             volume_id=vol_id,
             name=name,
             size_gb=size_gb,
             volume_type=volume_type,
-            iops=iops_value,
+            iops=iops,
             throughput=throughput,
             availability_zone=availability_zone,
-            state="available",
+            state="creating",
             encrypted=encrypted,
             snapshot_id=snapshot_id,
             multi_attach_enabled=(volume_type in ("io1", "io2")),
-            delete_on_termination=False,
-            created_at=now
+            created_at=now,
         )
-        self.config.volumes[vol_id] = volume
+        self.config.volumes[vol_id] = vol
 
-        return volume.model_dump()
+        # Auto-transition to available
+        vol.state = "available"
+
+        self._tick()
+        return vol.model_dump()
 
     @tool
     def delete_volume(self, volume_id: str) -> dict:
-        """Delete a volume.
+        """Deletes a volume.
 
         Args:
             volume_id: Volume to delete.
 
         Returns:
-            Confirmation message.
+            Confirmation dict.
         """
-        vol = self.config.volumes.get(volume_id)
-        if not vol:
-            raise ValueError(f"Volume not found: {volume_id}")
+        vol = self._get_volume(volume_id)
 
+        # G14: Cannot delete if in-use
         if vol.state == "in-use":
-            raise ValueError(f"Cannot delete volume {volume_id}: it is currently in-use. Detach it first.")
-        if vol.state not in ("available", "creating", "error"):
-            raise ValueError(f"Cannot delete volume {volume_id} in state '{vol.state}'")
+            raise ValueError(f"DependencyViolation: Cannot delete volume '{volume_id}' while it is attached to an instance")
 
+        if vol.state == "deleting" or vol.state == "deleted":
+            raise ValueError(f"InvalidVolume.NotFound: Volume '{volume_id}' is already being deleted")
+
+        # G16: Transition any pending snapshots of this volume to error
+        for snap in list(self.config.snapshots.values()):
+            if snap.volume_id == volume_id and snap.state == "pending":
+                snap.state = "error"
+                snap.completed_time = self._now()
+
+        # Transition states
         vol.state = "deleting"
-        self.config.tags = [t for t in self.config.tags 
-                           if not (t.resource_type == "volume" and t.resource_id == volume_id)]
+        self._tick()
         vol.state = "deleted"
         del self.config.volumes[volume_id]
 
-        return {"message": f"Successfully deleted volume {volume_id}"}
+        self._tick()
+        return {"message": f"Successfully deleted volume '{volume_id}'"}
 
     @tool
-    def attach_volume(self, volume_id: str, instance_id: str, device: str = "/dev/sdf") -> dict:
-        """Attach a volume to an instance.
+    def attach_volume(
+        self,
+        volume_id: str,
+        instance_id: str,
+        device: str = "/dev/sdf",
+    ) -> dict:
+        """Attaches a volume to an instance.
 
         Args:
             volume_id: Volume to attach.
-            instance_id: Target instance.
+            instance_id: Instance to attach to.
             device: Block device name.
 
         Returns:
-            The created volume attachment object as a dictionary.
+            The created VolumeAttachment object.
         """
-        vol = self.config.volumes.get(volume_id)
-        if not vol:
-            raise ValueError(f"Volume not found: {volume_id}")
+        vol = self._get_volume(volume_id)
+        inst = self._get_instance(instance_id)
 
-        inst = self.config.instances.get(instance_id)
-        if not inst:
-            raise ValueError(f"Instance not found: {instance_id}")
-
+        # G9: AZ must match
         if vol.availability_zone != inst.availability_zone:
-            raise ValueError(f"Volume is in {vol.availability_zone} but instance is in {inst.availability_zone}. Must be in the same AZ.")
-
-        if vol.state == "in-use" and not vol.multi_attach_enabled:
-            raise ValueError(f"Volume {volume_id} is already in-use and multi-attach is not enabled")
-        if vol.state not in ("available", "in-use"):
-            raise ValueError(f"Volume {volume_id} is in state '{vol.state}', cannot attach")
-
-        if inst.state not in ("running", "stopped"):
-            raise ValueError(f"Instance {instance_id} is in state '{inst.state}'. Must be running or stopped.")
-
-        # Check device name not in use
-        for attach in self.config.volume_attachments.values():
-            if attach.instance_id == instance_id and attach.device == device and attach.state in ("attaching", "attached"):
-                raise ValueError(f"Device {device} is already in use on instance {instance_id}")
-
-        # --- Rubric 12: enforce volume limit per instance type ---
-        instance_type_info = self.config.instance_types.get(inst.instance_type, {})
-        max_volumes = instance_type_info.get("max_volumes", 2)
-        current_attachments = self._count_attachments_for_instance(instance_id)
-        if current_attachments + 1 > max_volumes:
             raise ValueError(
-                f"Instance {instance_id} of type {inst.instance_type} supports at most {max_volumes} total volumes "
-                f"(including root). Currently has {current_attachments} attached."
+                f"InvalidParameterValue: Volume is in AZ '{vol.availability_zone}' "
+                f"but instance is in AZ '{inst.availability_zone}'"
             )
 
-        now = _get_timestamp()
-        attach_id = self._next_attachment_id()
+        # G10: Volume must be available
+        if vol.state != "available":
+            raise ValueError(f"IncorrectVolumeState: Volume '{volume_id}' is in '{vol.state}' state (must be 'available')")
 
+        # G12: Instance must be running or stopped
+        if inst.state not in ("running", "stopped"):
+            raise ValueError(f"IncorrectInstanceState: Instance '{instance_id}' is in '{inst.state}' state (must be 'running' or 'stopped')")
+
+        # G11: Check if volume is already attached
+        existing_attachments = [
+            att for att in self.config.volume_attachments.values()
+            if att.volume_id == volume_id and att.state in ("attaching", "attached")
+        ]
+        if existing_attachments and not vol.multi_attach_enabled:
+            raise ValueError(f"VolumeInUse: Volume '{volume_id}' is already attached to another instance")
+
+        # Check device name not already in use on this instance
+        instance_devices = {
+            att.device for att in self.config.volume_attachments.values()
+            if att.instance_id == instance_id and att.state in ("attaching", "attached")
+        }
+        if device in instance_devices:
+            raise ValueError(f"InvalidParameterValue: Device '{device}' is already in use on instance '{instance_id}'")
+
+        # Create attachment
+        self.config.attachment_counter += 1
+        att_id = _hex_id("att", self.config.attachment_counter)
+        self._tick()
+        now = self._now()
+
+        vol.state = "attaching"
         attachment = VolumeAttachment(
-            attachment_id=attach_id,
+            attachment_id=att_id,
             volume_id=volume_id,
             instance_id=instance_id,
             device=device,
-            state="attached",
+            state="attaching",
             attach_time=now,
-            delete_on_termination=vol.delete_on_termination
+            delete_on_termination=False,
         )
-        self.config.volume_attachments[attach_id] = attachment
+        self.config.volume_attachments[att_id] = attachment
 
+        # Complete transition
         vol.state = "in-use"
+        attachment.state = "attached"
 
+        self._tick()
         return attachment.model_dump()
 
     @tool
-    def detach_volume(self, volume_id: str, instance_id: Optional[str] = None,
-                      force: bool = False) -> dict:
-        """Detach a volume from an instance.
+    def detach_volume(
+        self,
+        volume_id: str,
+        instance_id: Optional[str] = None,
+        force: bool = False,
+    ) -> dict:
+        """Detaches a volume from an instance.
 
         Args:
             volume_id: Volume to detach.
-            instance_id: Specific instance (for multi-attach).
+            instance_id: Specific instance (for multi-attach volumes).
             force: Force detachment.
 
         Returns:
-            Updated volume attachment state.
+            The updated VolumeAttachment object (detached state).
         """
-        vol = self.config.volumes.get(volume_id)
-        if not vol:
-            raise ValueError(f"Volume not found: {volume_id}")
+        vol = self._get_volume(volume_id)
 
-        attachments = []
-        for a in self.config.volume_attachments.values():
-            if a.volume_id == volume_id and a.state in ("attaching", "attached"):
-                if instance_id and a.instance_id != instance_id:
-                    continue
-                attachments.append(a)
+        # Find matching attachment
+        attachments = [
+            att for att in self.config.volume_attachments.values()
+            if att.volume_id == volume_id
+        ]
+
+        if instance_id:
+            attachments = [a for a in attachments if a.instance_id == instance_id]
 
         if not attachments:
-            raise ValueError(f"Volume {volume_id} is not attached to any instance" + 
-                           (f" matching {instance_id}" if instance_id else ""))
+            raise ValueError(f"VolumeNotAttached: Volume '{volume_id}' is not attached")
 
-        for attach in attachments:
-            attach.state = "detaching"
-            attach.state = "detached"
-            self.config.volume_attachments.pop(attach.attachment_id, None)
+        attachment = attachments[0]  # Use first matching attachment
 
-        remaining = self._count_attachments_for_volume(volume_id)
-        if remaining == 0:
-            vol.state = "available"
+        # Transition
+        vol.state = "detaching"
+        attachment.state = "detaching"
+        self._tick()
 
-        return {"message": f"Successfully detached volume {volume_id}"}
+        vol.state = "available"
+        attachment.state = "detached"
+
+        # Remove the attachment record
+        del self.config.volume_attachments[attachment.attachment_id]
+
+        self._tick()
+        return attachment.model_dump()
 
     @tool
-    def describe_volumes(self, volume_ids: Optional[List[str]] = None,
-                         filters: Optional[Dict[str, str]] = None) -> dict:
-        """List volumes with optional filters.
+    def describe_volumes(
+        self,
+        volume_ids: Optional[list] = None,
+        filters: Optional[dict] = None,
+    ) -> list:
+        """Lists volumes with optional filters.
 
         Args:
-            volume_ids: Filter by IDs.
-            filters: Key-value filters.
+            volume_ids: Filter by volume IDs.
+            filters: Key-value filter pairs (e.g., state, availabilityZone, instanceId).
 
         Returns:
-            Dictionary with list of volumes.
+            List of Volume objects.
         """
-        result = list(self.config.volumes.values())
-
-        if volume_ids:
-            result = [v for v in result if v.volume_id in volume_ids]
-
-        if filters:
-            for key, value in filters.items():
-                if key == "state":
-                    result = [v for v in result if v.state == value]
-                elif key in ("availability-zone", "availability_zone"):
-                    result = [v for v in result if v.availability_zone == value]
-                elif key in ("volume-type", "volume_type"):
-                    result = [v for v in result if v.volume_type == value]
-                elif key == "encrypted":
-                    val = value.lower() == "true"
-                    result = [v for v in result if v.encrypted == val]
-                else:
-                    tag_key = key
-                    if key.startswith("tag:"):
-                        tag_key = key[4:]
-                    filtered = []
-                    for vol in result:
-                        tags = self._get_tags_for_resource("volume", vol.volume_id)
-                        if tag_key in tags and tags[tag_key] == value:
-                            filtered.append(vol)
-                    result = filtered
-
-        result_data = []
-        for vol in result:
-            vol_dict = vol.model_dump()
-            attachments = [a.model_dump() for a in self.config.volume_attachments.values()
-                          if a.volume_id == vol.volume_id]
-            vol_dict["attachments"] = attachments
-            result_data.append(vol_dict)
-
-        return {"volumes": result_data}
-
-    # ============================================================
-    # Snapshot Tools
-    # ============================================================
+        result = []
+        for vol in self.config.volumes.values():
+            if volume_ids is not None and vol.volume_id not in volume_ids:
+                continue
+            if filters is not None:
+                match = True
+                for key, val in filters.items():
+                    if key == "state" and vol.state != val:
+                        match = False
+                        break
+                    elif key == "availabilityZone" and vol.availability_zone != val:
+                        match = False
+                        break
+                    elif key == "volumeId" and vol.volume_id != val:
+                        match = False
+                        break
+                    elif key == "instanceId":
+                        # Check if volume is attached to this instance
+                        attached = any(
+                            att.volume_id == vol.volume_id and att.instance_id == val
+                            for att in self.config.volume_attachments.values()
+                        )
+                        if not attached:
+                            match = False
+                            break
+                if not match:
+                    continue
+            result.append(vol.model_dump())
+        result.sort(key=lambda x: x["volume_id"])
+        return result
 
     @tool
-    def create_snapshot(self, volume_id: str, description: str = "", name: str = "") -> dict:
-        """Create a snapshot of a volume.
+    def create_snapshot(
+        self,
+        volume_id: str,
+        description: Optional[str] = None,
+        name: Optional[str] = None,
+    ) -> dict:
+        """Creates a snapshot of a volume.
 
         Args:
             volume_id: Source volume.
-            description: Description.
+            description: Snapshot description.
             name: Name tag.
 
         Returns:
-            The created snapshot object as a dictionary.
+            The created Snapshot object (stays in 'pending' state).
         """
-        vol = self.config.volumes.get(volume_id)
-        if not vol:
-            raise ValueError(f"Volume not found: {volume_id}")
+        vol = self._get_volume(volume_id)
 
-        pending_count = self._count_pending_snapshots_for_volume(volume_id)
-        if pending_count >= 5:
-            raise ValueError(f"Volume {volume_id} already has {pending_count} pending snapshots (max 5)")
+        # G17: Check concurrent snapshot limit (max 5 pending per volume)
+        pending_snapshots = sum(
+            1 for snap in self.config.snapshots.values()
+            if snap.volume_id == volume_id and snap.state == "pending"
+        )
+        if pending_snapshots >= 5:
+            raise ValueError(
+                f"ConcurrentSnapshotLimitExceeded: Volume '{volume_id}' already has {pending_snapshots} pending snapshots"
+            )
 
-        snap_id = self._next_snapshot_id()
-        now = _get_timestamp()
+        # G15: Snapshots allowed even if volume is in-use
 
-        snapshot = Snapshot(
+        self.config.snapshot_counter += 1
+        snap_id = _hex_id("snap", self.config.snapshot_counter)
+        self._tick()
+        now = self._now()
+
+        snap = Snapshot(
             snapshot_id=snap_id,
             name=name,
             volume_id=volume_id,
@@ -1872,196 +2167,242 @@ class CloudInfrastructure:
             description=description,
             encrypted=vol.encrypted,
             start_time=now,
-            completed_time=None
+            completed_time=None,
         )
-        self.config.snapshots[snap_id] = snapshot
+        self.config.snapshots[snap_id] = snap
 
-        # Simulate completion — if source volume still exists
-        if vol.volume_id in self.config.volumes:
-            snapshot.state = "completed"
-            snapshot.completed_time = _get_timestamp()
-        else:
-            snapshot.state = "error"
+        # Do NOT auto-complete — snapshot stays in 'pending' state so that
+        # G16 (error on volume delete) and G17 (concurrent limit) work.
+        # The user can call complete_snapshot to transition it to 'completed'.
 
-        return snapshot.model_dump()
+        self._tick()
+        return snap.model_dump()
+
+    @tool
+    def complete_snapshot(self, snapshot_id: str) -> dict:
+        """Transitions a pending snapshot to 'completed' state.
+
+        Args:
+            snapshot_id: Snapshot to complete.
+
+        Returns:
+            The completed Snapshot object.
+        """
+        snap = self._get_snapshot(snapshot_id)
+        if snap.state != "pending":
+            raise ValueError(f"IncorrectSnapshotState: Snapshot '{snapshot_id}' is in '{snap.state}' state (must be 'pending')")
+        snap.state = "completed"
+        snap.completed_time = self._now()
+        self._tick()
+        return snap.model_dump()
 
     @tool
     def delete_snapshot(self, snapshot_id: str) -> dict:
-        """Delete a snapshot.
+        """Deletes a snapshot.
 
         Args:
             snapshot_id: Snapshot to delete.
 
         Returns:
-            Confirmation message.
+            Confirmation dict.
         """
-        snap = self.config.snapshots.get(snapshot_id)
-        if not snap:
-            raise ValueError(f"Snapshot not found: {snapshot_id}")
-
-        self.config.tags = [t for t in self.config.tags 
-                           if not (t.resource_type == "snapshot" and t.resource_id == snapshot_id)]
+        snap = self._get_snapshot(snapshot_id)
 
         del self.config.snapshots[snapshot_id]
-        return {"message": f"Successfully deleted snapshot {snapshot_id}"}
+        self._tick()
+        return {"message": f"Successfully deleted snapshot '{snapshot_id}'"}
 
     @tool
-    def describe_snapshots(self, snapshot_ids: Optional[List[str]] = None,
-                           filters: Optional[Dict[str, str]] = None) -> dict:
-        """List snapshots with optional filters.
+    def describe_snapshots(
+        self,
+        snapshot_ids: Optional[list] = None,
+        filters: Optional[dict] = None,
+    ) -> list:
+        """Lists snapshots with optional filters.
 
         Args:
-            snapshot_ids: Filter by IDs.
-            filters: Key-value filters.
+            snapshot_ids: Filter by snapshot IDs.
+            filters: Key-value filter pairs (e.g., volumeId, state).
 
         Returns:
-            Dictionary with list of snapshots.
+            List of Snapshot objects.
         """
-        result = list(self.config.snapshots.values())
-
-        if snapshot_ids:
-            result = [s for s in result if s.snapshot_id in snapshot_ids]
-
-        if filters:
-            for key, value in filters.items():
-                if key == "state":
-                    result = [s for s in result if s.state == value]
-                elif key in ("volume-id", "volume_id"):
-                    result = [s for s in result if s.volume_id == value]
-                elif key == "encrypted":
-                    val = value.lower() == "true"
-                    result = [s for s in result if s.encrypted == val]
-                else:
-                    tag_key = key
-                    if key.startswith("tag:"):
-                        tag_key = key[4:]
-                    filtered = []
-                    for snap in result:
-                        tags = self._get_tags_for_resource("snapshot", snap.snapshot_id)
-                        if tag_key in tags and tags[tag_key] == value:
-                            filtered.append(snap)
-                    result = filtered
-
-        return {"snapshots": [s.model_dump() for s in result]}
-
-    # ============================================================
-    # Tag Tools
-    # ============================================================
+        result = []
+        for snap in self.config.snapshots.values():
+            if snapshot_ids is not None and snap.snapshot_id not in snapshot_ids:
+                continue
+            if filters is not None:
+                match = True
+                for key, val in filters.items():
+                    if key == "state" and snap.state != val:
+                        match = False
+                        break
+                    elif key == "volumeId" and snap.volume_id != val:
+                        match = False
+                        break
+                    elif key == "snapshotId" and snap.snapshot_id != val:
+                        match = False
+                        break
+                if not match:
+                    continue
+            result.append(snap.model_dump())
+        result.sort(key=lambda x: x["snapshot_id"])
+        return result
 
     @tool
-    def create_tags(self, resources: List[str], tags: Dict[str, str]) -> dict:
-        """Add or overwrite tags on resources.
+    def modify_instance_attribute(
+        self,
+        instance_id: str,
+        attribute: str,
+        value: dict,
+    ) -> dict:
+        """Modifies an attribute of an instance.
 
         Args:
-            resources: Resource IDs to tag.
-            tags: Key-value pairs (max 50 per resource).
+            instance_id: The instance to modify.
+            attribute: The attribute to modify ('disableApiTermination',
+                       'instanceInitiatedShutdownBehavior', 'securityGroups').
+            value: The new value as a dict with the appropriate key.
+                   For 'disableApiTermination': {"value": True/False}.
+                   For 'instanceInitiatedShutdownBehavior': {"value": "stop"|"terminate"}.
+                   For 'securityGroups': {"groupIds": ["sg-xxx", ...]}.
 
         Returns:
-            Confirmation message.
+            The updated Instance object.
         """
-        if len(tags) > 50:
-            raise ValueError("Cannot add more than 50 tags per resource")
+        inst = self._get_instance(instance_id)
+
+        if attribute == "disableApiTermination":
+            val = value.get("value")
+            if val is None:
+                raise ValueError("InvalidParameterValue: 'value' key required")
+            inst.disable_api_termination = bool(val)
+
+        elif attribute == "instanceInitiatedShutdownBehavior":
+            val = value.get("value")
+            if val not in ("stop", "terminate"):
+                raise ValueError("InvalidParameterValue: Must be 'stop' or 'terminate'")
+            inst.instance_initiated_shutdown_behavior = val
+
+        elif attribute == "securityGroups":
+            group_ids = value.get("groupIds", [])
+            if len(group_ids) > 5:
+                raise ValueError("InvalidParameterValue: Maximum 5 security groups per instance")
+            # Validate each SG exists and belongs to same VPC
+            for sg_id in group_ids:
+                sg = self.config.security_groups.get(sg_id)
+                if sg is None:
+                    raise ValueError(f"InvalidGroup.NotFound: Security group '{sg_id}' not found")
+                if sg.vpc_id != inst.vpc_id:
+                    raise ValueError(
+                        f"InvalidGroup.NotFound: Security group '{sg_id}' does not belong "
+                        f"to VPC '{inst.vpc_id}'"
+                    )
+            inst.security_group_ids = list(group_ids)
+
+        else:
+            raise ValueError(f"InvalidParameterValue: Unknown attribute '{attribute}'")
+
+        self._tick()
+        return inst.model_dump()
+
+    @tool
+    def create_tags(self, resources: list, tags: dict) -> dict:
+        """Adds or overwrites tags on resources.
+
+        Args:
+            resources: List of resource IDs (mixed types allowed).
+            tags: Key-value pairs to set.
+
+        Returns:
+            Confirmation dict.
+        """
+        # Validate all resources exist
+        for resource_id in resources:
+            if not self._resource_exists(resource_id):
+                raise ValueError(f"InvalidResource.NotFound: Resource '{resource_id}' not found")
 
         for resource_id in resources:
-            found = False
-            for res_type, res_dict in [
-                ("vpc", self.config.vpcs),
-                ("subnet", self.config.subnets),
-                ("security-group", self.config.security_groups),
-                ("instance", self.config.instances),
-                ("volume", self.config.volumes),
-                ("snapshot", self.config.snapshots),
-            ]:
-                if resource_id in res_dict:
-                    found = True
-                    break
-            if not found:
-                raise ValueError(f"Resource not found: {resource_id}")
+            rtype = self._resource_type_from_id(resource_id)
+            if rtype is None:
+                continue
 
-        applied_count = 0
-        for resource_id in resources:
-            resource_type = "unknown"
-            if resource_id.startswith("vpc-"):
-                resource_type = "vpc"
-            elif resource_id.startswith("subnet-"):
-                resource_type = "subnet"
-            elif resource_id.startswith("sg-"):
-                resource_type = "security-group"
-            elif resource_id.startswith("i-"):
-                resource_type = "instance"
-            elif resource_id.startswith("vol-"):
-                resource_type = "volume"
-            elif resource_id.startswith("snap-"):
-                resource_type = "snapshot"
+            # G32: Check tag limit per resource
+            current_count = self._count_tags_for_resource(rtype, resource_id)
+            new_keys = [k for k in tags.keys() if k not in self._tags_for_resource(rtype, resource_id)]
+            if current_count + len(new_keys) > 50:
+                raise ValueError(
+                    f"TagLimitExceeded: Resource '{resource_id}' would exceed the maximum of 50 tags"
+                )
 
-            # Remove existing tags with same keys
-            self.config.tags = [t for t in self.config.tags 
-                               if not (t.resource_id == resource_id and t.key in tags)]
-
+            # Apply tags
             for key, value in tags.items():
                 if len(key) > 128:
-                    raise ValueError(f"Tag key '{key}' exceeds 128 characters")
+                    raise ValueError(f"InvalidParameterValue: Tag key '{key}' exceeds 128 characters")
                 if len(value) > 256:
-                    raise ValueError(f"Tag value for '{key}' exceeds 256 characters")
-                
-                tag = Tag(
-                    resource_type=resource_type,
-                    resource_id=resource_id,
-                    key=key,
-                    value=value
-                )
-                self.config.tags.append(tag)
-                applied_count += 1
+                    raise ValueError(f"InvalidParameterValue: Tag value exceeds 256 characters")
+                self._tag_resource(rtype, resource_id, key, value)
 
-            resource_tags = [t for t in self.config.tags if t.resource_id == resource_id]
-            if len(resource_tags) > 50:
-                raise ValueError(f"Resource {resource_id} would exceed 50 tags. Remove some tags first.")
-
-        return {"message": f"Successfully applied {applied_count} tag(s)"}
+        self._tick()
+        return {"message": f"Tags applied to {len(resources)} resource(s)"}
 
     @tool
-    def delete_tags(self, resources: List[str], keys: List[str]) -> dict:
-        """Delete tags from resources.
+    def delete_tags(self, resources: list, keys: list) -> dict:
+        """Deletes tags from resources.
 
         Args:
-            resources: Resource IDs.
+            resources: List of resource IDs.
             keys: Tag keys to delete.
 
         Returns:
-            Confirmation message.
+            Confirmation dict.
         """
-        before = len(self.config.tags)
-        self.config.tags = [t for t in self.config.tags 
-                           if not (t.resource_id in resources and t.key in keys)]
-        removed = before - len(self.config.tags)
-        return {"message": f"Successfully removed {removed} tag(s)"}
+        for resource_id in resources:
+            if not self._resource_exists(resource_id):
+                raise ValueError(f"InvalidResource.NotFound: Resource '{resource_id}' not found")
+
+            rtype = self._resource_type_from_id(resource_id)
+            if rtype is None:
+                continue
+
+            for key in keys:
+                self._delete_tag(rtype, resource_id, key)
+
+        self._tick()
+        return {"message": f"Tags deleted from {len(resources)} resource(s)"}
 
     @tool
-    def describe_tags(self, filters: Optional[Dict[str, str]] = None) -> dict:
-        """List tags with filters.
+    def describe_tags(self, filters: Optional[dict] = None) -> list:
+        """Lists tags with optional filters.
 
         Args:
-            filters: Key-value filters.
+            filters: Key-value filter pairs (e.g., resourceId, key, value).
 
         Returns:
-            Dictionary with list of tags.
+            List of Tag objects.
         """
-        result = list(self.config.tags)
-
-        if filters:
-            for key, value in filters.items():
-                if key in ("resource-id", "resource_id"):
-                    result = [t for t in result if t.resource_id == value]
-                elif key in ("resource-type", "resource_type"):
-                    result = [t for t in result if t.resource_type == value]
-                elif key == "key":
-                    result = [t for t in result if t.key == value]
-                elif key == "value":
-                    result = [t for t in result if t.value == value]
-                else:
-                    result = [t for t in result if t.key == key and t.value == value]
-
-        return {"tags": [t.model_dump() for t in result]}
+        result = []
+        for tag in self.config.tags:
+            if filters is not None:
+                match = True
+                for key, val in filters.items():
+                    if key == "resourceId" and tag.resource_id != val:
+                        match = False
+                        break
+                    elif key == "key" and tag.key != val:
+                        match = False
+                        break
+                    elif key == "value" and tag.value != val:
+                        match = False
+                        break
+                    elif key == "resourceType" and tag.resource_type != val:
+                        match = False
+                        break
+                if not match:
+                    continue
+            result.append(tag.model_dump())
+        result.sort(key=lambda x: (x["resource_type"], x["resource_id"], x["key"]))
+        return result
 
 
 TOOL_CLASS = CloudInfrastructure

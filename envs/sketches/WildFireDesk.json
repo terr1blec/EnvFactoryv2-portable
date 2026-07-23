@@ -1,6 +1,6 @@
 {
   "name": "WildFireDesk",
-  "description": "A wildland fire ecosystem management simulation where the agent manages a 5-zone forest landscape across seasonal cycles. Hidden fuel thresholds, cascade dynamics, and ecological feedback loops must be inferred through cycles of treatment and observation. The objective is to sustain a Healthy Forest Index > 0.6 for 3 consecutive years without any catastrophic fire event.",
+  "description": "A wildland fire ecosystem management simulation where the agent manages a 5-zone landscape across seasonal cycles, performing prescribed burns, thinning, and suppression while navigating hidden fuel thresholds, cascade dynamics, and ecological feedback loops. The objective is to achieve a Healthy Forest Index > 0.6 for 3 consecutive years without catastrophic fire.",
   "domain": "environment",
   "entities": [
     {
@@ -9,27 +9,27 @@
         {
           "name": "current_season",
           "type": "integer",
-          "description": "0=Spring, 1=Summer, 2=Fall, 3=Winter. Incremented by advance_season. Cycles every 4."
+          "description": "0=Spring, 1=Summer, 2=Fall, 3=Winter. Incremented by advance_season, wraps every 4."
         },
         {
           "name": "current_year",
           "type": "integer",
-          "description": "Year counter; increments when season wraps from 3 to 0."
+          "description": "Year counter, increments when season wraps from 3 to 0."
         },
         {
           "name": "is_active",
           "type": "boolean",
-          "description": "True while episode is ongoing; set false on win (declare_stable) or when call limit (250) is exceeded."
+          "description": "True while episode is active; set false on win or call limit reached."
         },
         {
           "name": "total_calls",
           "type": "integer",
-          "description": "Total tool calls made since episode start."
+          "description": "Total tool calls made so far."
         },
         {
           "name": "budget",
           "type": "integer",
-          "description": "Annual budget units. Reset to 120 at start of each year (season 0). Spent by prescribe_burn (25), thin (15/20), suppress (20+floor(intensity*30)), order_soil_sample (5). When reaches 0 mid-year, further operations are refused."
+          "description": "Annual budget units, reset to 120 at start of each year (season 0). Spent by operations; if reaches 0 mid-year, further operations are refused."
         },
         {
           "name": "budget_spent_this_year",
@@ -39,27 +39,27 @@
         {
           "name": "healthy_forest_index",
           "type": "float",
-          "description": "Composite index (0.0–1.0) computed each year-end from biodiversity, fuel load safety margin, and absence of catastrophic fire."
+          "description": "Composite (0.0–1.0) computed each year-end from fuel danger, biodiversity, and absence of catastrophic fire."
         },
         {
           "name": "consecutive_healthy_years",
           "type": "integer",
-          "description": "Number of consecutive years ending with healthy_forest_index ≥ 0.6. Winning requires ≥ 3."
+          "description": "Count of years ending with healthy_forest_index ≥ 0.6. Winning requires ≥ 3."
         },
         {
           "name": "catastrophic_fire_occurred",
           "type": "boolean",
-          "description": "Set true if any zone had crown fire severity ≥ 0.9 in the current year; reset at year end."
+          "description": "Set true if any zone experienced crown fire severity ≥ 0.9 in the current year. Resets at year end."
         },
         {
           "name": "last_event_log",
-          "type": "list[string]",
-          "description": "Key events from the last season, e.g. 'zone_03: low-intensity surface fire'."
+          "type": "list",
+          "description": "List of event strings from the most recent season advance (e.g., ignitions, fire spread, stage changes)."
         },
         {
           "name": "hidden_weather_pattern",
           "type": "string",
-          "description": "Per-episode random assignment: 'dry' (70%) or 'wet' (30%). Controls natural ignition probability, burn escape risk, and suppression success. Not directly observable; must be inferred from ignition frequency and fire spread patterns."
+          "description": "Randomly assigned per episode: 'dry' (70%) or 'wet' (30%). Controls natural ignition probability and burn escape/suppression penalties. Not directly observable."
         }
       ]
     },
@@ -69,57 +69,57 @@
         {
           "name": "zone_id",
           "type": "string",
-          "description": "Unique identifier: 'zone_01' through 'zone_05'."
+          "description": "One of: 'zone_01' through 'zone_05'."
         },
         {
           "name": "successional_stage",
           "type": "string",
-          "description": "One of 'grassland', 'shrubland', 'young_forest', 'mature_forest'. Transitions based on time since fire and post-fire regeneration. Readable by survey_zone."
+          "description": "One of: 'grassland', 'shrubland', 'young_forest', 'mature_forest'. Transitions based on time since fire and seed bank viability."
         },
         {
           "name": "surface_fuel_load",
           "type": "float",
-          "description": "Mass of litter, duff, coarse woody debris on forest floor (0.0–3.0). Hidden: not directly observable; only qualitative category via survey_zone. Increases each season at a non-linear rate depending on stage and time since fire."
+          "description": "Mass of litter and dead wood (0.0–3.0). Hidden: not directly observable; only qualitative reports via survey_zone. Increases each season."
         },
         {
           "name": "ladder_fuel_density",
           "type": "float",
-          "description": "Vertical fuel continuity from understory brush and saplings (0.0–2.0). Hidden: not directly observable; only qualitative category via survey_zone. Increases each unburned season."
+          "description": "Vertical fuel continuity from understory brush and saplings (0.0–2.0). Hidden: only qualitative. Critical for crown fire threshold."
         },
         {
           "name": "canopy_bulk_density",
           "type": "float",
-          "description": "Crown fuel mass per unit volume (0.0–1.5). Hidden: only qualitative category via survey_zone. Reduced by thinning and crown fire."
+          "description": "Crown fuel mass per volume (0.0–1.5). Hidden: only qualitative."
         },
         {
           "name": "canopy_base_height",
           "type": "float",
-          "description": "Height from ground to lowest live branches in meters (1.0–8.0). Hidden: only qualitative category via survey_zone. Increases with ladder fuel thinning, decreases as ladder fuels grow up."
+          "description": "Height from ground to lowest live branches (1.0–8.0m). Hidden: only qualitative. Decreases as ladder fuels grow; increases with ladder thinning."
         },
         {
           "name": "serotinous_seedbank",
           "type": "float",
-          "description": "Viability of fire-dependent seeds in soil/cone bank (0.0–1.0). Partially observable: only qualitative category (low/moderate/high) via order_soil_sample after a fire event or as a trend."
+          "description": "Viability of fire-dependent seeds (0.0–1.0). Hidden: only qualitative via order_soil_sample. Increases after low/moderate severity fire; decays over time without fire."
         },
         {
           "name": "time_since_fire",
           "type": "integer",
-          "description": "Number of seasons since this zone last burned at any severity. Incremented each season; reset to 0 after any fire. Readable by survey_zone."
+          "description": "Number of seasons since this zone last experienced any fire (any severity). Incremented each season; reset to 0 after any fire."
         },
         {
           "name": "burn_severity_last_fire",
           "type": "float",
-          "description": "Severity of the most recent fire (0.0 = no fire; 0.1–0.39 low surface; 0.4–0.69 moderate surface; 0.7–0.89 high/partial crown; 0.9–1.0 catastrophic crown). Set when fire occurs. Readable by survey_zone."
+          "description": "Severity of the most recent fire (0.0 = no fire, 0.1–0.39 low surface, 0.4–0.69 moderate surface, 0.7–0.89 high surface/partial crown, 0.9–1.0 catastrophic crown fire)."
         },
         {
           "name": "has_active_fire",
           "type": "boolean",
-          "description": "True if a wildfire is currently burning in this zone (from natural ignition or escaped burn). Readable by survey_zone."
+          "description": "True if a wildfire is currently burning in this zone (from natural ignition or escaped prescribed burn)."
         },
         {
           "name": "fire_intensity",
           "type": "float",
-          "description": "Current intensity of active fire (0.0–1.0). Only meaningful if has_active_fire. Readable by survey_zone."
+          "description": "If has_active_fire, current intensity (0.0–1.0). Grows each season the fire remains uncontained."
         }
       ]
     }
@@ -127,96 +127,96 @@
   "tools": [
     {
       "name": "survey_zone",
-      "description": "Returns observable data about a specific zone: successional_stage, time_since_fire, burn_severity_last_fire, has_active_fire, fire_intensity (if active), and a qualitative fuel report (e.g., 'surface fuel: moderate', 'ladder fuel: sparse', 'canopy: dense') using fuzzy thresholds (low<0.3, moderate 0.3–0.6, high>0.6). Does not reveal exact numeric fuel values. On invalid zone_id returns 'Unknown zone.'",
+      "description": "Returns observable data about the specified zone: successional_stage, time_since_fire, burn_severity_last_fire, has_active_fire, fire_intensity (if active), and a qualitative fuel report (e.g., 'surface fuel: moderate', 'ladder fuel: sparse', 'canopy: dense'). The qualitative report uses fuzzy thresholds (low < 0.3, moderate 0.3–0.6, high > 0.6) but never reveals exact numeric values. If zone_id is invalid, returns 'Unknown zone.'",
       "parameters": [
         {
           "name": "zone_id",
           "type": "string",
-          "description": "Identifier of the zone to survey (e.g., 'zone_01').",
+          "description": "Zone identifier, e.g., 'zone_01'.",
           "default": null
         }
       ]
     },
     {
       "name": "survey_landscape",
-      "description": "Returns a summary of all zones: each zone's successional_stage, time_since_fire, has_active_fire, and whether any zone had catastrophic fire this year. Also returns current_season, current_year, budget, healthy_forest_index (if any year has completed), and consecutive_healthy_years.",
+      "description": "Returns a summary of all zones: each zone's successional_stage, time_since_fire, has_active_fire, and whether any zone had catastrophic fire this year. Also returns current_season, current_year, budget, healthy_forest_index (if any year has completed), and consecutive_healthy_years. No parameters.",
       "parameters": []
     },
     {
       "name": "prescribe_burn",
-      "description": "Attempts a controlled burn in the specified zone. Only succeeds in Spring or Fall (seasons 0 and 2); otherwise returns 'Burn refused — conditions unsuitable. Prescribed burns require Spring or Fall conditions.' The hidden weather pattern affects escape risk: if 'dry' and Fall, 30% escape chance; if 'dry' and Spring, 10%; if 'wet', 0% escape chance. Escape leads to active wildfire. Even without explicit escape, the actual fire severity may exceed the target if fuel loads are high: severity = target_intensity * (1 + surface_fuel_load*0.2 + ladder_fuel_density*0.3). If actual severity > 0.7, the burn is reported as escaped high severity. On success (non-escaped): reduces surface_fuel_load by 60%, ladder_fuel_density by 40%, increases canopy_base_height slightly, resets time_since_fire to 0, increases serotinous_seedbank by 0.1 (capped at 1.0). Costs 25 budget. On failure due to budget: 'BUDGET EXHAUSTED.' On failure due to active fire: 'Cannot burn — wildfire already active.'",
+      "description": "Attempts a controlled burn in the specified zone. Only succeeds in Spring (season 0) or Fall (season 2); any other season returns 'Burn refused — conditions unsuitable. Prescribed burns require Spring or Fall conditions.' Hidden: If the hidden weather pattern is 'dry', Fall burns have a 30% escape chance, Spring burns 10%; if 'wet', 0% escape. Escape sets has_active_fire=true, fire_intensity starts at 0.5. Additionally, if the computed actual severity (target_intensity * (1 + surface_fuel_load*0.2 + ladder_fuel_density*0.3)) exceeds 0.7, the burn is classified as 'escaped — high severity' even without escape roll. On success: reduces surface_fuel_load by 60%, ladder_fuel_density by 40%, increases canopy_base_height slightly, resets time_since_fire to 0, increases serotinous_seedbank by 0.1 (capped at 1.0), costs 25 budget. On escape: wildfire becomes active, returns 'PRESCRIBED BURN ESCAPED — wildfire now active in [zone].' Cost is still 25. Fails if zone has active_fire or budget < 25.",
       "parameters": [
         {
           "name": "zone_id",
           "type": "string",
-          "description": "Zone to burn.",
+          "description": "Zone identifier.",
           "default": null
         },
         {
           "name": "intensity",
           "type": "string",
-          "description": "Target intensity: 'low' or 'moderate'.",
+          "description": "Target burn intensity: 'low' or 'moderate'. Default 'low'.",
           "default": "low"
         }
       ]
     },
     {
       "name": "thin",
-      "description": "Mechanical fuel treatment. target='ladder': reduces ladder_fuel_density by 50% (floor at 0.05), increases canopy_base_height by 0.5m, costs 15, adds 0.05 to surface_fuel_load (slash). target='surface': reduces surface_fuel_load by 40% (floor at 0.05), costs 15, no slash addition. target='crown': reduces canopy_bulk_density by 30%, costs 20, adds 0.1 to surface_fuel_load (slash), decreases serotinous_seedbank by 0.02. Each returns a qualitative confirmation. If budget insufficient: 'BUDGET EXHAUSTED.' If zone has active fire: 'Cannot thin — wildfire active.' On any target, the operation cannot be performed while budget is exhausted.",
+      "description": "Mechanical fuel treatment. Target options: 'ladder' (removes understory/saplings), 'surface' (rakes surface fuels), 'crown' (selectively thins canopy). Effects: ladder reduces ladder_fuel_density by 50% (floor 0.05), increases canopy_base_height by 0.5m, costs 15 budget, adds +0.05 to surface_fuel_load (slash). surface reduces surface_fuel_load by 40% (floor 0.05), costs 15 budget. crown reduces canopy_bulk_density by 30%, costs 20 budget, reduces serotinous_seedbank by 0.02, adds +0.1 to surface_fuel_load. All return qualitative confirmation. Fails if budget insufficient or zone has active_fire.",
       "parameters": [
         {
           "name": "zone_id",
           "type": "string",
-          "description": "Zone to thin.",
+          "description": "Zone identifier.",
           "default": null
         },
         {
           "name": "target",
           "type": "string",
-          "description": "What to remove: 'ladder', 'surface', or 'crown'.",
+          "description": "One of 'ladder', 'surface', 'crown'. Default 'ladder'.",
           "default": "ladder"
         }
       ]
     },
     {
       "name": "suppress",
-      "description": "Attempts to extinguish an active wildfire in the zone. Cost = 20 + floor(fire_intensity * 30) budget units. Success probability = 1.0 - (fire_intensity * 0.5). If hidden weather is 'dry' AND current season is Summer, success probability is further reduced by 20%. On success: sets has_active_fire=false, fire_intensity=0, records burn_severity_last_fire from pre-suppression intensity, but does NOT reduce fuel loads (the suppression paradox). On failure: fire_intensity increases by 0.1, returns 'Suppression failed — fire intensifying.' On budget insufficient: 'BUDGET EXHAUSTED.' On no active fire: 'No active fire in this zone.'",
+      "description": "Attempts to extinguish an active wildfire in the zone. Cost = 20 + floor(fire_intensity * 30) budget units. Success probability = 1.0 - (fire_intensity * 0.5), further reduced by 20% if hidden weather is 'dry' and season is Summer. On success: sets has_active_fire=false, fire_intensity=0, records burn_severity_last_fire from the fire_intensity before suppression (higher intensity = higher recorded severity). On failure: fire_intensity increases by 0.1, returns 'Suppression failed — fire intensifying.' Fails if no active fire or budget insufficient. Note: Successful suppression does NOT reduce fuel loads; the fuel remains on landscape (the suppression paradox).",
       "parameters": [
         {
           "name": "zone_id",
           "type": "string",
-          "description": "Zone with active fire.",
+          "description": "Zone identifier.",
           "default": null
         }
       ]
     },
     {
       "name": "advance_season",
-      "description": "Advances time by the specified number of seasons (1–4). For each season: increments current_season (wrapping every 4; increments current_year, resets budget and budget_spent_this_year when wrapping from 3→0). Performs fuel accumulation for each zone without active fire: increase surface_fuel_load and ladder_fuel_density using base_rate * time_since_fire_multiplier * stage_multiplier. Checks natural ignition in Summer (season=1): base 10% chance, doubled if hidden_weather='dry'; selects a random zone; ignites if surface_fuel_load>0.5 and ladder_fuel_density>0.3. Propagates existing fires: increases fire_intensity by (0.1 + ladder_fuel_density*0.15 + dry+Summer bonus). If intensity ≥ 0.7, chance to spread to adjacent zone (zone_N to zone_{N+1}, with wrap). Handles ecological succession, serotiny decay, post-fire regeneration. At year-end (wrap to Spring), computes healthy_forest_index and updates consecutive_healthy_years. Returns dict with new current_season, current_year, list of events (ignitions, spreads, escapes, stage changes, budget info at year start), and healthy_forest_index if year-end. On invalid count: returns error.",
+      "description": "Advances time by count seasons (1–4). For each season: increments current_season (wrapping every 4; on wrap increment current_year, reset budget and budget_spent_this_year). For each zone without active fire, surface_fuel_load and ladder_fuel_density increase at rates depending on time_since_fire and successional stage. In Summer (season 1), natural ignition check: 10% base (20% if hidden_weather='dry'); if fuel thresholds met (surface > 0.5 and ladder > 0.3), zone gets active fire with intensity = 0.3 + surface*0.1. Active fires grow in intensity based on ladder_fuel_density and weather. If intensity >= 0.7, fire may spread to adjacent zone (zone_N to zone_{N+1} with wrap). Ecological succession: zones with time_since_fire > thresholds may advance stage. Serotiny decays over time. Post-fire regeneration: moderate severity fire increases seed bank. Year-end (season 3→0): compute healthy_forest_index from average fuel danger, biodiversity score, and catastrophic fire flag. Returns dict with new season/year, list of events, and healthy_forest_index if year-end.",
       "parameters": [
         {
           "name": "count",
           "type": "integer",
-          "description": "Number of seasons to advance (1–4).",
+          "description": "Number of seasons to advance (1–4). Default 1.",
           "default": 1
         }
       ]
     },
     {
       "name": "order_soil_sample",
-      "description": "Returns a laboratory analysis of soil nutrients and seed bank viability for a zone. Reports qualitative levels: 'Seed bank: low/ moderate/ high', 'Soil nitrogen: low/ moderate/ high'. Also returns a cryptic ecological note (e.g., 'Pine cones observed: mostly closed' if serotinous_seedbank>0.5 and time_since_fire>10). Costs 5 budget. On budget insufficient: returns 'BUDGET EXHAUSTED.'",
+      "description": "Returns laboratory analysis for a zone: qualitative seed bank ('low/moderate/high'), soil nitrogen ('low/moderate/high'), and a cryptic ecological note (e.g., 'Pine cones observed: mostly closed' if seed bank > 0.5 and time_since_fire > 10). Costs 5 budget. Fails if budget insufficient.",
       "parameters": [
         {
           "name": "zone_id",
           "type": "string",
-          "description": "Zone to sample.",
+          "description": "Zone identifier.",
           "default": null
         }
       ]
     },
     {
       "name": "declare_stable",
-      "description": "Attempts to win the episode. Checks if consecutive_healthy_years >= 3. If yes: sets is_active=false, returns 'SUCCESS — Forest ecosystem stable for 3 consecutive years.' If no: returns 'Not yet — healthy_forest_index must remain ≥ 0.6 for 3 consecutive years. Current streak: [N].'",
+      "description": "Attempts to win the episode. Precondition: consecutive_healthy_years >= 3. On success: sets is_active=false, returns 'SUCCESS — Forest ecosystem stable for 3 consecutive years.' On failure: returns 'Not yet — healthy_forest_index must remain ≥ 0.6 for 3 consecutive years. Current streak: [N].'",
       "parameters": []
     }
   ]

@@ -1,0 +1,416 @@
+{
+  "name": "MineralVein",
+  "description": "A mining and mineral processing simulation where the assistant must discover hidden ore zones through exploration drilling, then optimize extraction and processing under budget and environmental constraints. Success is achieved when, by period 24, cumulative net profit is positive and regulatory status is not 'shutdown'.",
+  "domain": "resource",
+  "entities": [
+    {
+      "name": "Mine",
+      "fields": [
+        {
+          "name": "phase",
+          "type": "string",
+          "description": "Either 'exploration' or 'operations'; gates which tools are available."
+        },
+        {
+          "name": "period",
+          "type": "integer",
+          "description": "Current month (1-24). Advances only via advance_period."
+        },
+        {
+          "name": "exploration_budget",
+          "type": "float",
+          "description": "Remaining budget in kUSD for drilling and analysis; depleted by drill_borehole and analyze_core_sample; not replenished."
+        },
+        {
+          "name": "operating_budget",
+          "type": "float",
+          "description": "Budget for the current period in kUSD, reset to 1000 at each period start (less if fined). Must cover mining, processing, maintenance, and environmental treatment costs."
+        },
+        {
+          "name": "total_revenue",
+          "type": "float",
+          "description": "Cumulative revenue from concentrate sales."
+        },
+        {
+          "name": "total_cost",
+          "type": "float",
+          "description": "Cumulative operating costs."
+        },
+        {
+          "name": "environmental_score",
+          "type": "float",
+          "description": "Composite environmental health (0-100). Starts at 100. Drops due to tailings chemistry. Stays below 30 for three consecutive periods escalates regulatory_status."
+        },
+        {
+          "name": "regulatory_status",
+          "type": "string",
+          "description": "'compliant', 'warning', 'fined', or 'shutdown'. Shutdown blocks all processing and sets operating_budget to 0."
+        },
+        {
+          "name": "cutoff_grade",
+          "type": "float",
+          "description": "Current cut-off grade (%Cu) for distinguishing ore from waste. Can be set via set_cutoff_grade."
+        }
+      ]
+    },
+    {
+      "name": "OreBody",
+      "fields": [
+        {
+          "name": "zone_count",
+          "type": "integer",
+          "description": "Always 3. The zones (Z-A, Z-B, Z-C) have hidden center, radius, depth, grade, hardness, and mineral_type."
+        }
+      ]
+    },
+    {
+      "name": "DrillHole",
+      "fields": [
+        {
+          "name": "hole_id",
+          "type": "string",
+          "description": "Unique identifier (e.g., 'DH-001')."
+        },
+        {
+          "name": "x",
+          "type": "integer",
+          "description": "Grid column (0-9)."
+        },
+        {
+          "name": "y",
+          "type": "integer",
+          "description": "Grid row (0-9)."
+        },
+        {
+          "name": "depth",
+          "type": "integer",
+          "description": "Maximum bench reached (1-5)."
+        },
+        {
+          "name": "total_cost",
+          "type": "float",
+          "description": "Cost incurred to drill this hole."
+        },
+        {
+          "name": "intercepts",
+          "type": "list",
+          "description": "List of intercept dicts: each has from_bench, to_bench, grade (with ±5% hidden error), zone_hint (null or textual description)."
+        }
+      ]
+    },
+    {
+      "name": "Pit",
+      "fields": [
+        {
+          "name": "benches_mined",
+          "type": "integer",
+          "description": "Number of benches already mined out (0-5)."
+        },
+        {
+          "name": "available_ore",
+          "type": "dict",
+          "description": "Maps bench number to {tonnes, avg_grade, zone_mix}. Only visible after benched mined."
+        },
+        {
+          "name": "waste_tonnes_remaining",
+          "type": "dict",
+          "description": "Maps bench number to waste tonnes to strip before ore."
+        }
+      ]
+    },
+    {
+      "name": "ProcessingPlant",
+      "fields": [
+        {
+          "name": "crusher_wear",
+          "type": "float",
+          "description": "0 (new) to 1 (worn out). Increases with processed tonnage and hidden hardness multiplier."
+        },
+        {
+          "name": "mill_wear",
+          "type": "float",
+          "description": "0 (new) to 1 (worn out). Increases with processed tonnage and hidden hardness multiplier."
+        },
+        {
+          "name": "is_operational",
+          "type": "boolean",
+          "description": "False during maintenance or breakdown."
+        },
+        {
+          "name": "grind_size_setting",
+          "type": "integer",
+          "description": "Target P80 grind size in microns (50-200)."
+        },
+        {
+          "name": "collector_dosage",
+          "type": "float",
+          "description": "Grams per tonne (10-100)."
+        },
+        {
+          "name": "frother_dosage",
+          "type": "float",
+          "description": "Grams per tonne (5-30)."
+        },
+        {
+          "name": "ph_modifier",
+          "type": "float",
+          "description": "kg/t lime (0-50)."
+        }
+      ]
+    },
+    {
+      "name": "TailingsPond",
+      "fields": [
+        {
+          "name": "total_tailings_tonnes",
+          "type": "float",
+          "description": "Cumulative tailings deposited."
+        },
+        {
+          "name": "sulfide_content",
+          "type": "float",
+          "description": "Fraction of tailings that are sulfide minerals (0-1)."
+        },
+        {
+          "name": "water_quality_pH",
+          "type": "float",
+          "description": "pH of pond water (2.0-8.0)."
+        },
+        {
+          "name": "heavy_metal_concentration",
+          "type": "float",
+          "description": "ppb dissolved metals."
+        },
+        {
+          "name": "seepage_rate",
+          "type": "float",
+          "description": "Fraction of pond volume seeping to groundwater per period (0-0.05)."
+        },
+        {
+          "name": "lining_integrity",
+          "type": "float",
+          "description": "1=intact, degrades over time."
+        }
+      ]
+    },
+    {
+      "name": "ConcentrateInventory",
+      "fields": [
+        {
+          "name": "stockpiled_tonnes",
+          "type": "float",
+          "description": "Tonnes of concentrate awaiting sale."
+        },
+        {
+          "name": "stockpiled_grade",
+          "type": "float",
+          "description": "Average %Cu of stockpiled concentrate."
+        }
+      ]
+    },
+    {
+      "name": "Market",
+      "fields": [
+        {
+          "name": "copper_price",
+          "type": "float",
+          "description": "USD per pound of copper (2.00-5.00)."
+        },
+        {
+          "name": "tc_charge",
+          "type": "float",
+          "description": "Treatment charge in USD per dry metric tonne of concentrate."
+        },
+        {
+          "name": "rc_charge",
+          "type": "float",
+          "description": "Refining charge in cents per pound of copper."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "get_exploration_status",
+      "description": "Returns exploration budget remaining, list of all drill holes with intercept summaries, and a grid map showing which cells have been drilled. No side effects. No cost.",
+      "parameters": []
+    },
+    {
+      "name": "drill_borehole",
+      "description": "Drills a borehole at grid coordinates (x, y) to specified target_depth. Costs 50 + 20*target_depth kUSD. If insufficient budget, returns error and unchanged state. If cell already drilled, returns error. Otherwise returns hole_id, intercepts (each with from_bench, to_bench, grade with ±5% random error, zone_hint), and total_cost. Depth drilled may be reduced if budget insufficient to reach target_depth, returning partial intercepts.",
+      "parameters": [
+        {
+          "name": "x",
+          "type": "integer",
+          "description": "Grid column (0-9).",
+          "default": null
+        },
+        {
+          "name": "y",
+          "type": "integer",
+          "description": "Grid row (0-9).",
+          "default": null
+        },
+        {
+          "name": "target_depth",
+          "type": "integer",
+          "description": "Maximum bench to drill (1-5).",
+          "default": 3
+        }
+      ]
+    },
+    {
+      "name": "analyze_core_sample",
+      "description": "Performs mineralogical analysis on core from a completed drill hole at a specific bench. Costs 10 kUSD. Returns detailed mineralogy description, grain size estimate, liberation estimate. Fails if hole_id not found or bench not intercepted.",
+      "parameters": [
+        {
+          "name": "hole_id",
+          "type": "string",
+          "description": "ID of an existing drill hole.",
+          "default": null
+        },
+        {
+          "name": "bench",
+          "type": "integer",
+          "description": "Bench number to analyze (1-5).",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "compile_resource_model",
+      "description": "Aggregates all drill data into a 3D block model. Always succeeds if at least one drill hole exists. Costs 20 kUSD. Returns estimated tonnes by bench, grade by bench, mineral type distribution by bench, confidence levels (high/medium/low per zone). With fewer than 15 holes spaced across grid, confidence is low and estimates may be inaccurate. With >=3 holes, always usable.",
+      "parameters": []
+    },
+    {
+      "name": "advance_to_operations",
+      "description": "Transitions from exploration to operations phase. Requires at least 3 drill holes completed; otherwise returns error. Resets exploration budget into reserve fund (not used further). Sets phase='operations', period=1. Returns confirmation with best available resource model.",
+      "parameters": []
+    },
+    {
+      "name": "get_operations_status",
+      "description": "Returns current period, operating budget remaining, pit status, processing plant status (crusher/mill wear, operational state), tailings pond state, concentrate inventory, market prices, environmental score, and regulatory status. No cost, no side effects.",
+      "parameters": []
+    },
+    {
+      "name": "set_cutoff_grade",
+      "description": "Sets the cut-off grade (%Cu) for distinguishing ore from waste. Valid range 0.05-0.50. Returns confirmation with estimated change in ore/waste split for the current bench. Does not retroactively affect already-mined material. Fails if phase is not operations.",
+      "parameters": [
+        {
+          "name": "grade",
+          "type": "float",
+          "description": "Cut-off grade in %Cu.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "mine_bench",
+      "description": "Mines material from the next available bench. Strips waste first (3 $/t), then extracts ore (5 $/t). Costs deducted from operating_budget. Ore tonnage and grade computed from resource model based on current cut-off grade; dilution 5-15% applied. Returns bench_number, waste_stripped (t), ore_mined (t), avg_grade (%Cu), zones_encountered, cost_incurred. Fails if budget insufficient (returns partial and shortfall), if all benches mined, or phase not operations.",
+      "parameters": []
+    },
+    {
+      "name": "run_processing_plant",
+      "description": "Processes ore from stockpile up to plant throughput capacity (limited by bottleneck crusher 150kt/period or mill 120kt/period). Cost 8 $/t milled. Recovery depends on ore zone mineralogy vs processing parameters (grind_size, collector_dosage, frother_dosage, ph_modifier). Wear accumulates: crusher_wear += (tonnes * hardness_multiplier)/500000, mill_wear += (tonnes * hardness_multiplier)/400000. If wear >0.85, 15% breakdown chance; >0.95, 40% chance. Breakdown forces auto-maintenance (downtime 2 periods, double cost). Returns tonnes_processed, avg_feed_grade, concentrate_produced (t), concentrate_grade (%Cu), recovery_rate (%), tailings_produced (t), final_wear_levels, total_cost, breakdown events. Fails if plant in maintenance, no ore, insufficient budget, or phase not operations.",
+      "parameters": []
+    },
+    {
+      "name": "adjust_processing_parameters",
+      "description": "Sets processing parameters for the next run. Parameters must be within allowed ranges: grind_size 50-200, collector_dosage 10-100, frother_dosage 5-30, ph_modifier 0-50. Returns confirmation. Fails if any parameter out of range.",
+      "parameters": [
+        {
+          "name": "grind_size",
+          "type": "integer",
+          "description": "Target P80 grind size in microns.",
+          "default": null
+        },
+        {
+          "name": "collector_dosage",
+          "type": "float",
+          "description": "Grams per tonne.",
+          "default": null
+        },
+        {
+          "name": "frother_dosage",
+          "type": "float",
+          "description": "Grams per tonne.",
+          "default": null
+        },
+        {
+          "name": "ph_modifier",
+          "type": "float",
+          "description": "kg/t lime.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "schedule_maintenance",
+      "description": "Schedules maintenance shutdown for crusher, mill, or both. Crusher maintenance: 1 period downtime, cost 50k. Mill: 2 periods, cost 100k. Both: 3 periods, cost 150k. Sets is_in_maintenance=True and maintenance_timer. Plant cannot run while in maintenance. Fails if equipment already in maintenance.",
+      "parameters": [
+        {
+          "name": "equipment",
+          "type": "string",
+          "description": "'crusher', 'mill', or 'both'.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "sell_concentrate",
+      "description": "Sells fraction (0-1) of concentrate inventory at current market prices. Net revenue = (contained_copper_lbs * copper_price) - (tonnes_sold * tc_charge) - (contained_copper_lbs * 22.046 * rc_charge/100). Returns tonnes_sold, contained_copper (lbs), gross_revenue, deductions, net_revenue, new_inventory. Fails if no concentrate inventory.",
+      "parameters": [
+        {
+          "name": "fraction",
+          "type": "float",
+          "description": "Fraction of inventory to sell (0-1).",
+          "default": 1.0
+        }
+      ]
+    },
+    {
+      "name": "monitor_tailings",
+      "description": "Returns detailed tailings pond data: total_tailings_tonnes, sulfide_content, water_quality_pH, heavy_metal_concentration, seepage_rate, lining_integrity, plus groundwater pH and metals from monitoring wells. Cost 5 kUSD. Fails if phase not operations.",
+      "parameters": []
+    },
+    {
+      "name": "treat_tailings",
+      "description": "Applies environmental treatment. Options: 'lime_dosing' (cost 20k, raises pH by 0.5-1.0), 'liner_repair' (cost 50k, restores lining_integrity to 1.0), 'water_treatment' (cost 30k, reduces heavy_metals by 50%, improves pH slightly). Returns before/after values and cost. Fails if insufficient budget.",
+      "parameters": [
+        {
+          "name": "treatment_type",
+          "type": "string",
+          "description": "'lime_dosing', 'liner_repair', or 'water_treatment'.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "advance_period",
+      "description": "Advances simulation by one month. Updates: copper price fluctuates (random walk with trend), TC/RC fluctuate, tailings pond accumulates new tailings (if plant ran), acid generation computed, pH decreases if sulfide_content>0.3, heavy metals increase with acid generation, seepage to groundwater if lining_integrity<0.7, environmental_score recalculated, regulatory_status escalates if score<30 for 3+ periods. Operating budget resets to 1000 (less if fined). Maintenance timers decrement. Returns narrative summary. Fails if period>=24 (simulation ends, final report generated).",
+      "parameters": []
+    },
+    {
+      "name": "get_equipment_status",
+      "description": "Returns crusher and mill wear levels, maintenance status, and mining fleet utilization rate and cost per tonne. No cost.",
+      "parameters": []
+    },
+    {
+      "name": "get_financial_report",
+      "description": "Returns total_revenue, total_cost, net_profit, current operating_budget, exploration_budget remaining, fines_accrued, and cost breakdown by category. No cost.",
+      "parameters": []
+    },
+    {
+      "name": "record_note",
+      "description": "Appends a free-text note to the simulation log. No effect on any other tool or state.",
+      "parameters": [
+        {
+          "name": "note",
+          "type": "string",
+          "description": "Text to record.",
+          "default": null
+        }
+      ]
+    }
+  ]
+}

@@ -1,6 +1,6 @@
 {
   "name": "ApogeeControl",
-  "description": "A spacecraft orbital-mechanics environment where the agent must raise and/or change the inclination of a satellite within a fixed delta-v budget. The initial orbit is a circular parking orbit (r=6708 km, i=28.5°) around Earth. The agent controls the spacecraft with propagate, burn, and telemetry tools, and must discover that efficient maneuvers require ordered sequences (Hohmann transfers) and position-dependent burn efficiency (plane changes are cheaper at apoapsis). The budget is non-renewable and includes only ~15-20% slack over the optimal delta-v.",
+  "description": "Orbital mechanics simulation of a spacecraft around Earth. The agent must achieve a target orbit (radius, inclination) within a fixed delta-v budget by executing burns and orbital maneuvers.",
   "domain": "resource",
   "entities": [
     {
@@ -9,37 +9,37 @@
         {
           "name": "apoapsis_radius",
           "type": "float",
-          "description": "Radius of the apoapsis point (farthest from Earth center), in km. Initially 6708.0 (circular)."
+          "description": "Radius of the farthest point from Earth center (km). Starts equal to periapsis_radius for a circular orbit. Changes only when a burn alters the orbit."
         },
         {
           "name": "periapsis_radius",
           "type": "float",
-          "description": "Radius of the periapsis point (closest to Earth center), in km. Initially 6708.0 (circular)."
+          "description": "Radius of the closest point to Earth center (km). Must stay above safe_periapsis_limit to avoid destruction. Changes only via burns."
         },
         {
           "name": "inclination",
           "type": "float",
-          "description": "Orbital inclination in degrees (0-180). Initially 28.5°."
+          "description": "Angle between the orbital plane and Earth's equatorial plane (degrees, 0–180). Changes with normal/anti-normal burns."
         },
         {
           "name": "true_anomaly",
           "type": "float",
-          "description": "Angular position along the orbit from periapsis, in degrees (0-360). Initially 0.0."
+          "description": "Angular position along the orbit from periapsis (degrees, 0–360). Advances via propagate or propagate_to_anomaly."
         },
         {
           "name": "delta_v_budget",
           "type": "float",
-          "description": "Remaining delta-v budget in m/s. Decremented by burn magnitude each time a burn occurs. Never increases. Initially set per scenario."
+          "description": "Remaining change-in-velocity budget (m/s). Decremented by the magnitude of each burn. Once 0, spacecraft becomes inactive."
         },
         {
           "name": "is_active",
           "type": "boolean",
-          "description": "True if the spacecraft is still operational. Set to false if the budget is exhausted, the craft is destroyed, or the mission is accomplished."
+          "description": "True if the spacecraft is operational. Set false if periapsis drops below safe_periapsis_limit, delta_v_budget reaches 0, or the mission is accomplished."
         },
         {
           "name": "periapsis_warning",
           "type": "boolean",
-          "description": "True when periapsis_radius < 6521 km (altitude < 150 km). Warns that the orbit is low but does not force failure."
+          "description": "True when periapsis_radius is below periapsis_warning_threshold (150 km altitude). Warns of approach to the safe_periapsis_limit."
         }
       ]
     },
@@ -49,22 +49,22 @@
         {
           "name": "target_radius",
           "type": "float",
-          "description": "Desired orbital radius for the final circular orbit, in km. Set per scenario."
+          "description": "Desired orbital radius for the final circular orbit (km)."
         },
         {
           "name": "target_inclination",
           "type": "float",
-          "description": "Desired inclination for the final orbit, in degrees. Set per scenario."
+          "description": "Desired inclination for the final orbit (degrees, 0–180)."
         },
         {
           "name": "radius_tolerance",
           "type": "float",
-          "description": "How close (in km) apoapsis and periapsis must both be to target_radius to count as successful. Default 5.0."
+          "description": "Maximum allowed deviation of both apoapsis_radius and periapsis_radius from target_radius (km). Default 5.0."
         },
         {
           "name": "inclination_tolerance",
           "type": "float",
-          "description": "How close (in degrees) inclination must be to target_inclination. Default 0.5."
+          "description": "Maximum allowed deviation of inclination from target_inclination (degrees). Default 0.5."
         }
       ]
     },
@@ -74,32 +74,32 @@
         {
           "name": "central_body_mu",
           "type": "float",
-          "description": "Standard gravitational parameter for Earth, 3.986e5 km³/s²."
+          "description": "Standard gravitational parameter of Earth (km³/s²). Fixed at 3.986e5."
         },
         {
           "name": "earth_radius",
           "type": "float",
-          "description": "Earth equatorial radius, 6371.0 km."
+          "description": "Earth equatorial radius (km). Fixed at 6371.0."
         },
         {
           "name": "safe_periapsis_limit",
           "type": "float",
-          "description": "Periapsis radius below which the spacecraft is destroyed (100 km altitude), 6471.0 km."
+          "description": "Periapsis radius below which the spacecraft is destroyed (km). Fixed at 6471.0 (100 km altitude)."
         },
         {
           "name": "periapsis_warning_threshold",
           "type": "float",
-          "description": "Periapsis radius below which a warning flag fires (150 km altitude), 6521.0 km."
+          "description": "Periapsis radius below which periapsis_warning flag is set (km). Fixed at 6521.0 (150 km altitude)."
         },
         {
           "name": "total_calls_used",
           "type": "integer",
-          "description": "Cumulative tool calls this episode. Incremented each call."
+          "description": "Cumulative tool calls made this episode."
         },
         {
           "name": "call_limit",
           "type": "integer",
-          "description": "Maximum tool calls before episode times out. Default 200."
+          "description": "Maximum tool calls before episode times out. Fixed at 200."
         }
       ]
     }
@@ -107,36 +107,36 @@
   "tools": [
     {
       "name": "read_telemetry",
-      "description": "Returns the current state of the spacecraft: apoapsis_radius, periapsis_radius, inclination, true_anomaly, delta_v_budget, is_active, periapsis_warning. No side effects. Always succeeds.",
+      "description": "Returns a dict with all Spacecraft fields: apoapsis_radius, periapsis_radius, inclination, true_anomaly, delta_v_budget, is_active, periapsis_warning. Always succeeds. No side effects.",
       "parameters": []
     },
     {
       "name": "propagate",
-      "description": "Advances the spacecraft along its current Keplerian orbit by the given time delta. For circular orbits the true anomaly advances linearly; for elliptical orbits Kepler's equation is solved. After the propagation, if periapsis_radius < 6471 km, is_active is set false and a destruction report is returned. If periapsis_radius < 6521 km but >= 6471, periapsis_warning is set true and a small drag penalty is deducted from delta_v_budget (representing atmospheric drag). Returns telemetry snapshot plus a state string: 'nominal', 'warning', or 'destroyed'.",
+      "description": "Advances the spacecraft along its current Keplerian orbit by dt seconds. Updates true_anomaly (linearly for circular, via Kepler's equation for elliptical). After propagation, checks periapsis limits: if periapsis_radius < safe_periapsis_limit, sets is_active false and returns a destruction message. If below periapsis_warning_threshold but above safe limit, sets periapsis_warning true. Returns updated telemetry plus state string ('nominal', 'warning', or 'destroyed'). Fails with an error message if dt is outside 1–86400, or if is_active is false.",
       "parameters": [
         {
           "name": "dt",
-          "type": "float",
-          "description": "Time to advance in seconds, 1 to 86400.",
+          "type": "integer",
+          "description": "Time to propagate (seconds, 1–86400).",
           "default": null
         }
       ]
     },
     {
       "name": "propagate_to_anomaly",
-      "description": "Propagates the spacecraft to a specified true anomaly (0–360°) in the forward direction (wrapping through 360° if needed). Internally computes the required time via Kepler's equation and advances state. Checks same periapsis safety limits as propagate. Returns telemetry snapshot plus state string.",
+      "description": "Propagates the spacecraft forward along its orbit to target_true_anomaly (degrees, 0–360). Computes angular distance forward (wrapping through 360° if needed) and the required time via Kepler's equation. Then advances state and checks periapsis limits identically to propagate(dt). Returns telemetry dict with state field. Fails if target_true_anomaly outside 0–360 or if is_active false.",
       "parameters": [
         {
           "name": "target_true_anomaly",
           "type": "float",
-          "description": "Target true anomaly in degrees, 0 to 360.",
+          "description": "True anomaly to reach (degrees, 0–360).",
           "default": null
         }
       ]
     },
     {
       "name": "burn",
-      "description": "Applies an instantaneous delta-v in the specified direction. Updates orbital elements via vis-viva equation and geometry. Prograde/retrograde changes orbital energy; normal/anti_normal rotates inclination. At non-apsis true anomalies the efficiency of apsidal change is lower because the velocity vector has a radial component. After the burn, if the resulting periapsis would be < 6471 km, the burn is REFUSED with an explanatory message and state is unchanged. Decrements delta_v_budget by magnitude. If budget reaches 0, is_active set false (fuel exhaustion). Returns updated telemetry.",
+      "description": "Applies an instantaneous delta-v in the specified direction. Updates orbital elements using vis-viva equation and vector addition. Decrements delta_v_budget by magnitude. If resulting periapsis_radius < safe_periapsis_limit, the burn is REFUSED with message 'Burn would lower periapsis below safe limit. Aborted.' and state is unchanged. After a successful burn, updates telemetry and sets periapsis_warning if applicable. Returns updated telemetry. Fails (state unchanged) if is_active false, direction is invalid, magnitude outside 0.1–10000, or magnitude exceeds remaining delta_v_budget.",
       "parameters": [
         {
           "name": "direction",
@@ -147,14 +147,14 @@
         {
           "name": "magnitude",
           "type": "float",
-          "description": "Delta-v in m/s, 0.1 to 10000. Must not exceed remaining budget.",
+          "description": "Delta-v to apply (m/s, 0.1–10000).",
           "default": null
         }
       ]
     },
     {
       "name": "check_mission_status",
-      "description": "Checks whether current orbit satisfies the mission goal: |apoapsis_radius - target_radius| <= radius_tolerance AND |periapsis_radius - target_radius| <= radius_tolerance AND |inclination - target_inclination| <= inclination_tolerance AND |apoapsis_radius - periapsis_radius| <= 1 km (circular). Returns dict with mission_accomplished (bool), radius_error, inclination_error, eccentricity_error. No side effects. Never fails.",
+      "description": "Compares current orbit to MissionGoal. Returns a dict with 'mission_accomplished' (bool), 'radius_error' (float, max of |apoapsis-target| and |periapsis-target|), 'inclination_error' (float, |inclination-target_inclination|), 'eccentricity_error' (float, |apoapsis_radius - periapsis_radius|). Mission is accomplished when radius_error ≤ radius_tolerance, inclination_error ≤ inclination_tolerance, and eccentricity_error ≤ 1 km (orbit is circular). No side effects. Never fails.",
       "parameters": []
     }
   ]

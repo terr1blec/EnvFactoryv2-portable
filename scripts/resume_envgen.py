@@ -4,6 +4,7 @@ import json
 import logging
 import os
 import sys
+from pathlib import Path
 from uuid import uuid4
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -12,42 +13,54 @@ from src.gen.env_gen import EnvGen, EnvGenConfig, EnvGenContext, EnvGenState
 
 logger = logging.getLogger(__name__)
 
-# Batch configuration
+
 CONCURRENCY = 2
+ENV_CONFIG_PATH = "configs/environment_config_v1.json"
 
-
-# Real-mode environments (default) — filtered from the v0 reports, deduplicated.
 REAL_ENVS = [
     # finance
-    "StripeInvoicing", "PlaidFinancialDataAggregation", "SubscriptionManagement",
+    "DealFlow", "PaymentGateway", "StripeInvoicing", "Plaid", "SubscriptionManagement", "CarbonLedger",
 
-    # travel
-    "FlightBooking", "HotelBooking", "CarRental", "TrainBooking", "ActivityBooking", "CorporateTravelBooking", "TravelGuard", "MapFlow",
+    # cloud / infra / code / health
+    "BucketManager", "CloudFrontCDN", "CloudInfrastructure", "DnsManager", "DevPlatform", "IAManager", "HealthBridge",
 
-    # cloud / infra / code
-    "BucketManager", "CloudFrontCDN", "CloudInfrastructure", "CloudVM", "DnsManager", "IAManager", "DevPlatform",
+    # travel / media / retail / academic
+    "ActivityBooking", "CarRentalLegacy", "FlightHub", "HotelBooking", "TrainBooking", "TravelGuard", "MapFlow",
+    "CinemaPro", "GameStore", "LearnHub", "StoreFlow", "TMDB",
 
-    # business / media / social / academic
-    "DealFlow", "StoreFlow", "GameStore", "CinemaPro", "LearnHub",
-
-    # health / legal / energy / agriculture / environment
-    "HealthBridge", "DocketPro", "GridFlow", "CarbonLedger", "CropCycle",
+    # legal / energy ops
+    "DocketPro", "GridFlow",
 ]
 
-# Complex-mode environments — run separately with mode="complex".
-COMPLEX_ENVS = ["EnvSight", "LabBench", "EntombedMaze", "CompostPile"]
+COMPLEX_ENVS = [
+    # trading / operations desks / energy
+    "AetherExchange", "MercuryTrading", "ThePowerHub", "BlockDesk", "ChokePoint", "ApogeeControl",
 
-# Each mode is paired with the env list whose reports were written for that mode.
+    # legal / security / discovery puzzles / ops
+    "ClaimCraft", "FinePrint", "GateKeeper", "EnvSight", "PatternForge", "ContainmentDesk", "WildFireDesk",
+    "PipelinePulse", "PivotChain", "LabBench", "NetPivot", "ReactorCore", "SignalBreak",
+
+    # travel / film / media
+    "CorporateTravelBooking", "FareHarbor", "ReelDeal", "FeedPulse", "WorkingTitle",
+
+    # chemistry / pharma / brewing / agriculture / ecology
+    "AlchemicalAtelier", "ReagentForge", "DoseWatch", "WortWarden", "CropCircle", "CompostPile",
+    "TheLineKitchen", "TheFlyRoom", "TheGridWeaver", "DeepBlue", "TidePoolObservatory",
+    "DrownedArchive", "EntombedMaze", "TheBusyFactory",
+
+    # process/manufacturing ops
+    "TheCatalyticCascade", "TheFabLattice", "TheMineralVein", "TheHiddenBistro",
+]
+
 MODE_ENVS = {
     "real": REAL_ENVS,
     "complex": COMPLEX_ENVS,
 }
 
-
 def load_registered_envs(config_path) -> set:
     """Return the set of env names already registered in the environment config."""
     try:
-        registry = json.loads(config_path.read_text(encoding="utf-8"))
+        registry = json.loads(Path(config_path).read_text(encoding="utf-8"))
     except (json.JSONDecodeError, OSError):
         return set()
     return set(registry) if isinstance(registry, dict) else set()
@@ -64,10 +77,11 @@ async def resume_one(config: EnvGenConfig, env_name: str, semaphore: asyncio.Sem
         logger.info("🚀 Starting %s", env_name)
         gen = EnvGen(config)
 
-        # Seed the context with the preloaded report and start at Draft.
+        # Seed the context
         context = EnvGenContext(config=config, id=uuid4().hex)
-        context.extra_info["research_report"] = report_path.read_text(encoding="utf-8")
+        context.research_report = report_path.read_text(encoding="utf-8")
 
+        # Start from drafting
         state = EnvGenState.Drafting
         try:
             for iteration in range(config.max_iterations):
@@ -77,8 +91,8 @@ async def resume_one(config: EnvGenConfig, env_name: str, semaphore: asyncio.Sem
                     state = await gen.draft(context)
                 elif state == EnvGenState.Coding:
                     state = await gen.code(context)
-                elif state == EnvGenState.Validating:
-                    state = await gen.validate(context)
+                elif state == EnvGenState.Judging:
+                    state = await gen.judge(context)
                 elif state == EnvGenState.Terminated:
                     break
         except Exception:
@@ -89,19 +103,24 @@ async def resume_one(config: EnvGenConfig, env_name: str, semaphore: asyncio.Sem
 
 
 async def main(mode: str = "real"):
-    # Configuration - edit values directly here
+    # Configuration
     config = EnvGenConfig(
         # Model Configuration
         research_model="deepseek",
         draft_model="deepseek",
         code_model="deepseek",
-        validate_model="deepseek",
+        seed_model="deepseek",
+        judge_model="deepseek",
 
         # Pipeline Configuration
-        mode=mode,
         max_retries=3,
-        max_iterations=10,
+        max_iterations=15,
         max_agent_turns=20,
+        mode=mode,
+
+        # Judge Configuration
+        judge_backend="agent_as_judge",
+        max_interaction_steps=100,
 
         # Model Settings
         temperature=1.0,
@@ -119,23 +138,22 @@ async def main(mode: str = "real"):
         research_folder="envs/research",
         sketch_folder="envs/sketches",
         tool_folder="envs/tools",
-        environment_config_path="configs/environment_config_v2.json",
+        judge_folder="envs/judges",
+        environment_config_path=ENV_CONFIG_PATH,
 
         # User Guidance
-        research_guidance=None,
+        user_guidance=None,
     )
 
-    # Env list is paired with the mode so real reports never feed the complex prompts.
-    env_names = MODE_ENVS[mode]
-
-    # Skip envs already registered in the config — they are already generated.
-    registered = load_registered_envs(config.environment_config_path)
-    pending = [name for name in env_names if name not in registered]
-    skipped = [name for name in env_names if name in registered]
+    # Prepare envs
+    envs = MODE_ENVS[mode]
+    registered_envs = load_registered_envs(config.environment_config_path)
+    pending = [name for name in envs if name not in registered_envs]
+    skipped = [name for name in envs if name in registered_envs]
     if skipped:
         logger.info("⏭️  Skipping %d already-registered env(s): %s", len(skipped), ", ".join(skipped))
 
-    # Fan out the pending environments, capping how many run at once.
+    # Start envs
     semaphore = asyncio.Semaphore(CONCURRENCY)
     await asyncio.gather(*(resume_one(config, name, semaphore) for name in pending))
 
