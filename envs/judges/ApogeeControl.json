@@ -2468,5 +2468,16 @@
         }
       ]
     }
+  ],
+  "guidelines": [
+    "To raise the orbit to a higher circular orbit, the agent must burn prograde at periapsis (true_anomaly ≈ 0°) to enter an elliptical transfer orbit, propagate to the new apoapsis (true_anomaly ≈ 180°), then burn prograde again to circularize; performing these steps out of order produces an orbit that does not reach the target radius.",
+    "A prograde or retrograde burn applied at a non-apsis position (true_anomaly not at 0° or 180°) changes the orbit's apsides by a smaller amount than the same delta-v applied at periapsis or apoapsis, so the agent must position the spacecraft at the correct anomaly before burning for efficient altitude changes.",
+    "A normal or anti-normal burn changes inclination by an amount inversely proportional to the orbital speed at the burn point; the same delta-v produces a larger inclination change when applied at apoapsis (lower speed) than at periapsis, making plane changes more efficient at higher altitudes.",
+    "Two burns applied at the same true_anomaly (without propagating between calls) combine their delta-v vectorially; performing a prograde and then a normal burn at the same point achieves a combined maneuver that costs the sum of the magnitudes but produces the same final orbit as a single vector burn, which is particularly efficient when doing a plane change at the transfer orbit apogee.",
+    "The spacecraft's delta-v budget is non-renewable and only decreases with each burn call; careless or inefficient burns will deplete the budget before the target orbit is reached, and the budget includes only ~15–20% margin over the optimal two-impulse transfer.",
+    "If a burn or propagation would result in periapsis_radius below 6471 km (100 km altitude), the spacecraft is destroyed and the episode ends in failure; the burn tool refuses any burn that would cause this, and propagation through a low periapsis (below 6521 km) sets periapsis_warning to true, warning the agent before the limit is reached.",
+    "The mission goal is reachable from the default starting orbit by following the correct ordered sequence of burns and propagations, with the budget providing sufficient margin; every state (active, warning, destroyed) is either recoverable or a terminal failure that resets, ensuring no irreversible soft-lock from legitimate actions.",
+    "The agent cannot reach the mission goal by repeatedly invoking any single tool or by ignoring the position-dependent efficiency of burns; there is no tool that returns a gradient, distance-to-target scalar, or error count that could be used for hill-climbing without understanding the orbital mechanics, and no unlimited free action exists to trivially exhaust the budget or explore without consequence.",
+    "The hidden solution—the required sequence of burns, propagation anomalies, and plane-change points—is never explicitly returned by any tool; the agent must deduce it by comparing telemetry from different burn points and observing the effect of order on the orbit."
   ]
 }

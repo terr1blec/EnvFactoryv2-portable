@@ -88,18 +88,20 @@ not include synthetic scenario, goals, reference answer, checklist, or state dif
 Use `judge_trajectory_mode="ajbench"` to reproduce the compact AJ-Bench DS-style
 trajectory summary for ablations.
 
-AgentJudgeTeacher trajectories are stored in each query sample. Export portable
-tool-use SFT JSONL with:
+AgentJudgeTeacher trajectories are stored in each query sample, and EnvGen's
+agent-as-judge verdicts are stored per environment under `envs/judges/`. Export
+both as portable tool-use SFT JSONL with:
 
 ```bash
-python scripts/export_judge_sft.py \
-  --raw-data-folder data/queries_v1 \
-  --output-dir data/sft/judge
+python -m src.data.process_judge_sft \
+  --data-dir data/queries_v1 \
+  --judges-dir envs/judges \
+  --output-path data/sft/judge_sft.jsonl
 ```
 
-The exporter creates `all` and checklist-verified train/validation datasets plus a
-JSON statistics report. Each row contains standard `messages`, `tools`, and
-provenance/validation `metadata` fields.
+`--data-dir` accepts one or more QueryGen sample directories. Each row contains
+standard `messages` and `tools` fields plus a `meta_info` block whose `source`
+is `"QueryGen"` or `"EnvGen"`.
 
 ## Structured Grade functions
 

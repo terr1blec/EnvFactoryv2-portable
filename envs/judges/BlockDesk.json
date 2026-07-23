@@ -1618,5 +1618,18 @@
         }
       ]
     }
+  ],
+  "guidelines": [
+    "A staged order cannot be routed until release_order has been called; calling route_order on a non-released order returns an error with message 'Order must be released before routing.'",
+    "An order that is not fully filled cannot be allocated; calling allocate on a partially filled order returns an error with message 'Cannot allocate until order is fully filled.'",
+    "An order must be allocated before it can be affirmed; calling affirm on a non-allocated order returns an error with message 'Must allocate before affirming.'",
+    "An order must be affirmed before it can be settled; calling settle on a non-affirmed order returns an error with message 'Must affirm before settling.'",
+    "Settlement requires the market clock to be at or past the next trading day (T+1); if the clock is still on trade date, settle returns an error with message 'Settlement is T+1. Advance the clock to the next trading day.'",
+    "The execution algorithm (TWAP, VWAP, or POV) assigned to a parent order upon release is never returned by any tool; the agent must infer it by examining the pattern of fill quantities over consecutive ticks via report_fills after advancing the clock. (e.g., equal-sized slices at regular intervals = TWAP; U-shaped variation = VWAP; constant fraction of simulated market volume = POV).",
+    "Each venue has a hidden daily fill capacity (proportional to its market share). Routing too many shares to a single venue causes subsequent fills on that venue to slow or stop, while other venues continue to fill normally; the agent discovers this by observing fill rate degradation after repeated one-venue routing and recovers by switching venues.",
+    "Routing is not possible when the market is closed (tick >= 78); calling route_order returns an error with message 'Cannot route when market is closed.' The agent must advance_clock past the close to resume routing next day.",
+    "The success state (fully settled trade) is reachable from the default start: stage, release, route children with venue diversification to achieve full fill over 1–2 trading days, allocate, affirm, advance clock to next day, and settle. Every intermediate state (staged, released, allocated, affirmed) has a clear exit call; no legitimate sequence leads to an unrecoverable soft-lock.",
+    "The objective cannot be reached by bypassing the intended mechanic: no tool directly sets a trade to settled or reveals the execution algo. The fills from report_fills provide only quantity and price per tick—not a distance-to-goal metric. advance_clock is the only way to progress time, and fill generation only occurs when the clock advances; there is no unlimited free action that trivializes fill accumulation.",
+    "The hidden execution algorithm assigned at release is never returned verbatim by any tool. The VWAP volume curve and venue-specific fill capacities are also never directly exposed; the agent must deduce these from observable fill behavior."
   ]
 }

@@ -2007,5 +2007,19 @@
         }
       ]
     }
+  ],
+  "guidelines": [
+    "Hidden rule - Advance Purchase: A fare class appears in get_fares results only when current_date <= departure_day - advance_purchase_days; price_itinerary fails with a specific message if this condition is violated, revealing the required advance purchase days.",
+    "Hidden rule - Minimum Stay (round-trip): price_itinerary fails if return_date - outbound_date < min_stay_days of the outbound fare, providing the required stay length in the error message.",
+    "Hidden rule - Day-of-Week Restriction: price_itinerary fails if the outbound departure day does not match the fare's hidden day_of_week_restriction (e.g., 'weekday' or 'weekend'), with an error message specifying the restriction.",
+    "Hidden rule - Blackout Dates: get_fares omits fare classes with is_blacked_out=true; price_itinerary fails if a selected fare is blacked out, stating the date is a blackout date.",
+    "Hidden rule - Hidden-City Skiplag: A fare class with is_hidden_city_candidate=true is priced lower than the direct fare to an intermediate point; search_hidden_city reveals these opportunities only when they exist.",
+    "Hidden constraint - Nested Inventory Depletion: Booking seats in a cheap fare class reduces seats_remaining in that class and can indirectly deplete seats in adjacent cheaper classes because of a shared pool; revealed when get_fares shows changes after a confirm_booking.",
+    "Hidden constraint - Client Budget: confirm_booking succeeds even if total price exceeds max_budget but marks price_within_budget: false; the primary win condition requires a booking with price_within_budget: true.",
+    "Hidden constraint - Clock Movement: advance_date only moves forward; advancing too far causes cheap fares to disappear from get_fares as advance purchase windows close, and can expire held (priced but not confirmed) itineraries.",
+    "Hidden constraint - Call Limit: Each tool call consumes one unit from a 200-call budget; once the limit is reached the episode ends as a loss.",
+    "Reachability: The default start state provides a client brief that is solvable within the hidden rules using the available tools; every status (draft, priced) has a transition tool (price_itinerary, confirm_booking); no legitimate sequence of calls can lead to an unrecoverable deadlock state.",
+    "Exploit-resistance: The objective (booking within budget) cannot be achieved without discovering and satisfying the hidden fare rules; no tool returns a direct gradient or error count that could be hill-climbed; unlimited 'advance_date(1)' calls consume call budget without producing unbounded information.",
+    "State-hiding: Hidden fare rule parameters (advance_purchase_days, min_stay_days, day_of_week_restriction, is_blacked_out, is_hidden_city_candidate) are never returned verbatim by any tool; they must be inferred from error messages, disappearance/appearance in get_fares, or search_hidden_city results."
   ]
 }

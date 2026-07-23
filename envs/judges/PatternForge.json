@@ -2437,5 +2437,15 @@
         }
       ]
     }
+  ],
+  "guidelines": [
+    "The environment hides the specific neighbor counts that cause births (B set) and survival (S set). The agent discovers these by placing a single target cell (dead for B tests, alive for S tests) with exactly N live neighbors, calling step(1), and observing whether the target cell changes state; repeating for each N from 0 to 8.",
+    "The environment limits total tool calls to 250. Each call increments total_calls. When total_calls reaches 250, is_active becomes false and the episode ends in failure. The agent must budget experiments and construction attempts.",
+    "Calling set_cells or clear_grid resets generation to 0. This prevents incrementally building on a previously evolved pattern; the agent must set the complete seed in one call (or accept starting over) when engineering the target.",
+    "The target pattern and generation are only revealed after a successful declare_rule call. The agent cannot infer the target earlier and must use the discovered rule to plan the seed that evolves into the target.",
+    "The hidden rule is never returned verbatim by any tool. get_experiment_log records the behavior of individual cells (births/deaths) but not the full set of allowed neighbor counts. The agent must infer the rule by aggregating multiple observations.",
+    "Success is reachable from the default empty grid: the agent can perform 9 birth tests (each ~2 calls plus reads) and 9 survival tests (~2 calls each) within the 250 limit, then declare the rule, then iterate seed design in construction (set_cells + step to target gen + verify) until match. Every phase progression has a legal call: declare_rule advances from discovery to construction, verify_construction ends the episode, and iterating via clear_grid/set_cells/step is always possible.",
+    "The environment provides no gradient signal or partial credit: declare_rule returns only success/failure with no indication of which digits are wrong, and verify_construction returns only match/mismatch with no distance metric. The agent cannot hill-climb; it must independently deduce the rule and design the seed.",
+    "The environment uses 12 real Life-like rules selected per episode. The agent must discover which rule applies each episode; the correct answer is never directly returned, ensuring each episode requires fresh discovery."
   ]
 }

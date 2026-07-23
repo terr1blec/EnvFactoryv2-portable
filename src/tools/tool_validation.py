@@ -78,6 +78,27 @@ def _check_no_excluded_fields(database_schema: list) -> List[str]:
                 )
     return errors
 
+def _check_no_unordered_fields(database_schema: list) -> List[str]:
+    """Reject any schema field typed as `set`/`frozenset`.
+
+    Their serialized order is salted per process (PYTHONHASHSEED): the same
+    underlying elements can dump to different JSON list orders across runs,
+    so `TOOL_CLASS(config.model_dump()) == TOOL_CLASS(config)` can fail
+    nondeterministically depending on the hash seed of the process that
+    happens to run the check. Catch it statically instead of by luck.
+    """
+    errors: List[str] = []
+    for model in database_schema:
+        for field_name, field_info in model.model_fields.items():
+            origin = typing.get_origin(field_info.annotation)
+            if origin in (set, frozenset):
+                errors.append(
+                    f"`{model.__name__}.{field_name}` is typed as `{origin.__name__}`, which is not allowed: "
+                    "its serialized order is salted per process (PYTHONHASHSEED) and breaks "
+                    "`MainModel(**config).model_dump() == config` nondeterministically. Use `List[...]` instead."
+                )
+    return errors
+
 def _check_load_dump_consistency(tool_class) -> List[str]:
     """Check consistency for `MainModel(**config).model_dump() == config`."""
     try:
@@ -251,6 +272,7 @@ def validate_env_file(server_name: str, path: str, *, check_behavior: bool = Tru
 
     # Check consistency
     errors = _check_no_excluded_fields(database_schema)
+    errors += _check_no_unordered_fields(database_schema)
 
     # Instantiate from empty dict
     try:

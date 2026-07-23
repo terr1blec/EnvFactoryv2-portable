@@ -36,7 +36,7 @@ from src.gen.env_gen.instructions import (
     get_test_agent_instructions,
     get_agent_judge_instructions,
 )
-from src.gen.env_gen.state import Seed, Verdict, DUMP_STATE_DIFF_TOOL
+from src.gen.env_gen.state import Seed, Verdict, DUMP_STATE_DIFF_TOOL, render_guidelines
 from src.tools.tool_manager import ToolManager
 from src.tools.tool_validation import validate_env_file
 from src.utils.mapping import AVAILABLE_DOMAINS
@@ -141,9 +141,7 @@ class EnvGenContext:
     @property
     def draft_guidelines(self) -> Optional[str]:
         """Render guidelines with [G*], or None if there are none."""
-        if not self.guidelines:
-            return "None"
-        return "\n".join(f"[G{i}] {item}" for i, item in enumerate(self.guidelines, 1))
+        return render_guidelines(self.guidelines)
 
 
 class EnvGen(Gen):
@@ -354,7 +352,12 @@ class EnvGen(Gen):
         assert "sketch" in output_json, "Your final output must include the XML tag <sketch></sketch>."
         context.sketch = output_json["sketch"]
         context.env_name = context.sketch["name"]
-        context.guidelines = output_json.get("guidelines", [])
+
+        guidelines = output_json.get("guidelines", [])
+        assert isinstance(guidelines, list) and all(isinstance(g, str) for g in guidelines), (
+            "The guidelines must be a valid JSON array."
+        )
+        context.guidelines = guidelines
         return EnvGenState.Coding
 
     @retry("code_agent")
@@ -555,6 +558,7 @@ class EnvGen(Gen):
             payload = {
                 "env_name": env_name,
                 "registered": success,
+                "guidelines": context.guidelines,
                 "scenarios": [
                     {
                         "scenario": seed.scenario,

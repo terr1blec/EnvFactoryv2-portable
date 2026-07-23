@@ -1617,5 +1617,32 @@
         }
       ]
     }
+  ],
+  "guidelines": [
+    "Creating an Item via item_create returns an access_token and item_id, and the Item is in healthy state (no error) with the specified institution and products.",
+    "Calling item_get with a valid access_token returns the Item's full details, including its current error field (null if healthy).",
+    "Calling item_get with an invalid or removed access_token returns an ITEM_NOT_FOUND error.",
+    "After item_remove, any tool call using that access_token (e.g., accounts_get, item_get) returns ITEM_NOT_FOUND.",
+    "Calling item_rotate_access_token returns a new access_token and invalidates the old one; subsequent calls with the old token return ITEM_NOT_FOUND.",
+    "Calling auth_get on an Item that does not have Auth enabled (not in initial_products) returns PRODUCT_NOT_READY.",
+    "Calling identity_get on an Item without Identity enabled returns PRODUCT_NOT_READY.",
+    "Calling transactions_sync on an Item without Transactions enabled returns PRODUCT_NOT_READY.",
+    "Calling transactions_sync with cursor=null returns all available transactions (up to days_requested) and a next_cursor that can be used for incremental updates.",
+    "Subsequent calls to transactions_sync with the next_cursor return only added, modified, and removed transactions since the last sync.",
+    "If has_more is true in the transactions_sync response, calling again with the same next_cursor returns more data; repeat until has_more is false.",
+    "If a mutation occurs while paginating transactions_sync, the tool returns a TRANSACTIONS_SYNC_MUTATION_DURING_PAGINATION error.",
+    "Calling sandbox_item_reset_login sets the Item's error field such that subsequent product requests (e.g., accounts_get) fail with ITEM_LOGIN_REQUIRED error.",
+    "Calling sandbox_transactions_create creates the specified transactions exactly as provided and returns them in the response.",
+    "Calling accounts_get with default sandbox Item (user_good, First Platypus Bank) returns exactly three accounts: Plaid Checking (depository/checking, mask 9606, available=100, current=110), Plaid Saving (depository/savings, mask 1111, available=200, current=210), Plaid Credit Card (credit/credit card, mask 4444, available=500, current=500, limit=2000).",
+    "Calling auth_get on the default sandbox Item returns ACH numbers for depository accounts (Plaid Checking and Plaid Saving) but not for the credit card account.",
+    "Calling identity_get on the default sandbox Item returns owner names, at least one phone number, and at least one email address.",
+    "Calling item_list returns all Items created in the current session, respecting pagination with the starting_after cursor.",
+    "Creating an Item with initial_products = ['transactions'] (omitting 'auth') will cause auth_get to return PRODUCT_NOT_READY.",
+    "Calling sandbox_item_set_verification_status with a valid account_id and status 'automatically_verified' updates that account's verification_status field; subsequent auth_get returns that account in the numbers list.",
+    "Calling sandbox_item_set_verification_status with an invalid status value returns INVALID_INPUT error.",
+    "Calling item_create with an invalid institution_id returns INVALID_INPUT error.",
+    "The access_token returned by item_create has prefix 'access-sandbox-'.",
+    "Item's error field is null immediately after creation (healthy state).",
+    "After rotating the access_token, the Item's other properties (institution_id, products, accounts) remain unchanged as verified by item_get."
   ]
 }

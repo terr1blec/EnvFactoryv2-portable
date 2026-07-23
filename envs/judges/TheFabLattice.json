@@ -3671,5 +3671,12 @@
         }
       ]
     }
+  ],
+  "guidelines": [
+    "Once a lot completes its first photolithography step on a specific machine, all subsequent photolithography steps across remaining layers must be dispatched to that same machine. Attempting to dispatch to a different photo machine returns a refusal message citing overlay misalignment, and increments a hidden violation count that increases the lot's defect rate.",
+    "Each machine accumulates a hidden degradation level as it processes wafers; at certain thresholds it adds defect probabilities to every lot it processes, and if preventive maintenance is deferred past a hidden wafer count, the machine risks random failure (30% chance per step) that ejects the current lot with contamination, setting it to 'failed' state.",
+    "The success state (completing at least two lots through all four layers with reasonable yield) is reachable from the initial state by correctly sequencing dispatch, performing PM when wear labels indicate, and using inspections sparingly. Every status an entity can enter (e.g., 'failed', 'pm') has a legitimate transition tool (perform_pm recovers both failed and idle machines), and no sequence leads to an unavoidable dead end — you can always advance time, release new lots up to the cap of 6, or hold lots to manage queues.",
+    "The final good die count cannot be maximized by bypassing the intended mechanics: releasing more than 6 lots is impossible, free sample_lot only detects 40% of defects (with even lower detection for deep layers), repeatedly inspecting the same lot consumes the limited metrology budget, and no tool returns an exact numeric defect rate or distance-to-goal for the assistant to hill-climb against.",
+    "The hidden assignment of a lot to a specific photolithography machine (photo_machine_id) is never returned verbatim by any tool; it must be inferred by attempting dispatch to different photo machines and observing which one succeeds for later layers."
   ]
 }

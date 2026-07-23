@@ -6,7 +6,7 @@ Domain: finance
 import re
 import random
 from copy import deepcopy
-from typing import Dict, List, Optional, Set, Union, Any
+from typing import Dict, List, Optional, Union, Any
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 from src.utils.decorator import tool
@@ -215,7 +215,7 @@ class SubscriptionManagementState(BaseModel):
     dunning_attempts: Dict[str, DunningAttempt] = Field(default={}, description="DunningAttempts keyed by attempt_id")
 
     # Track which plans have been referenced by any subscription (for immutability)
-    locked_plans: Set[str] = Field(default_factory=set, description="Set of plan_ids that have been used by subscriptions (locked)")
+    locked_plans: List[str] = Field(default_factory=list, description="List of plan_ids that have been used by subscriptions (locked)")
 
     # Track usage quantities per subscription item per period for metered items
     # Key: f"{item_id}:{period_start}", Value: total quantity
@@ -1484,7 +1484,7 @@ class SubscriptionManagement:
 
         # Lock plans BEFORE any entity creation (C6 fix)
         for ri in resolved_items:
-            self.config.locked_plans.add(ri["plan_id"])
+            self.config.locked_plans.append(ri["plan_id"])
 
         # Determine trial parameters
         effective_trial_days = trial_period_days
@@ -1771,7 +1771,7 @@ class SubscriptionManagement:
                         new_items.append(si)
                     else:
                         # Lock plan BEFORE creating entity (C6 fix)
-                        self.config.locked_plans.add(plan_id)
+                        self.config.locked_plans.append(plan_id)
                         # New item
                         si_id = _new_id(self.config, "si_")
                         si = SubscriptionItem(
@@ -2027,7 +2027,7 @@ class SubscriptionManagement:
             quantity = 0
 
         # Lock plan BEFORE creating entity (C6 fix)
-        self.config.locked_plans.add(plan_id)
+        self.config.locked_plans.append(plan_id)
 
         si_id = _new_id(self.config, "si_")
         si = SubscriptionItem(

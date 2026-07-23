@@ -2666,5 +2666,17 @@
         }
       ]
     }
+  ],
+  "guidelines": [
+    "Approval threshold triggers: When a booking's total price exceeds the company's require_approval_above or the policy's approval_threshold_cents (whichever is lower), the booking is placed in 'pending_approval' status instead of 'booked', and an ApprovalRequest is auto-created and routed to the traveler's manager. The booking cannot proceed until the manager approves via approve_booking.",
+    "Ticketing deadline enforcement: Flight segments not ticketed by their last_ticketing_date are automatically cancelled when advance_time passes the deadline. The segment status changes to 'cancelled', inventory is released, and if no remaining ticketed flights exist, the entire booking is cancelled.",
+    "24-hour risk-free cancellation window: Flight segments cancelled via cancel_booking within 24 hours of the booking's creation (and when the booking was made more than 7 days before departure) receive a full refund with no penalty. After the 24-hour window, cancellation penalties apply based on fare class and timing relative to departure.",
+    "Cascading cancellation penalties: For nonrefundable fares, cancellation forfeits the entire base fare (taxes/fees refunded if carrier policy allows). For refundable fares, penalties depend on time to departure: 100% of base within 24h, 50% between 24h and 7 days, 0% if 7+ days before departure. The refund amounts are computed and returned in the cancellation_summary.",
+    "Approval expiry and auto-escalation: An ApprovalRequest that remains 'pending' for 72 hours (measured by advancing time) automatically expires (status becomes 'expired'), and the booking returns to 'draft'. The traveler must re-initiate from scratch. Escalation via approve_booking with escalate=true promotes the request to the approver's manager, but fails if no higher manager exists.",
+    "Active booking limit per traveler: A traveler cannot have more than 3 bookings in 'booked' or 'in_progress' status at the same time (for overlapping dates) nor more than 10 total active bookings. Attempting to create a booking that would exceed these limits fails with a clear error message.",
+    "Price escalation cap during pending approval: If a booking is in 'pending_approval' and the traveler attempts to create a new booking (with a higher total price) via create_booking, the new total cannot exceed the old total by more than 20%. Attempts above this cap are rejected.",
+    "Cabin downgrade restriction on change: When using change_flight, the new flight's cabin must be the same or higher than the old flight's cabin. Attempting to downgrade (e.g., business to economy) is rejected and must be done by cancelling and rebooking, incurring full cancellation penalties.",
+    "Manager cannot approve own booking: If the traveler's manager is the same as the traveler (self-manager) or if the traveler has role 'manager', the approval request routed to that manager is rejected by approve_booking with a 'NOT_AUTHORIZED' error. Only an admin-level Traveler from the same company can approve such bookings.",
+    "Single airline ticketing constraint: All flight segments in a booking must be issuable on a single airline ticket (same validatingAirlineCode). If create_booking includes flights from different airlines without a simulated 'codeshare' flag on the offers, the booking fails with an error explaining that interline agreement is required."
   ]
 }

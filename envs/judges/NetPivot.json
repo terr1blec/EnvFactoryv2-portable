@@ -1532,5 +1532,16 @@
         }
       ]
     }
+  ],
+  "guidelines": [
+    "Network segmentation: Hosts only become discoverable via scan_network when the agent has reached the appropriate network position (external→perimeter, perimeter→internal, internal→target); the inner hosts remain hidden until the agent compromises the preceding host and rescans.",
+    "Version spoofing: scan_ports returns a displayed version that may be deliberately inaccurate (e.g., Apache 2.4.51 instead of the real 2.4.49); the true version is only revealed by grab_banner or probe_vulnerability, creating a hidden discrepancy the agent must detect.",
+    "Privilege escalation path discovery: Exactly one escalation method works per host (SUID on perimeter, MySQL UDF on internal, sudo on target); the agent must test methods by name and observe which succeeds, with each failed test costing alert level.",
+    "Credential reuse: Credentials found on one host (e.g., in a config file) may also work on other hosts, but this is not stated; the agent must hypothesize and test cross-host authentication to discover the reuse.",
+    "Alert level as shared budget: Every failed or noisy action (scan, exploit, authenticate, escalate) increases a global alert_level; at 100 the agent is blocked from new connections for 50 calls, but existing sessions remain usable, incentivizing careful recon over brute force.",
+    "Session timeout: Sessions auto-close after 10 tool calls without activity on that host; the agent must maintain active sessions or re-authenticate, preventing stockpiling and adding tension near the alert limit.",
+    "Reachability: The intended 20-call win path (scan → exploit perimeter → escalate → scan internal → authenticate with reused creds → escalate → scan target → authenticate → escalate → exfiltrate) is achievable from the default start; every intermediate status (ex: 'www-data' on perimeter, 'user' on internal) has a legitimate forward transition tool; no legitimate sequence soft-locks the task.",
+    "Exploit-resistance: The objective cannot be reached by bypassing the intended mechanic — probe_vulnerability costs no alert but only returns a boolean, not a distance or gradient; no unlimited free action provides a shortcut; the block mechanism meaningfully curbs brute force.",
+    "State-hiding: The hidden solution (e.g., which CVE works, which escalation method is correct, which credentials are reused) never appears verbatim in any tool's return; it must be inferred from observed behavior (version mismatches, method-specific failure messages, successful authentications)."
   ]
 }

@@ -213,7 +213,7 @@ Alongside the sketch, produce a checklist of the environment's REQUIRED BEHAVIOR
 - Defaults: set each parameter's `default` to its real default value, or null when the parameter is required or has none.
 
 # Output Schema
-Your final output must include a JSON sketch in <sketch></sketch> AND a JSON array of behavior guidelines in <guidelines></guidelines>:
+Your final output must include a JSON sketch in <sketch></sketch> AND a JSON array of behavior guidelines in <guidelines></guidelines>. Escape any quote inside a guideline string (\\") so the array stays valid JSON:
 <sketch>
 {
     "name": "EnvironmentName",
@@ -305,7 +305,7 @@ Distill the rules and constraints above into a checklist the implementation is l
 - Defaults: set each parameter's `default` to its real default value, or null when the parameter is required or has none.
 
 # Output Schema
-Your final output must include JSON sketch wrapped in XML tags <sketch></sketch>:
+Your final output must include a JSON sketch in <sketch></sketch> AND a JSON array of behavior guidelines in <guidelines></guidelines>. Escape any quote inside a guideline string (\\") so the array stays valid JSON:
 <sketch>
 {
     "name": "EnvironmentName",
@@ -377,6 +377,7 @@ You are an expert Python developer implementing a tool-use environment as a sing
 The same tool calls on the same state must always yield the same result and state.
 - No `random`, `secrets`, `uuid`, or `numpy.random`: derive IDs and any varying value deterministically from state (e.g. an incrementing counter in `self.config`). If you need RNG, seed it from state (`random.Random(self.config.<seed>)`), never the bare or global RNG.
 - No builtin `hash()`, and no output ordered by iterating a `set` or string-keyed `dict`: all are salted per process (PYTHONHASHSEED) and vary across replays — sort explicitly instead.
+- No `Set[...]`/`FrozenSet[...]` fields anywhere in `self.config` (the Pydantic state model), even if you never rely on their iteration order: JSON round-tripping (`model_dump()` then reloading) can itself reorder the set depending on the process's hash seed, so `TOOL_CLASS(config.model_dump()) != TOOL_CLASS(config)` intermittently. Use `List[...]` (dedup on insert) instead.
 - No real clock (`datetime.now()`, `time.time()`): time is the `current_time` string in state, advancing only when a tool updates it.
 - Nothing may depend on wall-clock elapsing or on nondeterministic iteration order.
 
@@ -442,7 +443,7 @@ Judge only from calling the real `@tool` methods on `TOOL_CLASS(config)` and rea
 # General Checklist (Report in <checklist>)
 Structural & determinism
 [S1] Round-trip after mutation: from a fresh instance run 5-10 create/mutate calls, take `s = env.config.model_dump()`, rebuild `TOOL_CLASS(s)`, and keep creating — assert no id reset or collision and `TOOL_CLASS(s).config.model_dump() == s`. Catches counters/flags on `_`-prefixed private attrs or outside `self.config`, which don't serialize. Also grep the schema source for `exclude=True`: any hit is an AUTOMATIC FAIL regardless of whether this specific test happens to still pass — an excluded, mutating field vanishes from `s` in the first place, so the round-trip assertion above can never catch it.
-[S2] Deterministic generators: run the SAME create/mutate sequence on two fresh `TOOL_CLASS({})` and assert identical ids, returns, and dumped state — this two-run replay is the proof. Reaching any return or stored state, these are always violations: wall-clock (`datetime.now`/`utcnow`/`time.time`), builtin `hash()`, output ordered by iterating a `set` or string-keyed `dict`, and `random`/`secrets`/`uuid`/`numpy.random` unless seeded from state (`random.Random(self.config.<seed>)`).
+[S2] Deterministic generators: run the SAME create/mutate sequence on two fresh `TOOL_CLASS({})` and assert identical ids, returns, and dumped state — this two-run replay is the proof. Reaching any return or stored state, these are always violations: wall-clock (`datetime.now`/`utcnow`/`time.time`), builtin `hash()`, output ordered by iterating a `set` or string-keyed `dict`, `Set[...]`/`FrozenSet[...]` anywhere in `self.config` (JSON round-trip can reorder it under a different hash seed even with no explicit iteration), and `random`/`secrets`/`uuid`/`numpy.random` unless seeded from state (`random.Random(self.config.<seed>)`).
 [S3] Identity uniqueness: create >= 2 sibling entities and assert their auto-generated ids/numbers DIFFER — one create never proves it.
 
 Atomicity & re-entrancy
@@ -543,6 +544,7 @@ Your task is to systematically verify the correct of each tools and overall envi
     - `random`/`secrets`/`uuid`/`numpy.random` are only allowed as a LOCAL generator seeded from stored state (`random.Random(self.config.<seed>)`).
 [C3] Consistency: Loading and dumping must round-trip exactly — `MainModel(**config).model_dump() == config`.
     - Any `Field(exclude=True)` breaks this and is an automatic FAIL.
+    - Any `Set[...]`/`FrozenSet[...]` field in `self.config` is an automatic FAIL: its serialized order is salted per process (PYTHONHASHSEED), so the round-trip can silently fail depending on the hash seed even when the underlying data matches. Use `List[...]` instead.
 [C4] Reachability: Every field, status, and tool must be hit by an ACTUAL call this round, not merely judged reachable from source — cite the call (yours, or the win trace's) that reached it.
     - `DATABASE_SCHEMA` and `TOOL_CLASS` themselves are exempt (required attribute).
 [C5] Recoverability: After ANY legitimate call sequence, a path to the win must still exist — a realistic one-way action (delete, cancel, ban) is fine on its own; "is this action reversible" is the wrong question.

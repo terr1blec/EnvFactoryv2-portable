@@ -10,8 +10,8 @@ from src.gen.query_gen import QueryGen, QueryGenConfig
 logger = logging.getLogger(__name__)
 
 # Batch configuration
-CONCURRENCY = 3
-SEEDS = range(20, 30)
+CONCURRENCY = 4
+SEEDS = range(34, 50)
 CKPT_PATH = None
 JUDGE_BACKEND = "agent"
 SAVE_FOLDER = "data/queries_agent"

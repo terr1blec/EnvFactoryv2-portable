@@ -3444,5 +3444,42 @@
         }
       ]
     }
+  ],
+  "guidelines": [
+    "Creating an invoice with a non-existent customer ID returns an error and leaves no invoice created.",
+    "Creating an invoice with an unsupported currency (not in the reference data) returns an error and leaves no invoice created.",
+    "Creating an invoice with pending_invoice_items_behavior='include' automatically attaches all pending InvoiceItems (those with invoice=null) for that customer to the new invoice's lines and updates their invoice field.",
+    "Updating a draft invoice only changes the fields provided; if no fields are provided, the invoice remains unchanged.",
+    "Updating a finalized (open/paid/void/uncollectible) invoice returns an error and the invoice is unchanged.",
+    "Deleting a draft invoice removes it from the system and detaches any attached invoice items (sets their invoice to null).",
+    "Deleting a non-draft invoice returns an error and leaves state unchanged.",
+    "Deleting a draft invoice with billing_reason='subscription' returns an error.",
+    "Finalizing a draft invoice sets status to 'open', generates an invoice number, sets hosted_invoice_url and invoice_pdf, creates a PaymentIntent, and freezes customer fields (name, email, phone, address, tax_ids).",
+    "Finalizing a non-draft invoice returns an error and leaves state unchanged.",
+    "Paying an open or uncollectible invoice with paid_out_of_band=true marks it as paid, sets paid_at, and does not create a Charge.",
+    "Paying an already paid invoice returns an error and leaves state unchanged.",
+    "Paying a draft or void invoice returns an error and leaves state unchanged.",
+    "Paying an invoice with amount_due=0 automatically marks it as paid with no Charge.",
+    "Paying an invoice where amount_due is less than the minimum chargeable amount for its currency (see reference data) automatically marks it as paid and credits the difference to the customer's balance (increases customer balance by the amount).",
+    "Sending an open invoice with collection_method='send_invoice' sets status_transitions.sent_at and leaves the invoice open.",
+    "Sending an invoice that is not open or has collection_method='charge_automatically' returns an error and leaves state unchanged.",
+    "Voiding an open or uncollectible invoice sets status to 'void', cancels the PaymentIntent, and voids any issued credit notes on that invoice (if parent invoice is open).",
+    "Voiding a draft or paid or void invoice returns an error and leaves state unchanged.",
+    "Marking an open invoice as uncollectible sets status to 'uncollectible' and sets marked_uncollectible_at.",
+    "Marking a non-open invoice as uncollectible returns an error and leaves state unchanged.",
+    "Creating an invoice item and attaching it to a draft invoice updates that invoice's line items and recomputes amount totals.",
+    "Creating an invoice item without specifying an invoice creates a pending item (invoice=null) that will be included in the next invoice creation for that customer when pending_invoice_items_behavior='include'.",
+    "Attaching more than 250 invoice items to a single invoice returns an error.",
+    "Updating an invoice item that is attached to a finalized invoice returns an error and leaves the item unchanged.",
+    "Deleting an invoice item that is attached to a finalized invoice returns an error and leaves the item unchanged.",
+    "Creating a credit note on an open invoice reduces amount_due by the credit amount; if amount_due reaches zero, the invoice becomes paid with amount_paid=0.",
+    "Creating a credit note on a paid invoice creates a refund (if refund_amount>0), increases customer balance (if credit_amount>0), and records out_of_band_amount.",
+    "The sum of all credit notes' amounts on an invoice cannot exceed the invoice's total (subtotal minus discounts plus taxes? Actually the report says 'invoice total' – we interpret as total field). If exceeded, the creation returns an error.",
+    "Voiding a credit note is only allowed if the parent invoice is still open; it reverses the adjustment (increases amount_due).",
+    "Voiding a credit note on a paid/void/uncollectible invoice returns an error and leaves state unchanged.",
+    "Voiding an already void credit note returns an error.",
+    "The invoice's computed fields (subtotal, total, amount_due, amount_remaining, amount_paid, ending_balance) are recalculated immediately after any change to attached invoice items, credit notes, or payment.",
+    "A credit note's type is 'pre_payment' if the invoice was open at creation time; 'post_payment' if the invoice was paid.",
+    "When an invoice is finalized, the customer fields (name, email, phone, address, tax_ids) are copied from the Customer and become immutable on the invoice."
   ]
 }

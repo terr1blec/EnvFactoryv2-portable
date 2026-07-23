@@ -10,7 +10,7 @@ quality score budget that gates regulatory compliance reporting.
 import math
 import random as _random
 from datetime import datetime, timedelta, timezone
-from typing import Dict, List, Optional, Set
+from typing import Dict, List, Optional
 
 from pydantic import BaseModel, Field
 from src.utils.decorator import tool
@@ -265,7 +265,7 @@ class EnvSightState(BaseModel):
                                                             description="Compliance reports keyed by report_id")
     
     # Track existing station names for uniqueness
-    station_names: Set[str] = Field(default_factory=set, description="Set of used station names")
+    station_names: List[str] = Field(default_factory=list, description="List of used station names")
     
     # Track daily stats for quality score recovery
     consecutive_clean_hours: Dict[str, int] = Field(default_factory=dict,
@@ -796,7 +796,7 @@ class EnvSight:
 
         # Station 1: Downtown Hub
         stn1_id = "stn_alpha01"
-        self.config.station_names.add("Downtown Hub")
+        self.config.station_names.append("Downtown Hub")
         stn1 = Station(
             station_id=stn1_id,
             name="Downtown Hub",
@@ -844,7 +844,7 @@ class EnvSight:
 
         # Station 2: Riverside
         stn2_id = "stn_beta02"
-        self.config.station_names.add("Riverside")
+        self.config.station_names.append("Riverside")
         stn2 = Station(
             station_id=stn2_id,
             name="Riverside",
@@ -893,7 +893,7 @@ class EnvSight:
 
         # Station 3: Industrial Corridor
         stn3_id = "stn_gamma03"
-        self.config.station_names.add("Industrial Corridor")
+        self.config.station_names.append("Industrial Corridor")
         stn3 = Station(
             station_id=stn3_id,
             name="Industrial Corridor",
@@ -1042,7 +1042,7 @@ class EnvSight:
             created_at=now,
         )
         self.config.stations[station_id] = stn
-        self.config.station_names.add(name)
+        self.config.station_names.append(name)
         self.config.consecutive_clean_hours[station_id] = 0
 
         return {

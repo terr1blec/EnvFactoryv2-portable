@@ -2219,5 +2219,29 @@
         }
       ]
     }
+  ],
+  "guidelines": [
+    "When 'rate_movie' is called with valid parameters and the movie is already in the account's watchlist (as shown by a prior add_to_watchlist call), the movie must be automatically removed from the watchlist, and subsequent get_watchlist_movies must not include it.",
+    "When 'rate_movie' is called with a value that is not a multiple of 0.5 or outside the range 0.5–10.0, the request is rejected with status_code 400 and the movie's rating state remains unchanged.",
+    "When 'create_session' is called with a valid and approved request_token, a new session_id is created and the request_token is consumed; subsequent uses of the same token fail with status_code 401.",
+    "When 'create_request_token' is called, the returned token's expires_at is exactly 60 minutes after the creation time; after that period, the token becomes invalid and 'create_session' with it returns 401.",
+    "When 'create_guest_session' is called, a guest_session_id is created that expires after 60 minutes of inactivity; subsequent write operations (rate_movie, rate_tv) using an expired guest_session_id return 401.",
+    "When 'add_favorite' is called with favorite=true for a movie that is already a favorite, the operation succeeds (idempotent) with status_code 1; the movie remains in favorites.",
+    "When 'add_favorite' is called with favorite=false for a movie that is not a favorite, the operation succeeds (idempotent) with status_code 1; the state remains not favorite.",
+    "When 'rate_movie' is called without either session_id or guest_session_id (both omitted or empty), the request is rejected with status_code 401.",
+    "When 'get_account_details' is called with an invalid session_id, the request fails with status_code 401.",
+    "When 'discover_movie' is called with an unknown/bogus parameter, the call succeeds (HTTP 200) and returns all movies without filtering by that parameter, i.e., the parameter is silently ignored.",
+    "When 'discover_movie' is called with with_genres='28,12' (comma-separated), only movies that belong to BOTH genre ID 28 (Action) and genre ID 12 (Adventure) are returned.",
+    "When 'discover_movie' is called with with_genres='28|12' (pipe-separated), movies that belong to EITHER genre ID 28 or genre ID 12 are returned.",
+    "When 'get_movie_details' is called with append_to_response='credits,videos', the returned object includes both 'credits' and 'videos' sub-objects merged at top level; calls with invalid sub-resource names are silently ignored (the invalid ones are not appended).",
+    "When 'search_movies' is called with a query that matches no movies, a 404 response with status_code 34 is returned (and results array is empty).",
+    "When 'delete_movie_rating' is called for a movie that the user has not rated, the operation succeeds (idempotent) with status_code 1 and state remains unrated.",
+    "When 'add_to_watchlist' is called with watchlist=true for a movie that is already watchlisted, the operation succeeds (idempotent) and the movie remains in watchlist.",
+    "When a guest session is used to call 'rate_movie', the guest session's last activity timestamp updates, extending its expiry; a guest session cannot be used to call get_favorite_movies (returns 401 or 403).",
+    "When 'get_favorite_movies' is called, the returned results respect the page parameter: page=1 returns first 20 results; if page is outside valid range (1-1000), the request returns 400.",
+    "When 'get_trending' is called with media_type='all' and time_window='day', the results contain a mix of movies, TV shows, and persons, each with their respective summary fields (e.g., title for movies, name for TV/person).",
+    "The movie genre list returned by 'get_movie_genres' matches the reference data table: ID 28 -> Action, 12 -> Adventure, etc., for the entire set of 19 genres given.",
+    "The TV genre list returned by 'get_tv_genres' matches the reference data table: ID 10759 -> Action & Adventure, 16 -> Animation, etc., for the entire set of 16 genres given.",
+    "When 'get_movie_account_states' is called after a movie has been rated (via rate_movie) and favorited (via add_favorite), the returned AccountState has rated field containing the rating value, favorite=true, and watchlist=false (if not in watchlist)."
   ]
 }

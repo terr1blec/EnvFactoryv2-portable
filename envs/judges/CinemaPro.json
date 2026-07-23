@@ -1794,5 +1794,42 @@
         }
       ]
     }
+  ],
+  "guidelines": [
+    "Creating an order returns an Order with status 'Pending' and expires_at set to 10 minutes from the current UTC time.",
+    "Adding any item (ticket or concession) to a Pending order automatically transitions its status to 'InProgress' and resets its expires_at to 10 minutes from the current time.",
+    "Removing a line item from an InProgress order releases any held seats back to 'Available' for that showtime and recalculates the order's subtotal, tax, fees, savings, and total.",
+    "Calling refresh_order_expiry on an InProgress order before the showtime's sell_until_date_time_utc resets expires_at to current UTC time + 10 minutes; calling it after that deadline raises ORDER_CANNOT_BE_EXTENDED.",
+    "An InProgress order whose expires_at passes moves to 'Abandoned' and all held seats are released; any attempt to modify or pay for it returns ORDER_EXPIRED.",
+    "add_tickets_to_order succeeds only when the total number of ticket line items in the order across all showtimes does not exceed 15 AND the count for a single showtime does not exceed 10; exceeding either raises MAX_TICKETS_EXCEEDED.",
+    "add_tickets_to_order verifies that the number of ticket items added exactly matches the number of seat coordinates provided for each showtime; a mismatch is rejected with a seat selection rule violation.",
+    "add_tickets_to_order enforces the seat selection gap rule: when selecting consecutive seats in a row, no single seat (available, unavailable, or aisle) may be left isolated between two selected seats; violation raises SEAT_SELECTION_RULE_VIOLATED.",
+    "add_tickets_to_order enforces wheelchair-companion pairing: a Companion-type seat may only be selected if the linked Wheelchair seat is also selected in the same ticket batch; violation raises SEAT_SELECTION_RULE_VIOLATED.",
+    "add_tickets_to_order enforces love-seat/sofa group integrity: LoveSeatLeft and LoveSeatRight in the same sofa_group_id must be selected together; selecting only one of a pair raises SEAT_SELECTION_RULE_VIOLATED.",
+    "add_tickets_to_order enforces MPAA age restrictions: for R-rated movies, any ticket of type CHILD or INFANT (under-6) is disallowed if the showtime's local time is at or after 6:00 PM, raising RATING_AGE_RESTRICTION_VIOLATED; for NC-17, no ticket type with max_age < 17 is allowed.",
+    "add_tickets_to_order enforces ticket type age range: a ticket type's min_age and max_age must be applicable to the ticket holder; violation raises RATING_AGE_RESTRICTION_VIOLATED (or INVALID_TICKET_TYPE).",
+    "add_tickets_to_order verifies that the current UTC time is before the showtime's sell_until_date_time_utc; if past deadline, the request is refused with a general 'past sell-by' error (SHOWTIME_NOT_FOUND or similar).",
+    "add_tickets_to_order checks that each selected seat is currently 'Available' in the seat layout; if taken, returns SEAT_ALREADY_RESERVED.",
+    "add_tickets_to_order applies Sightline tier restrictions: Value-tier seats require the order to have an associated loyalty card (any tier); Premier-tier seats add a premium surcharge unless the loyalty tier is A_LIST.",
+    "add_tickets_to_order applies Discount Tuesday pricing: if the showtime's local date is a Tuesday, base ticket prices are overridden to $5.00 per ticket (excluding premium format surcharges), and Sightline tier pricing does not apply.",
+    "add_tickets_to_order applies premium format surcharges per ticket based on the screen's premium_format; the surcharge is added to the line-item unit_price and total.",
+    "add_concessions_to_order validates that each required modifier group has exactly max_selections choices provided; missing required modifiers raises MISSING_REQUIRED_MODIFIER.",
+    "add_concessions_to_order with delivery_method DELIVERY_TO_SEAT checks that the specified delivery_time_id has available_slots > 0; if not, raises DELIVERY_TIME_UNAVAILABLE.",
+    "add_concessions_to_order enforces that the product is active and not disabled (disabled_thru_date null or past); if unavailable, raises PRODUCT_UNAVAILABLE.",
+    "add_payment_to_order with type LOYALTY_POINTS deducts points from the account's points_balance immediately (pending eventual capture); if points_balance is less than points_to_redeem, raises INSUFFICIENT_LOYALTY_POINTS.",
+    "add_payment_to_order with type CREDIT_CARD validates the card number using Luhn, checks expiry month/year is in the future, and CVV is 3-4 digits; invalid values raise respective INVALID_* errors.",
+    "add_payment_to_order with type GIFT_CARD checks the gift card balance; if insufficient, raises GIFT_CARD_BALANCE_INSUFFICIENT.",
+    "submit_order rejects if the sum of all payment amounts does not exactly equal the order's total field, raising INSUFFICIENT_PAYMENT or PAYMENT_FAILED.",
+    "submit_order on a reserved-seating showtime transitions status to 'Fulfilled' and permanently locks the seats (marks them Sold); on general admission, transitions to 'Submitted'.",
+    "submit_order failing because a held seat was taken by a concurrent order raises SEAT_LOST and leaves the order unchanged.",
+    "cancel_order on an InProgress order transitions status to 'Cancelled' and releases all held seats; on a Fulfilled order, raises ORDER_ALREADY_FULFILLED.",
+    "refund_order refunds only those line items whose associated showtime's feature_start_date_time_utc is in the future (tickets) or that have not been picked up (concessions); otherwise raises PAST_REFUND_WINDOW or CONCESSION_ALREADY_PICKED_UP.",
+    "refund_order on a partially refunded order updates status to 'PartiallyRefunded'; when all line items are refunded, status becomes 'Refunded'.",
+    "Booking fees (convenience fees) are non-refundable unless the entire order is cancelled before showtime; partial refunds do not refund fees.",
+    "When an order is associated with a loyalty card of tier 'Premier' or 'A_LIST', booking fees are automatically set to $0 in the order's total calculation; for 'Insider' tier, fees are reduced by 50%; non-members pay full fees.",
+    "All items in a single order must belong to the same theatre_id; attempting to add a ticket or concession from a different theatre raises an error (theatre_id mismatch).",
+    "Loyalty points earned from ticket purchases are not added to the account's points_balance until 24 hours after the showtime's feature_start_date_time_utc; points from concessions are added after the theatre's local end-of-day.",
+    "Points are redeemed on a first-in-first-out basis (oldest batches used first) and expire 12 months after the earn date.",
+    "generate_barcode returns a barcode image URL only if the order's status is 'Fulfilled'; otherwise raises ORDER_NOT_FULFILLED."
   ]
 }

@@ -3388,5 +3388,37 @@
         }
       ]
     }
+  ],
+  "guidelines": [
+    "When creating an Account, if parent_id is provided, the system must validate that the resulting hierarchy does not create a cycle (an account cannot be its own ancestor).",
+    "When creating an Account, the name must be unique case-insensitively across all accounts; duplicate names are rejected.",
+    "When creating a Contact, the account_id must reference an existing and active Account; otherwise the creation fails.",
+    "When converting a Lead that is already converted (is_converted=true), the convert_lead tool returns an error and no records are changed.",
+    "When converting a Lead, if account_id is not provided, a new Account is created with Name set to the Lead's company and other fields copied from the Lead.",
+    "When converting a Lead, if create_opportunity is true (default), a new Opportunity is created linked to the Account; the Opportunity's name defaults to '{Company} - {LastName}'.",
+    "When converting a Lead, any existing CampaignMembers for the Lead are migrated to the new Contact (lead_id becomes contact_id).",
+    "The convert_lead operation is atomic: if any part fails, the entire operation rolls back and the Lead remains unconverted with no partial records.",
+    "When updating an Opportunity's stage_name, the probability, forecast_category, is_closed, and is_won fields are automatically recomputed from the stage.",
+    "When an Opportunity stage is set to Closed Won or Closed Lost, the close_date becomes frozen and subsequent updates to close_date are rejected.",
+    "When adding a product to an Opportunity, the opportunity must have a pricebook2_id set; otherwise the operation fails with 'OpportunityHasNoPricebook'.",
+    "When adding a product to an Opportunity, the pricebook_entry_id must belong to the same pricebook as the opportunity's pricebook2_id; otherwise 'PricebookMismatch' is returned.",
+    "When an OpportunityLineItem or QuoteLineItem has discount_percent > 40, the operation fails unless an approved approval submission exists for that record (discount approval threshold).",
+    "When discount_percent > 90 on an OpportunityLineItem or QuoteLineItem, the operation is rejected outright regardless of approval.",
+    "When creating a PricebookEntry for a custom (non-standard) pricebook, the product must already have an active PricebookEntry in the Standard Pricebook; otherwise 'ProductNotInStandardPricebook' is returned.",
+    "When creating an Order from a Quote, the Quote must have status 'Presented' or 'Ordered' and the associated Opportunity must be in 'Closed Won'; otherwise the operation fails.",
+    "When converting a Quote to an Order, the Quote's status is set to 'Ordered' and OrderItems are created from the QuoteLineItems.",
+    "When a record is submitted for approval (via submit_for_approval), the target record becomes locked and any subsequent update operations on that record fail with 'RecordLocked' until the approval submission is approved, rejected, or recalled.",
+    "When an approval submission is approved, rejected, or recalled, the target record is unlocked (is_locked becomes false).",
+    "When updating a CampaignMember's status to one that has has_responded=true (e.g., 'Purchased') and the previous status had has_responded=false, the system sets has_responded=true and response_date to the current date.",
+    "When trying to delete an Account that has active Contacts, Opportunities, or Orders, the deletion is rejected.",
+    "When trying to delete a Lead that is already converted (is_converted=true), the deletion is rejected.",
+    "When trying to delete an Opportunity that has Quotes or Orders, or is under active approval (locked), the deletion is rejected.",
+    "When creating a new Opportunity, the close_date must not be more than 90 days in the past; if it is, an error is returned.",
+    "When creating or updating an OpportunityLineItem, the quantity must be > 0; otherwise an error is returned.",
+    "When adding a CampaignMember, the combination of campaign_id and lead_id (or campaign_id and contact_id) must be unique; duplicate membership is rejected.",
+    "When a Lead that is a CampaignMember is converted, the CampaignMember's lead_id is updated to contact_id (the member now refers to the new Contact) and no duplicate membership is created if the Contact already exists.",
+    "The Standard Pricebook is a singleton with is_standard=true; it is automatically created if it does not exist, and users cannot create additional pricebooks named 'Standard Price Book' or with is_standard=true.",
+    "When computing forecast via compute_forecast, the total_pipeline_amount is the sum of amounts for open stages, weighted_amount is sum of amount × probability, commit_amount is sum of amounts for stage forecast category 'Commit', closed_won_amount is sum for Closed Won, and closed_lost_count is the count of Closed Lost opportunities.",
+    "When a Quote status is set to 'In Review', the quote must have at least one QuoteLineItem; otherwise the transition fails."
   ]
 }

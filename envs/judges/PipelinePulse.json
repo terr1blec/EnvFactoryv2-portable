@@ -1491,5 +1491,17 @@
         }
       ]
     }
+  ],
+  "guidelines": [
+    "Factory production orders are silently rounded up to the next multiple of 4 if they are not already a multiple; the agent discovers this hidden batch constraint by placing an order that is not a multiple and observing the order change in the response and events.",
+    "Factory production capacity is silently limited to 12 units per week; the agent discovers this hidden cap by placing orders above 12 and seeing the order value reduced to 12 with a corresponding event.",
+    "Inventory at any echelon exceeding 30 units at the end of a week is discarded as spoilage; the agent discovers this hidden spoilage threshold by accumulating inventory beyond 30 and observing a spoilage event in the place_orders response.",
+    "Customer demand follows a step-change from 4 to 8 units per week after an initial period (weeks 4–6, varying per episode); the agent discovers this pattern by observing the customer_demand field in get_snapshot or place_orders returns over consecutive weeks.",
+    "Inter-echelon lead times are uniformly 2 weeks; the agent discovers this by placing an order and tracking the pipeline weeks_remaining and goods_received fields across multiple weeks to infer the delay.",
+    "Backlog is cumulative and carries forward, increasing the following week's total demand at that echelon; the agent discovers this hidden constraint by observing backlog field values growing and affecting goods_shipped and subsequent week's demand.",
+    "The cumulative cost win threshold is hidden and per-episode ($1800–$2500); the agent discovers it only by calling declare_success after completing 35 weeks and receiving a message indicating whether the cumulative cost is above or below the threshold.",
+    "Success is reachable from the default start: an optimal ordering strategy (ordering steady quantities corresponding to demand after lead-time adjustment) can achieve cumulative cost below the threshold within 35 weeks; every status (backlog, spoilage, pipeline) can be addressed by appropriate ordering decisions, and no legitimate sequence leads to an unrecoverable deadlock — the agent can always continue until week 35.",
+    "The objective cannot be achieved by bypassing the intended mechanics: no tool returns a direct numerical distance to the hidden threshold, no unlimited free action exists (each call consumes from the 250-call budget), and spoilage prevents unbounded stockpiling as a way to avoid backlogs.",
+    "The hidden solution parameters (lead times, demand pattern, batch size, capacity limit, spoilage threshold, win threshold) are never returned verbatim by any tool; they must be inferred from observed state changes, events, and failure messages."
   ]
 }

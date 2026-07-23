@@ -2671,5 +2671,16 @@
         }
       ]
     }
+  ],
+  "guidelines": [
+    "To observe the effect of new input values on the outputs, the agent must call set_pin, then pulse_clock, then read_pin; reading an output without an intervening pulse_clock after setting inputs returns stale data — signaled by the 'stale' flag in read_pin's return.",
+    "Each combinational gate (M0, M3) has a hidden type (AND, OR, XOR, NAND, NOR, XNOR) that can only be identified by feeding all four combinations of its inputs and recording the output pattern; the environment never reveals the type directly.",
+    "The SR-latch module (M2) exhibits history dependence: identical input patterns produce different outputs depending on the prior latch state, which can only be discovered by comparing outputs from two different clock cycles with the same inputs but different histories.",
+    "After three wrong attempt_unlock calls, the vault enters a lockout period of five pulse_clock calls, during which all unlock attempts are refused; the lockout countdown is observable via pulse_clock's return and status.",
+    "Input pins IN_C and IN_D have a shared fuse budget of five set_pin calls each; once a pin's fuse is exhausted, it becomes disabled and any further set_pin calls on it are silently ignored — all characterization and the unlock sequence must be achieved within this budget.",
+    "From the default start, a correct sequence of probes exists that characterizes all hidden modules and leaves enough fuse budget to submit the unlocking sequence (two pulses); success is reachable in under 60 calls, and no legitimate sequence of actions causes an irrecoverable deadlock that could not have been avoided by earlier probing choices.",
+    "The objective cannot be reached by brute-force trial and error: the fuse budget and lockout cooldown prevent unlimited attempts, and no tool returns a numerical distance or gradient toward the correct unlock sequence.",
+    "The hidden circuit configuration (gate types, wiring) and the correct unlock sequence are never returned verbatim by any tool; the agent must infer them entirely from the observable pin values and behavior.",
+    "The agent can steer toward the win by strategically probing inputs and reading outputs; success does not depend on randomly assigned goals — the unlock sequence is deterministic given the hidden configuration, and the agent must discover it by building a model of the circuit."
   ]
 }

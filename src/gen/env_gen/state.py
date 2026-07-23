@@ -4,6 +4,13 @@ from typing import Dict, List, Optional
 Message = Dict[str, object]
 
 
+def render_guidelines(guidelines: List[str]) -> str:
+    """Render guidelines with [G*], or "None" if there are none."""
+    if not guidelines:
+        return "None"
+    return "\n".join(f"[G{i}] {item}" for i, item in enumerate(guidelines, 1))
+
+
 @dataclass
 class Verdict:
     """One judge pass's result on one seeded world."""

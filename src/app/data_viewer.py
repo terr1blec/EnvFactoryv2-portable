@@ -10,8 +10,8 @@ if _BASE_DIR not in sys.path:
 
 from flask import Blueprint, render_template, request, jsonify
 
-from src.data.judge_sft import (
-    DEFAULT_SYSTEM_PROMPT as DEFAULT_JUDGE_SYSTEM_PROMPT,
+from src.data.process_judge_sft import (
+    QUERYGEN_AGENT_JUDGE_PROMPT as DEFAULT_JUDGE_SYSTEM_PROMPT,
     judge_attempt_status,
     resolve_judge_trajectory_mode,
     trajectory_to_sft_messages,
