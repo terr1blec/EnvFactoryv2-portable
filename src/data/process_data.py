@@ -305,6 +305,7 @@ def convert_to_swift_format(
         for task in turn["tasks"]:
             attempts = task["attempts"]
             successful_attempts = [a for a in attempts if (a.get("judge") or {}).get("decision")]
+            # Each succesful attempt is a SFT sample
             for attempt in successful_attempts:
                 messages = (
                     [{"role": "system", "content": INSTRUCTION}]
@@ -436,6 +437,7 @@ def print_stats(path, samples: list, rows: list) -> None:
 
     # Conversation structure, measured on the raw samples.
     n_turns = n_tasks = 0
+    n_attempts = n_successful_attempts = 0
     gold_steps = []
     for _, sample in samples:
         turns = sample.get("turns") or []
@@ -448,17 +450,24 @@ def print_stats(path, samples: list, rows: list) -> None:
                 if best:  # a solvable task -> one training row
                     gold_steps.append(_count_steps(best.get("trajectory") or []))
 
+                attempts = task.get("attempts") or []
+                n_attempts += len(attempts)
+                n_successful_attempts += sum(1 for a in attempts if (a.get("judge") or {}).get("decision"))
+
     n_solvable = len(gold_steps)  # tasks that become rows
     avg_turns = n_turns / n_files if n_files else 0.0
     avg_tasks = n_tasks / n_turns if n_turns else 0.0
     avg_steps = sum(gold_steps) / n_solvable if gold_steps else 0.0
     solvable_rate = n_solvable / n_tasks if n_tasks else 0.0
+    attempt_solvable_rate = n_successful_attempts / n_attempts if n_attempts else 0.0
 
     stats = (
         f"📊 Stats: {len(rows)} rows from {n_files} file(s)\n"
-        f"Avg turns per data {avg_turns:.1f} | Avg tasks per turn {avg_tasks:.1f} "
-        f"| Solvable tasks {solvable_rate:.0%} ({n_solvable}/{n_tasks}) "
-        f"| Avg steps per task {avg_steps:.1f}"
+        f"Avg turns per data {avg_turns:.1f} | "
+        f"Avg tasks per turn {avg_tasks:.1f} | "
+        f"Avg steps per task {avg_steps:.1f} | "
+        f"Solvable tasks {solvable_rate:.0%} ({n_solvable}/{n_tasks}) |"
+        f"Solvable attempts {attempt_solvable_rate:.0%} ({n_successful_attempts}/{n_attempts})"
     )
 
     # Reward signal, measured on the produced rows (RL rows only; SFT rows lack these fields).

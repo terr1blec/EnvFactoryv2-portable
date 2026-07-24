@@ -11,7 +11,7 @@ logger = logging.getLogger(__name__)
 
 # Batch configuration
 CONCURRENCY = 4
-SEEDS = range(34, 50)
+SEEDS = range(50, 100)
 CKPT_PATH = None
 JUDGE_BACKEND = "agent"
 SAVE_FOLDER = "data/queries_agent"
