@@ -3,15 +3,11 @@ import json
 import random
 from pathlib import Path
 
+from src.data.process_judge_sft import trajectory_to_sft_messages
+from src.gen.query_gen.prompts import SOLVE_AGENT_PROMPT as INSTRUCTION
+from src.tools.tool_manager import ToolManager
+from src.tools.tool_template import get_template
 from src.utils.parser import to_JSON
-
-
-INSTRUCTION = """You are a helpful assistant fulfilling the user's request in a tool-use environment.
-At each step, you will receive either the user's request/reply or the tool call results.
-- If you can proceed with the current information, select proper tools from the tool set and provide complete, valid parameters.
-- When you believe the task is completed, provide a direct and concise response to the user's original request.
-"""
-
 
 def _trajectory_to_messages(trajectory: list) -> list:
     """Render a QueryGen trajectory as OpenAI chat messages for use as frozen history."""
@@ -58,24 +54,68 @@ def _gold_tool_calls(trajectory: list) -> list:
     return calls
 
 
-def load_raw_data(raw_data_folder) -> list:
-    """Load QueryGen sample files from a folder as ``[(path, sample)]``."""
-    folder = Path(raw_data_folder)
-    files = sorted(folder.glob("*.json")) if folder.is_dir() else []
-    if not files:
-        print(f"⚠️ No sample files found in {folder}")
+def _format_step(step: dict, tool_parser) -> str:
+    """Render one trajectory step as text tagged with the tool parser's own tokens."""
+    role, content = step.get("role"), step.get("content")
+    if role == "user":
+        return content if isinstance(content, str) else json.dumps(content, ensure_ascii=False)
+    if role == "assistant":
+        text = content if isinstance(content, str) else json.dumps(content, ensure_ascii=False)
+        for call in step.get("tools") or []:
+            args = call.get("arguments", {})
+            if isinstance(args, str):
+                args = to_JSON(args)
+            tool_call = {"name": call.get("name", ""), "arguments": args if isinstance(args, dict) else {}}
+            text += (
+                f"\n{tool_parser.tool_call_start_token}\n"
+                f"{json.dumps(tool_call, ensure_ascii=False)}\n"
+                f"{tool_parser.tool_call_end_token}"
+            )
+        return text.strip()
+    if role == "tool":
+        # New shape: content is a free-text note, tools holds the results; old shape: content is the list
+        responses = list((step.get("tools") if isinstance(content, str) else content) or [])
+        if isinstance(content, str) and content:
+            responses.append({"name": "", "result": content})
+        return tool_parser.format_tool_responses(responses)
+    raise ValueError(f"Unknown role: {role}")
+
+
+def _write_jsonl(path: Path, rows: list) -> None:
+    """Serialize rows to a JSON Lines file."""
+    with open(path, "w", encoding="utf-8") as f:
+        for row in rows:
+            f.write(json.dumps(row, ensure_ascii=False) + "\n")
+    print(f"✅ Saved {len(rows)} rows -> {path}")
+
+
+def _count_steps(trajectory: list) -> int:
+    """Count agent decision steps (tool-call rounds plus the final answer) in a trajectory."""
+    return sum(1 for step in trajectory or [] if step.get("role") == "assistant")
+
+
+def load_raw_data(raw_data_folders) -> list:
+    """Load QueryGen sample files from one or more folders as ``[(path, sample)]``."""
+    if isinstance(raw_data_folders, (str, Path)):
+        raw_data_folders = [raw_data_folders]
 
     samples = []
-    for f in files:
-        try:
-            data = json.loads(Path(f).read_text(encoding="utf-8"))
-        except Exception as e:
-            print(f"⚠️ Bad json, skip {f}: {e}")
-            continue
-        if not isinstance(data, dict) or "turns" not in data:
-            print(f"⚠️ Not a QueryGen sample, skip {f}")
-            continue
-        samples.append((str(f), data))
+    for raw_data_folder in raw_data_folders:
+        folder = Path(raw_data_folder)
+        files = sorted(folder.glob("*.json")) if folder.is_dir() else []
+        if not files:
+            print(f"⚠️ No sample files found in {folder}")
+
+        for f in files:
+            try:
+                data = json.loads(Path(f).read_text(encoding="utf-8"))
+            except Exception as e:
+                print(f"⚠️ Bad json, skip {f}: {e}")
+                continue
+            if not isinstance(data, dict) or "turns" not in data:
+                print(f"⚠️ Not a QueryGen sample, skip {f}")
+                continue
+            samples.append((str(f), data))
     return samples
 
 
@@ -138,6 +178,153 @@ def convert_to_verl_format(sample: dict, data_source: str = "tool_agent", agent_
     return rows
 
 
+def convert_to_openai_format(sample: dict, tool_manager: ToolManager = None) -> list:
+    """Convert one sample into OpenAI-format SFT rows, one per solvable task, with prior turns as frozen history."""
+    rows = []
+    history = []
+    tools = tool_manager.filter_tools(sample.get("envs") or []) if tool_manager else []
+    for turn in sample.get("turns") or []:
+        for task in turn.get("tasks") or []:
+            best = task.get("best_attempt")
+            if not best:  # unsolvable evolution step
+                continue
+            trajectory = history + (best.get("trajectory") or [])
+
+            rows.append({
+                "messages": trajectory_to_sft_messages(INSTRUCTION, trajectory),
+                "tools": tools,
+                "meta_info": {
+                    "source": "QueryGen",
+                    "envs": sample.get("envs") or [],
+                    "judge_acc": task.get("judge_acc", 0.0),
+                },
+            })
+
+        # Advance the canonical thread with this turn's best task for later turns.
+        best_task = turn.get("best_task") or {}
+        best_traj = (best_task.get("best_attempt") or {}).get("trajectory")
+        if best_traj:
+            history = history + best_traj
+    return rows
+
+
+def convert_to_sharegpt_format(sample: dict, tool_manager: ToolManager = None, template=None) -> list:
+    """LlamaFactory ShareGPT SFT format."""
+    tool_parser = template.tool_parser
+    tools = tool_manager.filter_tools(sample["envs"])
+
+    sharegpt_role = {"user": "human", "assistant": "gpt", "tool": "observation"}
+
+    def _trajectory_to_conversations(trajectory: list) -> list:
+        """Render a trajectory into ShareGPT's conversation format."""
+        return [
+            {"from": sharegpt_role[step["role"]], "value": _format_step(step, tool_parser)} for step in trajectory
+        ]
+
+    # TODO: should be a step for each sample
+    # need to look into the llamafactory how to deal with the sharegpt format (mask history)
+
+    rows = []
+    history = []
+    for turn in sample["turns"]:
+        for task in turn["tasks"]:
+            best_attempt = task.get("best_attempt", None)
+            if not best_attempt:  # skip unsolvable task
+                continue
+            conversations = history + _trajectory_to_conversations(best_attempt["trajectory"])
+            rows.append({
+                "conversations": conversations,
+                "system": INSTRUCTION,
+                "tools": json.dumps(tools, ensure_ascii=False),
+            })
+
+        # Advance the canonical thread with this turn's best task for later turns.
+        best_task = turn.get("best_task") or {}
+        best_traj = (best_task.get("best_attempt") or {}).get("trajectory")
+        if best_traj:
+            history = history + _trajectory_to_conversations(best_traj)
+    return rows
+
+
+def convert_to_swift_format(
+        sample: dict, tool_manager: ToolManager,
+    ) -> list:
+    """MS-Swift Agent SFT Format (https://swift.readthedocs.io/en/latest/Customization/Custom-dataset.html#agent-format)"""
+    def _tool_response_content(tr: dict) -> str:
+        result = tr.get("result", "")
+        if isinstance(result, str):
+            try:
+                json.loads(result)
+                return result
+            except:
+                return json.dumps({"result": result}, ensure_ascii=False)
+        return json.dumps(result, ensure_ascii=False)
+
+    def _trajectory_to_swift_messages(
+            trajectory: list, think: bool = True, loss: bool = True
+        ) -> list:
+        messages = []
+        for step in trajectory:
+            role, content = step["role"], step["content"]
+            assert isinstance(content, str)
+            if role == "user":
+                assert content, f"User content should never be empty: {content}."
+                messages.append({"role": "user", "content": content})
+            elif role == "assistant":
+                # reasoning content
+                reasoning_content = step.get("reasoning_content", None)
+                if reasoning_content and think:
+                    assert isinstance(reasoning_content, str)
+                    messages.append({"role": "assistant", "content": f"<think>\n{reasoning_content}\n</think>\n", "loss": loss})
+                # content
+                if content:
+                    messages.append({"role": "assistant", "content": content, "loss": loss})
+                # tool_calls
+                tools = step.get("tools")
+                if tools:
+                    for tc in tools:
+                        name = tc["name"]
+                        args = tc["arguments"]
+                        if isinstance(args, str):
+                            args = to_JSON(args)
+                        tool_call = json.dumps({"name": name, "arguments": args}, ensure_ascii=False)
+                        messages.append({"role": "tool_call", "content": tool_call, "loss": loss})
+            elif role == "tool":
+                # content
+                if content:
+                    messages.append({"role": "user", "content": content})
+                # tool responses
+                for tr in step.get("tools") or []:
+                    messages.append({"role": "tool_response", "content": _tool_response_content(tr)})
+        return messages
+
+    rows = []
+    history = []
+    tools = tool_manager.filter_tools(sample["envs"])
+    for turn in sample["turns"]:
+        for task in turn["tasks"]:
+            attempts = task["attempts"]
+            successful_attempts = [a for a in attempts if (a.get("judge") or {}).get("decision")]
+            for attempt in successful_attempts:
+                messages = (
+                    [{"role": "system", "content": INSTRUCTION}]
+                    + history
+                    + _trajectory_to_swift_messages(trajectory=attempt["trajectory"])
+                )
+                rows.append({
+                    "messages": messages, "tools": tools,
+                })
+
+        # Add best attempt messages to history
+        best_task = turn.get("best_task") or {}
+        best_attempt = best_task.get("best_attempt")
+        if best_attempt:
+            history = history + _trajectory_to_swift_messages(
+                trajectory=best_attempt["trajectory"], think=False, loss=False,
+            )
+    return rows
+
+
 def convert_to_rl_data(samples: list, output_path, shuffle: bool = False, seed: int = 42) -> list:
     """Convert a split to verl RL rows, write them as JSONL, and return them."""
     rows = []
@@ -158,17 +345,85 @@ def convert_to_rl_data(samples: list, output_path, shuffle: bool = False, seed: 
     return rows
 
 
-def _write_jsonl(path: Path, rows: list) -> None:
-    """Serialize rows to a JSON Lines file."""
-    with open(path, "w", encoding="utf-8") as f:
-        for row in rows:
-            f.write(json.dumps(row, ensure_ascii=False) + "\n")
-    print(f"✅ Saved {len(rows)} rows -> {path}")
+def convert_to_openai_data(
+    samples: list,
+    output_path,
+    environment_config_path: str = "configs/environment_config_v1.json",
+) -> list:
+    """Convert a split to OpenAI-format SFT rows, write them as JSONL, and return them."""
+    environment_config_path = Path(environment_config_path)
+    tool_manager = (
+        ToolManager(str(environment_config_path), check_behavior=False)
+        if environment_config_path.exists()
+        else None
+    )
+
+    rows = []
+    for path, sample in samples:
+        try:
+            rows.extend(convert_to_openai_format(sample, tool_manager))
+        except Exception as e:
+            print(f"⚠️ SFT conversion error ({path}): {e}")
+
+    output_path = Path(output_path)
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    _write_jsonl(output_path, rows)
+    return rows
 
 
-def _count_steps(trajectory: list) -> int:
-    """Count agent decision steps (tool-call rounds plus the final answer) in a trajectory."""
-    return sum(1 for step in trajectory or [] if step.get("role") == "assistant")
+def convert_to_swift_data(
+    samples: list,
+    output_path,
+    environment_config_path: str = "configs/environment_config_v1.json",
+) -> list:
+    """Convert a split to MS-Swift agent-format SFT rows, write them as JSONL, and return them."""
+    environment_config_path = Path(environment_config_path)
+    tool_manager = (
+        ToolManager(str(environment_config_path), check_behavior=False)
+        if environment_config_path.exists()
+        else None
+    )
+
+    rows = []
+    for path, sample in samples:
+        try:
+            rows.extend(convert_to_swift_format(sample, tool_manager))
+        except Exception as e:
+            print(f"⚠️ Swift SFT conversion error ({path}): {e}")
+
+    output_path = Path(output_path)
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    _write_jsonl(output_path, rows)
+    return rows
+
+
+def convert_to_sft_data(
+    samples: list,
+    output_path,
+    environment_config_path: str = "configs/environment_config_v1.json",
+    model_family: str = "Qwen3",
+) -> list:
+    """Convert a split to LlamaFactory ShareGPT-format SFT rows, write them as a JSON array, and return them."""
+    environment_config_path = Path(environment_config_path)
+    tool_manager = (
+        ToolManager(str(environment_config_path), check_behavior=False)
+        if environment_config_path.exists()
+        else None
+    )
+    template = get_template(model_family)
+
+    rows = []
+    for path, sample in samples:
+        try:
+            rows.extend(convert_to_sharegpt_format(sample, tool_manager, template))
+        except Exception as e:
+            print(f"⚠️ ShareGPT SFT conversion error ({path}): {e}")
+
+    output_path = Path(output_path)
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    output_path.write_text(json.dumps(rows, ensure_ascii=False, indent=2), encoding="utf-8")
+    print(f"✅ Saved {len(rows)} rows -> {output_path}")
+    return rows
 
 
 def print_stats(path, samples: list, rows: list) -> None:
@@ -199,26 +454,37 @@ def print_stats(path, samples: list, rows: list) -> None:
     avg_steps = sum(gold_steps) / n_solvable if gold_steps else 0.0
     solvable_rate = n_solvable / n_tasks if n_tasks else 0.0
 
-    # Reward signal, measured on the produced rows.
-    n_calls = [len(to_JSON(r["reward_model"]["ground_truth"])) for r in rows]
-    zero_call = sum(1 for n in n_calls if n == 0)
-    acc = sum(r["extra_info"]["accuracy"] for r in rows) / len(rows)
-    graded = sum(1 for r in rows if r["extra_info"].get("grade_fcn"))
-
-    print(
-        f"📊 Stats for {path.name}: {len(rows)} rows from {n_files} file(s)\n"
-        f"        avg turns/sample {avg_turns:.1f} | avg tasks/turn {avg_tasks:.1f} "
-        f"| solvable {solvable_rate:.0%} ({n_solvable}/{n_tasks}) | avg steps/task {avg_steps:.1f}\n"
-        f"        avg gold calls {sum(n_calls) / len(rows):.1f} | zero-call rows {zero_call} | "
-        f"graded rows {graded} | mean acc {acc:.2f}"
+    stats = (
+        f"📊 Stats: {len(rows)} rows from {n_files} file(s)\n"
+        f"Avg turns per data {avg_turns:.1f} | Avg tasks per turn {avg_tasks:.1f} "
+        f"| Solvable tasks {solvable_rate:.0%} ({n_solvable}/{n_tasks}) "
+        f"| Avg steps per task {avg_steps:.1f}"
     )
+
+    # Reward signal, measured on the produced rows (RL rows only; SFT rows lack these fields).
+    if "reward_model" in rows[0]:
+        n_calls = [len(to_JSON(r["reward_model"]["ground_truth"])) for r in rows]
+        zero_call = sum(1 for n in n_calls if n == 0)
+        acc = sum(r["extra_info"]["accuracy"] for r in rows) / len(rows)
+        graded = sum(1 for r in rows if r["extra_info"].get("grade_fcn"))
+        stats += (
+            f"\n        avg gold calls {sum(n_calls) / len(rows):.1f} | zero-call rows {zero_call} | "
+            f"graded rows {graded} | mean acc {acc:.2f}"
+        )
+
+    print(stats)
 
 
 def parse_args():
     parser = argparse.ArgumentParser(description="Process raw data samples into training samples.")
-    parser.add_argument("--raw_data_folder", type=str, default="data/queries")
-    parser.add_argument("--rl_output_train_path", type=str, default="data/rl/toolagent_train.jsonl")
-    parser.add_argument("--rl_output_val_path", type=str, default="data/rl/toolagent_val.jsonl")
+    parser.add_argument("--raw_data_folder", type=str, nargs="+", default=["data/queries"])
+    parser.add_argument("--rl_output_train_path", type=str, default=None)
+    parser.add_argument("--rl_output_val_path", type=str, default=None)
+    parser.add_argument("--sft_output_path", type=str, default=None)
+    parser.add_argument("--openai_sft_output_path", type=str, default=None)
+    parser.add_argument("--swift_sft_output_path", type=str, default=None)
+    parser.add_argument("--environment_config_path", type=str, default="configs/environment_config_v1.json")
+    parser.add_argument("--model_family", type=str, default="Qwen3", help="Tool-call parser family for rendering trajectories (see src/tools/tool_template.py).")
     parser.add_argument("--train_val_split_ratio", type=float, default=0.9)
     parser.add_argument("--shuffle", action="store_true", default=False)
     parser.add_argument("--seed", type=int, default=42)
@@ -237,6 +503,18 @@ def main():
         val_rows = convert_to_rl_data(val, args.rl_output_val_path, shuffle=args.shuffle, seed=args.seed)
         print_stats(args.rl_output_train_path, train, train_rows)
         print_stats(args.rl_output_val_path, val, val_rows)
+
+    if args.openai_sft_output_path:
+        openai_rows = convert_to_openai_data(samples, args.openai_sft_output_path, args.environment_config_path)
+        print_stats(args.openai_sft_output_path, samples, openai_rows)
+
+    if args.swift_sft_output_path:
+        swift_rows = convert_to_swift_data(samples, args.swift_sft_output_path, args.environment_config_path)
+        print_stats(args.swift_sft_output_path, samples, swift_rows)
+
+    if args.sft_output_path:
+        sft_rows = convert_to_sft_data(samples, args.sft_output_path, args.environment_config_path, args.model_family)
+        print_stats(args.sft_output_path, samples, sft_rows)
 
 
 if __name__ == "__main__":
