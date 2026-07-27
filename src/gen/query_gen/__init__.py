@@ -17,7 +17,6 @@ from dotenv import load_dotenv
 from agents import Agent, Runner, set_tracing_disabled
 
 from src.gen import Gen, GenConfig
-from src.gen.prompts import FINALIZING_PROMPT
 from src.tools.tool_manager import ToolManager
 from src.tools.tool_template import render_tools
 from src.tools.tool_grade import compile_grade_fcn
@@ -579,11 +578,7 @@ class QueryGen(Gen):
 
         # Start the tool agentic loop
         try:
-            while solve_step <= self.config.max_interaction_steps:
-                if solve_step == self.config.max_interaction_steps:
-                    prompt = f"{prompt}\n\n{FINALIZING_PROMPT}"
-                    termination_reason = "max_step"
-
+            while solve_step < self.config.max_interaction_steps:
                 output = await Runner.run(
                     agent, input=prompt, session=session, context=context, max_turns=self.config.max_agent_turns,
                 )
@@ -594,6 +589,12 @@ class QueryGen(Gen):
                 if prompt is None:
                     termination_reason = reason
                     break
+            else:
+                await self._finalize(
+                    trajectory, agent, prompt, session=session, context=context,
+                    sub_id=sub_id, max_turns=self.config.max_agent_turns,
+                )
+                termination_reason = "max_step"
         except Exception as e:
             self.logger.logger.warning("❌ Solve attempt %d failed: %s", k, e, exc_info=True)
         finally:
@@ -625,6 +626,7 @@ class QueryGen(Gen):
         judge_step = 0
         decision = None
         evidence = ""
+        termination_reason = "error"
 
         def call_tool(tc) -> str:
             env = self.tool_manager.resolve_server(tc.name)
@@ -635,24 +637,34 @@ class QueryGen(Gen):
 
         # Start the tool agentic loop
         try:
-            while judge_step <= self.config.max_interaction_steps:
-                if judge_step == self.config.max_interaction_steps:
-                    prompt = f"{prompt}\n\n{FINALIZING_PROMPT}"
-
+            while judge_step < self.config.max_interaction_steps:
                 output = await Runner.run(
                     agent, input=prompt, session=session, context=context, max_turns=self.config.max_agent_turns,
                 )
                 output_json = await self.log(id=context.id, sub_id=sub_id, agent=agent, output=output)
                 reasoning_content = output_json["reasoning_content"]
-                prompt, _ = self._handle_agent_output(trajectory, output.final_output, reasoning_content, call_tool)
+                prompt, reason = self._handle_agent_output(trajectory, output.final_output, reasoning_content, call_tool)
                 judge_step += 1
                 if prompt is None:
                     if ("decision" not in output_json) or ("evidence" not in output_json):
+                        termination_reason = "missing_verdict"
                         prompt = "Your final output must include the XML tag <decision></decision> and <evidence></evidence>."
                         continue
+                    termination_reason = reason
                     decision = to_bool(output_json["decision"])
                     evidence = output_json["evidence"]
                     break
+            else:
+                output_json = await self._finalize(
+                    trajectory, agent, prompt, session=session, context=context,
+                    sub_id=sub_id, max_turns=self.config.max_agent_turns,
+                )
+                if ("decision" in output_json) and ("evidence" in output_json):
+                    termination_reason = "max_step"
+                    decision = to_bool(output_json["decision"])
+                    evidence = output_json["evidence"]
+                else:
+                    termination_reason = "missing_verdict"
         except Exception as e:
             self.logger.logger.warning("❌ Judge attempt %d failed: %s", k, e, exc_info=True)
         finally:
@@ -664,6 +676,7 @@ class QueryGen(Gen):
             attempt.judge.state_diff = self._render_state_diff(init_state, final_state)
             attempt.judge.decision = decision if decision is not None else False
             attempt.judge.evidence = evidence
+            attempt.judge.termination_reason = termination_reason
 
     @retry("judge_agent")
     async def _judge_one(self, context: QueryGenContext, k: int, *, sub_id: str) -> None:

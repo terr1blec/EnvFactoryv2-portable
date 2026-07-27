@@ -1,6 +1,7 @@
 import argparse
 import json
 import random
+import re
 from pathlib import Path
 
 from src.data.process_judge_sft import trajectory_to_sft_messages
@@ -8,6 +9,16 @@ from src.gen.query_gen.prompts import SOLVE_AGENT_PROMPT as INSTRUCTION
 from src.tools.tool_manager import ToolManager
 from src.tools.tool_template import get_template
 from src.utils.parser import to_JSON
+
+
+_MALFORMED_CALL_RE = re.compile(
+    r"unknown tool"                                          # name not namespaced, or absent from this env
+    r"|invalid arguments \("                                 # arguments were not parsable JSON
+    r"|\d+ validation errors? for "                          # pydantic rejected the argument shape
+    r"|[\w.]+\(\) (got an unexpected keyword argument"       # wrong argument name
+    r"|missing \d+ required|takes \d+ positional argument)"  # wrong argument count
+)
+
 
 def _trajectory_to_messages(trajectory: list) -> list:
     """Render a QueryGen trajectory as OpenAI chat messages for use as frozen history."""
@@ -81,8 +92,11 @@ def _format_step(step: dict, tool_parser) -> str:
     raise ValueError(f"Unknown role: {role}")
 
 
-def _write_jsonl(path: Path, rows: list) -> None:
-    """Serialize rows to a JSON Lines file."""
+def _write_jsonl(path: Path, rows: list, shuffle: bool = False, seed: int = 42) -> None:
+    """Serialize rows to a JSON Lines file, shuffling them in place first if asked."""
+    if shuffle:
+        random.Random(seed).shuffle(rows)
+        print(f"✅ Shuffled {len(rows)} row(s) with seed {seed}")
     with open(path, "w", encoding="utf-8") as f:
         for row in rows:
             f.write(json.dumps(row, ensure_ascii=False) + "\n")
@@ -119,14 +133,11 @@ def load_raw_data(raw_data_folders) -> list:
     return samples
 
 
-def split_raw_data(samples: list, train_val_split_ratio: float = 0.9, shuffle: bool = False, seed: int = 42):
+def split_raw_data(samples: list, train_val_split_ratio: float = 0.9):
     """Split samples into train/val at the file level, keeping whole scenarios together."""
     samples = list(samples)
     if not samples:
         return [], []
-    if shuffle:
-        random.Random(seed).shuffle(samples)
-        print(f"✅ Shuffled {len(samples)} sample file(s) with seed {seed}")
     split_idx = int(len(samples) * train_val_split_ratio)
     train, val = samples[:split_idx], samples[split_idx:]
     print(f"✅ Split {len(samples)} file(s) into {len(train)} train / {len(val)} val")
@@ -250,21 +261,47 @@ def convert_to_swift_format(
         sample: dict, tool_manager: ToolManager,
     ) -> list:
     """MS-Swift Agent SFT Format (https://swift.readthedocs.io/en/latest/Customization/Custom-dataset.html#agent-format)"""
-    def _tool_response_content(tr: dict) -> str:
+    def _format_tool_response(tr: dict) -> str:
+        """Format tool response into a JSON string."""
         result = tr.get("result", "")
         if isinstance(result, str):
             try:
                 json.loads(result)
                 return result
-            except:
+            except (TypeError, ValueError):
                 return json.dumps({"result": result}, ensure_ascii=False)
         return json.dumps(result, ensure_ascii=False)
+
+    def _get_tool_responses(trajectory: list, assistant_index: int) -> list:
+        next_step = trajectory[assistant_index + 1] if assistant_index + 1 < len(trajectory) else None
+        if not next_step or next_step.get("role") != "tool":
+            return []
+        return next_step.get("tools") or []
+
+    def _include_failed_tool_calls(tool_calls: list, tool_responses: list) -> bool:
+        """Whether a step's tool calls include one that was malformed or left unanswered."""
+        # Check 1-to-1 correspondence: one response per call, in order
+        if len(tool_calls) != len(tool_responses):
+            return True
+
+        for tc, tr in zip(tool_calls, tool_responses):
+            # Check tool name matching
+            name = tc.get("name", "")
+            if tr.get("name") != name:
+                return True
+
+            # Check tool response
+            result, prefix = tr.get("result", ""), f"Error calling {name}: "
+            if isinstance(result, str) and result.startswith(prefix):
+                if _MALFORMED_CALL_RE.match(result[len(prefix):]):
+                    return True
+        return False
 
     def _trajectory_to_swift_messages(
             trajectory: list, think: bool = True, loss: bool = True
         ) -> list:
         messages = []
-        for step in trajectory:
+        for index, step in enumerate(trajectory):
             role, content = step["role"], step["content"]
             assert isinstance(content, str)
             if role == "user":
@@ -282,31 +319,47 @@ def convert_to_swift_format(
                 # tool_calls
                 tools = step.get("tools")
                 if tools:
+                    tool_responses = _get_tool_responses(trajectory, index)
+                    tool_calls_loss = loss and not _include_failed_tool_calls(tools, tool_responses)
                     for tc in tools:
                         name = tc["name"]
                         args = tc["arguments"]
                         if isinstance(args, str):
                             args = to_JSON(args)
                         tool_call = json.dumps({"name": name, "arguments": args}, ensure_ascii=False)
-                        messages.append({"role": "tool_call", "content": tool_call, "loss": loss})
+                        messages.append({"role": "tool_call", "content": tool_call, "loss": tool_calls_loss})
             elif role == "tool":
                 # content
                 if content:
                     messages.append({"role": "user", "content": content})
                 # tool responses
                 for tr in step.get("tools") or []:
-                    messages.append({"role": "tool_response", "content": _tool_response_content(tr)})
+                    messages.append({"role": "tool_response", "content": _format_tool_response(tr)})
         return messages
+
+    def _is_trainable(attempt: dict) -> bool:
+        """Check whether an attempt is trainable."""
+        # Judge decision is true
+        if not (attempt.get("judge") or {}).get("decision"):
+            return False
+
+        # Terminate reason is assistant_final or max_step
+        if attempt.get("termination_reason") not in ("assistant_final", "max_step"):
+            return False
+
+        # End with valid assistant message
+        last_step = attempt["trajectory"][-1]
+        return (last_step["role"] == "assistant") and (last_step["content"].strip())
 
     rows = []
     history = []
-    tools = tool_manager.filter_tools(sample["envs"])
+    tools = json.dumps(tool_manager.filter_tools(sample["envs"]), ensure_ascii=False)
     for turn in sample["turns"]:
         for task in turn["tasks"]:
-            attempts = task["attempts"]
-            successful_attempts = [a for a in attempts if (a.get("judge") or {}).get("decision")]
-            # Each succesful attempt is a SFT sample
-            for attempt in successful_attempts:
+            # Each trainable attempt is a SFT sample
+            for attempt in task["attempts"]:
+                if not _is_trainable(attempt):
+                    continue
                 messages = (
                     [{"role": "system", "content": INSTRUCTION}]
                     + history
@@ -335,14 +388,13 @@ def convert_to_rl_data(samples: list, output_path, shuffle: bool = False, seed: 
         except Exception as e:
             print(f"⚠️ RL conversion error ({path}): {e}")
 
-    if shuffle:
-        random.Random(seed).shuffle(rows)
+    # A stable id per row, independent of the order they end up written in.
     for i, row in enumerate(rows):
         row["extra_info"]["index"] = i
 
     output_path = Path(output_path)
     output_path.parent.mkdir(parents=True, exist_ok=True)
-    _write_jsonl(output_path, rows)
+    _write_jsonl(output_path, rows, shuffle, seed)
     return rows
 
 
@@ -350,6 +402,8 @@ def convert_to_openai_data(
     samples: list,
     output_path,
     environment_config_path: str = "configs/environment_config_v1.json",
+    shuffle: bool = False,
+    seed: int = 42,
 ) -> list:
     """Convert a split to OpenAI-format SFT rows, write them as JSONL, and return them."""
     environment_config_path = Path(environment_config_path)
@@ -368,7 +422,7 @@ def convert_to_openai_data(
 
     output_path = Path(output_path)
     output_path.parent.mkdir(parents=True, exist_ok=True)
-    _write_jsonl(output_path, rows)
+    _write_jsonl(output_path, rows, shuffle, seed)
     return rows
 
 
@@ -376,14 +430,14 @@ def convert_to_swift_data(
     samples: list,
     output_path,
     environment_config_path: str = "configs/environment_config_v1.json",
+    shuffle: bool = False,
+    seed: int = 42,
 ) -> list:
     """Convert a split to MS-Swift agent-format SFT rows, write them as JSONL, and return them."""
     environment_config_path = Path(environment_config_path)
-    tool_manager = (
-        ToolManager(str(environment_config_path), check_behavior=False)
-        if environment_config_path.exists()
-        else None
-    )
+    if not environment_config_path.exists():
+        raise FileNotFoundError(f"Environment config not found: {environment_config_path}.")
+    tool_manager = ToolManager(str(environment_config_path), check_behavior=False)
 
     rows = []
     for path, sample in samples:
@@ -394,7 +448,7 @@ def convert_to_swift_data(
 
     output_path = Path(output_path)
     output_path.parent.mkdir(parents=True, exist_ok=True)
-    _write_jsonl(output_path, rows)
+    _write_jsonl(output_path, rows, shuffle, seed)
     return rows
 
 
@@ -495,7 +549,7 @@ def parse_args():
     parser.add_argument("--environment_config_path", type=str, default="configs/environment_config_v1.json")
     parser.add_argument("--model_family", type=str, default="Qwen3", help="Tool-call parser family for rendering trajectories (see src/tools/tool_template.py).")
     parser.add_argument("--train_val_split_ratio", type=float, default=0.9)
-    parser.add_argument("--shuffle", action="store_true", default=False)
+    parser.add_argument("--shuffle", action="store_true", default=False, help="Shuffle the rows of each written file.")
     parser.add_argument("--seed", type=int, default=42)
     return parser.parse_args()
 
@@ -507,18 +561,24 @@ def main():
     print(f"✅ Load {len(samples)} raw data samples.")
 
     if args.rl_output_train_path:
-        train, val = split_raw_data(samples, args.train_val_split_ratio, shuffle=args.shuffle, seed=args.seed)
+        train, val = split_raw_data(samples, args.train_val_split_ratio)
         train_rows = convert_to_rl_data(train, args.rl_output_train_path, shuffle=args.shuffle, seed=args.seed)
         val_rows = convert_to_rl_data(val, args.rl_output_val_path, shuffle=args.shuffle, seed=args.seed)
         print_stats(args.rl_output_train_path, train, train_rows)
         print_stats(args.rl_output_val_path, val, val_rows)
 
     if args.openai_sft_output_path:
-        openai_rows = convert_to_openai_data(samples, args.openai_sft_output_path, args.environment_config_path)
+        openai_rows = convert_to_openai_data(
+            samples, args.openai_sft_output_path, args.environment_config_path,
+            shuffle=args.shuffle, seed=args.seed,
+        )
         print_stats(args.openai_sft_output_path, samples, openai_rows)
 
     if args.swift_sft_output_path:
-        swift_rows = convert_to_swift_data(samples, args.swift_sft_output_path, args.environment_config_path)
+        swift_rows = convert_to_swift_data(
+            samples, args.swift_sft_output_path, args.environment_config_path,
+            shuffle=args.shuffle, seed=args.seed,
+        )
         print_stats(args.swift_sft_output_path, samples, swift_rows)
 
     if args.sft_output_path:

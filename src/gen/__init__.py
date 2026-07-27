@@ -9,14 +9,14 @@ from typing import Callable, Dict, Optional, Tuple
 import aiofiles
 from dotenv import load_dotenv
 
-from agents import Agent, ModelSettings, SQLiteSession, set_tracing_disabled
+from agents import Agent, ModelSettings, Runner, SQLiteSession, set_tracing_disabled
 from agents.extensions.models.litellm_model import LitellmModel
 from agents.items import (
     MessageOutputItem, ReasoningItem, ToolCallItem, ToolCallOutputItem
 )
 from agents.result import RunResult
 
-from src.gen.prompts import TOOL_PARSE_ERROR
+from src.gen.prompts import FINALIZING_PROMPT, TOOL_PARSE_ERROR
 from src.tools.tool_template import get_template
 from src.utils.mapping import PROVIDER_MAPPING
 from src.utils.parser import parse_structured_output
@@ -303,6 +303,23 @@ class Gen(ABC):
             return TOOL_PARSE_ERROR, None
 
         return None, "assistant_final"
+
+    async def _finalize(
+        self, trajectory: list, agent: Agent, prompt: Optional[str], *,
+        session, context, sub_id: str, max_turns: int,
+    ) -> dict:
+        """Finalize the output when the tool-calling budget is exhausted."""
+        final_prompt = f"{prompt}\n\n{FINALIZING_PROMPT}" if prompt else FINALIZING_PROMPT
+        output = await Runner.run(
+            agent, input=final_prompt, session=session, context=context, max_turns=max_turns,
+        )
+        output_json = await self.log(id=context.id, sub_id=sub_id, agent=agent, output=output)
+        trajectory.append({
+            "role": "assistant",
+            "content": output.final_output,
+            "reasoning_content": output_json["reasoning_content"],
+        })
+        return output_json
 
     async def log(self, id: str, sub_id: str, agent: Agent, output: RunResult):
         """Log structured, multi-step content for an agent run."""

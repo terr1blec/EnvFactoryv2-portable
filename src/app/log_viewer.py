@@ -20,6 +20,7 @@ LOG_FILE_EXTENSION = ".json"
 # all collapse onto the colliding ids "trace"/"result".
 _RUN_FILENAME_RE = re.compile(r'\d{8}_\d{6}')
 _BASE_DIR = os.path.dirname(os.path.dirname(os.path.dirname(__file__)))
+_LOG_ROOT = os.path.join(_BASE_DIR, "log")
 
 # Caches: short-lived directory scans (one per selection) and an
 # mtime-validated per-file parse cache.
@@ -32,11 +33,16 @@ _MAX_LOG_CACHE_SIZE = 500
 
 # ---------- Log directory discovery ----------
 def get_available_log_directories():
-    """Return names of workspace directories starting with 'log', sorted."""
+    """Return names of immediate sub-directories under ``log/``, sorted.
+
+    Logs are grouped per generator (``log/QueryGen_*``, ``log/EnvGen``, ...), so
+    the filter offers those groups rather than the single ``log/`` root. Mirrors
+    ``data_viewer.get_available_data_directories``.
+    """
     try:
         return sorted(
-            name for name in os.listdir(_BASE_DIR)
-            if name.startswith('log') and os.path.isdir(os.path.join(_BASE_DIR, name))
+            name for name in os.listdir(_LOG_ROOT)
+            if os.path.isdir(os.path.join(_LOG_ROOT, name))
         )
     except OSError as e:
         print(f"Error scanning for log directories: {e}")
@@ -59,7 +65,7 @@ def resolve_selected_dirs(selected_log_dirs):
 def _selected_log_folders(selected_dirs):
     """Resolve selected dir names to existing absolute paths (None -> all dirs)."""
     names = get_available_log_directories() if selected_dirs is None else selected_dirs
-    folders = [os.path.join(_BASE_DIR, name) for name in names]
+    folders = [os.path.join(_LOG_ROOT, name) for name in names]
     return [os.path.abspath(f) for f in folders if os.path.isdir(f)]
 
 

@@ -29,7 +29,6 @@ from src.gen.env_gen.prompts import (
     AGENT_JUDGE_USER_PROMPT, AGENT_JUDGE_RECHECK_PROMPT, AGENT_JUDGE_PROMPT,
     SEED_AGENT_PROMPT, SEED_AGENT_USER_PROMPT, SEED_REJECTED_PROMPT,
 )
-from src.gen.prompts import FINALIZING_PROMPT
 from src.gen.env_gen.instructions import (
     get_research_agent_instructions,
     get_draft_agent_instructions,
@@ -271,10 +270,7 @@ class EnvGen(Gen):
         trajectory = [{"role": "user", "content": prompt}]
         output_json: Dict[str, Any] = {}
         step = 0
-        while step <= self.config.max_interaction_steps:
-            if step == self.config.max_interaction_steps:
-                prompt = f"{prompt}\n\n{FINALIZING_PROMPT}"
-
+        while step < self.config.max_interaction_steps:
             output = await Runner.run(
                 agent, input=prompt, session=session, context=context, max_turns=self.config.max_agent_turns,
             )
@@ -284,6 +280,12 @@ class EnvGen(Gen):
             if prompt is None:
                 break
             step += 1
+        else:
+            output_json = await self._finalize(
+                trajectory, agent, prompt,
+                session=session, context=context,
+                sub_id=sub_id, max_turns=self.config.max_agent_turns,
+            )
 
         # Validate the agent output
         assert "checklist" in output_json, "Your final output must include the XML tag <checklist></checklist>."

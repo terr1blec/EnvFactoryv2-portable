@@ -14,6 +14,7 @@ class Judge:
     # Agent-as-Judge
     trajectory: List[Message] = field(default_factory=list)
     state_diff: str = ""
+    termination_reason: str = "" # assistant_final | missing_verdict | max_step | error
 
 
 @dataclass

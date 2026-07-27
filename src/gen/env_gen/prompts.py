@@ -585,14 +585,6 @@ code or database - where the fix is applied to.
 </feedback>
 """
 
-AGENT_JUDGE_FINALIZING_PROMPT = """Your interaction budget is exhausted — produce your final verdict NOW, with no further tool calls.
-Output exactly these blocks:
-<checklist> one line per item — [ID] PASS | FAIL | UNTESTED | N/A + evidence clause (a live PASS must name its proving tool(s) by exact name); every guideline as its own [G<n>] line </checklist>
-<decision> true | false </decision>
-<target> code | database — where the fix goes when decision is false (default code; database only when the blocker lives in the seeded data, not the code) </target>
-<feedback> only when decision is false — cover each FAIL (code fixes for target=code; the wrong seeded records and what a correct seed needs for target=database) </feedback>
-"""
-
 AGENT_JUDGE_USER_PROMPT = """# Environment ({domain} domain)
 {description}
 

@@ -338,6 +338,7 @@ def _judge_sft_preview(attempt, judge_config):
             'trajectory_mode': trajectory_mode,
             'trajectory_compression': trajectory_compression,
             'termination_reason': attempt.get('termination_reason', ''),
+            'judge_termination_reason': judge.get('termination_reason', ''),
             'decision': judge.get('decision'),
             'evidence': judge.get('evidence', ''),
             'grade_score': attempt.get('grade_score'),

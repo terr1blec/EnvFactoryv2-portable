@@ -179,17 +179,31 @@ def resolve_judge_trajectory_mode(judge_config: dict) -> str:
     return "ajbench"
 
 
+def _judge_terminated_cleanly(judge: dict) -> bool:
+    """Whether the judge committed to a verdict rather than being cut off mid-deliberation.
+
+    "max_step" is allowed through alongside "assistant_final": exhausting the step
+    budget still ends on a closing turn, and a verdict reached under time pressure is
+    a verdict. "missing_verdict" and "error" are not. The trailing structural check
+    covers traces written before ``termination_reason`` existed, and doubles as the
+    guarantee the reason alone cannot give -- that the trace ends on the judge's words.
+    """
+    reason = judge.get("termination_reason")
+    if reason and reason not in ("assistant_final", "max_step"):
+        return False
+    trajectory = judge.get("trajectory") or []
+    return bool(trajectory) and trajectory[-1].get("role") == "assistant"
+
+
 def _is_complete_attempt(attempt: dict) -> bool:
     judge = attempt.get("judge") or {}
     decision = judge.get("decision")
     evidence = judge.get("evidence")
-    trajectory = judge.get("trajectory") or []
     return (
         isinstance(decision, bool)
         and isinstance(evidence, str)
         and bool(evidence.strip())
-        and bool(trajectory)
-        and trajectory[-1].get("role") == "assistant"
+        and _judge_terminated_cleanly(judge)
     )
 
 
