@@ -16,6 +16,5 @@ python -m src.data.process_data \
 python -m src.data.process_data \
     --raw_data_folder data/queries_agent data/queries_llm \
     --swift_sft_output_path data/sft/toolagent.jsonl \
-    --model_family Qwen3 \
     --seed 42 \
     --shuffle

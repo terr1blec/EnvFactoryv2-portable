@@ -189,6 +189,7 @@
         .usage-table th[data-tip]:hover::after { opacity: 1; }
         /* The rightmost few would run off the edge, so they hang the other way. */
         .usage-table th[data-tip]:nth-last-child(-n+3)::after { left: auto; right: 0; }
+        .usage-table th, .usage-table td { padding-left: 10px; padding-right: 10px; }
         .usage-table td { font-variant-numeric: tabular-nums; }
         .usage-table tr:last-child td { border-bottom: none; }
         /* The whole-dataset row is the headline; the page row is the local detail. */
@@ -266,6 +267,9 @@
         .message-tool-response { background: #f8fafc; border-left-color: #475569; }
         .message-tools         { background: #f8fafc; border-left-color: #0f766e; }
         .message-state         { background: #f8fafc; border-left-color: #475569; }
+        /* RL-only: the reward inputs that sit beside the prompt, not inside it. */
+        .message-gold          { background: #fefce8; border-left-color: #ca8a04; }
+        .message-grade         { background: #fdf2f8; border-left-color: #be185d; }
 
         .message-role {
             font-weight: 600; margin-bottom: 9px; color: #334155;
@@ -472,8 +476,8 @@
                     {% endif %}
                 </p>
                 <p style="margin-top: 12px;">
-                    Implement <code>summarize_rl_row</code> / <code>normalize_rl_row</code> in
-                    <code>src/app/training_data_viewer.py</code> and flip <code>enabled</code> to switch this on.
+                    Flip <code>enabled</code> for this format in
+                    <code>src/app/training_data_viewer.py</code> to switch it back on.
                 </p>
             </div>
 
@@ -491,7 +495,7 @@
                 <p>Nothing matching <code>*.jsonl</code> under <code>{{ dataset_root }}</code>.</p>
                 <p style="margin-top: 12px;">
                     Build a dataset with
-                    <code>python -m src.data.process_data --swift_sft_output_path {{ dataset_root }}/toolagent.jsonl</code>.
+                    <code>python -m src.data.process_data {{ format_meta.build_flag }} {{ dataset_root }}/{{ format_meta.build_name }}</code>.
                 </p>
             </div>
 
@@ -510,13 +514,9 @@
                         <thead>
                             <tr>
                                 <th data-tip="Which rows the numbers cover. The dataset row reads every row in the file; the page row reads only the rows shown below.">Scope</th>
-                                <th data-tip="The number of training examples in scope. One row is one trainable attempt at one turn, so a row and a turn are the same thing here.">Rows</th>
-                                <th data-tip="The average number of agent decision steps per turn. A step is one assistant turn — its reasoning, its prose and any parallel tool calls it fires — so a turn's steps are its tool-call rounds plus the final answer.">Avg steps</th>
-                                <th data-tip="The average number of tool calls issued per turn. Every call counts, including calls fired in parallel within one step.">Avg calls</th>
-                                <th data-tip="The average number of tool calls per step that called anything. How parallel the agent is: 1.0 means strictly one call at a time.">Calls / step</th>
-                                <th data-tip="The average number of trainable messages per turn — those carrying loss: true, the ones the model is fitted to.">Avg trainable</th>
-                                <th data-tip="The average number of frozen messages per turn — those carrying loss: false. Inside a turn these are masked tool-call groups, dropped because one call in the group was malformed.">Avg frozen</th>
-                                <th data-tip="The number of rows failing at least one structural check: a missing system prompt, a tool_call run with no matching responses, a payload that is not valid JSON.">Warnings</th>
+                                {% for col in stats_columns %}
+                                    <th data-tip="{{ col.tip }}">{{ col.label }}</th>
+                                {% endfor %}
                             </tr>
                         </thead>
                         <tbody id="stats-body"></tbody>
@@ -543,23 +543,12 @@
                             {% if row.unreadable %}
                                 <div class="log-stats">Unreadable row</div>
                             {% else %}
-                                <div class="log-stats">
-                                    {{ row.n_steps }} step{{ '' if row.n_steps == 1 else 's' }} ·
-                                    {{ row.n_tool_calls }} tool calls ·
-                                    {{ row.n_messages }} messages
-                                </div>
+                                <div class="log-stats">{{ row.headline }}</div>
                             {% endif %}
                             <div class="meta-strip">
-                                {% if not row.unreadable %}
-                                    <span class="pill pill-ok"><i class="fas fa-fire"></i> {{ row.n_trainable }} trainable</span>
-                                    {% if row.n_frozen %}
-                                        <span class="pill pill-warn"><i class="fas fa-snowflake"></i> {{ row.n_frozen }} frozen</span>
-                                    {% endif %}
-                                    {% if row.has_history %}
-                                        <span class="pill pill-muted"><i class="fas fa-clock-rotate-left"></i> {{ row.n_history }} history</span>
-                                    {% endif %}
-                                    <span class="pill pill-env"><i class="fas fa-screwdriver-wrench"></i> {{ row.n_tools }} tools</span>
-                                {% endif %}
+                                {% for pill in row.pills or [] %}
+                                    <span class="pill {{ pill.cls }}"><i class="fas {{ pill.icon }}"></i> {{ pill.text }}</span>
+                                {% endfor %}
                                 {% if row.warnings %}
                                     <span class="pill pill-warn">
                                         <i class="fas fa-triangle-exclamation"></i>
@@ -616,6 +605,7 @@
         const DATASET = {{ (selected_dataset or '')|tojson }};
         const FOCUS_ROW = {{ (focus_row if focus_row is not none else -1)|tojson }};
         const PAGE_STATS = {{ page_stats|tojson }};
+        const STATS_COLUMNS = {{ stats_columns|tojson }};
         const PAGE_LABEL = {{ ('Page %s of %s'|format(page, total_pages))|tojson }};
         const MODIFIED = {{ (dataset_meta.modified if dataset_meta else '')|tojson }};
         const HIDE_HISTORY_KEY = 'training-viewer-hide-history';
@@ -694,13 +684,14 @@
                 + `${n} message${n === 1 ? '' : 's'} of replayed history hidden</div>`;
         }
 
-        function renderTools(tools, serialized) {
-            if (!tools || !tools.length) return '';
-            const names = tools.map(t => (t.function && t.function.name) || t.name || '?').join(', ');
-            const label = `Tool Schemas (${tools.length})`
-                + (serialized ? '' : ' <span class="loss-badge loss-off">not serialized</span>');
-            const body = '<pre>' + escapeHtml(names + '\n\n' + JSON.stringify(tools, null, 2)) + '</pre>';
-            return block('tools', 'fa-toolbox', label, body, true);
+        // Non-message blocks: SFT's tool schemas ahead of the stream, RL's gold
+        // calls, states and grade function behind it. The server describes them
+        // fully -- icon, label, body -- so this stays format-agnostic.
+        function renderExtras(extras, position) {
+            return (extras || []).filter(e => (e.position || 'before') === position).map(e =>
+                block(e.kind, e.icon, escapeHtml(e.label),
+                      '<pre>' + escapeHtml(e.content) + '</pre>', e.collapsed)
+            ).join('');
         }
 
         // ---------- Lazy loading ----------
@@ -719,9 +710,10 @@
                 }
                 const data = await resp.json();
                 body.innerHTML = renderWarnings(data.summary && data.summary.warnings)
-                    + renderTools(data.tools, data.tools_serialized)
+                    + renderExtras(data.extras, 'before')
                     + renderHistoryNote(data.messages)
-                    + renderMessages(data.messages);
+                    + renderMessages(data.messages)
+                    + renderExtras(data.extras, 'after');
                 card.dataset.loaded = 'true';
             } catch (err) {
                 body.innerHTML = `<div class="sub-error"><i class="fas fa-circle-exclamation"></i>${escapeHtml(err.message)}</div>`;
@@ -807,26 +799,23 @@
         }
 
         // ---------- Statistics ----------
-        const STATS_COLUMNS = 7;
-
+        // Columns come from the format's spec, so both tabs report their own
+        // numbers through this one renderer.
         function statsRow(scopeClass, label, stats) {
-            const num = n => (n || 0).toLocaleString();
-            const avg = n => (n || 0).toFixed(2);
             if (!stats || !stats.n_rows) {
                 return statsPlaceholder(scopeClass, label, 'stats-pending', 'no rows');
             }
-            const cells = [
-                num(stats.n_rows), avg(stats.avg_steps), avg(stats.avg_tool_calls),
-                avg(stats.avg_calls_per_step), avg(stats.avg_trainable), avg(stats.avg_frozen),
-                num(stats.n_with_warnings),
-            ];
+            const cells = STATS_COLUMNS.map(col => {
+                const value = stats[col.key] || 0;
+                return col.fmt === 'avg' ? value.toFixed(2) : value.toLocaleString();
+            });
             return `<tr class="${scopeClass}"><td>${escapeHtml(label)}</td>`
                 + cells.map(c => `<td>${c}</td>`).join('') + '</tr>';
         }
 
         function statsPlaceholder(scopeClass, label, cellClass, html) {
             return `<tr class="${scopeClass}"><td>${escapeHtml(label)}</td>`
-                + `<td class="${cellClass}" colspan="${STATS_COLUMNS - 1}">${html}</td></tr>`;
+                + `<td class="${cellClass}" colspan="${STATS_COLUMNS.length}">${html}</td></tr>`;
         }
 
         // The whole-file rollup is the one pass over every row, so the page paints

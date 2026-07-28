@@ -79,17 +79,26 @@ def _trace_score(solution: list[dict], ground_truth: list[dict]) -> float:
     return 1.0
 
 
-def _state_score(solution, ground_truth) -> float:
+def _state_score(solution, ground_truth, initial_state=None) -> float:
     """Fraction of ground-truth environments whose final state the solution reproduces."""
     solution = _load_json(solution)
     ground_truth = _load_json(ground_truth)
+    initial_state = _load_json(initial_state)
     if not isinstance(ground_truth, dict) or not ground_truth:
         return 0.0
     if not isinstance(solution, dict):
         solution = {}
+    if not isinstance(initial_state, dict):
+        initial_state = {}
     solution = {env: _load_json(state) for env, state in solution.items()}
     ground_truth = {env: _load_json(state) for env, state in ground_truth.items()}
-    matches = sum(1 for env, state in ground_truth.items() if solution.get(env) == state)
+    initial_state = {env: _load_json(state) for env, state in initial_state.items()}
+
+    # If a env is missing from rollout state, use it from initial state
+    matches = sum(
+        1 for env, state in ground_truth.items()
+        if (solution[env] if env in solution else initial_state.get(env)) == state
+    )
     return matches / len(ground_truth)
 
 
@@ -113,10 +122,14 @@ def compute_tool_reward_rule(
 
         rollout_state = extra_info.get("rollout_state", {})
         if not rollout_state:
-            logger.warning("⚠️ compute_tool_reward_rule: rollout_state missing; state_score will be 0")
+            logger.warning("⚠️ The `compute_tool_reward_rule` receives empty rollout_state.")
 
         trace_score = _trace_score(sol_calls, gt_calls)
-        state_score = _state_score(rollout_state, extra_info.get("final_state", {}))
+        state_score = _state_score(
+            solution=rollout_state,
+            ground_truth=extra_info.get("final_state", {}),
+            initial_state=extra_info.get("initial_state", {}),
+        )
         penalty = length_penalty(len(sol_calls), len(gt_calls)) + format_penalty(fail_count)
 
         score = max(0.0, trace_weight * trace_score + state_weight * state_score - penalty)
