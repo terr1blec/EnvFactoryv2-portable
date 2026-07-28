@@ -17,30 +17,41 @@ PROJECT_DIR="$PWD"
 export PYTHONPATH="$PROJECT_DIR:$PROJECT_DIR/verl:${PYTHONPATH:-}"
 
 # model / experiment
-MODEL_PATH=/data/user/mxubh/models/Qwen3/Qwen3-8B
-project_name=ToolAgent-8B
+MODEL_SIZE=${MODEL_SIZE:-4B}   # 2B, 4B or 9B
+MODEL_PATH=/data/user/mxubh/models/Qwen3.5/Qwen3.5-${MODEL_SIZE}
+project_name=ToolAgent3.5-${MODEL_SIZE}
 experiment_name=${project_name}-RL-grpo
-ckpt_dir=/data/user/mxubh/verl/checkpoints
+ckpt_dir=/data/user/mxubh/ToolAgent/checkpoints
 
 NNODES=1
 NGPUS_PER_NODE=8
 
+# reward path
+reward_path=src/rewards/tool_reward_fcn.py
+reward_name=compute_tool_reward_fcn
+
 # data
 train_files=data/rl/toolagent_train.jsonl
 val_files=data/rl/toolagent_val.jsonl
-env_config=configs/environment_config.json
+env_config=configs/environment_config_v1.json
 
 # sequence lengths
-max_prompt_length=16384
-max_response_length=8192
+max_prompt_length=32768
+max_response_length=16384
 
 # batching / parallelism
-train_batch_size=256
-ppo_mini_batch_size=64
+train_batch_size=16
+ppo_mini_batch_size=8
 use_dynamic_bsz=True
-max_token_len_per_gpu=32768
 ppo_micro_batch_size_per_gpu=1
-sp_size=2
+
+# max_token_len_per_gpu * sp_size must be >= max_prompt_length + max_response_length
+case ${MODEL_SIZE} in
+    2B) sp_size=2; max_token_len_per_gpu=32768; rollout_gpu_mem_util=0.85 ;;
+    4B) sp_size=2; max_token_len_per_gpu=32768; rollout_gpu_mem_util=0.75 ;;
+    9B) sp_size=4; max_token_len_per_gpu=16384; rollout_gpu_mem_util=0.6  ;;
+    *)  echo "Unknown MODEL_SIZE: ${MODEL_SIZE}" >&2; exit 1 ;;
+esac
 
 # optim
 actor_lr=1e-6
@@ -49,21 +60,21 @@ kl_loss_coef=0.001
 
 # rollout
 rollout_tp=1
-rollout_gpu_mem_util=0.6 # 8b: 0.6; 4b: 0.85 1.7b: 0.9
 rollout_n=8
 rollout_temperature=0.7
 val_temperature=0.7
+val_n=2
 
 # multi-turn tool use
 tool_format=hermes
-max_assistant_turns=8
+max_assistant_turns=16
 max_tool_response_length=1024
 
 # schedule
 total_epochs=10
-save_freq=20
+save_freq=-1
 test_freq=5
-val_before_train=False
+val_before_train=True
 ########################### end user-adjustable ###########################
 
 ALGORITHM=(
@@ -87,8 +98,8 @@ DATA=(
 )
 
 REWARD=(
-    reward.custom_reward_function.path=src/rewards/tool_reward_rule.py
-    reward.custom_reward_function.name=compute_tool_reward_rule
+    reward.custom_reward_function.path=${reward_path}
+    reward.custom_reward_function.name=${reward_name}
     +reward.custom_reward_function.reward_kwargs.tool_format=${tool_format}
     +reward.custom_reward_function.reward_kwargs.trace_weight=0.5
     +reward.custom_reward_function.reward_kwargs.state_weight=0.5
@@ -129,7 +140,7 @@ ROLLOUT=(
     actor_rollout_ref.rollout.val_kwargs.do_sample=True
     actor_rollout_ref.rollout.val_kwargs.temperature=${val_temperature}
     actor_rollout_ref.rollout.val_kwargs.top_p=0.95
-    actor_rollout_ref.rollout.val_kwargs.n=1
+    actor_rollout_ref.rollout.val_kwargs.n=${val_n}
     actor_rollout_ref.rollout.trace.backend=tensorboard
     actor_rollout_ref.rollout.trace.token2text=True
     actor_rollout_ref.rollout.agent.default_agent_loop=tool_agent
@@ -173,4 +184,3 @@ python3 -m verl.trainer.main_ppo \
     "${REF[@]}" \
     "${TRAINER[@]}" \
     "$@"
-

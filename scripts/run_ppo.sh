@@ -17,35 +17,42 @@ PROJECT_DIR="$PWD"
 export PYTHONPATH="$PROJECT_DIR:$PROJECT_DIR/verl:${PYTHONPATH:-}"
 
 # model / experiment
-MODEL_PATH=/data/user/mxubh/models/Qwen3/Qwen3-4B
+MODEL_SIZE=${MODEL_SIZE:-4B}   # 2B, 4B or 9B
+MODEL_PATH=/data/user/mxubh/models/Qwen3.5/Qwen3.5-${MODEL_SIZE}
 CRITIC_MODEL_PATH=${CRITIC_MODEL_PATH:-$MODEL_PATH}
-project_name=ToolAgent-4B
+project_name=ToolAgent3.5-${MODEL_SIZE}
 experiment_name=${project_name}-RL-ppo
-ckpt_dir=/data/user/mxubh/verl/checkpoints
+ckpt_dir=/data/user/mxubh/ToolAgent/checkpoints
+
+NNODES=1
+NGPUS_PER_NODE=8
 
 # reward path
 reward_path=src/rewards/tool_reward_fcn.py
 reward_name=compute_tool_reward_fcn
 
-NNODES=1
-NGPUS_PER_NODE=8
-
 # data
-train_files=data/rl/toolagent_train_v1.jsonl
-val_files=data/rl/toolagent_val_v1.jsonl
+train_files=data/rl/toolagent_train.jsonl
+val_files=data/rl/toolagent_val.jsonl
 env_config=configs/environment_config_v1.json
 
 # sequence lengths
-max_prompt_length=24567
-max_response_length=8192
+max_prompt_length=32768
+max_response_length=16384
 
 # batching / parallelism
-train_batch_size=8
+train_batch_size=16
 ppo_mini_batch_size=8
 use_dynamic_bsz=True
-max_token_len_per_gpu=32768
 ppo_micro_batch_size_per_gpu=1
-sp_size=2
+
+# max_token_len_per_gpu * sp_size must be >= max_prompt_length + max_response_length
+case ${MODEL_SIZE} in
+    2B) sp_size=2; max_token_len_per_gpu=32768; rollout_gpu_mem_util=0.7;  critic_offload=False ;;
+    4B) sp_size=2; max_token_len_per_gpu=24576; rollout_gpu_mem_util=0.6;  critic_offload=False ;;
+    9B) sp_size=4; max_token_len_per_gpu=12288; rollout_gpu_mem_util=0.45; critic_offload=True  ;;
+    *)  echo "Unknown MODEL_SIZE: ${MODEL_SIZE}" >&2; exit 1 ;;
+esac
 
 # optim
 actor_lr=1e-6
@@ -57,21 +64,22 @@ lam=1.0
 
 # rollout
 rollout_tp=1
-rollout_gpu_mem_util=0.6 # 8b: 0.6; 4b: 0.85 1.7b: 0.9
 rollout_n=1
 rollout_temperature=0.7
 val_temperature=0.7
+val_n=1
 
 # multi-turn tool use
 tool_format=hermes
-max_assistant_turns=8
+max_assistant_turns=16
 max_tool_response_length=1024
 
 # schedule
+critic_warmup=5
 total_epochs=10
-save_freq=10
+save_freq=-1
 test_freq=5
-val_before_train=False
+val_before_train=True
 ########################### end user-adjustable ###########################
 
 ALGORITHM=(
@@ -139,7 +147,7 @@ ROLLOUT=(
     actor_rollout_ref.rollout.val_kwargs.do_sample=True
     actor_rollout_ref.rollout.val_kwargs.temperature=${val_temperature}
     actor_rollout_ref.rollout.val_kwargs.top_p=0.95
-    actor_rollout_ref.rollout.val_kwargs.n=1
+    actor_rollout_ref.rollout.val_kwargs.n=${val_n}
     actor_rollout_ref.rollout.trace.backend=tensorboard
     actor_rollout_ref.rollout.trace.token2text=True
     actor_rollout_ref.rollout.agent.default_agent_loop=tool_agent
@@ -164,12 +172,12 @@ CRITIC=(
     critic.use_dynamic_bsz=${use_dynamic_bsz}
     critic.ppo_max_token_len_per_gpu=${max_token_len_per_gpu}
     critic.ulysses_sequence_parallel_size=${sp_size}
-    critic.model.fsdp_config.param_offload=False
-    critic.model.fsdp_config.optimizer_offload=False
+    critic.fsdp.param_offload=${critic_offload}
+    critic.fsdp.optimizer_offload=${critic_offload}
 )
 
 TRAINER=(
-    trainer.critic_warmup=0
+    trainer.critic_warmup=${critic_warmup}
     trainer.logger='["console","tensorboard"]'
     trainer.project_name=${project_name}
     trainer.experiment_name=${experiment_name}
@@ -200,6 +208,3 @@ python3 -m verl.trainer.main_ppo \
     "${CRITIC[@]}" \
     "${TRAINER[@]}" \
     "$@"
-
-# resume_mode=auto already restores the latest ckpt in default_local_dir;
-# for an explicit path use: trainer.resume_mode=resume_path trainer.resume_from_path=<ckpt>
