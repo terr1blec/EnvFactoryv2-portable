@@ -70,7 +70,7 @@ val_temperature=0.7
 val_n=1
 
 # multi-turn tool use
-tool_format=hermes
+tool_format=qwen3_coder
 max_assistant_turns=16
 max_tool_response_length=1024
 
