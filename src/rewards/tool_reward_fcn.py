@@ -2,13 +2,23 @@ import logging
 import os
 from functools import lru_cache
 
-from src.rewards.penalty import count_tool_calls, format_penalty, length_penalty
+from src.rewards.penalty import calculate_penalty, parse_tool_calls
+from src.rewards.tool_reward_rule import compute_tool_reward_rule
 from src.tools.tool_grade import GradeFCN, compile_grade_fcn
 from src.tools.tool_parser import get_tool_parser
 from src.utils.parser import to_JSON
 
 logger = logging.getLogger(__name__)
 logger.setLevel(os.getenv("VERL_LOGGING_LEVEL", "WARN"))
+
+
+def _reward(score=0.0, success=0.0, penalty=0.0, graded=0.0) -> dict:
+    return {
+        "score": max(0.0, score),
+        "success": success,
+        "penalty": penalty,
+        "graded": graded,
+    }
 
 
 @lru_cache(maxsize=256)
@@ -30,16 +40,33 @@ def compute_tool_reward_fcn(
     solution_str,
     ground_truth,
     extra_info=None,
+    trace_weight: float = 0.5,
+    state_weight: float = 0.5,
     tool_format: str = "qwen3",
     **kwargs,
 ) -> dict:
     """Compute reward for tool agent loop using function-based method."""
     extra_info = extra_info or {}
-    try:
-        code = extra_info.get("grade_fcn") or ""
-        if not code:
-            return {"score": 0.0, "success": 0.0, "penalty": 0.0}
+    code = extra_info.get("grade_fcn") or ""
+    if not code:
+        rule = compute_tool_reward_rule(
+            data_source,
+            solution_str,
+            ground_truth,
+            extra_info,
+            trace_weight=trace_weight,
+            state_weight=state_weight,
+            tool_format=tool_format,
+            **kwargs,
+        )
+        return _reward(
+            score=rule["score"],
+            success=float(rule["trace_score"] == 1.0 and rule["state_score"] == 1.0),
+            penalty=rule["penalty"],
+            graded=0.0,
+        )
 
+    try:
         grade_fcn = compile_grade_fcn_cache(code)
         trajectory = get_tool_parser(tool_format).reconstruct_trajectory(solution_str)
         state = get_state(extra_info)
@@ -48,15 +75,17 @@ def compute_tool_reward_fcn(
         report = grade_fcn.evaluate(trajectory, state)
 
         gt_calls = to_JSON(ground_truth)
-        n_sol, n_fail = count_tool_calls(solution_str, tool_format)
-        penalty = length_penalty(n_sol, len(gt_calls) if isinstance(gt_calls, list) else 0)
-        penalty += format_penalty(n_fail)
+        sol_calls, n_fail = parse_tool_calls(solution_str, tool_format)
+        penalty = calculate_penalty(
+            len(sol_calls), len(gt_calls) if isinstance(gt_calls, list) else 0, n_fail
+        )
 
-        return {
-            "score": max(0.0, report.reward - penalty),
-            "success": float(report.success),
-            "penalty": penalty,
-        }
+        return _reward(
+            score=report.reward - penalty,
+            success=float(report.success),
+            penalty=penalty,
+            graded=1.0,
+        )
     except Exception as e:
         logger.warning(f"⚠️ compute_tool_reward_fcn failed: {e}")
-        return {"score": 0.0, "success": 0.0, "penalty": 0.0}
+        return _reward()

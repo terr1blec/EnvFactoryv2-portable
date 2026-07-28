@@ -3,8 +3,7 @@ import logging
 import math
 import os
 
-from src.rewards.penalty import format_penalty, length_penalty
-from src.tools.tool_parser import get_tool_parser
+from src.rewards.penalty import calculate_penalty, parse_tool_calls
 
 logger = logging.getLogger(__name__)
 logger.setLevel(os.getenv("VERL_LOGGING_LEVEL", "WARN"))
@@ -22,18 +21,9 @@ def _load_json(obj):
 
 
 def _extract_tool_calls(text: str, tool_format: str) -> tuple[list[dict], int]:
-    """Parse the model's tool calls from response text with the matching parser.
-
-    Returns the calls (name + parsed-dict arguments) and an approximate count of
-    malformed tool-call blocks. ``tool_format`` must match ``rollout.multi_turn.format``.
-    """
-    parser = get_tool_parser(tool_format)
-    calls = [
-        {"name": tc.name, "arguments": _load_json(tc.arguments)}
-        for tc in parser.extract_tool_calls(text)
-    ]
-    fail_count = max(0, text.count(parser.tool_call_start_token) - len(calls))
-    return calls, fail_count
+    """Parse the model's tool calls from response text, with arguments as dicts."""
+    calls, n_fail = parse_tool_calls(text, tool_format)
+    return [{"name": tc.name, "arguments": _load_json(tc.arguments)} for tc in calls], n_fail
 
 
 def _value_match(v1, v2) -> bool:
@@ -130,7 +120,7 @@ def compute_tool_reward_rule(
             ground_truth=extra_info.get("final_state", {}),
             initial_state=extra_info.get("initial_state", {}),
         )
-        penalty = length_penalty(len(sol_calls), len(gt_calls)) + format_penalty(fail_count)
+        penalty = calculate_penalty(len(sol_calls), len(gt_calls), fail_count)
 
         score = max(0.0, trace_weight * trace_score + state_weight * state_score - penalty)
         return {
