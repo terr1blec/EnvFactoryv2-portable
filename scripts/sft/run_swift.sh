@@ -5,9 +5,10 @@ set -xeuo pipefail
 
 export HF_HUB_OFFLINE=1
 export CUDA_VISIBLE_DEVICES=0,1,2,3,4,5,6,7
-
-export TRITON_CACHE_DIR="/tmp/triton_cache"
+export PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True
+export TRITON_CACHE_DIR="/tmp/triton_cache_mxubh"
 rm -rf "$TRITON_CACHE_DIR"; mkdir -p "$TRITON_CACHE_DIR"
+
 
 module load gcc/11.5 # use `module avail` to check available gcc
 
@@ -16,28 +17,30 @@ PROJECT_DIR="$PWD"
 export PYTHONPATH="$PROJECT_DIR:${PYTHONPATH:-}"
 
 # model
+MODEL_SIZE=9 # 2, 4, 9
 MODEL_FAMILY=qwen3_5 # qwen3_5 or qwen3
-MODEL_PATH=/data/user/mxubh/models/Qwen3.5/Qwen3.5-4B
-project_name=Qwen3-3.5B
+MODEL_PATH=/data/user/mxubh/models/Qwen3.5/Qwen3.5-${MODEL_SIZE}B
+project_name=Qwen3.5-${MODEL_SIZE}B
 experiment_name=${project_name}-SFT
-output_dir=/data/user/mxubh/swift/checkpoints/${experiment_name}
+output_dir=/data/user/mxubh/ToolAgent/sft_checkpoints/${experiment_name}
 
 # dataset
 train_files=data/sft/toolagent.jsonl
 max_length=65536
 truncation_strategy=right # delete, right, left, split
 
-# sequence parallelism
-sequence_parallel_size=4 
+# sequence parallelism (keep sp >= 2 for Qwen3.5)
+sequence_parallel_size=4
 
 # training
 NGPUS_PER_NODE=8
 deepspeed=zero3
 per_device_train_batch_size=1
-gradient_accumulation_steps=16
+gradient_accumulation_steps=32
 num_train_epochs=3
 learning_rate=1e-5
 warmup_ratio=0.05
+max_grad_norm=1.0
 #######################################################################
 
 if [[ "$MODEL_FAMILY" == "qwen3_5" ]]; then
@@ -64,6 +67,7 @@ swift sft \
     --sequence_parallel_size "$sequence_parallel_size" \
     --attn_impl "$attn_impl" \
     --use_logits_to_keep false \
+    --use_liger_kernel true \
     --gradient_checkpointing true \
     --deepspeed "$deepspeed" \
     --num_train_epochs "$num_train_epochs" \
@@ -72,6 +76,7 @@ swift sft \
     --learning_rate "$learning_rate" \
     --lr_scheduler_type cosine \
     --warmup_ratio "$warmup_ratio" \
+    --max_grad_norm "$max_grad_norm" \
     --logging_steps 1 \
     --save_steps 100 \
     --save_total_limit 3 \
