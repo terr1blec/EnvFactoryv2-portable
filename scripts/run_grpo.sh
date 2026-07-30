@@ -37,7 +37,7 @@ reward_num_workers=8             # parallel reward-manager workers (grade_fcn co
 # data
 train_files=data/rl/toolagent_train.jsonl
 val_files=data/rl/toolagent_val.jsonl
-env_config=configs/environment_config_v1.json
+environment_config_path=configs/environment_config_v1.json
 data_seed=42                    # was unset -> non-reproducible shuffling
 filter_prompts_workers=8        # tokenizes every prompt at startup; 1 is single-process
 
@@ -46,8 +46,9 @@ max_prompt_length=32768
 max_response_length=16384
 
 # batching / parallelism
-train_batch_size=16
-ppo_mini_batch_size=8           # in PROMPTS; verl multiplies by rollout.n internally
+train_batch_size=32
+ppo_mini_batch_size=32
+
 use_dynamic_bsz=True
 ppo_micro_batch_size_per_gpu=1  # only consulted when use_dynamic_bsz=False
 
@@ -70,11 +71,11 @@ lr_warmup_ratio=0.0
 lr_scheduler_type=constant      # constant, cosine, linear, ...
 weight_decay=0.01
 clip_grad=1.0
-kl_loss_coef=0.001
+kl_loss_coef=0.01
 
 # policy loss
 clip_ratio_low=0.2
-clip_ratio_high=0.28            # DAPO "clip-higher"; set to 0.2 for symmetric PPO clipping
+clip_ratio_high=0.2 
 loss_agg_mode=token-mean        # token-mean | seq-mean-token-sum | seq-mean-token-mean | seq-mean-token-sum-norm
 entropy_coeff=0
 
@@ -88,13 +89,13 @@ rollout_is_batch_normalize=false # normalize IS weights to mean=1.0 before apply
 # rollout
 rollout_tp=1
 rollout_n=8
-rollout_temperature=0.7
+rollout_temperature=1.0
 rollout_top_p=1.0               # keep at 1.0/-1 so pi_rollout is the true model
 rollout_top_k=-1                # distribution -- truncated sampling biases the IS ratios
 val_temperature=0.7
 val_top_p=0.95
 val_top_k=-1
-val_n=2
+val_n=4
 max_model_len=$((max_prompt_length + max_response_length))
 max_num_batched_tokens=16384    # vLLM/TRT-LLM only; SGLang ignores it
 agent_num_workers=16            # asyncio agent-loop workers driving concurrent rollouts
@@ -106,7 +107,7 @@ max_tool_response_length=1024
 
 # schedule
 total_epochs=10
-save_freq=-1
+save_freq=20
 test_freq=5
 val_before_train=True
 resume_mode=auto                # auto or resume_path
@@ -142,7 +143,7 @@ DATA=(
     data.filter_overlong_prompts=True
     data.filter_overlong_prompts_workers=${filter_prompts_workers}
     data.truncation=error
-    data.tool_config_path="$env_config"
+    +data.environment_config_path="$environment_config_path"
 )
 
 REWARD=(
@@ -209,7 +210,7 @@ ROLLOUT=(
     actor_rollout_ref.rollout.multi_turn.format=${tool_format}
     actor_rollout_ref.rollout.multi_turn.max_assistant_turns=${max_assistant_turns}
     actor_rollout_ref.rollout.multi_turn.max_tool_response_length=${max_tool_response_length}
-    actor_rollout_ref.rollout.multi_turn.tool_config_path="$env_config"
+    +actor_rollout_ref.rollout.multi_turn.environment_config_path="$environment_config_path"
     actor_rollout_ref.rollout.multi_turn.tokenization_sanity_check_mode=strict
     actor_rollout_ref.rollout.enable_prefix_caching=True
     actor_rollout_ref.rollout.enable_chunked_prefill=True

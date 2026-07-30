@@ -41,15 +41,19 @@ VeRL as they do not tolerate.
 
 ## VeRL
 
-We use [VeRL v0.7.1](https://github.com/RolandXMR/verl/tree/release/v0.7.1) for GRPO and PPO training and we keep our changes minimal as follow:
+We use [VeRL v0.8.0](https://github.com/RolandXMR/verl/tree/tag/v0.8.0) for GRPO and PPO training and we keep our changes minimal, isolated to the following files:
+
 ```
 📁 verl/
 ├── 📁 experimental/
-│   ├── 📁 agent_loop/
-│   │   └── 📄 tool_agent_loop.py
-└── 📁 utils/
-    └── 📁 dataset/
-        └── 📄 rl_dataset.py
+│   └── 📁 agent_loop/
+│       └── 📄 tool_agent_loop.py
+├── 📁 utils/
+│   └── 📁 dataset/
+│       └── 📄 rl_dataset.py
+└── 📁 workers/
+    └── 📁 config/
+        └── 📄 rollout.py
 ```
 
 ## MS-SWIFT

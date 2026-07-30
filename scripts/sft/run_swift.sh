@@ -5,6 +5,7 @@ set -xeuo pipefail
 
 export HF_HUB_OFFLINE=1
 export CUDA_VISIBLE_DEVICES=0,1,2,3,4,5,6,7
+export PYTORCH_ALLOC_CONF=expandable_segments:True
 export PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True
 export TRITON_CACHE_DIR="/tmp/triton_cache_mxubh"
 rm -rf "$TRITON_CACHE_DIR"; mkdir -p "$TRITON_CACHE_DIR"
@@ -29,18 +30,20 @@ train_files=data/sft/toolagent.jsonl
 max_length=65536
 truncation_strategy=right # delete, right, left, split
 
-# sequence parallelism (keep sp >= 2 for Qwen3.5)
-sequence_parallel_size=4
-
 # training
 NGPUS_PER_NODE=8
-deepspeed=zero3
-per_device_train_batch_size=1
-gradient_accumulation_steps=32
 num_train_epochs=3
 learning_rate=1e-5
 warmup_ratio=0.05
 max_grad_norm=1.0
+
+# effective bsz = 8 / sp * bsz * gradient_accumulation_steps
+case ${MODEL_SIZE} in
+    2) deepspeed=zero2; sequence_parallel_size=2; per_device_train_batch_size=4; gradient_accumulation_steps=4  ;;
+    4) deepspeed=zero2; sequence_parallel_size=2; per_device_train_batch_size=2; gradient_accumulation_steps=8  ;;
+    9) deepspeed=zero3; sequence_parallel_size=4; per_device_train_batch_size=1; gradient_accumulation_steps=32 ;;
+    *) echo "Unknown MODEL_SIZE: ${MODEL_SIZE}" >&2; exit 1 ;;
+esac
 #######################################################################
 
 if [[ "$MODEL_FAMILY" == "qwen3_5" ]]; then
