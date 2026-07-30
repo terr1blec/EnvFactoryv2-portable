@@ -2,6 +2,7 @@
 
 from src.tools.tool_parser import get_tool_parser
 
+LENGTH_TOLERANCE = 2
 LENGTH_PENALTY_PER_CALL = 0.05
 FORMAT_PENALTY_PER_FAIL = 0.05
 MAX_PENALTY = 0.5
@@ -19,7 +20,7 @@ def _length_penalty(n_solution: int, n_ground_truth: int) -> float:
     """Penalize each surplus tool call beyond the ground-truth count."""
     if not n_solution or not n_ground_truth:
         return 0.0
-    return min(max(n_solution - n_ground_truth, 0) * LENGTH_PENALTY_PER_CALL, MAX_PENALTY)
+    return min(max(n_solution-n_ground_truth-LENGTH_TOLERANCE, 0) * LENGTH_PENALTY_PER_CALL, MAX_PENALTY)
 
 
 def _format_penalty(n_fail: int) -> float:

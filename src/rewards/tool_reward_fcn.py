@@ -12,9 +12,12 @@ logger = logging.getLogger(__name__)
 logger.setLevel(os.getenv("VERL_LOGGING_LEVEL", "WARN"))
 
 
-def _reward(score=0.0, success=0.0, penalty=0.0, graded=0.0) -> dict:
+SCORE_FLOOR = -0.3
+
+
+def _reward(score=0.0, success=0.0, penalty=0.0, graded=0.0, success_bonus=0.0) -> dict:
     return {
-        "score": max(0.0, score),
+        "score": max(SCORE_FLOOR, score + success_bonus * success),
         "success": success,
         "penalty": penalty,
         "graded": graded,
@@ -42,6 +45,7 @@ def compute_tool_reward_fcn(
     extra_info=None,
     trace_weight: float = 0.5,
     state_weight: float = 0.5,
+    success_bonus: float = 0.0,
     tool_format: str = "qwen3",
     **kwargs,
 ) -> dict:
@@ -64,6 +68,7 @@ def compute_tool_reward_fcn(
             success=float(rule["trace_score"] == 1.0 and rule["state_score"] == 1.0),
             penalty=rule["penalty"],
             graded=0.0,
+            success_bonus=success_bonus,
         )
 
     try:
@@ -85,6 +90,7 @@ def compute_tool_reward_fcn(
             success=float(report.success),
             penalty=penalty,
             graded=1.0,
+            success_bonus=success_bonus,
         )
     except Exception as e:
         logger.warning(f"⚠️ compute_tool_reward_fcn failed: {e}")

@@ -66,7 +66,7 @@ case ${MODEL_SIZE} in
 esac
 
 # optim
-actor_lr=1e-6
+actor_lr=2e-6
 lr_warmup_ratio=0.0
 lr_scheduler_type=constant      # constant, cosine, linear, ...
 weight_decay=0.01
@@ -102,7 +102,7 @@ agent_num_workers=16            # asyncio agent-loop workers driving concurrent 
 
 # multi-turn tool use
 tool_format=qwen3_coder
-max_assistant_turns=16
+max_assistant_turns=24
 max_tool_response_length=1024
 
 # schedule
@@ -153,6 +153,7 @@ REWARD=(
     +reward.custom_reward_function.reward_kwargs.tool_format=${tool_format}
     +reward.custom_reward_function.reward_kwargs.trace_weight=0.5
     +reward.custom_reward_function.reward_kwargs.state_weight=0.5
+    +reward.custom_reward_function.reward_kwargs.success_bonus=0.3
 )
 
 MODEL=(
