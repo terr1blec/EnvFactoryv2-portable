@@ -40,8 +40,12 @@ def to_bool(text) -> bool:
         return False
 
 
-def to_JSON(text: str, force_return_dict: bool = False) -> dict:
+def to_JSON(text, force_return_dict: bool = False) -> dict:
     """Convert text to JSON, extracting from markdown blocks if needed."""
+    # Return if already JSON
+    if isinstance(text, (dict, list)):
+        return text
+
     # Try direct JSON parse
     try:
         return json.loads(text)

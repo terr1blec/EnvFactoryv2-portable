@@ -82,7 +82,7 @@ class ToolManager:
             return False
 
         # Close any live clients belonging to this server (client_id -> "server-...").
-        stale_clients = [cid for cid in self._clients if cid.split("-")[0] == server_name]
+        stale_clients = [cid for cid in self._clients if self._client_server(cid) == server_name]
         for client_id in stale_clients:
             self.close_client(client_id)
 
@@ -172,13 +172,20 @@ class ToolManager:
                 return server_name
         raise KeyError(f"No registered server for tool '{tool_name}'.")
 
+    def _client_server(self, client_id: str) -> str:
+        """Server a ``<server>-<session>`` client id belongs to."""
+        for server_name in self._servers:
+            if client_id.startswith(f"{server_name}-"):
+                return server_name
+        return client_id.split("-")[0]
+
     def get_or_create_client(self, client_id: str, config: Dict = {}) -> Dict[str, Any]:
         """Get or create a client instance."""
         if client_id in self._clients:
             return self._clients[client_id]
 
         # Parse server name from client_id
-        server_name = client_id.split("-")[0]
+        server_name = self._client_server(client_id)
         server_info = self._servers[server_name]
 
         # Validate config

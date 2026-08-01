@@ -1,0 +1,25 @@
+# Role-tagged Megatron overrides, passed as --megatron-config-path.
+#
+# Only needed for PPO. Without this file slime builds the critic's args with
+# copy.deepcopy(args) (slime/ray/placement_group.py:193), so the critic would
+# inherit the actor's --lr. verl's scripts/run_ppo.sh uses actor_lr=2e-6 and
+# critic_lr=3e-5; this reproduces that split.
+#
+# Anything not listed under `overrides` is inherited from the CLI args.
+# `num_nodes` / `num_gpus_per_node` are ignored on purpose -- the GPU layout
+# always follows --actor-num-* (arguments.py:1596).
+#
+# slime also forces the following on the critic regardless of what is written
+# here: kl_coef=0, use_opd=False, custom_advantage_function_path=None,
+# untie_embeddings_and_output_weights=True.
+
+megatron:
+  - name: actor
+    role: actor
+    overrides: {}
+
+  - name: critic
+    role: critic
+    overrides:
+      lr: 3.0e-5          # verl critic_lr
+      clip_grad: 10.0     # verl critic_clip_grad

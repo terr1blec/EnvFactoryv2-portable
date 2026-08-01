@@ -175,6 +175,51 @@ def convert_to_verl_format(sample: dict, data_source: str = "tool_agent", agent_
     return rows
 
 
+def convert_to_slime_format(sample: dict) -> list:
+    """Convert one sample into slime RL rows, one per solvable task, with prior turns as frozen history."""
+    rows = []
+    history = []
+    for turn in sample.get("turns") or []:
+        init_state = turn.get("init_state") or {}
+
+        for task in turn.get("tasks") or []:
+            best = task.get("best_attempt")
+            if not best:  # unsolvable task
+                continue
+            gold_calls = _gold_tool_calls(best.get("trajectory") or [])
+            if not gold_calls:  # nothing for the trace reward to match against
+                continue
+            query = task.get("query", "")
+
+            prompt = [{"role": "system", "content": INSTRUCTION}]
+            prompt.extend(history)
+            prompt.append({"role": "user", "content": query})
+
+            rows.append({
+                "id": None,  # assigned by convert_to_slime_data once every row exists
+                "prompt": prompt,
+                "label": {"ground_truth": gold_calls},
+                "metadata": {
+                    "envs": list(init_state.keys()),
+                    "initial_state": init_state,
+                    "final_state": best.get("final_state") or {},
+                    "grade_fcn": task.get("grade_fcn") or "",
+                    "metrics": {
+                        "judge_acc": float(task.get("judge_acc") or 0.0),
+                        "grade_acc": float(task.get("grade_acc") or 0.0),
+                        "grade_score": float(best.get("grade_score") or 0.0),
+                    },
+                },
+            })
+
+        # Add the best attempt to history
+        best_task = turn.get("best_task") or {}
+        best_traj = (best_task.get("best_attempt") or {}).get("trajectory")
+        if best_traj:
+            history = history + _trajectory_to_messages(best_traj)
+    return rows
+
+
 def convert_to_swift_format(
         sample: dict, tool_manager: ToolManager,
     ) -> list:
@@ -316,6 +361,25 @@ def convert_to_rl_data(samples: list, output_path, shuffle: bool = False, seed: 
     return rows
 
 
+def convert_to_slime_data(samples: list, output_path, shuffle: bool = False, seed: int = 42) -> list:
+    """Convert a split to slime RL rows, write them as JSONL, and return them."""
+    rows = []
+    for path, sample in samples:
+        try:
+            rows.extend(convert_to_slime_format(sample))
+        except Exception as e:
+            print(f"⚠️ slime conversion error ({path}): {e}")
+
+    # A stable id per row, independent of the order they end up written in.
+    for i, row in enumerate(rows):
+        row["id"] = i
+
+    output_path = Path(output_path)
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    _write_jsonl(output_path, rows, shuffle, seed)
+    return rows
+
+
 def convert_to_swift_data(
     samples: list,
     output_path,
@@ -389,10 +453,18 @@ def print_stats(path, samples: list, rows: list) -> None:
     )
 
     # Reward signal, measured on the produced rows (RL rows only; SFT rows lack these fields).
-    if "reward_model" in rows[0]:
-        n_calls = [len(to_JSON(r["reward_model"]["ground_truth"])) for r in rows]
-        graded = sum(1 for r in rows if r["extra_info"].get("grade_fcn"))
-        metrics = [r["extra_info"].get("metrics") or {} for r in rows]
+    # verl rows carry reward_model/extra_info with JSON-encoded values; slime rows
+    # carry label/metadata with the values as real objects.
+    if "reward_model" in rows[0] or "label" in rows[0]:
+        if "label" in rows[0]:
+            gold_calls = [r["label"]["ground_truth"] for r in rows]
+            info = [r["metadata"] for r in rows]
+        else:
+            gold_calls = [to_JSON(r["reward_model"]["ground_truth"]) for r in rows]
+            info = [r["extra_info"] for r in rows]
+        n_calls = [len(calls) for calls in gold_calls]
+        graded = sum(1 for i in info if i.get("grade_fcn"))
+        metrics = [i.get("metrics") or {} for i in info]
         mean = lambda key: sum(m.get(key, 0.0) for m in metrics) / len(metrics)
         stats += (
             f"\n        avg gold calls {sum(n_calls) / len(rows):.1f} | "
@@ -409,6 +481,8 @@ def parse_args():
     parser.add_argument("--raw_data_folder", type=str, nargs="+", default=["data/queries"])
     parser.add_argument("--rl_output_train_path", type=str, default=None)
     parser.add_argument("--rl_output_val_path", type=str, default=None)
+    parser.add_argument("--slime_output_train_path", type=str, default=None)
+    parser.add_argument("--slime_output_val_path", type=str, default=None)
     parser.add_argument("--swift_sft_output_path", type=str, default=None)
     parser.add_argument("--environment_config_path", type=str, default="configs/environment_config_v1.json")
     parser.add_argument("--train_val_split_ratio", type=float, default=0.9)
@@ -429,6 +503,13 @@ def main():
         val_rows = convert_to_rl_data(val, args.rl_output_val_path, shuffle=args.shuffle, seed=args.seed)
         print_stats(args.rl_output_train_path, train, train_rows)
         print_stats(args.rl_output_val_path, val, val_rows)
+
+    if args.slime_output_train_path:
+        train, val = split_raw_data(samples, args.train_val_split_ratio)
+        train_rows = convert_to_slime_data(train, args.slime_output_train_path, shuffle=args.shuffle, seed=args.seed)
+        val_rows = convert_to_slime_data(val, args.slime_output_val_path, shuffle=args.shuffle, seed=args.seed)
+        print_stats(args.slime_output_train_path, train, train_rows)
+        print_stats(args.slime_output_val_path, val, val_rows)
 
     if args.swift_sft_output_path:
         swift_rows = convert_to_swift_data(
