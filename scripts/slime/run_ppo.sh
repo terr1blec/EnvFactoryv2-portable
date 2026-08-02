@@ -294,8 +294,10 @@ ray start --head --node-ip-address "${MASTER_ADDR}" \
 RUNTIME_ENV_JSON=$(cat <<EOF_JSON
 {
   "working_dir": "${PROJECT_DIR}",
-  "excludes": ["/.git", "/slime", "/verl", "/data", "/checkpoints", "/tensorboard_log",
-               "/log_rollout", "/log_validation", "/wandb", "**/__pycache__"],
+  "excludes": ["/.git", "/slime", "/verl", "/data", "/checkpoints", "/checkpoints_slime",
+               "/sft_checkpoints", "/tensorboard_log", "/log", "/logs", "/log_rollout",
+               "/log_validation", "/outputs", "/wandb", "**/__pycache__", "*.log",
+               "/envs/judges", "/envs/research", "/envs/sketches"],
   "env_vars": {
     "PYTHONPATH": "${SLIME_PYTHONPATH}",
     "CUDA_DEVICE_MAX_CONNECTIONS": "1",

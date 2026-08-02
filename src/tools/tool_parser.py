@@ -15,6 +15,21 @@ logger = logging.getLogger(__name__)
 logger.setLevel(os.getenv("LOGGING_LEVEL", "INFO"))
 load_dotenv()
 
+_JSON_SCALARS = (str, int, float, bool)
+
+
+def _to_jsonable(value):
+    """Narrow an ``ast.literal_eval`` result to something ``json.dumps`` accepts."""
+    if value is None or isinstance(value, _JSON_SCALARS):
+        return value
+    if isinstance(value, (set, frozenset)):
+        return sorted((_to_jsonable(v) for v in value), key=repr)
+    if isinstance(value, (list, tuple)):
+        return [_to_jsonable(v) for v in value]
+    if isinstance(value, dict):
+        return {str(k): _to_jsonable(v) for k, v in value.items()}
+    raise TypeError(f"{type(value).__name__} is not JSON representable")
+
 
 class ToolCall(BaseModel):
     name: str
@@ -330,7 +345,7 @@ class Qwen35ToolParser(ToolParser):
         except Exception:
             pass
         try:
-            return ast.literal_eval(value)
+            return _to_jsonable(ast.literal_eval(value))
         except Exception:
             return value
 

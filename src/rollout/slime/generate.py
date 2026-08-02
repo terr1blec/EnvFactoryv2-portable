@@ -33,19 +33,14 @@ DEFAULT_TOOL_MANAGER_IN_THREAD = True
 DEFAULT_TOOL_MAX_WORKERS = 64
 DEFAULT_STOP_ON_TOOL_CALL_END = True
 
-# Reward stand-in for a sample that never produced a trainable trajectory. Setting it
-# here makes `generate_and_rm` skip the reward model ("Some custom generate paths may
-# have already filled the reward"), `--reward-key score` still finds its scalar, and
-# `remove_sample` zeroes the loss mask on the training side.
-_FAILED_REWARD = {"score": 0.0, "success": 0.0, "penalty": 0.0, "graded": 0.0}
+DEFAULT_REWARD = {"score": 0.0, "success": 0.0, "penalty": 0.0, "graded": 0.0}
+DEFAULT_STRIP_REASONING = None
 
-# Sentinel payload used to probe how the chat template wraps a tool turn.
+# Sentinels no chat template can emit itself, so finding one in a render proves provenance.
 _PROBE_RE = re.compile("\x00(\\d+)\x00")
+_REASON_PROBE = "\x00reasoning\x00"
 
-# Tool bodies are synchronous Python. They must not run on the RolloutManager's event
-# loop, and they must not share `asyncio.to_thread`'s default executor either: that
-# pool is min(32, cpu + 4) threads process-wide, so hundreds of concurrent rollouts
-# would queue behind whatever else uses it.
+# Tool bodies are blocking: keep them off the event loop and off the shared default executor.
 _TOOL_EXECUTOR: ThreadPoolExecutor | None = None
 
 
@@ -54,6 +49,7 @@ def _cfg(args, name: str, default: Any = None) -> Any:
     value = getattr(args, name, None)
     return default if value is None else value
 
+
 def _tool_executor(max_workers: int) -> ThreadPoolExecutor:
     """Process-wide thread pool dedicated to blocking ToolManager calls."""
     global _TOOL_EXECUTOR
@@ -61,12 +57,14 @@ def _tool_executor(max_workers: int) -> ThreadPoolExecutor:
         _TOOL_EXECUTOR = ThreadPoolExecutor(max_workers=max_workers, thread_name_prefix="toolagent")
     return _TOOL_EXECUTOR
 
+
 async def _offload(in_thread: bool, max_workers: int, fn, *fn_args):
     """Run `fn` on the tool pool when offloading is enabled, inline otherwise."""
     if not in_thread:
         return fn(*fn_args)
     loop = asyncio.get_running_loop()
     return await loop.run_in_executor(_tool_executor(max_workers), functools.partial(fn, *fn_args))
+
 
 def _truncate(text: str | None, max_length: int, side: str) -> str | None:
     """Truncate text based on max length and side."""
@@ -79,126 +77,100 @@ def _truncate(text: str | None, max_length: int, side: str) -> str | None:
     half = max_length // 2
     return text[:half] + "...(truncated)..." + text[-half:]
 
-def _split_eos(text: str, eos: str | None) -> tuple[str, bool]:
-    """Split a generated turn into (content, whether it carried the eos marker).
 
-    The rollout tokens are authoritative. The model emits the eos itself when it stops
-    normally, but not when the turn ends on the tool-call stop token, so the observation
-    delta has to supply the missing marker in that case (see `_observation_text`).
-    """
+def _split_eos(text: str, eos: str | None) -> tuple[str, bool]:
+    """Split a generated turn into (content, whether it carried the eos marker)."""
     if eos and text.endswith(eos):
         return text[: -len(eos)], True
     return text, False
 
-def _history_content(content: str) -> str:
-    """Assistant content in the form the chat template re-renders it as history.
 
-    Qwen-style templates keep only what follows the reasoning block once a turn is no
-    longer the last one (``content.split('</think>')[-1].lstrip('\\n')``). The raw tokens
-    stay in the trainable stream; this canonical form exists only so the history renders
-    byte-identically on both sides of the cut in `_delta_after_last_eos`.
-    """
-    if "</think>" in content:
+def _strip_reasoning(tokenizer, content: str) -> str:
+    """Canonicalise an assistant turn as history: Qwen3 drops the reasoning block, Qwen3.5 keeps it."""
+    if "</think>" not in content:
+        return content
+
+    global DEFAULT_STRIP_REASONING
+    if DEFAULT_STRIP_REASONING is None:
+        probe_messages = [
+            {"role": "user", "content": "_"},
+            {"role": "assistant", "content": f"{_REASON_PROBE}\n</think>\n\n_"},
+            {"role": "tool", "content": "_"},
+        ]
+        try:
+            DEFAULT_STRIP_REASONING = _REASON_PROBE not in _render_messages(tokenizer, probe_messages, [], False)
+        except Exception:
+            DEFAULT_STRIP_REASONING = True
+        logger.info(f"Chat template strips reasoning from history: {DEFAULT_STRIP_REASONING}")
+
+    if DEFAULT_STRIP_REASONING:
         return content.split("</think>")[-1].lstrip("\n")
     return content
 
-def _render(tokenizer, messages: list[dict], tools: list[dict], add_generation_prompt: bool) -> str:
+
+def _render_messages(tokenizer, messages: list[dict], tools: list[dict], add_generation_prompt: bool) -> str:
+    """Render a conversation with the tokenizer's chat template."""
     return tokenizer.apply_chat_template(
         messages, tools=tools or None, tokenize=False, add_generation_prompt=add_generation_prompt
     )
 
-def _delta_after_last_eos(
+
+def _render_delta(
     tokenizer,
-    history: list[dict],
-    extra: list[dict],
+    messages: list[dict],
+    tool_messages: list[dict],
     tools: list[dict],
     eos: str,
 ) -> str | None:
-    """Render `extra` as the text the chat template appends after `history`.
-
-    The cut is taken immediately after the LAST eos of the rendered history -- exactly
-    where the rollout tokens stop -- rather than at the end of the render. That keeps the
-    turn separator the template emits after an assistant message (``<|im_end|>\\n`` for
-    Qwen) inside the delta instead of silently dropping it; verl hits the same footgun
-    and patches around it with an explicit ``turn_separator``.
-
-    Returns None when the history cannot be sliced, so the caller can fall back rather
-    than emit a subtly wrong observation.
-    """
-    before = _render(tokenizer, history, tools, False)
+    """Text the template appends after `messages`, cut at their last eos so the turn separator survives."""
+    before = _render_messages(tokenizer, messages, tools, False)
     cut = before.rfind(eos)
     if cut < 0:
         return None
     cut += len(eos)
-    after = _render(tokenizer, history + extra, tools, True)
+    after = _render_messages(tokenizer, messages + tool_messages, tools, True)
     if after[:cut] != before[:cut]:
         return None
     return after[cut:]
 
-def _render_tool_turn(tokenizer, tool_messages: list[dict], tools: list[dict], eos: str) -> str | None:
-    """Fallback: render the tool turn against a minimal probe conversation.
 
-    Used when the real history cannot be sliced -- a template that rewrites past turns in
-    some way `_history_content` does not model. Sentinel payloads keep this
-    template-agnostic: whatever wrapper the template puts around tool messages is
-    captured verbatim, and the real contents are substituted back in a single pass (so a
-    tool result that happens to contain a sentinel is never rescanned).
-    """
-    probe_history = [{"role": "user", "content": "_"}, {"role": "assistant", "content": "_"}]
+def _render_tool_messages(tokenizer, tool_messages: list[dict], tools: list[dict], eos: str) -> str | None:
+    """Fallback: take the delta against a probe conversation, then substitute the real contents back in."""
+    probe_messages = [{"role": "user", "content": "_"}, {"role": "assistant", "content": "_"}]
     probes = [{"role": "tool", "content": f"\x00{i}\x00"} for i in range(len(tool_messages))]
-    delta = _delta_after_last_eos(tokenizer, probe_history, probes, tools, eos)
+    delta = _render_delta(tokenizer, probe_messages, probes, tools, eos)
     if delta is None:
         return None
     contents = [m["content"] for m in tool_messages]
     return _PROBE_RE.sub(lambda m: contents[int(m.group(1))], delta)
 
-def _observation_text(
+
+def _render_tool_responses(
     tokenizer,
-    history: list[dict],
+    messages: list[dict],
     tool_messages: list[dict],
     tools: list[dict],
     eos: str,
     had_eos: bool,
 ) -> str | None:
-    """Text to append after the assistant turn: eos (if unsent) + the rendered tool turn."""
-    observation = _delta_after_last_eos(tokenizer, history, tool_messages, tools, eos)
+    """Text to append after the assistant turn: eos (if the turn stopped before emitting it) + the delta."""
+    observation = _render_delta(tokenizer, messages, tool_messages, tools, eos)
     if observation is None:
         logger.warning("⚠️ Chat-template history slice failed; falling back to a standalone tool-turn render.")
-        observation = _render_tool_turn(tokenizer, tool_messages, tools, eos)
+        observation = _render_tool_messages(tokenizer, tool_messages, tools, eos)
     if observation is None:
         return None
-    # The turn ended on the tool-call stop token, so the rollout tokens carry no eos and
-    # the delta -- which starts after it -- does not either. Put it back.
     return observation if had_eos else eos + observation
 
-def _stop_token_ids(tokenizer, parser) -> list[int]:
-    """Ids that must end a turn, on top of whatever the run already configures.
-
-    Mirrors verl's `ToolParser.stop_token_ids`: without the tool-call close token the
-    model runs past its own call and hallucinates the tool response, which the parser
-    then happily extracts and this loop executes.
-    """
-    token = getattr(parser, "tool_call_end_token", None)
-    if not token:
-        return []
-    try:
-        token_id = tokenizer.convert_tokens_to_ids(token)
-    except Exception:
-        return []
-    if not isinstance(token_id, int) or token_id < 0 or token_id == getattr(tokenizer, "unk_token_id", None):
-        logger.warning(f"⚠️ '{token}' is not a single token for this tokenizer; not using it as a stop token.")
-        return []
-    return [token_id]
 
 def _mark_failed(sample: Sample, reason: str) -> Sample:
     """Drop a sample out of training without taking the rollout (or the run) down."""
     logger.warning(f"⚠️ Sample {sample.index} failed: {reason}")
     sample.status = Sample.Status.FAILED
     sample.remove_sample = True
-    sample.reward = dict(_FAILED_REWARD)
+    sample.reward = dict(DEFAULT_REWARD)
     if sample.response_length == 0:
-        # A zero-length response breaks the training-side length bookkeeping; emit one
-        # masked placeholder token instead (same shape as examples/coding_agent_rl).
+        # A zero-length response breaks the length bookkeeping; emit a masked placeholder.
         sample.tokens = [0, 0]
         sample.response = ""
         sample.response_length = 1
@@ -207,6 +179,7 @@ def _mark_failed(sample: Sample, reason: str) -> Sample:
     if isinstance(sample.metadata, dict):
         sample.metadata["failure_reason"] = reason
     return sample
+
 
 def call_tools(
     tool_manager,
@@ -241,20 +214,19 @@ def call_tools(
             results.append(f"Error when executing tool: {e}")
     return results
 
+
 async def generate(args, sample: Sample, sampling_params: dict, evaluation: bool = False) -> Sample:
     """Run one multi-turn tool-agent rollout and return the trainable sample."""
     try:
         return await _generate(args, sample, sampling_params, evaluation)
     except AssertionError:
-        # Misconfiguration, identical for every sample: fail the run loudly rather than
-        # quietly dropping the entire dataset one sample at a time.
+        # Misconfiguration hits every sample: fail loudly instead of dropping the dataset.
         raise
     except Exception as e:
-        # Anything else is per-sample. A raise here would propagate through
-        # generate_and_rm into the gather that drives the whole rollout batch, taking
-        # the training run down with one bad trajectory.
+        # Per-sample: a raise here reaches the gather driving the batch and kills the run.
         logger.exception(f"⚠️ Unhandled error in tool-agent rollout for sample {sample.index}: {e}")
         return _mark_failed(sample, f"{type(e).__name__}: {e}")
+
 
 async def _generate(args, sample: Sample, sampling_params: dict, evaluation: bool) -> Sample:
     assert not args.partial_rollout, "Partial rollout cannot resume a stateful tool environment."
@@ -263,7 +235,7 @@ async def _generate(args, sample: Sample, sampling_params: dict, evaluation: boo
         "reported per request and cannot be stitched across turns."
     )
 
-    # Step 1: Validate the sample and normalise every field the rollout reads.
+    # Validate the sample and normalise every field the rollout reads.
     metadata = to_JSON(sample.metadata, force_return_dict=True)
     sample.metadata = metadata
 
@@ -271,25 +243,18 @@ async def _generate(args, sample: Sample, sampling_params: dict, evaluation: boo
     assert environment_config_path, "❌ The `environment_config_path` must be set for tool agentic training."
 
     initial_state = to_JSON(metadata.get("initial_state"), force_return_dict=True)
-    if not isinstance(initial_state, dict):
-        initial_state = {}
-
-    # slime's Dataset keeps exactly one metadata column (`--metadata-key extra_info`), so
-    # a top-level `envs` column never reaches the rollout; recover the env names from the
-    # initial state, which is keyed by env.
-    envs = to_JSON(metadata.get("envs")) if metadata.get("envs") else list(initial_state)
+    envs = to_JSON(metadata.get("envs"))
     if not isinstance(envs, list):
-        logger.warning(f"⚠️ Ignoring malformed envs ({type(envs).__name__}) for sample {sample.index}.")
-        envs = list(initial_state)
+        envs = []
 
+    # to_JSON returns a list unchanged, so copy it: the loop must not grow `sample.prompt`.
     messages = to_JSON(sample.prompt)
-    if not isinstance(messages, list):
-        messages = [{"role": "user", "content": sample.prompt}]
+    messages = list(messages) if isinstance(messages, list) else [{"role": "user", "content": sample.prompt}]
 
     sample.session_id = sample.session_id or str(uuid.uuid4())
     session_id = sample.session_id
 
-    # Step 2: Set up the tokenizer, the tool manager, the parser, and the rollout knobs.
+    # Set up the tokenizer, the tool manager, the parser, and the rollout knobs.
     state = GenerateState(args)
     tokenizer = state.tokenizer
     eos = tokenizer.eos_token
@@ -307,56 +272,51 @@ async def _generate(args, sample: Sample, sampling_params: dict, evaluation: boo
     context_key = "eval_max_context_len" if evaluation else "rollout_max_context_len"
     response_key = "eval_max_response_len" if evaluation else "rollout_max_response_len"
     max_context_len = int(_cfg(args, context_key) or args.context_parallel_size * args.max_tokens_per_gpu)
-    # verl bounds the RESPONSE (max_response_length), not just the context. Without this
-    # every one of `max_turns` turns may spend the full per-request budget.
     max_response_len = int(_cfg(args, response_key) or max_context_len)
 
-    # Step 3: Filter the tool set based on the envs.
+    # Filter the tool set based on the envs.
     tool_schemas = tool_manager.filter_tools(envs) if envs else []
     tools = {s["function"]["name"] for s in tool_schemas}
     if not tool_schemas:
-        logger.warning(f"⚠️ No tools resolved for sample {sample.index} with envs={envs}; running tool-free.")
+        logger.warning(f"⚠️ No tools resolved for sample {sample.index} with envs={envs}.")
 
-    # Step 4: Address the router, pinning the sample to one engine so its prefix stays cached.
+    # Address the router, pinning the sample to one engine so its prefix stays cached.
     url = f"http://{args.sglang_router_ip}:{args.sglang_router_port}/generate"
     headers = None
     if getattr(args, "router_policy", None) == "consistent_hashing":
         headers = {"X-SMG-Routing-Key": session_id}
 
     client_ids: dict[str, str] = {}
-    # Seed with the initial state so an env the model never touched still grades against
-    # a real state instead of {} -- otherwise grade_fcn raises and every such rollout is
-    # indistinguishable from a genuine zero.
     rollout_state: dict[str, Any] = {env: initial_state.get(env, {}) for env in envs}
 
-    # Step 5: Seed the token buffer with the prompt rendered against those schemas.
-    prompt_text = _render(tokenizer, messages, tool_schemas, True)
+    # Seed the token buffer with the prompt rendered against those schemas.
+    prompt_text = _render_messages(tokenizer, messages, tool_schemas, True)
     prompt_ids = tokenizer(prompt_text, add_special_tokens=False)["input_ids"]
     if len(prompt_ids) >= max_context_len:
         return _mark_failed(sample, f"prompt is {len(prompt_ids)} tokens, context budget is {max_context_len}")
     sample.tokens = list(prompt_ids)
 
-    # Step 6: Stop every turn at the tool-call close token as well, mirroring verl.
-    turn_stop_token_ids = list(sampling_params.get("stop_token_ids") or [])
+    stop_token_ids = list(sampling_params.get("stop_token_ids") or [])
     if _cfg(args, "stop_on_tool_call_end", DEFAULT_STOP_ON_TOOL_CALL_END) and tool_schemas:
-        extra_stop_ids = _stop_token_ids(tokenizer, parser)
-        # The parser matches on the close token, so it has to survive in the output.
+        extra_stop_ids = [
+            tokenizer.convert_tokens_to_ids("<|im_end|>"),
+            tokenizer.convert_tokens_to_ids("</tool_call>"),
+        ]
+        extra_stop_ids = [i for i in extra_stop_ids if i is not None]
         assert not extra_stop_ids or sampling_params.get("no_stop_trim"), (
             "❌ `no_stop_trim` must be set when stopping on the tool-call close token, "
             "otherwise sglang trims it and no tool call is ever parsed."
         )
-        turn_stop_token_ids = sorted(set(turn_stop_token_ids + extra_stop_ids))
+        stop_token_ids = sorted(set(stop_token_ids + extra_stop_ids))
 
     try:
         for turn in range(max_turns):
-            # slime's abort() blocks on the in-flight rollouts, so a loop that keeps
-            # issuing requests after a weight update both stalls the sync and mixes
-            # policy versions inside one trajectory.
+            # Requesting past an abort stalls the weight sync and mixes policy versions.
             if state.aborted:
                 sample.status = Sample.Status.ABORTED
                 return sample
 
-            # Step 7: Clamp to whichever budget binds first -- context or response.
+            # Clamp to whichever budget binds first -- context or response.
             remaining_context = max_context_len - len(sample.tokens)
             remaining_response = max_response_len - sample.response_length
             if remaining_context <= 0 or remaining_response <= 0:
@@ -369,10 +329,10 @@ async def _generate(args, sample: Sample, sampling_params: dict, evaluation: boo
                 remaining_response,
                 remaining_context,
             )
-            if turn_stop_token_ids:
-                turn_sampling_params["stop_token_ids"] = turn_stop_token_ids
+            if stop_token_ids:
+                turn_sampling_params["stop_token_ids"] = stop_token_ids
 
-            # Step 8: Sample rollout for one turn.
+            # Sample the rollout for one turn.
             payload = {
                 "input_ids": sample.tokens,
                 "sampling_params": turn_sampling_params,
@@ -383,18 +343,17 @@ async def _generate(args, sample: Sample, sampling_params: dict, evaluation: boo
                 span.update(build_sglang_meta_trace_attrs(output["meta_info"]))
             meta_info = output["meta_info"]
 
-            # abort
             if meta_info["finish_reason"]["type"] == "abort":
                 sample.status = Sample.Status.ABORTED
                 return sample
 
-            # abort due to missing logprobs; the rollout/training tensors desync without them.
+            # The rollout and training tensors desync without logprobs.
             if "output_token_logprobs" not in meta_info:
                 logger.warning(f"⚠️ Missing `output_token_logprobs` for sample {sample.index}; aborting.")
                 sample.status = Sample.Status.ABORTED
                 return sample
 
-            # Step 9: Append the engine's own token ids as trainable, never re-tokenized text.
+            # Append the engine's own token ids as trainable, never re-tokenized text.
             gen_ids = [item[1] for item in meta_info["output_token_logprobs"]]
             gen_log_probs = [item[0] for item in meta_info["output_token_logprobs"]]
             gen_text = output["text"]
@@ -412,22 +371,19 @@ async def _generate(args, sample: Sample, sampling_params: dict, evaluation: boo
                 sample.status = Sample.Status.TRUNCATED
                 break
 
-            # Step 10: Try to parse the tool calls.
             content, had_eos = _split_eos(gen_text, eos)
             tool_calls = parser.extract_tool_calls(content, tool_schemas)
-            messages.append({"role": "assistant", "content": _history_content(content)})
+            messages.append({"role": "assistant", "content": _strip_reasoning(tokenizer, content)})
 
-            # completed
             if not tool_calls:
                 sample.status = Sample.Status.COMPLETED
                 break
 
-            # truncated due to max turns reached
             if turn == max_turns - 1:
                 sample.status = Sample.Status.TRUNCATED
                 break
 
-            # Step 11: Execute tool calls, off the event loop's thread by default.
+            # Execute tool calls, off the event loop's thread by default.
             tool_call_start = time.perf_counter()
             results = await _offload(
                 tool_manager_in_thread, tool_max_workers,
@@ -438,28 +394,26 @@ async def _generate(args, sample: Sample, sampling_params: dict, evaluation: boo
             sample.non_generation_time += time.perf_counter() - tool_call_start
             results = [_truncate(r, max_tool_response_length, truncate_side) or "" for r in results]
 
+            # Render against the history as it stands, then commit the tool turn to it.
             tool_messages = [{"role": "tool", "content": result} for result in results]
-            messages.extend(tool_messages)
-
-            # Step 12: Render the observation as a chat-template delta over the tool messages.
-            tool_response_text = _observation_text(
-                tokenizer, messages[: -len(tool_messages)], tool_messages, tool_schemas, eos, had_eos
+            tool_response_text = _render_tool_responses(
+                tokenizer, messages, tool_messages, tool_schemas, eos, had_eos
             )
+            messages.extend(tool_messages)
             if not tool_response_text:
-                # Silently truncating here would hand the reward a trajectory that merely
-                # looks short, so drop the sample instead.
+                # Truncating here would hand the reward a trajectory that only looks short.
                 return _mark_failed(sample, f"could not render the tool observation at turn {turn}")
 
             tool_response_ids = tokenizer(tool_response_text, add_special_tokens=False)["input_ids"]
 
-            # Step 13: Trim the observation's tail; it is unconstrained and can overflow the same budget.
+            # Trim the observation's tail; it is unconstrained and can overflow the same budget.
             overflow = len(sample.tokens) + len(tool_response_ids) - max_context_len
             truncated_by_observation = overflow > 0
             if truncated_by_observation:
                 tool_response_ids = tool_response_ids[: max(0, len(tool_response_ids) - overflow)]
                 tool_response_text = tokenizer.decode(tool_response_ids)
 
-            # Step 14: Append the observation as non-trainable — the model did not write it.
+            # Append the observation as non-trainable: the model did not write it.
             if tool_response_ids:
                 sample.append_response_tokens(
                     args,
@@ -473,7 +427,7 @@ async def _generate(args, sample: Sample, sampling_params: dict, evaluation: boo
                 break
 
     finally:
-        # Step 15: Close every env client, keeping the final state the reward grades.
+        # Close every env client, keeping the final state the reward grades.
         for env, client_id in client_ids.items():
             try:
                 rollout_state[env] = await _offload(
