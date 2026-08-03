@@ -167,12 +167,9 @@
         }
         .usage-table th { color: var(--muted); font-size: 0.78rem; text-transform: uppercase; letter-spacing: 0.03em; }
 
-        /* Metric definitions on hover, drawn downward over the table body. The
-           table is deliberately not a scroll container: an absolutely positioned
-           tooltip still counts toward its scroller's overflow area even while
-           hidden, so wrapping the table in one would leave it permanently
-           scrolled sideways by the width of the widest tooltip. Stacking is
-           handled by z-index instead -- above the table and the sticky filters. */
+        /* Not a scroll container: an absolutely positioned tooltip counts toward
+           its scroller's overflow even while hidden, which would leave the table
+           permanently scrolled sideways. Stacking is by z-index instead. */
         .usage-table th[data-tip] { position: relative; cursor: help; }
         .usage-table th[data-tip]:hover { color: var(--primary); }
         .usage-table th[data-tip]::after {
@@ -192,7 +189,6 @@
         .usage-table th, .usage-table td { padding-left: 10px; padding-right: 10px; }
         .usage-table td { font-variant-numeric: tabular-nums; }
         .usage-table tr:last-child td { border-bottom: none; }
-        /* The whole-dataset row is the headline; the page row is the local detail. */
         .usage-table tr.scope-dataset td { font-weight: 700; }
         .usage-table tr.scope-page td { color: var(--muted); }
         .usage-table td.stats-pending { color: var(--muted); font-weight: 400; }
@@ -308,8 +304,7 @@
         .message-content.collapsed { max-height: 0; overflow: hidden; }
         .message-content pre { white-space: pre-wrap; word-break: break-word; }
 
-        /* Hide-history: the turns replayed ahead of the current one drop out of the
-           stream entirely, leaving a note in its place. */
+        /* Hide-history: replayed turns drop out, leaving a note in their place. */
         body.hide-history .message[data-history="true"] { display: none; }
         .history-note {
             display: none; align-items: center; gap: 9px;
@@ -675,8 +670,7 @@
             }).join('');
         }
 
-        // Stands in for the replayed history while it is hidden, so a row that
-        // opens on its trainable turn still says what came before it.
+        // Stands in for the hidden history, so a row still says what came before.
         function renderHistoryNote(messages) {
             const n = (messages || []).filter(m => m.history).length;
             if (!n) return '';
@@ -684,9 +678,8 @@
                 + `${n} message${n === 1 ? '' : 's'} of replayed history hidden</div>`;
         }
 
-        // Non-message blocks: SFT's tool schemas ahead of the stream, RL's gold
-        // calls, states and grade function behind it. The server describes them
-        // fully -- icon, label, body -- so this stays format-agnostic.
+        // Non-message blocks. The server describes them fully -- icon, label,
+        // body -- so this stays format-agnostic.
         function renderExtras(extras, position) {
             return (extras || []).filter(e => (e.position || 'before') === position).map(e =>
                 block(e.kind, e.icon, escapeHtml(e.label),
@@ -744,10 +737,8 @@
             setCollapsed(content, !content.classList.contains('collapsed'));
         }
 
-        // Both act on the messages inside a row, never on the row's own fold --
-        // that is the header's job. Expanding opens the row first, since there is
-        // nothing to expand into otherwise; collapsing leaves it open so the
-        // outline of the trajectory stays readable.
+        // Both act on the messages inside a row, never on the row's own fold.
+        // Expanding opens the row first; collapsing leaves it open.
         async function expandAllInRow(button) {
             const card = button.closest('.log-card');
             card.classList.add('open');
@@ -799,8 +790,6 @@
         }
 
         // ---------- Statistics ----------
-        // Columns come from the format's spec, so both tabs report their own
-        // numbers through this one renderer.
         function statsRow(scopeClass, label, stats) {
             if (!stats || !stats.n_rows) {
                 return statsPlaceholder(scopeClass, label, 'stats-pending', 'no rows');
@@ -818,8 +807,7 @@
                 + `<td class="${cellClass}" colspan="${STATS_COLUMNS.length}">${html}</td></tr>`;
         }
 
-        // The whole-file rollup is the one pass over every row, so the page paints
-        // with its own numbers first and fills the dataset row in when it lands.
+        // The dataset row fills in once the whole-file pass lands.
         async function loadDatasetStats() {
             const body = document.getElementById('stats-body');
             if (!body) return;

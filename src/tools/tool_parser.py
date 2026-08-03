@@ -17,6 +17,9 @@ load_dotenv()
 
 _JSON_SCALARS = (str, int, float, bool)
 
+_CHATML_MARKUP_RE = re.compile(r"<\|endoftext\|>|<\|im_end\|>|<\|im_start\|>(?:system|user|assistant)\n?")
+_DEEPSEEK_MARKUP_RE = re.compile(r"<｜begin▁of▁sentence｜>|<｜end▁of▁sentence｜>|<｜User｜>|<｜Assistant｜>")
+
 
 def _to_jsonable(value):
     """Narrow an ``ast.literal_eval`` result to something ``json.dumps`` accepts."""
@@ -41,6 +44,7 @@ class ToolParser(ABC):
     tool_call_end_token: str = "</tool_call>"
     tool_response_start_token: str = "<tool_response>"
     tool_response_end_token: str = "</tool_response>"
+    chat_markup_regex: re.Pattern = _CHATML_MARKUP_RE
 
     @abstractmethod
     def extract_tool_calls(self, text: str, tools: list = None) -> list:
@@ -79,7 +83,7 @@ class ToolParser(ABC):
         trajectory = []
 
         def append_assistant(segment: str) -> None:
-            segment = segment.strip()
+            segment = self.chat_markup_regex.sub("", segment).strip()
             if not segment:
                 return
             calls = self.extract_tool_calls(segment, tools)
@@ -99,8 +103,7 @@ class ToolParser(ABC):
                 trajectory[-1]["tools"].append(response)
             else:
                 trajectory.append({"role": "tool", "content": "", "tools": [response]})
-            # The wire is name-blind: backfill the name positionally from the preceding
-            # assistant turn's calls (the name="..." attribute only appears in old logs)
+
             if not response["name"] and len(trajectory) >= 2 and trajectory[-2]["role"] == "assistant":
                 calls = trajectory[-2].get("tools") or []
                 idx = len(trajectory[-1]["tools"]) - 1
@@ -132,6 +135,7 @@ class Qwen3ToolParser(ToolParser):
         self.tool_call_end_token: str = "</tool_call>"
         self.tool_response_start_token: str = "<tool_response>"
         self.tool_response_end_token: str = "</tool_response>"
+        self.chat_markup_regex = _CHATML_MARKUP_RE
         self.tool_call_regex = re.compile(r"<tool_call>(.*?)</tool_call>", re.DOTALL)
 
     def extract_tool_calls(self, text, tools=None) -> list:
@@ -176,6 +180,7 @@ class DeepSeek_V4ToolParser(ToolParser):
         self.tool_call_end_token: str = "</tool_calls>"
         self.tool_response_start_token: str = "<tool_result>"
         self.tool_response_end_token: str = "</tool_result>"
+        self.chat_markup_regex = _DEEPSEEK_MARKUP_RE
         self.invoke_regex = re.compile(
             r"<invoke\s+name=\"(?P<name>[^\"]+)\"\s*>(?P<body>.*?)</invoke>",
             re.DOTALL,
@@ -268,6 +273,7 @@ class Qwen35ToolParser(ToolParser):
         self.tool_call_end_token: str = "</tool_call>"
         self.tool_response_start_token: str = "<tool_response>"
         self.tool_response_end_token: str = "</tool_response>"
+        self.chat_markup_regex = _CHATML_MARKUP_RE
         # Alternations recover a call whose closing tag is missing (second branch runs
         # to end-of-content), for the wrapper and the function alike. The parameter regex
         # terminates a value at </parameter>, the next <parameter=, </function>, or end —

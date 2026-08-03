@@ -5,25 +5,20 @@ import time
 
 from flask import Blueprint, render_template, request, jsonify
 
-# Mounted at /logs by viewer.py, which is the single entry point for both the
-# log viewer and the data viewer.
+# Mounted at /logs by viewer.py, the single entry point for both viewers.
 log_bp = Blueprint('logs', __name__)
 
 LOG_FILE_EXTENSION = ".json"
 
-# A run is identified by its filename (minus extension), so filenames must be
-# unique and timestamp-sortable. GenLogger/QueryGen always prefix logs with a
-# zero-padded ``YYYYMMDD_HHMMSS`` stamp. Requiring that prefix keeps run ids
-# unique and, as a side effect, skips foreign JSON that happens to live under
-# ``log/`` — e.g. the generically-named ``experiments/**/trace.json`` and
-# ``result.json`` artifacts, which are not GenLogger logs and would otherwise
-# all collapse onto the colliding ids "trace"/"result".
+# A run is identified by its filename minus extension, so filenames must be
+# unique and timestamp-sortable; GenLogger always prefixes a zero-padded
+# ``YYYYMMDD_HHMMSS`` stamp. Requiring it also skips foreign JSON under ``log/``
+# such as ``experiments/**/trace.json``, which would otherwise all collapse onto
+# the colliding ids "trace"/"result".
 _RUN_FILENAME_RE = re.compile(r'\d{8}_\d{6}')
 _BASE_DIR = os.path.dirname(os.path.dirname(os.path.dirname(__file__)))
 _LOG_ROOT = os.path.join(_BASE_DIR, "log")
 
-# Caches: short-lived directory scans (one per selection) and an
-# mtime-validated per-file parse cache.
 _scan_cache = {}              # cache_key -> {'files': [paths], 'ts': float}
 _SCAN_CACHE_TTL_SECONDS = 10
 
@@ -35,9 +30,8 @@ _MAX_LOG_CACHE_SIZE = 500
 def get_available_log_directories():
     """Return names of immediate sub-directories under ``log/``, sorted.
 
-    Logs are grouped per generator (``log/QueryGen_*``, ``log/EnvGen``, ...), so
-    the filter offers those groups rather than the single ``log/`` root. Mirrors
-    ``data_viewer.get_available_data_directories``.
+    Logs are grouped per generator (``log/QueryGen_*``, ``log/EnvGen``, ...), so the
+    filter offers those groups rather than the single ``log/`` root.
     """
     try:
         return sorted(
@@ -71,11 +65,7 @@ def _selected_log_folders(selected_dirs):
 
 # ---------- Scanning & loading ----------
 def scan_log_folders(force_refresh=False, selected_dirs=None):
-    """Return JSON log file paths under the selected dirs, newest first.
-
-    Cached per directory-selection key, so switching selections back and forth
-    doesn't rescan. ``force_refresh`` drops every cached scan.
-    """
+    """Return JSON log file paths under the selected dirs, newest first."""
     now = time.time()
     cache_key = 'all' if selected_dirs is None else tuple(sorted(selected_dirs))
     if force_refresh:
@@ -91,8 +81,8 @@ def scan_log_folders(force_refresh=False, selected_dirs=None):
                 if name.endswith(LOG_FILE_EXTENSION) and _RUN_FILENAME_RE.match(name):
                     files.append(os.path.join(root, name))
 
-    # Newest first: the zero-padded YYYYMMDD_HHMMSS filename prefix makes
-    # reverse-alphabetical order the same as reverse-chronological.
+    # The zero-padded timestamp prefix makes reverse-alphabetical the same as
+    # reverse-chronological.
     files.sort(key=os.path.basename, reverse=True)
 
     _scan_cache[cache_key] = {'files': files, 'ts': now}
@@ -122,8 +112,8 @@ def _normalize_usage(usage):
         'model': usage.get('model', ''),
         'requests': usage.get('requests', 0) or 0,
         'prompt_tokens': usage.get('prompt_tokens', 0) or 0,
-        # Prompt-cache split. Unknown (null) collapses to 0 for display/summing; the derived
-        # hit rate uses hit/(hit+miss), so an all-unknown row reads "N/A" rather than "0%".
+        # Unknown (null) collapses to 0 for display; the derived hit rate uses
+        # hit/(hit+miss), so an all-unknown row reads "N/A" rather than "0%".
         'cache_hit_tokens': usage.get('cache_hit_tokens', 0) or 0,
         'cache_miss_tokens': usage.get('cache_miss_tokens', 0) or 0,
         'completion_tokens': usage.get('completion_tokens', 0) or 0,
@@ -156,9 +146,8 @@ def parse_log_data(log_data, file_path=None):
                 agent_names.add(agent)
                 messages = entry.get('messages', [])
                 history = entry.get('history')
-                # Older logs stored `history` as a bare int (item count) or omitted it;
-                # neither carries a real steps/turns tally, so surface None (-> "N/A")
-                # rather than a misleading 0.
+                # Older logs stored `history` as a bare int or omitted it, with no
+                # real tally, so surface None (-> "N/A") rather than a misleading 0.
                 has_history = isinstance(history, dict)
                 items.append({
                     'agent': agent,
@@ -242,10 +231,8 @@ def _matches_subq(sub_id, subq):
 def find_sample_counterpart(run_id):
     """Data-viewer sample id matching this run, or None.
 
-    QueryGen writes the GenLogger log and the query sample under the same
-    timestamped basename (log/<dir>/X.json ↔ data/<dir>/X.json), so an exact
-    id match identifies the counterpart. Imported lazily to avoid a circular
-    import (data_viewer looks up runs here the same way).
+    QueryGen writes both under the same timestamped basename, so an exact id match
+    identifies the counterpart. Imported lazily to avoid a circular import.
     """
     import data_viewer
     try:
@@ -258,8 +245,7 @@ def find_sample_counterpart(run_id):
 def sub_ids_for_agent(run_data, selected_agent):
     """Sub IDs holding at least one entry for the selected agent (all if 'All').
 
-    Drives the cascade: the Sub ID dropdown only offers ids that actually
-    contain the chosen agent, keeping the list short. Preserves sub_id order.
+    Preserves sub_id order.
     """
     return [
         sub_id
@@ -280,10 +266,10 @@ def _sum_usage(items):
 
 
 def _cache_hit_rate(usage):
-    """Aggregate cache-hit rate as a display string, or 'N/A' when there is no cache data.
+    """Aggregate cache-hit rate as a display string, or 'N/A' without cache data.
 
-    Derived from the summed hit/miss (not the per-entry rate string) so it aggregates
-    correctly; the denominator excludes tokens with unknown cache status.
+    Derived from the summed hit/miss so it aggregates correctly; the denominator
+    excludes tokens with unknown cache status.
     """
     denom = usage['cache_hit_tokens'] + usage['cache_miss_tokens']
     return f"{round(usage['cache_hit_tokens'] / denom * 100)}%" if denom else "N/A"
@@ -317,13 +303,8 @@ def _with_hit_rate(usage):
 def build_usage_summary(run_data, selected_sub_id, selected_agent, subq=''):
     """Agent-grouped token usage for the run, honoring the sub_id/agent/subq filters.
 
-    Mirrors ``build_run_outline``'s filtering: keep only the selected sub_id (or all)
-    and only the entries matching the selected agent. Entries are grouped by agent,
-    then by sub_id within each agent, preserving first-seen order.
-
     Returns ``(groups, overall)`` where groups is
-    ``{agent: {'total': usage, 'subs': {sub_id: usage}}}`` and overall is the sum
-    over all groups, i.e. the total of the filtered log.
+    ``{agent: {'total': usage, 'subs': {sub_id: usage}}}`` and overall is their sum.
     """
     # agent -> sub_id -> [entries]
     buckets = {}
@@ -361,9 +342,8 @@ def index():
     max_runs = request.args.get('max_runs', 100, type=int)
 
     dirs_for_filter = resolve_selected_dirs(selected_log_dirs)
-    # Deep links (e.g. the data viewer's "Log" buttons) pass only ?run= with no
-    # directory selection, which would otherwise resolve to "show nothing" —
-    # for an explicit run, search every log directory instead.
+    # Deep links pass only ?run= with no directory selection, which would resolve
+    # to "show nothing" — for an explicit run, search every log directory.
     if selected_run != 'All' and not selected_log_dirs:
         dirs_for_filter = None
     indices = get_run_indices(force_refresh=force_refresh, max_runs=max_runs, selected_dirs=dirs_for_filter)
@@ -447,8 +427,7 @@ def api_run_sub(run_id, sub_id):
     selected_agent = request.args.get('agent', 'All')
     items = [item for item in run_data['sub_ids'][sub_id] if _matches_agent(item, selected_agent)]
     resp = jsonify({'run_id': run_id, 'sub_id': sub_id, 'items': items})
-    # Conditional GET: reopening an unchanged sub revalidates to a 304 instead
-    # of re-shipping the full message payload.
+    # Reopening an unchanged sub revalidates to a 304 instead of re-shipping it.
     try:
         resp.set_etag(f"{os.path.getmtime(idx['file_path'])}-{selected_agent}")
     except OSError:

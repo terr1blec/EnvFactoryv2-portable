@@ -1,34 +1,22 @@
 """Training-data viewer app: swift SFT rows at /sft, verl RL rows at /rl.
 
-Where viewer.py shows what QueryGen *produced* (logs at /logs, samples at /data),
-this app shows what ``src/data/process_data.py`` *made of it* — one row per
-training example, rendered as the message stream the trainer actually sees, along
-two axes: *position* (replayed history vs. the current turn, which the history
-switch hides and shows) and *supervision* (frozen vs. trainable, per message).
+Shows what ``src/data/process_data.py`` made of the generated corpus — one row per
+training example, rendered as the message stream the trainer sees, along two axes:
+*position* (replayed history vs. current turn, which the history switch toggles)
+and *supervision* (frozen vs. trainable, per message).
 
-The two formats are two blueprints behind a tab toggle, the same way viewer.py
-toggles Logs and Data:
-
-* ``/sft`` — MS-Swift agent format (``messages`` + ``tools``), read from ``data/sft``.
+* ``/sft`` — MS-Swift agent format (``messages`` + ``tools``), from ``data/sft``.
 * ``/rl``  — verl rollout rows (``prompt`` / ``envs`` / ``reward_model`` /
-  ``extra_info``), read from ``data/rl``.
+  ``extra_info``), from ``data/rl``.
 
-Both share one implementation, parameterized by format, because the two differ
-only in their folder, their row parser and their statistics columns. Dataset
-files are large (hundreds of MB) and their rows are independent, so the render
-path never reads one whole: a byte-offset index gives the row count and random
-access, a page parses only the rows it shows, and a row's full message stream is
-fetched lazily by the API. The one whole-file pass is the statistics rollup,
-which is likewise kept off the render path — the page fetches it from
-``stats_api`` and it is cached by mtime.
+Dataset files run to hundreds of MB, so the render path never reads one whole: a
+byte-offset index gives random access, a page parses only the rows it shows, and a
+row's message stream is fetched lazily. The one whole-file pass is the statistics
+rollup, fetched from ``stats_api`` and cached by mtime.
 
-The supervision axis differs between the two, and the viewer follows the format
-rather than flattening them together. An SFT row is supervised per message, so
-each block carries a loss badge. An RL row has no supervised messages at all:
-the prompt is entirely frozen and everything the trainer scores lives beside it
-— the gold tool calls the trace reward matches against, the initial and final
-state the state reward compares, and the grade function. Those render as their
-own blocks after the prompt rather than as messages.
+An SFT row is supervised per message, so each block carries a loss badge. An RL row
+has none — its prompt is frozen end to end, and what the trainer scores (gold calls,
+initial/final state, grade function) renders as its own blocks beside the stream.
 
 Run with the toolagent conda env:
     python src/app/training_data_viewer.py      # http://localhost:5003
@@ -47,9 +35,8 @@ _DATA_ROOT = os.path.join(_BASE_DIR, "data")
 
 DATASET_FILE_EXTENSION = ".jsonl"
 
-# Each format owns a URL prefix, a folder under ``data/``, a row parser and a
-# set of statistics columns. Everything else — routes, filters, pagination,
-# lazy loading, the offset index — is shared.
+# Each format owns a URL prefix, a folder, a row parser and a set of statistics
+# columns; routes, filters, pagination and the offset index are shared.
 FORMATS = {
     'sft': {
         'key': 'sft',
@@ -80,9 +67,8 @@ DEFAULT_FORMAT = 'sft'
 PER_PAGE_OPTIONS = [5, 10, 25, 50]
 DEFAULT_PER_PAGE = 10
 
-# Caches: a short-lived directory scan per format, and an mtime-validated
-# byte-offset index per file. The offset index is the expensive one to build
-# (a full byte scan), but it is only a few thousand ints once built.
+# The offset index costs a full byte scan to build, but is only a few thousand
+# ints once built.
 _scan_cache = {}              # format key -> {'files': [rel paths], 'ts': float}
 _SCAN_CACHE_TTL_SECONDS = 10
 
@@ -102,11 +88,7 @@ def _format_root(format_key):
 
 
 def get_dataset_files(format_key, force_refresh=False):
-    """Return a format's dataset paths, relative to its folder, sorted.
-
-    Cached per format so switching tabs back and forth doesn't rescan.
-    ``force_refresh`` drops every cached scan.
-    """
+    """Return a format's dataset paths, relative to its folder, sorted."""
     now = time.time()
     if force_refresh:
         _scan_cache.clear()
@@ -129,9 +111,7 @@ def get_dataset_files(format_key, force_refresh=False):
 def resolve_dataset_path(format_key, dataset):
     """Absolute path of ``dataset`` within a format's folder, or None.
 
-    ``dataset`` arrives from a query parameter, so the resolved path is confined
-    to the format's own folder — a traversing name resolves outside it and is
-    rejected rather than read.
+    ``dataset`` arrives from a query parameter, so a traversing name is rejected.
     """
     if not dataset:
         return None
@@ -195,8 +175,7 @@ def load_line_index(file_path):
 def read_rows(file_path, indices):
     """Read and parse the given row indices, as ``{index: row_or_None}``.
 
-    One file handle serves the whole page; a row that fails to parse maps to
-    None so the caller can surface it instead of dropping the page.
+    A row that fails to parse maps to None so the caller can surface it.
     """
     starts = load_line_index(file_path)
     if starts is None:
@@ -285,9 +264,8 @@ def _pill(cls, icon, text):
 def _extra_block(kind, icon, label, content, collapsed=True, position='before'):
     """A non-message block rendered alongside a row's message stream.
 
-    SFT uses one for its tool schemas; RL uses several for the reward inputs that
-    sit beside the prompt rather than inside it. ``position`` places the block
-    before or after the messages — context ahead of the stream, reward behind it.
+    ``position`` places it before or after the messages — context ahead of the
+    stream, reward behind it.
     """
     return {'kind': kind, 'icon': icon, 'label': label, 'content': content,
             'collapsed': collapsed, 'position': position}
@@ -297,9 +275,8 @@ def _extra_block(kind, icon, label, content, collapsed=True, position='before'):
 def _tool_call_blocks(messages):
     """Yield ``(n_calls, n_responses)`` for each tool-call round in a row.
 
-    Swift renders parallel calls as a run of ``tool_call`` messages followed by
-    the matching run of ``tool_response`` messages, so the two runs must be the
-    same length for the trajectory to be well formed.
+    Swift renders parallel calls as a run of ``tool_call`` messages followed by the
+    matching run of ``tool_response`` messages; the runs must be the same length.
     """
     i, n = 0, len(messages)
     while i < n:
@@ -319,17 +296,12 @@ def _tool_call_blocks(messages):
 def _history_end(messages):
     """Index one past the history — the turns replayed ahead of the current one.
 
-    A row carries two independent axes, and they must not be confused. *Position*
-    is history vs. current turn, which is what this boundary marks. *Supervision*
-    is frozen (``loss: false``) vs. trainable. All history is frozen, but not all
-    frozen messages are history: a masked tool call sits in the current turn at
-    ``loss: false``, and belongs on screen with the turn it was made in.
-
-    So the boundary is a span, not the set of ``loss: false`` messages. It ends
-    at the user query that opens the current turn — the last user message before
-    the first trainable one — rather than at that trainable message, which would
-    swallow the query. Taking a span also keeps a replayed turn's tool responses,
-    which carry no loss flag at all, with the assistant turns they answer.
+    Position (history vs. current turn) and supervision (``loss: false`` vs.
+    trainable) are independent: all history is frozen, but a masked tool call sits
+    in the current turn at ``loss: false``. So the boundary is a span, not the set
+    of frozen messages, and it ends at the user query opening the current turn —
+    the last user message before the first trainable one, not that message itself,
+    which would swallow the query.
     """
     first_trainable = next((i for i, m in enumerate(messages) if m.get('loss') is True), None)
     if first_trainable is None:
@@ -348,12 +320,8 @@ def _is_history(index, message, history_end):
 def _count_steps(messages):
     """``(steps, tool_calling_steps)`` for one turn's messages.
 
-    An agent step renders as a run of consecutive assistant/tool_call messages —
-    its ``<think>`` block, its prose, then its parallel tool calls — closed by
-    the tool_response run that answers it. Counting those runs reproduces the
-    converter's own ``_count_steps`` exactly, verified against every row of the
-    corpus, which is what makes a per-step statistic recoverable from the SFT
-    file alone.
+    A step is a run of consecutive assistant/tool_call messages closed by the
+    tool_response run answering it. Reproduces the converter's own ``_count_steps``.
     """
     steps = call_steps = 0
     in_step = counted_call = False
@@ -374,9 +342,8 @@ def _count_steps(messages):
 def validate_sft_row(raw, messages):
     """Structural problems that would make a row bad training data.
 
-    These mirror the invariants ``convert_to_swift_format`` is meant to hold, so
-    a regression in the converter shows up here as a warning pill instead of a
-    silently malformed example.
+    Mirrors the invariants ``convert_to_swift_format`` holds, so a converter
+    regression surfaces here as a warning pill.
     """
     warnings = []
     if not isinstance(raw.get('tools'), str):
@@ -407,10 +374,8 @@ def validate_sft_row(raw, messages):
 def summarize_sft_row(raw, index):
     """Compact header for one SFT row — everything the outline needs, no bodies.
 
-    Every count except ``n_history`` is scoped to the **current turn**: the
-    replayed history is context the trainer never learns from, so folding it into
-    "tool calls per row" would inflate the figure with another turn's work. The
-    history contributes exactly one number, its own size.
+    Every count except ``n_history`` is scoped to the current turn; folding the
+    replayed history in would inflate the figures with another turn's work.
     """
     messages = raw.get('messages') or []
     history_end = _history_end(messages)
@@ -419,9 +384,8 @@ def summarize_sft_row(raw, index):
     counts = Counter(m.get('role', '') for m in current)
     steps, tool_call_steps = _count_steps(current)
     # Frozen inside the current turn means masked: the converter drops a whole
-    # parallel group when one of its calls was malformed. Today every such
-    # message is a tool_call, but keying off the loss flag rather than the role
-    # keeps the count honest if anything else is ever masked.
+    # parallel group when one of its calls was malformed. Keyed off the loss flag
+    # rather than the role, so it stays honest if anything else is ever masked.
     frozen = sum(1 for m in current if m.get('loss') is False)
     history = sum(1 for i, m in enumerate(messages) if _is_history(i, m, history_end))
     # The turn opens on its own query; anything else is a mid-trajectory note.
@@ -460,10 +424,8 @@ def summarize_sft_row(raw, index):
 def normalize_sft_row(raw, index):
     """Full render payload for one SFT row: message blocks plus tool schemas.
 
-    Reasoning is split out of the assistant stream: the converter emits it as its
-    own ``<think>``-wrapped assistant message, and the viewer tints it separately.
-    Each message also carries whether it is replayed history, which is what the
-    viewer's hide-history switch acts on.
+    Reasoning is split out of the assistant stream and tinted separately, and each
+    message carries whether it is replayed history.
     """
     raw_messages = raw.get('messages') or []
     history_end = _history_end(raw_messages)
@@ -520,9 +482,8 @@ def normalize_sft_row(raw, index):
 def _rl_json(value, default):
     """Parse a verl column carried as a JSON string, tolerating an already-parsed one.
 
-    ``envs``, ``ground_truth``, ``initial_state`` and ``final_state`` are all
-    serialized by the converter so that HF ``datasets`` infers a flat string
-    column instead of trying to unify one struct schema across every environment.
+    The converter serializes these so HF ``datasets`` infers a flat string column
+    rather than unifying one struct schema across every environment.
     """
     if isinstance(value, str):
         try:
@@ -547,11 +508,8 @@ def _rl_gold_calls(raw):
 def _rl_history_end(prompt):
     """Index of the user message that opens the current turn.
 
-    A verl row carries earlier turns inside the prompt as frozen history, exactly
-    as the SFT rows do — but there is no loss flag to find the boundary with,
-    because nothing in an RL prompt is supervised. The row's own query is instead
-    the *last* user message: everything between the system prompt and it is
-    replay, and everything after it is the rollout the trainer will generate.
+    An RL prompt has no loss flag to find the boundary with, so the row's query is
+    the *last* user message: everything before it is replay.
     """
     return next((i for i in range(len(prompt) - 1, -1, -1)
                  if prompt[i].get('role') == 'user'), 0)
@@ -567,10 +525,9 @@ def _rl_call_name(call):
 def validate_rl_row(raw, prompt, envs, gold_calls, extra_info):
     """Structural problems that would make a row bad RL data.
 
-    These are the invariants ``convert_to_verl_format`` is meant to hold, plus
-    the ones ``RLHFDataset`` and ``ToolAgentLoop`` rely on downstream — a row
-    whose ``envs`` are unparsable or whose gold calls are not namespaced to them
-    trains against a reward that can never fire.
+    The invariants ``convert_to_verl_format`` holds, plus those ``RLHFDataset`` and
+    ``ToolAgentLoop`` rely on — a row whose gold calls are not namespaced to its
+    envs trains against a reward that can never fire.
     """
     warnings = []
     if not prompt:
@@ -612,8 +569,8 @@ def validate_rl_row(raw, prompt, envs, gold_calls, extra_info):
     if not extra_info.get('grade_fcn'):
         warnings.append('no grade function — this row is scored by the trace reward alone')
 
-    # The converter stringifies arguments when freezing history, but the chat
-    # template serializes them again, so the replayed calls render double-encoded.
+    # The converter stringifies arguments when freezing history and the chat
+    # template serializes them again, so replayed calls render double-encoded.
     if any(isinstance((c.get('function') or {}).get('arguments'), str)
            for m in prompt for c in (m.get('tool_calls') or [])):
         warnings.append('a history tool call carries arguments as a JSON string, not an object')
@@ -623,10 +580,7 @@ def validate_rl_row(raw, prompt, envs, gold_calls, extra_info):
 def summarize_rl_row(raw, index):
     """Compact header for one verl RL row.
 
-    An RL row has no trainable messages to count, so where the SFT summary
-    measures supervision this one measures the reward inputs: how many gold calls
-    the trace reward has to match, and what the generator scored on the attempt
-    the row was built from.
+    With no trainable messages to count, this measures the reward inputs instead.
     """
     prompt = raw.get('prompt') or []
     extra_info = raw.get('extra_info') or {}
@@ -635,13 +589,12 @@ def summarize_rl_row(raw, index):
     gold_calls = _rl_gold_calls(raw)
 
     history_end = _rl_history_end(prompt)
-    # The system prompt is context, not replay; history is what sits between it
-    # and the query. Rendered history is one block per call/response, not per
-    # message, so count it the way the stream will show it.
+    # History is what sits between the system prompt and the query. Rendered
+    # history is one block per call/response, so count it the way it will show.
     history = sum(1 + len(m.get('tool_calls') or []) if m.get('role') == 'assistant' else 1
                   for m in prompt[1:history_end])
-    # A malformed prompt may hold no user message at all, in which case the
-    # boundary falls on the system prompt rather than a query worth previewing.
+    # A malformed prompt may hold no user message, leaving the boundary on the
+    # system prompt rather than a query worth previewing.
     query = prompt[history_end] if history_end < len(prompt) else None
     if query is not None and query.get('role') != 'user':
         query = None
@@ -680,10 +633,7 @@ def summarize_rl_row(raw, index):
 def normalize_rl_row(raw, index):
     """Full render payload for one verl RL row: the prompt, then the reward inputs.
 
-    The prompt is rendered as the same message stream the SFT rows use, so a
-    replayed turn looks the same in both tabs; the difference is that no message
-    carries a loss flag, because an RL prompt is frozen end to end. What the
-    trainer actually scores follows the stream as its own blocks.
+    The prompt uses the same message stream as SFT, minus the loss flags.
     """
     prompt = raw.get('prompt') or []
     extra_info = raw.get('extra_info') or {}
@@ -699,8 +649,7 @@ def normalize_rl_row(raw, index):
     for i, message in enumerate(prompt):
         role = message.get('role', '')
         text = _text_of(message)
-        # The system prompt is shared context, never replay; the query opens the
-        # current turn, so neither hides with the history switch.
+        # Neither the system prompt nor the query hides with the history switch.
         history = 0 < i < history_end
         if role == 'assistant':
             if text.strip():
@@ -756,7 +705,6 @@ _ROW_PARSERS = {
 
 
 # ---------- Statistics ----------
-# Each format sums its own per-row keys and derives its own columns from them.
 # ``columns`` drives both the table header and its cells, so a format's numbers
 # are declared once here rather than duplicated into the template.
 def _sft_derived(totals, n_rows):
@@ -834,10 +782,8 @@ _STATS_SPECS = {
 def aggregate_row_stats(format_key, summaries):
     """Roll up row summaries into one scope's statistics.
 
-    Consumes the summaries lazily, so the same function serves a page (a list
-    already in hand) and a whole dataset (a stream of thousands of rows that is
-    never materialized). Averages are per row — and since a row is exactly one
-    turn, per row is per turn in both formats.
+    Consumes summaries lazily, so one function serves a page and a whole dataset.
+    Averages are per row, which is per turn in both formats.
     """
     spec = _STATS_SPECS[format_key]
     totals = dict.fromkeys(spec['totals'], 0)
@@ -862,10 +808,8 @@ def aggregate_row_stats(format_key, summaries):
 def compute_dataset_stats(format_key, file_path):
     """Whole-file statistics for one dataset, cached against its mtime.
 
-    This is the only pass that touches every row, so it is kept off the render
-    path: the page ships without it and fetches it from ``stats_api``. Rows are
-    streamed and summarized one at a time; a row that will not parse is counted
-    rather than aborting the rollup.
+    The only pass touching every row, so it is kept off the render path. A row that
+    will not parse is counted rather than aborting the rollup.
     """
     try:
         mtime = os.path.getmtime(file_path)
@@ -928,8 +872,7 @@ def build_dataset_meta(path, dataset, total_rows):
 def render_index(format_key):
     """One page of training rows, as headers only.
 
-    Each row's message stream is fetched on demand by ``row_api`` when it is
-    expanded, so the initial render stays small no matter how heavy the rows are.
+    Each row's message stream is fetched on demand by ``row_api`` when expanded.
     """
     fmt = FORMATS[format_key]
     selected_dataset = request.args.get('dataset', '')
@@ -1023,8 +966,7 @@ def render_row_api(format_key, index):
         return jsonify({'error': f'Could not parse row {index}: {e}'}), 500
 
     resp = jsonify({'format': format_key, 'dataset': dataset, **payload})
-    # Conditional GET: reopening an unchanged row revalidates to a 304 instead
-    # of re-shipping the whole message stream.
+    # Reopening an unchanged row revalidates to a 304 instead of re-shipping it.
     try:
         resp.set_etag(f'{os.path.getmtime(path)}-{index}')
     except OSError:
@@ -1060,11 +1002,7 @@ def render_datasets_api(format_key):
 
 
 def make_format_blueprint(format_key):
-    """Build the blueprint for one training format.
-
-    SFT and RL differ only in their folder and row parser, so both tabs are the
-    same routes over the shared views above.
-    """
+    """Build the blueprint for one training format; both tabs are the same routes."""
     bp = Blueprint(f'training_{format_key}', __name__)
 
     @bp.route('/')

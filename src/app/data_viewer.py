@@ -17,23 +17,20 @@ from src.data.process_judge_sft import (
     trajectory_to_sft_messages,
 )
 
-# Mounted at /data by viewer.py, which is the single entry point for both the
-# log viewer and the data viewer.
+# Mounted at /data by viewer.py, the single entry point for both viewers.
 data_bp = Blueprint('data', __name__)
 
 SAMPLE_FILE_EXTENSION = ".json"
 _DATA_ROOT = os.path.join(_BASE_DIR, "data")
 
-# A sample is identified by its filename (minus extension); QueryGen writes the
-# sample and its GenLogger log under the same ``YYYYMMDD_HHMMSS``-prefixed
-# basename, which is also how log↔sample counterparts are matched. Requiring the
-# prefix keeps sample ids unique and skips foreign JSON that happens to live
-# under ``data/`` (mirrors the same guard in log_viewer).
+# A sample is identified by its filename minus extension. QueryGen writes the
+# sample and its log under the same ``YYYYMMDD_HHMMSS``-prefixed basename, which
+# is how counterparts are matched; requiring the prefix also skips foreign JSON
+# living under ``data/`` (mirrors the guard in log_viewer).
 _SAMPLE_FILENAME_RE = re.compile(r'\d{8}_\d{6}')
 
-# Caches: short-lived directory scans (one per selection), an mtime-validated
-# per-file parse cache for the heavy full parse, and a much larger meta cache
-# holding only the tiny per-file header the dropdown catalog needs.
+# The meta cache is much larger than the parse cache: it holds only the tiny
+# per-file header the dropdown catalog needs.
 _scan_cache = {}              # cache_key -> {'files': [paths], 'ts': float}
 _SCAN_CACHE_TTL_SECONDS = 10
 
@@ -48,8 +45,7 @@ _MAX_META_CACHE_SIZE = 4096
 def get_available_data_directories():
     """Return names of immediate sub-directories under ``data/``, sorted.
 
-    Each such directory may hold query-sample JSON files. Non-sample JSON is
-    tolerated: it simply fails the schema check at load time and is skipped.
+    Non-sample JSON is tolerated: it fails the schema check at load time.
     """
     try:
         return sorted(
@@ -83,11 +79,7 @@ def _selected_data_folders(selected_dirs):
 
 # ---------- Scanning & loading ----------
 def scan_sample_folders(force_refresh=False, selected_dirs=None):
-    """Return sample JSON file paths under the selected dirs, newest first.
-
-    Cached per directory-selection key, so switching selections back and forth
-    doesn't rescan. ``force_refresh`` drops every cached scan.
-    """
+    """Return sample JSON file paths under the selected dirs, newest first."""
     now = time.time()
     cache_key = 'all' if selected_dirs is None else tuple(sorted(selected_dirs))
     if force_refresh:
@@ -103,8 +95,8 @@ def scan_sample_folders(force_refresh=False, selected_dirs=None):
                 if name.endswith(SAMPLE_FILE_EXTENSION) and _SAMPLE_FILENAME_RE.match(name):
                     files.append(os.path.join(root, name))
 
-    # Newest first: the zero-padded YYYYMMDD_HHMMSS filename prefix makes
-    # reverse-alphabetical order the same as reverse-chronological.
+    # The zero-padded timestamp prefix makes reverse-alphabetical the same as
+    # reverse-chronological.
     files.sort(key=os.path.basename, reverse=True)
 
     _scan_cache[cache_key] = {'files': files, 'ts': now}
@@ -224,9 +216,8 @@ def _attempt_counts(attempts):
 def parse_sample_data(raw, file_path=None):
     """Normalize a raw query sample into the structure the viewer renders.
 
-    The heavy ``turns`` (with every attempt trajectory) are kept as-is for the
-    lazy per-task API; a compact ``task_index`` of headers drives the page
-    outline without shipping any trajectory to the initial render.
+    ``turns`` is kept as-is for the lazy per-task API; the compact ``task_index``
+    of headers drives the page outline without shipping any trajectory.
     """
     name = os.path.splitext(os.path.basename(file_path))[0] if file_path else 'sample'
     if not isinstance(raw, dict) or 'turns' not in raw:
@@ -375,11 +366,9 @@ def _extract_meta(raw, file_path):
 def load_sample_meta(file_path):
     """Catalog header for one sample, without keeping the heavy parse around.
 
-    The dropdown catalog touches every listed file on each page load, and the
-    full-parse cache is far too small to hold them all — so metas get their own
-    mtime-validated cache. A file is re-read only when it changes; non-sample
-    JSON caches as None so junk files aren't re-read either. A current full
-    parse is reused when available.
+    The dropdown catalog touches every listed file per page load, which the
+    full-parse cache is far too small to hold — so metas get their own
+    mtime-validated cache. Non-sample JSON caches as None so junk is not re-read.
     """
     try:
         mtime = os.path.getmtime(file_path)
@@ -422,10 +411,8 @@ def load_sample_meta(file_path):
 def build_sample_catalog(indices):
     """Collect each sample's lightweight meta, for the sample/env dropdowns.
 
-    Returns ``(catalog, environments)`` where catalog is ``[{id, envs, mode,
-    completed, error, n_turns}]`` in newest-first order and environments is the
-    sorted union of every sample's envs. Only the meta cache is touched; no
-    sample is fully parsed here.
+    Returns ``(catalog, environments)``. Only the meta cache is touched; no sample
+    is fully parsed here.
     """
     catalog, env_set = [], set()
     for idx in indices:
@@ -448,10 +435,8 @@ def samples_for_env(catalog, selected_env):
 def find_run_counterpart(sample_id):
     """Log-viewer run id matching this sample, or None.
 
-    QueryGen writes the query sample and the GenLogger log under the same
-    timestamped basename (data/<dir>/X.json ↔ log/<dir>/X.json), so an exact
-    id match identifies the counterpart. Imported lazily to avoid a circular
-    import (log_viewer looks up samples here the same way).
+    QueryGen writes both under the same timestamped basename, so an exact id match
+    identifies the counterpart. Imported lazily to avoid a circular import.
     """
     import log_viewer
     try:
@@ -474,27 +459,23 @@ def _task_in_scope(card, selected_turn, selected_step):
 def build_sample_outline(sample_data, selected_turn, selected_step):
     """Group the sample's task cards by turn, honoring the Turn and Step filters.
 
-    ``selected_turn`` / ``selected_step`` are 'All' or an index (as a string):
-    Turn keeps only that turn's tasks, Step keeps only tasks with that evolve
-    step. The scenario and initial state are rendered separately and unaffected.
+    Both filters are 'All' or an index as a string. The scenario and initial state
+    are rendered separately and unaffected.
     """
     turns = {}
     for card in sample_data['task_index']:
         if not _task_in_scope(card, selected_turn, selected_step):
             continue
         turns.setdefault(card['turn_idx'], []).append(card)
-    # Emit as an ordered list of {turn_idx, tasks} so the template stays simple.
     return [{'turn_idx': ti, 'tasks': turns[ti]} for ti in sorted(turns)]
 
 
 def build_accuracy_summary(sample_data, selected_turn, selected_step):
     """Per-task and overall judge/rubric accuracy for the tasks in scope.
 
-    Honors the Turn and Step filters (both task-level) the way the log viewer's
-    usage table honors its filters. Overall judge accuracy is over every
-    in-scope attempt; overall rubric accuracy is the mean over the in-scope best
-    tasks that carry a rubric. The Attempt (pass-k) filter is attempt-level and
-    does not change these task-level rollups.
+    Honors the task-level Turn and Step filters. Overall judge accuracy is over
+    every in-scope attempt; rubric accuracy is the mean over in-scope best tasks
+    carrying a rubric. The attempt-level pass-k filter does not change either.
     """
     cards = [
         card for card in sample_data['task_index']
@@ -721,8 +702,7 @@ def api_sample_task(sample_id, turn_idx, task_idx):
         **grade_split,
         'attempts': attempts,
     })
-    # Conditional GET: reopening an unchanged task revalidates to a 304 instead
-    # of re-shipping every attempt trajectory.
+    # Reopening an unchanged task revalidates to a 304 instead of re-shipping it.
     try:
         resp.set_etag(f"{os.path.getmtime(idx['file_path'])}-{attempt_filter}")
     except OSError:

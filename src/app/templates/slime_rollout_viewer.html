@@ -1,0 +1,1209 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Slime Rollout Viewer</title>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <style>
+        :root {
+            --bg: #eef2f7;
+            --surface: #ffffff;
+            --surface-alt: #f8fafc;
+            --border: #e2e8f0;
+            --text: #1e293b;
+            --muted: #64748b;
+            --primary: #4f46e5;
+            --primary-soft: rgba(79, 70, 229, 0.1);
+            --radius: 14px;
+            --shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.06);
+            --shadow-md: 0 4px 16px rgba(15, 23, 42, 0.08);
+            --shadow-lg: 0 12px 32px rgba(15, 23, 42, 0.12);
+        }
+
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+
+        body {
+            font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+            background: var(--bg);
+            color: var(--text);
+            line-height: 1.6;
+            min-height: 100vh;
+        }
+
+        .container { max-width: 1500px; margin: 0 auto; padding: 24px; }
+
+        /* ---------- Header ---------- */
+        .header {
+            background: linear-gradient(135deg, #4f46e5 0%, #7c3aed 100%);
+            color: #fff;
+            padding: 26px 32px;
+            border-radius: var(--radius);
+            box-shadow: var(--shadow-md);
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 20px;
+        }
+        .header h1 {
+            font-size: 1.7rem; font-weight: 700;
+            display: flex; align-items: center; gap: 14px;
+        }
+        .header h1 i {
+            background: rgba(255, 255, 255, 0.18);
+            padding: 12px; border-radius: 12px; font-size: 1.2rem;
+        }
+        .refresh-btn {
+            background: rgba(255, 255, 255, 0.16);
+            border: 1px solid rgba(255, 255, 255, 0.28);
+            color: #fff; padding: 11px 20px; border-radius: 10px;
+            font-size: 0.95rem; font-weight: 600; cursor: pointer;
+            transition: background 0.2s, transform 0.2s;
+            display: flex; align-items: center; gap: 9px;
+        }
+        .refresh-btn:hover { background: rgba(255, 255, 255, 0.28); transform: translateY(-1px); }
+
+        .header-left { display: flex; align-items: center; gap: 18px; flex-wrap: wrap; }
+        .nav-tabs { display: flex; gap: 5px; background: rgba(255, 255, 255, 0.14); padding: 5px; border-radius: 12px; }
+        .nav-tab {
+            color: rgba(255, 255, 255, 0.78);
+            text-decoration: none; font-weight: 600; font-size: 0.9rem;
+            padding: 8px 16px; border-radius: 9px;
+            display: inline-flex; align-items: center; gap: 8px;
+            transition: background 0.2s, color 0.2s;
+        }
+        .nav-tab:hover { color: #fff; }
+        .nav-tab.active { background: #fff; color: var(--primary); box-shadow: var(--shadow-sm); }
+
+        /* ---------- Filters ---------- */
+        .filters {
+            background: var(--surface);
+            padding: 22px 26px;
+            border-radius: var(--radius);
+            box-shadow: var(--shadow-sm);
+            border: 1px solid var(--border);
+            margin-bottom: 24px;
+            position: sticky; top: 12px; z-index: 50;
+        }
+        .filter-row {
+            display: grid;
+            grid-template-columns: repeat(3, minmax(0, 1fr));
+            gap: 18px; align-items: end;
+        }
+        .filter-group { display: flex; flex-direction: column; min-width: 0; }
+        .filter-group label {
+            font-weight: 600; margin-bottom: 8px; color: var(--muted);
+            font-size: 0.85rem; text-transform: uppercase; letter-spacing: 0.03em;
+            display: flex; align-items: center; gap: 8px;
+        }
+        .filter-group label i { color: var(--primary); }
+        .filter-group select {
+            height: 46px; padding: 0 14px;
+            border: 1px solid var(--border); border-radius: 10px;
+            font-size: 0.95rem; background: var(--surface); color: var(--text);
+            cursor: pointer; font-family: inherit; width: 100%;
+            transition: border-color 0.2s, box-shadow 0.2s;
+        }
+        .filter-group select:focus {
+            outline: none; border-color: var(--primary); box-shadow: 0 0 0 3px var(--primary-soft);
+        }
+        .filter-group select:hover { border-color: #c3cbd6; }
+        .filter-group select:disabled { background: var(--surface-alt); color: var(--muted); cursor: not-allowed; }
+
+        /* Pager: prev / page-number input / next, sharing the select's height. */
+        .pager { display: flex; align-items: center; gap: 8px; height: 46px; }
+        .pager input {
+            height: 46px; width: 100%; min-width: 0; padding: 0 12px; text-align: center;
+            border: 1px solid var(--border); border-radius: 10px;
+            font-size: 0.95rem; font-family: inherit; color: var(--text); background: var(--surface);
+        }
+        .pager input:focus { outline: none; border-color: var(--primary); box-shadow: 0 0 0 3px var(--primary-soft); }
+        .pager-btn {
+            height: 46px; min-width: 46px; flex: none;
+            border: 1px solid var(--border); border-radius: 10px;
+            background: var(--surface); color: var(--muted);
+            cursor: pointer; font-size: 0.9rem; transition: all 0.2s;
+        }
+        .pager-btn:hover:not(:disabled) { border-color: var(--primary); color: var(--primary); }
+        .pager-btn:disabled { opacity: 0.4; cursor: not-allowed; }
+        .pager-total { color: var(--muted); font-size: 0.85rem; white-space: nowrap; }
+
+        /* ---------- Summary card ---------- */
+        .usage-card {
+            background: var(--surface); border-radius: var(--radius);
+            box-shadow: var(--shadow-sm); border: 1px solid var(--border);
+            margin-bottom: 24px; padding: 18px 24px;
+        }
+        .usage-card-title {
+            display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+            font-weight: 700; font-size: 1.02rem; cursor: pointer; user-select: none;
+        }
+        .usage-card-title i:first-child { color: var(--primary); }
+        .usage-chevron { margin-left: auto; color: var(--muted); transition: transform 0.2s; }
+        .usage-card.collapsed .usage-chevron { transform: rotate(-90deg); }
+        .usage-card-body { display: grid; grid-template-rows: 1fr; transition: grid-template-rows 0.3s ease; }
+        .usage-card.collapsed .usage-card-body { grid-template-rows: 0fr; }
+        .usage-card-body > div { overflow: hidden; min-height: 0; }
+        /* The scroller holds the table alone. Tooltips live on <body> because an
+           absolutely positioned one counts toward its scroller's overflow even
+           while hidden, which would leave this permanently scrolled sideways. */
+        .usage-scroll { overflow-x: auto; overflow-y: hidden; margin-top: 14px; }
+        .usage-scroll::-webkit-scrollbar { height: 8px; }
+        .usage-scroll::-webkit-scrollbar-thumb { background: var(--border); border-radius: 4px; }
+        .usage-scroll::-webkit-scrollbar-thumb:hover { background: var(--muted); }
+        .usage-table { width: 100%; border-collapse: collapse; font-size: 0.88rem; }
+        .usage-table th, .usage-table td {
+            text-align: left; padding: 9px 10px; border-bottom: 1px solid var(--border);
+            white-space: nowrap;
+        }
+        /* Pinned in view, at content width, while the metrics scroll past it. */
+        .usage-table th:first-child, .usage-table td:first-child {
+            width: 1%; padding-left: 0; padding-right: 14px;
+            position: sticky; left: 0; z-index: 2; background: var(--surface);
+        }
+        /* border-collapse paints borders on the table, so a detached sticky cell
+           loses its own edge — draw the divider here instead. */
+        .usage-scroll.scrolled .usage-table th:first-child,
+        .usage-scroll.scrolled .usage-table td:first-child {
+            box-shadow: inset -1px 0 0 var(--border), 6px 0 8px -6px rgba(15, 23, 42, 0.18);
+        }
+        .usage-table th { color: var(--muted); font-size: 0.78rem; text-transform: uppercase; letter-spacing: 0.03em; }
+        .usage-table th[data-tip] { cursor: help; }
+        .usage-table th[data-tip]:hover { color: var(--primary); }
+
+        /* One floating tooltip for the page, positioned on hover. */
+        .usage-tip {
+            position: fixed; z-index: 200; max-width: 280px;
+            padding: 9px 12px; border-radius: 9px;
+            background: #1e293b; color: #f1f5f9;
+            font-size: 0.78rem; font-weight: 500; line-height: 1.5;
+            text-transform: none; letter-spacing: normal; white-space: normal;
+            box-shadow: var(--shadow-lg);
+            opacity: 0; pointer-events: none; transition: opacity 0.15s;
+        }
+        .usage-tip.visible { opacity: 1; }
+        .usage-table td { font-variant-numeric: tabular-nums; }
+        .usage-table tr:last-child td { border-bottom: none; }
+        .usage-table tr.scope-run td { font-weight: 700; }
+        .usage-table tr.scope-page td { color: var(--muted); }
+        .usage-table td.stats-pending { color: var(--muted); font-weight: 400; }
+        .usage-table td.stats-error { color: #dc2626; font-weight: 400; }
+
+        /* ---------- Charts ---------- */
+        .charts { display: grid; grid-template-columns: 2fr 1fr; gap: 18px; margin-top: 18px; }
+        .chart-box {
+            border: 1px solid var(--border); border-radius: 12px;
+            background: var(--surface-alt); padding: 14px 16px; min-width: 0;
+        }
+        .chart-head {
+            display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+            font-size: 0.82rem; font-weight: 700; color: var(--muted);
+            text-transform: uppercase; letter-spacing: 0.03em; margin-bottom: 10px;
+        }
+        .chart-head i { color: var(--primary); }
+        .chart-tabs { display: flex; gap: 5px; margin-left: auto; flex-wrap: wrap; }
+        .chart-tab {
+            border: 1px solid var(--border); background: var(--surface); color: var(--muted);
+            border-radius: 7px; padding: 4px 10px; font-size: 0.75rem; font-weight: 600;
+            cursor: pointer; font-family: inherit; text-transform: none; letter-spacing: normal;
+            transition: all 0.18s;
+        }
+        .chart-tab:hover { border-color: var(--primary); color: var(--primary); }
+        .chart-tab.active { background: var(--primary-soft); border-color: var(--primary); color: var(--primary); }
+        /* The viewBox scales uniformly, so labels keep their proportions. */
+        .chart-box svg { width: 100%; height: auto; display: block; overflow: visible; }
+        .chart-empty { color: var(--muted); font-size: 0.85rem; padding: 24px 4px; }
+        .chart-axis { fill: var(--muted); font-size: 10px; font-family: 'SFMono-Regular', monospace; }
+        .chart-grid { stroke: var(--border); stroke-width: 1; }
+        .chart-line { fill: none; stroke: var(--primary); stroke-width: 2; }
+        .chart-area { fill: var(--primary-soft); }
+        .chart-dot { fill: var(--primary); cursor: pointer; }
+        .chart-dot:hover { r: 5; }
+        .chart-bar { fill: var(--primary); opacity: 0.75; }
+        .chart-bar:hover { opacity: 1; }
+        .chart-bar.zero { fill: #dc2626; }
+        .chart-bar.full { fill: #16a34a; }
+        .chart-current { stroke: #7c3aed; stroke-width: 2; stroke-dasharray: 4 3; }
+
+        /* ---------- Row cards ---------- */
+        .log-card {
+            background: var(--surface); border-radius: var(--radius);
+            box-shadow: var(--shadow-sm); border: 1px solid var(--border);
+            margin-bottom: 16px; overflow: hidden;
+            animation: fadeSlideIn 0.25s ease both;
+        }
+        .log-header {
+            padding: 16px 24px; border-bottom: 1px solid var(--border);
+            background: var(--surface-alt);
+            display: flex; justify-content: space-between; align-items: flex-start; gap: 16px;
+            cursor: pointer;
+        }
+        .log-header:hover { background: #f1f5f9; }
+        .log-id { font-size: 1.05rem; font-weight: 700; display: flex; align-items: center; gap: 10px; }
+        .log-id i { color: var(--muted); transition: transform 0.2s; width: 13px; }
+        .log-card.open .log-id i.entry-chevron { transform: rotate(90deg); }
+        .log-stats { color: var(--muted); font-size: 0.85rem; margin-top: 2px; }
+        .log-actions { display: flex; gap: 8px; flex: none; }
+        .action-btn {
+            background: var(--primary-soft); color: var(--primary);
+            border: none; border-radius: 8px; padding: 7px 13px;
+            font-size: 0.85rem; font-weight: 600; cursor: pointer;
+            display: inline-flex; align-items: center; gap: 7px; transition: all 0.18s;
+        }
+        .action-btn:hover { background: rgba(79, 70, 229, 0.2); }
+
+        .meta-strip { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 8px; }
+        .pill {
+            padding: 4px 11px; border-radius: 20px; font-size: 0.78rem; font-weight: 600;
+            display: inline-flex; align-items: center; gap: 6px;
+        }
+        .pill-ok    { background: #dcfce7; color: #15803d; }
+        .pill-bad   { background: #fee2e2; color: #b91c1c; }
+        .pill-warn  { background: #ffedd5; color: #c2410c; }
+        .pill-mode  { background: var(--primary-soft); color: var(--primary); }
+        .pill-env   { background: #ecfeff; color: #0e7490; }
+        .pill-muted { background: var(--surface-alt); color: var(--muted); border: 1px solid var(--border); }
+
+        .row-query {
+            color: var(--muted); font-size: 0.86rem; margin-top: 8px;
+            display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+        }
+
+        .log-body { display: grid; grid-template-rows: 0fr; transition: grid-template-rows 0.3s ease; }
+        .log-card.open .log-body { grid-template-rows: 1fr; }
+        .log-body-inner { overflow: hidden; min-height: 0; padding: 0 24px; transition: padding 0.3s ease; }
+        .log-card.open .log-body-inner { padding: 20px 24px; }
+
+        .sub-loading, .sub-error {
+            padding: 16px 4px; color: var(--muted); font-size: 0.9rem;
+            display: flex; align-items: center; gap: 10px;
+        }
+        .sub-error { color: #dc2626; }
+
+        /* ---------- Loss-mask ribbon ---------- */
+        /* Draws the generated/masked alternation to scale, so the shape of the
+           episode is readable before any block is opened. */
+        .ribbon-wrap { margin-bottom: 14px; }
+        .ribbon-label {
+            font-size: 0.78rem; color: var(--muted); font-weight: 600;
+            display: flex; align-items: center; gap: 8px; margin-bottom: 6px;
+        }
+        .ribbon-label i { color: var(--primary); }
+        .ribbon { display: flex; height: 14px; border-radius: 7px; overflow: hidden; background: var(--border); }
+        .ribbon span { display: block; height: 100%; }
+        .ribbon .trainable { background: var(--primary); }
+        .ribbon .masked { background: #cbd5e1; }
+        .ribbon-legend { display: flex; gap: 14px; font-size: 0.75rem; color: var(--muted); margin-top: 6px; }
+        .ribbon-key { display: inline-flex; align-items: center; gap: 6px; }
+        .ribbon-key i { font-size: 0.6rem; }
+        .ribbon-key.trainable i { color: var(--primary); }
+        .ribbon-key.masked i { color: #cbd5e1; }
+
+        /* ---------- Messages ---------- */
+        .messages { display: grid; gap: 12px; min-width: 0; }
+        .message {
+            min-width: 0; padding: 13px 15px; border-radius: 10px;
+            border-left: 4px solid; background: var(--surface);
+        }
+        .message-system        { background: #f0fdf4; border-left-color: #16a34a; }
+        .message-user          { background: #eff6ff; border-left-color: #2563eb; }
+        .message-assistant     { background: #faf5ff; border-left-color: #7c3aed; }
+        .message-reasoning     { background: #fffbeb; border-left-color: #d97706; }
+        .message-tool-call     { background: #ecfeff; border-left-color: #0891b2; }
+        .message-tool-response { background: #f8fafc; border-left-color: #475569; }
+        .message-tools         { background: #f8fafc; border-left-color: #0f766e; }
+        .message-state         { background: #f8fafc; border-left-color: #475569; }
+        .message-gold          { background: #fefce8; border-left-color: #ca8a04; }
+        .message-grade         { background: #fdf2f8; border-left-color: #be185d; }
+
+        .message-role {
+            font-weight: 600; margin-bottom: 9px; color: #334155;
+            display: flex; flex-wrap: wrap; justify-content: space-between;
+            align-items: center; gap: 8px;
+        }
+        .message-role .role-label {
+            display: flex; align-items: center; gap: 8px; min-width: 0; overflow-wrap: anywhere;
+        }
+        .message-role .role-actions { display: flex; gap: 6px; }
+
+        .toggle-btn, .copy-btn {
+            font-size: 0.78rem; border: none; border-radius: 7px; padding: 5px 10px;
+            cursor: pointer; font-weight: 600;
+            display: inline-flex; align-items: center; gap: 5px; transition: all 0.18s;
+        }
+        .toggle-btn { background: rgba(100, 116, 139, 0.12); color: var(--muted); }
+        .toggle-btn:hover { background: rgba(100, 116, 139, 0.22); }
+        .copy-btn { background: var(--primary-soft); color: var(--primary); }
+        .copy-btn:hover { background: rgba(79, 70, 229, 0.2); }
+        .copy-btn.copied { background: #16a34a; color: #fff; }
+
+        .message-content {
+            white-space: pre-wrap; word-break: break-word; overflow-wrap: break-word;
+            font-family: 'SFMono-Regular', 'Courier New', monospace;
+            font-size: 0.85rem; line-height: 1.55;
+            max-height: 480px; overflow: auto; transition: max-height 0.25s ease;
+        }
+        .message-content.collapsed { max-height: 0; overflow: hidden; }
+        .message-content pre { white-space: pre-wrap; word-break: break-word; }
+
+        /* Hide-prompt: drop the frozen prompt, leaving the generated episode. */
+        body.hide-history .message[data-history="true"] { display: none; }
+        .history-note {
+            display: none; align-items: center; gap: 9px;
+            background: var(--surface-alt); border-left: 4px solid var(--muted);
+            border-radius: 8px; padding: 9px 13px; font-size: 0.85rem; color: var(--muted);
+        }
+        body.hide-history .history-note { display: flex; }
+
+        .switch-btn {
+            height: 46px; padding: 0 14px; width: 100%;
+            border: 1px solid var(--border); border-radius: 10px;
+            background: var(--surface); color: var(--text);
+            font-size: 0.95rem; font-family: inherit; font-weight: 600;
+            cursor: pointer; display: flex; align-items: center; gap: 9px;
+            transition: background 0.2s, border-color 0.2s, color 0.2s;
+        }
+        .switch-btn:hover { border-color: #c3cbd6; }
+        .switch-btn i { color: var(--primary); }
+        .switch-btn.on { background: var(--primary-soft); border-color: var(--primary); color: var(--primary); }
+
+        .warn-list { display: grid; gap: 6px; margin-bottom: 4px; }
+        .warn-item {
+            background: #fff7ed; border-left: 4px solid #ea580c; border-radius: 8px;
+            padding: 9px 13px; font-size: 0.85rem; color: #9a3412;
+            display: flex; align-items: center; gap: 9px;
+        }
+
+        /* ---------- Empty & placeholder states ---------- */
+        .no-data {
+            text-align: center; padding: 60px 40px; color: var(--muted);
+            background: var(--surface); border-radius: var(--radius);
+            box-shadow: var(--shadow-sm); border: 1px solid var(--border);
+        }
+        .no-data i { font-size: 3rem; margin-bottom: 18px; opacity: 0.35; color: var(--primary); }
+        .no-data h3 { font-size: 1.4rem; margin-bottom: 10px; color: var(--text); }
+        .no-data code {
+            font-family: 'SFMono-Regular', 'Courier New', monospace;
+            background: var(--surface-alt); border: 1px solid var(--border);
+            padding: 2px 7px; border-radius: 6px; font-size: 0.9em;
+        }
+
+        /* ---------- Motion & loading polish ---------- */
+        @keyframes fadeSlideIn { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+        @keyframes shimmer { from { background-position: 200% 0; } to { background-position: -200% 0; } }
+
+        .skeleton { padding: 18px 4px 6px; }
+        .skeleton-row {
+            height: 13px; border-radius: 7px; margin-bottom: 13px;
+            background: linear-gradient(90deg, var(--border) 25%, #f1f5fb 50%, var(--border) 75%);
+            background-size: 200% 100%; animation: shimmer 1.2s linear infinite;
+        }
+        .skeleton-row:nth-child(2) { width: 82%; }
+        .skeleton-row:nth-child(3) { width: 58%; }
+
+        .page-progress {
+            position: fixed; top: 0; left: 0; right: 0; height: 3px;
+            z-index: 300; opacity: 0; pointer-events: none; overflow: hidden;
+            transition: opacity 0.2s;
+        }
+        .page-progress.active { opacity: 1; }
+        .page-progress::before {
+            content: ''; display: block; height: 100%; width: 40%;
+            background: linear-gradient(90deg, #4f46e5, #7c3aed);
+            animation: progressSlide 1.1s ease-in-out infinite;
+        }
+        @keyframes progressSlide { from { margin-left: -40%; } to { margin-left: 100%; } }
+
+        .scroll-top {
+            position: fixed; right: 26px; bottom: 26px; width: 44px; height: 44px;
+            border-radius: 50%; border: none; background: var(--primary); color: #fff;
+            box-shadow: var(--shadow-lg); cursor: pointer; font-size: 1rem; z-index: 200;
+            opacity: 0; transform: translateY(12px); pointer-events: none;
+            transition: opacity 0.25s, transform 0.25s, background 0.2s;
+        }
+        .scroll-top.visible { opacity: 1; transform: none; pointer-events: auto; }
+        .scroll-top:hover { background: #4338ca; }
+
+        @media (prefers-reduced-motion: reduce) {
+            *, *::before, *::after {
+                transition-duration: 0.01ms !important;
+                animation-duration: 0.01ms !important;
+                animation-iteration-count: 1 !important;
+            }
+        }
+
+        @media (max-width: 1280px) {
+            .filter-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+            .charts { grid-template-columns: 1fr; }
+        }
+        @media (max-width: 768px) {
+            .container { padding: 12px; }
+            .header { flex-direction: column; gap: 14px; text-align: center; }
+            .filters { position: static; }
+            .filter-row { grid-template-columns: 1fr; }
+        }
+    </style>
+</head>
+<body>
+    <div class="page-progress" id="page-progress"></div>
+    <div class="container">
+        <div class="header">
+            <div class="header-left">
+                <h1><i class="fas fa-satellite-dish"></i>Slime Rollout Viewer</h1>
+                <nav class="nav-tabs">
+                    {% for kind in kinds %}
+                        <a class="nav-tab {{ 'active' if kind.key == selected_kind }}" href="/{{ kind.key }}/">
+                            <i class="fas {{ kind.icon }}"></i> {{ kind.label }}
+                        </a>
+                    {% endfor %}
+                </nav>
+            </div>
+            <button class="refresh-btn" onclick="refreshData()" title="Rescan runs and drop cached dumps">
+                <i class="fas fa-sync-alt"></i> Refresh
+            </button>
+        </div>
+
+        <form method="GET" action="/{{ selected_kind }}/" id="filter-form">
+            <input type="hidden" name="group_size" value="{{ group_size }}">
+            <div class="filters">
+                <div class="filter-row">
+                    <div class="filter-group">
+                        <label><i class="fas fa-folder-tree"></i> Run</label>
+                        <select id="run" name="run" {% if not runs %}disabled{% endif %}>
+                            {% for name in runs %}
+                                <option value="{{ name }}" {% if name == selected_run %}selected{% endif %}>{{ name }}</option>
+                            {% else %}
+                                <option value="">No .pt dumps under {{ rollout_root }}</option>
+                            {% endfor %}
+                        </select>
+                    </div>
+
+                    <div class="filter-group">
+                        <label><i class="fas fa-stopwatch"></i> Rollout step</label>
+                        <select id="dump" name="dump" {% if not dumps %}disabled{% endif %}>
+                            {% for name in dumps %}
+                                <option value="{{ name }}" {% if name == selected_dump %}selected{% endif %}>{{ name }}</option>
+                            {% else %}
+                                <option value="">No dumps in this run</option>
+                            {% endfor %}
+                        </select>
+                    </div>
+
+                    <div class="filter-group">
+                        <label><i class="fas fa-arrow-down-wide-short"></i> Sort</label>
+                        <select id="sort" name="sort">
+                            {% for key, label in sorts.items() %}
+                                <option value="{{ key }}" {% if key == selected_sort %}selected{% endif %}>{{ label }}</option>
+                            {% endfor %}
+                        </select>
+                    </div>
+
+                    <div class="filter-group">
+                        <label><i class="fas fa-filter"></i> Show</label>
+                        <select id="filter" name="filter">
+                            {% for key, label in filters.items() %}
+                                <option value="{{ key }}" {% if key == selected_filter %}selected{% endif %}>{{ label }}</option>
+                            {% endfor %}
+                        </select>
+                    </div>
+
+                    <div class="filter-group">
+                        <label><i class="fas fa-list-ol"></i> Samples per page</label>
+                        <select id="per_page" name="per_page">
+                            {% for n in per_page_options %}
+                                <option value="{{ n }}" {% if n == per_page %}selected{% endif %}>{{ n }} samples</option>
+                            {% endfor %}
+                        </select>
+                    </div>
+
+                    <div class="filter-group">
+                        <label><i class="fas fa-arrow-right-arrow-left"></i> Page</label>
+                        <div class="pager">
+                            <button type="button" class="pager-btn" id="prev-page"
+                                    {% if page <= 1 %}disabled{% endif %} title="Previous page">
+                                <i class="fas fa-chevron-left"></i>
+                            </button>
+                            <input type="number" id="page" name="page" min="1"
+                                   max="{{ total_pages if total_pages else 1 }}" value="{{ page }}">
+                            <button type="button" class="pager-btn" id="next-page"
+                                    {% if page >= total_pages %}disabled{% endif %} title="Next page">
+                                <i class="fas fa-chevron-right"></i>
+                            </button>
+                            <span class="pager-total">/ {{ total_pages if total_pages else 1 }}</span>
+                        </div>
+                    </div>
+
+                    <div class="filter-group">
+                        <label><i class="fas fa-comments"></i> Prompt</label>
+                        <button type="button" class="switch-btn" id="toggle-history"
+                                onclick="toggleHistory()" title="Show or hide the frozen prompt the rollout started from">
+                            <i class="fas fa-eye"></i> <span>Shown</span>
+                        </button>
+                    </div>
+                </div>
+            </div>
+        </form>
+
+        {% if load_error %}
+            <div class="no-data">
+                <i class="fas fa-triangle-exclamation"></i>
+                <h3>Could not read that rollout dump</h3>
+                <p>{{ load_error }}</p>
+            </div>
+
+        {% elif not runs %}
+            <div class="no-data">
+                <i class="fas fa-folder-open"></i>
+                <h3>No {{ kind_meta.label|lower }} rollout dumps found</h3>
+                <p>Nothing matching <code>{{ '' if selected_kind == 'train' else 'eval_' }}*.pt</code>
+                   under <code>{{ rollout_root }}</code>.</p>
+                <p style="margin-top: 12px;">
+                    {{ kind_meta.note }} Enable them with
+                    <code>--save-debug-rollout-data</code> in <code>scripts/slime/run_grpo.sh</code>,
+                    or point <code>ROLLOUT_LOG_ROOT</code> at the directory holding them.
+                </p>
+            </div>
+
+        {% else %}
+            <div class="usage-card" id="summary-card">
+                <div class="usage-card-title" onclick="toggleUsageTable(this)">
+                    <i class="fas fa-chart-simple"></i>
+                    <span>{{ kind_meta.title }}</span>
+                    <span class="pill pill-mode">{{ selected_run }}</span>
+                    {% if dump_meta %}
+                        <span class="pill pill-muted">rollout {{ dump_meta.rollout_id }}</span>
+                        <span class="pill pill-muted">{{ dump_meta.n_samples }} samples / {{ dump_meta.n_groups }} groups</span>
+                        <span class="pill pill-muted">{{ dump_meta.size }}</span>
+                    {% endif %}
+                    <i class="fas fa-chevron-down usage-chevron"></i>
+                </div>
+                <div class="usage-card-body"><div>
+                    <div class="usage-scroll">
+                        <table class="usage-table">
+                            <thead>
+                                <tr>
+                                    <th data-tip="Which rollout steps the numbers cover. &quot;All&quot; reads every dump in the run; the bare number is this step alone; the page row narrows to just the samples listed below, after the sort and filter.">Index</th>
+                                    {% for col in stats_columns %}
+                                        <th data-tip="{{ col.tip }}">{{ col.label }}</th>
+                                    {% endfor %}
+                                </tr>
+                            </thead>
+                            <tbody id="stats-body"></tbody>
+                        </table>
+                    </div>
+
+                    <div class="charts">
+                        <div class="chart-box">
+                            <div class="chart-head">
+                                <i class="fas fa-chart-line"></i> Across rollout steps
+                                <div class="chart-tabs" id="trend-tabs"></div>
+                            </div>
+                            <div id="trend-chart"><div class="chart-empty">
+                                <i class="fas fa-spinner fa-spin"></i> reading every dump in the run…
+                            </div></div>
+                        </div>
+                        <div class="chart-box">
+                            <div class="chart-head"><i class="fas fa-chart-column"></i> Score distribution (this step)</div>
+                            <div id="score-chart"></div>
+                        </div>
+                    </div>
+
+                    <div class="sub-loading" style="padding-top: 10px;">
+                        <i class="fas fa-circle-info"></i>
+                        <span id="stats-note">
+                            Whole-run figures are rolled up in the background.
+                            {% if dump_meta %}This dump was written {{ dump_meta.modified }}.{% endif %}
+                        </span>
+                    </div>
+                </div></div>
+            </div>
+
+            {% for row in rows %}
+                <div class="log-card" id="row-{{ row.index }}"
+                     data-index="{{ row.index }}" data-loaded="false" data-loading="false">
+                    <div class="log-header" onclick="toggleRow(this)">
+                        <div style="min-width: 0;">
+                            <div class="log-id">
+                                <i class="fas fa-chevron-right entry-chevron"></i>
+                                Sample {{ row.index }}
+                            </div>
+                            <div class="log-stats">{{ row.headline }}</div>
+                            <div class="meta-strip">
+                                {% for pill in row.pills or [] %}
+                                    <span class="pill {{ pill.cls }}"><i class="fas {{ pill.icon }}"></i> {{ pill.text }}</span>
+                                {% endfor %}
+                                {% if row.warnings %}
+                                    <span class="pill pill-warn">
+                                        <i class="fas fa-triangle-exclamation"></i>
+                                        {{ row.warnings|length }} warning{{ '' if row.warnings|length == 1 else 's' }}
+                                    </span>
+                                {% else %}
+                                    <span class="pill pill-ok"><i class="fas fa-check"></i> clean</span>
+                                {% endif %}
+                            </div>
+                            {% if row.query %}<div class="row-query">{{ row.query }}</div>{% endif %}
+                        </div>
+                        <div class="log-actions" onclick="event.stopPropagation()">
+                            <button class="action-btn" onclick="expandAllInRow(this)" title="Expand every block">
+                                <i class="fas fa-angles-down"></i> Expand
+                            </button>
+                            <button class="action-btn" onclick="collapseAllInRow(this)" title="Collapse every block">
+                                <i class="fas fa-angles-up"></i> Collapse
+                            </button>
+                        </div>
+                    </div>
+                    <div class="log-body"><div class="log-body-inner">
+                        <div class="messages" data-role="body">
+                            <div class="skeleton">
+                                <div class="skeleton-row"></div>
+                                <div class="skeleton-row"></div>
+                                <div class="skeleton-row"></div>
+                            </div>
+                        </div>
+                    </div></div>
+                </div>
+            {% else %}
+                <div class="no-data">
+                    <i class="fas fa-inbox"></i>
+                    <h3>No samples match this filter</h3>
+                    <p>The dump holds {{ dump_meta.n_samples if dump_meta else 0 }} samples.</p>
+                </div>
+            {% endfor %}
+        {% endif %}
+    </div>
+
+    <button class="scroll-top" id="scroll-top" onclick="window.scrollTo({top: 0, behavior: 'smooth'})" title="Back to top">
+        <i class="fas fa-arrow-up"></i>
+    </button>
+
+    <script>
+        const KIND = {{ selected_kind|tojson }};
+        const RUN = {{ (selected_run or '')|tojson }};
+        const DUMP = {{ (selected_dump or '')|tojson }};
+        const GROUP_SIZE = {{ group_size|tojson }};
+        const FOCUS_ROW = {{ (focus_row if focus_row is not none else -1)|tojson }};
+        const PAGE_STATS = {{ page_stats|tojson }};
+        const DUMP_STATS = {{ dump_stats|tojson }};
+        const SCORES = {{ scores|tojson }};
+        const STATS_COLUMNS = {{ stats_columns|tojson }};
+        const PAGE_LABEL = {{ ('Page %s/%s'|format(page, total_pages))|tojson }};
+        const ROLLOUT_LABEL = {{ (dump_meta.label if dump_meta else '')|tojson }};
+        const HIDE_HISTORY_KEY = 'rollout-viewer-hide-prompt';
+
+        const QS = extra => new URLSearchParams(
+            Object.assign({run: RUN, dump: DUMP, group_size: GROUP_SIZE}, extra || {})).toString();
+
+        // ---------- Client-side rendering ----------
+        function escapeHtml(s) {
+            return String(s).replace(/[&<>"']/g, c => (
+                {'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]
+            ));
+        }
+
+        function asContent(value) {
+            if (value === null || value === undefined) return '';
+            if (typeof value === 'string') return escapeHtml(value.trim());
+            return '<pre>' + escapeHtml(JSON.stringify(value, null, 2)) + '</pre>';
+        }
+
+        function block(typeClass, icon, label, contentHtml, collapsed, badgeHtml, history) {
+            if (!contentHtml) return '';
+            const expandIcon = collapsed ? 'fa-chevron-down' : 'fa-chevron-up';
+            const expandLabel = collapsed ? 'Expand' : 'Collapse';
+            return `
+                <div class="message message-${typeClass}"${history ? ' data-history="true"' : ''}>
+                    <div class="message-role">
+                        <span class="role-label"><i class="fas ${icon}"></i> ${label}${badgeHtml || ''}</span>
+                        <div class="role-actions">
+                            <button class="copy-btn" onclick="copyMessage(this)"><i class="far fa-copy"></i> Copy</button>
+                            <button class="toggle-btn" onclick="toggleMessage(this)"><i class="fas ${expandIcon}"></i> ${expandLabel}</button>
+                        </div>
+                    </div>
+                    <div class="message-content${collapsed ? ' collapsed' : ''}">${contentHtml}</div>
+                </div>`;
+        }
+
+        // kind -> [css suffix, icon, label, collapsed by default]
+        const ROLE_STYLE = {
+            system:        ['system', 'fa-gear', 'System', true],
+            user:          ['user', 'fa-user', 'User', false],
+            assistant:     ['assistant', 'fa-robot', 'Assistant', false],
+            reasoning:     ['reasoning', 'fa-brain', 'Reasoning', true],
+            tool_call:     ['tool-call', 'fa-screwdriver-wrench', 'Tool Call', false],
+            tool_response: ['tool-response', 'fa-file-code', 'Tool Response', true],
+        };
+
+        function renderWarnings(warnings) {
+            if (!warnings || !warnings.length) return '';
+            const items = warnings.map(w =>
+                `<div class="warn-item"><i class="fas fa-triangle-exclamation"></i>${escapeHtml(w)}</div>`
+            ).join('');
+            return `<div class="warn-list">${items}</div>`;
+        }
+
+        function renderMessages(messages) {
+            return (messages || []).map(msg => {
+                const style = ROLE_STYLE[msg.kind] || ['state', 'fa-circle-info', msg.role || 'Block', true];
+                let label = style[2];
+                if (msg.label) label += ' · ' + escapeHtml(msg.label);
+                return block(style[0], style[1], label, asContent(msg.content),
+                             style[3], '', msg.history);
+            }).join('');
+        }
+
+        function renderHistoryNote(messages) {
+            const n = (messages || []).filter(m => m.history).length;
+            if (!n) return '';
+            return `<div class="history-note"><i class="fas fa-snowflake"></i>`
+                + `${n} frozen prompt message${n === 1 ? '' : 's'} hidden</div>`;
+        }
+
+        function renderExtras(extras, position) {
+            return (extras || []).filter(e => (e.position || 'after') === position).map(e =>
+                block(e.kind, e.icon, escapeHtml(e.label),
+                      '<pre>' + escapeHtml(e.content) + '</pre>', e.collapsed)
+            ).join('');
+        }
+
+        function renderRibbon(runs) {
+            if (!runs || !runs.length) return '';
+            const total = runs.reduce((sum, r) => sum + r.length, 0) || 1;
+            const spans = runs.map(r =>
+                `<span class="${r.trainable ? 'trainable' : 'masked'}" style="width:${100 * r.length / total}%"`
+                + ` title="${r.length.toLocaleString()} ${r.trainable ? 'generated' : 'observation'} tokens"></span>`
+            ).join('');
+            const trainable = runs.filter(r => r.trainable).reduce((s, r) => s + r.length, 0);
+            return `<div class="ribbon-wrap">
+                    <div class="ribbon-label"><i class="fas fa-bars-staggered"></i> Loss mask · ${total.toLocaleString()} response tokens</div>
+                    <div class="ribbon">${spans}</div>
+                    <div class="ribbon-legend">
+                        <span class="ribbon-key trainable"><i class="fas fa-square"></i> ${trainable.toLocaleString()} generated (trainable)</span>
+                        <span class="ribbon-key masked"><i class="fas fa-square"></i> ${(total - trainable).toLocaleString()} observations (masked)</span>
+                    </div>
+                </div>`;
+        }
+
+        // ---------- Lazy loading ----------
+        async function loadRow(card) {
+            if (card.dataset.loaded === 'true' || card.dataset.loading === 'true') return;
+            const body = card.querySelector('[data-role="body"]');
+            if (!body) return;
+            card.dataset.loading = 'true';
+            try {
+                const resp = await fetch(`/${KIND}/api/sample/${card.dataset.index}?${QS()}`);
+                if (!resp.ok) {
+                    const detail = await resp.json().catch(() => ({}));
+                    throw new Error(detail.error || `HTTP ${resp.status}`);
+                }
+                const data = await resp.json();
+                body.innerHTML = renderWarnings(data.summary && data.summary.warnings)
+                    + renderRibbon(data.mask_runs)
+                    + renderExtras(data.extras, 'before')
+                    + renderHistoryNote(data.messages)
+                    + renderMessages(data.messages)
+                    + renderExtras(data.extras, 'after');
+                card.dataset.loaded = 'true';
+            } catch (err) {
+                body.innerHTML = `<div class="sub-error"><i class="fas fa-circle-exclamation"></i>${escapeHtml(err.message)}</div>`;
+            } finally {
+                card.dataset.loading = 'false';
+            }
+        }
+
+        // ---------- Fold / collapse ----------
+        function toggleRow(header) {
+            const card = header.closest('.log-card');
+            card.classList.toggle('open');
+            if (card.classList.contains('open')) loadRow(card);
+        }
+
+        function setCollapsed(content, collapsed) {
+            content.classList.toggle('collapsed', collapsed);
+            const button = content.closest('.message').querySelector('.toggle-btn');
+            if (button) {
+                button.innerHTML = collapsed
+                    ? '<i class="fas fa-chevron-down"></i> Expand'
+                    : '<i class="fas fa-chevron-up"></i> Collapse';
+            }
+        }
+
+        function toggleMessage(button) {
+            const content = button.closest('.message').querySelector('.message-content');
+            setCollapsed(content, !content.classList.contains('collapsed'));
+        }
+
+        async function expandAllInRow(button) {
+            const card = button.closest('.log-card');
+            card.classList.add('open');
+            await loadRow(card);
+            card.querySelectorAll('.message-content').forEach(c => setCollapsed(c, false));
+        }
+
+        function collapseAllInRow(button) {
+            const card = button.closest('.log-card');
+            card.querySelectorAll('.message-content').forEach(c => setCollapsed(c, true));
+        }
+
+        // ---------- Copy ----------
+        function copyMessage(button) {
+            const content = button.closest('.message').querySelector('.message-content');
+            const pre = content.querySelector('pre');
+            const text = pre ? pre.textContent : content.textContent;
+
+            const done = () => showCopiedFeedback(button);
+            if (navigator.clipboard && window.isSecureContext) {
+                navigator.clipboard.writeText(text).then(done).catch(() => fallbackCopy(text, button));
+            } else {
+                fallbackCopy(text, button);
+            }
+        }
+
+        function fallbackCopy(text, button) {
+            const ta = document.createElement('textarea');
+            ta.value = text;
+            ta.style.position = 'fixed';
+            ta.style.left = '-9999px';
+            document.body.appendChild(ta);
+            ta.select();
+            try { document.execCommand('copy'); showCopiedFeedback(button); }
+            catch (err) { console.error('Copy failed:', err); }
+            document.body.removeChild(ta);
+        }
+
+        function showCopiedFeedback(button) {
+            const original = button.innerHTML;
+            button.innerHTML = '<i class="fas fa-check"></i> Copied!';
+            button.classList.add('copied');
+            setTimeout(() => { button.innerHTML = original; button.classList.remove('copied'); }, 2000);
+        }
+
+        // ---------- Summary fold ----------
+        function toggleUsageTable(title) {
+            title.closest('.usage-card').classList.toggle('collapsed');
+        }
+
+        // ---------- Column tooltips ----------
+        // A single <body>-level element rather than a ::after per header, so the
+        // stats table can scroll horizontally without hidden tooltips widening it.
+        let TIP_EL = null;
+
+        function hideColumnTip() {
+            if (TIP_EL) TIP_EL.classList.remove('visible');
+        }
+
+        function showColumnTip(th) {
+            const text = th.getAttribute('data-tip');
+            if (!text) return;
+            if (!TIP_EL) {
+                TIP_EL = document.createElement('div');
+                TIP_EL.className = 'usage-tip';
+                document.body.appendChild(TIP_EL);
+            }
+            TIP_EL.textContent = text;
+            TIP_EL.classList.add('visible');
+
+            // Measure after the text lands, then clamp inside the viewport.
+            const cell = th.getBoundingClientRect();
+            const tip = TIP_EL.getBoundingClientRect();
+            const margin = 8;
+            const left = Math.max(margin, Math.min(cell.left, window.innerWidth - tip.width - margin));
+            const below = cell.bottom + 6;
+            const top = below + tip.height + margin > window.innerHeight
+                ? Math.max(margin, cell.top - tip.height - 6)
+                : below;
+            TIP_EL.style.left = `${left}px`;
+            TIP_EL.style.top = `${top}px`;
+        }
+
+        function bindColumnTips() {
+            document.addEventListener('mouseover', e => {
+                const th = e.target.closest && e.target.closest('.usage-table th[data-tip]');
+                if (th) showColumnTip(th); else hideColumnTip();
+            });
+            // The cell moves under a fixed tooltip on any scroll, so drop it.
+            window.addEventListener('scroll', hideColumnTip, true);
+
+            // Only shade the pinned column once there is something behind it.
+            const scroller = document.querySelector('.usage-scroll');
+            if (scroller) {
+                const mark = () => scroller.classList.toggle('scrolled', scroller.scrollLeft > 0);
+                scroller.addEventListener('scroll', mark);
+                mark();
+            }
+        }
+
+        // ---------- Statistics ----------
+        function statsRow(scopeClass, label, stats) {
+            if (!stats || !stats.n_samples) {
+                return statsPlaceholder(scopeClass, label, 'stats-pending', 'no samples');
+            }
+            const cells = STATS_COLUMNS.map(col => {
+                const value = stats[col.key] || 0;
+                if (col.fmt === 'avg') return value.toFixed(3);
+                if (col.fmt === 'pct') return value.toFixed(1) + '%';
+                return Math.round(value).toLocaleString();
+            });
+            return `<tr class="${scopeClass}"><td>${escapeHtml(label)}</td>`
+                + cells.map(c => `<td>${c}</td>`).join('') + '</tr>';
+        }
+
+        function statsPlaceholder(scopeClass, label, cellClass, html) {
+            return `<tr class="${scopeClass}"><td>${escapeHtml(label)}</td>`
+                + `<td class="${cellClass}" colspan="${STATS_COLUMNS.length}">${html}</td></tr>`;
+        }
+
+        // ---------- Charts ----------
+        // Hand-rolled SVG: no charting dependency, a few dozen points at most.
+        const TREND_METRICS = [
+            {key: 'avg_score', label: 'Score', fmt: v => v.toFixed(3)},
+            {key: 'success_pct', label: 'Success %', fmt: v => v.toFixed(1) + '%'},
+            {key: 'degenerate_pct', label: 'Flat groups %', fmt: v => v.toFixed(1) + '%'},
+            {key: 'group_std', label: 'Group std', fmt: v => v.toFixed(3)},
+            {key: 'avg_prompt', label: 'Input', fmt: v => Math.round(v).toLocaleString()},
+            {key: 'avg_response', label: 'Response', fmt: v => Math.round(v).toLocaleString()},
+            {key: 'avg_calls', label: 'Calls', fmt: v => v.toFixed(2)},
+        ];
+        let TREND_SERIES = [];
+        let TREND_METRIC = 'avg_score';
+
+        const W = 640, H = 190, PAD_L = 46, PAD_R = 10, PAD_T = 12, PAD_B = 26;
+
+        function svgWrap(inner) {
+            return `<svg viewBox="0 0 ${W} ${H}">${inner}</svg>`;
+        }
+
+        function axes(min, max, ticks, fmt) {
+            let out = '';
+            for (let i = 0; i <= ticks; i++) {
+                const value = min + (max - min) * i / ticks;
+                const y = H - PAD_B - (H - PAD_T - PAD_B) * i / ticks;
+                out += `<line class="chart-grid" x1="${PAD_L}" y1="${y}" x2="${W - PAD_R}" y2="${y}"></line>`
+                    + `<text class="chart-axis" x="${PAD_L - 6}" y="${y + 3}" text-anchor="end">${fmt(value)}</text>`;
+            }
+            return out;
+        }
+
+        function renderTrend() {
+            const host = document.getElementById('trend-chart');
+            if (!host) return;
+            if (!TREND_SERIES.length) {
+                host.innerHTML = '<div class="chart-empty">No dumps to plot yet.</div>';
+                return;
+            }
+            const metric = TREND_METRICS.find(m => m.key === TREND_METRIC) || TREND_METRICS[0];
+            const values = TREND_SERIES.map(p => p[metric.key] || 0);
+            const max = Math.max(...values), min = Math.min(0, Math.min(...values));
+            const span = (max - min) || 1;
+            const n = values.length;
+            const x = i => PAD_L + (W - PAD_L - PAD_R) * (n === 1 ? 0.5 : i / (n - 1));
+            const y = v => H - PAD_B - (H - PAD_T - PAD_B) * (v - min) / span;
+
+            const points = values.map((v, i) => `${x(i)},${y(v)}`).join(' ');
+            const area = `<polygon class="chart-area" points="${PAD_L},${H - PAD_B} ${points} ${x(n - 1)},${H - PAD_B}"></polygon>`;
+            const dots = TREND_SERIES.map((p, i) =>
+                `<circle class="chart-dot" cx="${x(i)}" cy="${y(values[i])}" r="3"`
+                + ` onclick="gotoDump('${escapeHtml(p.file)}')">`
+                + `<title>rollout ${p.rollout_id} · ${metric.label} ${metric.fmt(values[i])}</title></circle>`).join('');
+            // Mark where the dump on screen sits in the run.
+            const current = TREND_SERIES.findIndex(p => p.file === DUMP);
+            const marker = current >= 0
+                ? `<line class="chart-current" x1="${x(current)}" y1="${PAD_T}" x2="${x(current)}" y2="${H - PAD_B}"></line>` : '';
+            const labels = TREND_SERIES.map((p, i) =>
+                (n <= 12 || i % Math.ceil(n / 12) === 0)
+                    ? `<text class="chart-axis" x="${x(i)}" y="${H - 8}" text-anchor="middle">${p.rollout_id}</text>` : ''
+            ).join('');
+
+            host.innerHTML = svgWrap(axes(min, max, 4, metric.fmt) + area + marker
+                + `<polyline class="chart-line" points="${points}"></polyline>` + dots + labels);
+        }
+
+        function renderTrendTabs() {
+            const host = document.getElementById('trend-tabs');
+            if (!host) return;
+            host.innerHTML = TREND_METRICS.map(m =>
+                `<button type="button" class="chart-tab ${m.key === TREND_METRIC ? 'active' : ''}"`
+                + ` onclick="setTrendMetric('${m.key}')">${m.label}</button>`).join('');
+        }
+
+        function setTrendMetric(key) {
+            TREND_METRIC = key;
+            renderTrendTabs();
+            renderTrend();
+        }
+
+        function gotoDump(file) {
+            showPageProgress();
+            const url = new URL(window.location.href);
+            url.searchParams.set('dump', file);
+            url.searchParams.delete('page');
+            url.searchParams.delete('row');
+            window.location.href = url.toString();
+        }
+
+        // The shape behind the mean: a learning run moves mass off the zero bar.
+        function renderScoreHistogram() {
+            const host = document.getElementById('score-chart');
+            if (!host) return;
+            if (!SCORES.length) {
+                host.innerHTML = '<div class="chart-empty">No samples in this dump.</div>';
+                return;
+            }
+            const BINS = 10;
+            const top = Math.max(1, Math.max(...SCORES));
+            const counts = new Array(BINS).fill(0);
+            SCORES.forEach(s => {
+                const bin = Math.min(BINS - 1, Math.floor(BINS * Math.max(0, s) / top));
+                counts[bin] += 1;
+            });
+            const max = Math.max(...counts) || 1;
+            const width = (W - PAD_L - PAD_R) / BINS;
+            const bars = counts.map((c, i) => {
+                const h = (H - PAD_T - PAD_B) * c / max;
+                const cls = i === 0 ? 'chart-bar zero' : (i === BINS - 1 ? 'chart-bar full' : 'chart-bar');
+                const lo = (top * i / BINS).toFixed(2), hi = (top * (i + 1) / BINS).toFixed(2);
+                return `<rect class="${cls}" x="${PAD_L + i * width + 1}" y="${H - PAD_B - h}"`
+                    + ` width="${width - 2}" height="${h}">`
+                    + `<title>${c} sample${c === 1 ? '' : 's'} scoring ${lo}–${hi}</title></rect>`;
+            }).join('');
+            const labels = [0, BINS / 2, BINS].map(i =>
+                `<text class="chart-axis" x="${PAD_L + i * width}" y="${H - 8}" text-anchor="middle">`
+                + `${(top * i / BINS).toFixed(1)}</text>`).join('');
+            host.innerHTML = svgWrap(axes(0, max, 4, v => Math.round(v)) + bars + labels);
+        }
+
+        // The run row and trend fill in once the whole-run pass lands.
+        async function loadRunStats() {
+            const body = document.getElementById('stats-body');
+            if (!body) return;
+            const local = statsRow('scope-dump', ROLLOUT_LABEL || 'This step', DUMP_STATS)
+                + statsRow('scope-page', PAGE_LABEL, PAGE_STATS);
+            const render = runRow => { body.innerHTML = runRow + local; };
+
+            render(statsPlaceholder('scope-run', 'All', 'stats-pending',
+                '<i class="fas fa-spinner fa-spin"></i> reading every dump…'));
+            try {
+                const resp = await fetch(`/${KIND}/api/run?${QS()}`);
+                if (!resp.ok) {
+                    const detail = await resp.json().catch(() => ({}));
+                    throw new Error(detail.error || `HTTP ${resp.status}`);
+                }
+                const data = await resp.json();
+                render(statsRow('scope-run', `All (${data.n_dumps})`, data.stats));
+                TREND_SERIES = data.series || [];
+                renderTrendTabs();
+                renderTrend();
+
+                const note = document.getElementById('stats-note');
+                if (note) {
+                    note.textContent = `Rolled up ${data.n_dumps} dump(s) in ${data.elapsed}s;`
+                        + ' cached until a dump changes. Rewards are raw — the dump is written'
+                        + ' before group normalization.';
+                }
+            } catch (err) {
+                render(statsPlaceholder('scope-run', 'All', 'stats-error', escapeHtml(err.message)));
+                document.getElementById('trend-chart').innerHTML =
+                    `<div class="chart-empty">${escapeHtml(err.message)}</div>`;
+            }
+        }
+
+        // ---------- Prompt visibility ----------
+        function applyHideHistory(hidden) {
+            document.body.classList.toggle('hide-history', hidden);
+            const button = document.getElementById('toggle-history');
+            if (button) {
+                button.classList.toggle('on', hidden);
+                button.innerHTML = hidden
+                    ? '<i class="fas fa-eye-slash"></i> <span>Hidden</span>'
+                    : '<i class="fas fa-eye"></i> <span>Shown</span>';
+            }
+        }
+
+        function toggleHistory() {
+            const hidden = !document.body.classList.contains('hide-history');
+            try { localStorage.setItem(HIDE_HISTORY_KEY, hidden ? '1' : '0'); } catch (e) { /* private mode */ }
+            applyHideHistory(hidden);
+        }
+
+        // ---------- Navigation feedback ----------
+        function showPageProgress() {
+            document.getElementById('page-progress').classList.add('active');
+        }
+        window.addEventListener('pageshow', () => {
+            document.getElementById('page-progress').classList.remove('active');
+        });
+
+        function refreshData() {
+            showPageProgress();
+            const url = new URL(window.location.href);
+            url.searchParams.set('force_refresh', 'true');
+            window.location.href = url.toString();
+        }
+
+        // ---------- Filters & init ----------
+        document.addEventListener('DOMContentLoaded', function () {
+            let hidePrompt = false;
+            try { hidePrompt = localStorage.getItem(HIDE_HISTORY_KEY) === '1'; } catch (e) { /* private mode */ }
+            applyHideHistory(hidePrompt);
+
+            bindColumnTips();
+            renderTrendTabs();
+            renderScoreHistogram();
+            loadRunStats();
+
+            const form = document.getElementById('filter-form');
+            const submit = () => { showPageProgress(); form.submit(); };
+
+            const pageInput = document.getElementById('page');
+            const dropRowParam = () => {
+                const stale = form.querySelector('input[name="row"]');
+                if (stale) stale.remove();
+            };
+
+            // Switching run invalidates the dump choice, so it resets to the latest.
+            const runSelect = document.getElementById('run');
+            if (runSelect) {
+                runSelect.addEventListener('change', () => {
+                    const dump = document.getElementById('dump');
+                    if (dump) dump.value = '';
+                    pageInput.value = 1;
+                    dropRowParam();
+                    submit();
+                });
+            }
+            ['dump', 'sort', 'filter', 'per_page'].forEach(id => {
+                const select = document.getElementById(id);
+                if (!select) return;
+                select.addEventListener('change', () => { pageInput.value = 1; dropRowParam(); submit(); });
+            });
+            pageInput.addEventListener('change', () => { dropRowParam(); submit(); });
+            pageInput.addEventListener('keydown', e => {
+                if (e.key === 'Enter') { e.preventDefault(); dropRowParam(); submit(); }
+            });
+
+            const step = delta => {
+                const next = parseInt(pageInput.value || '1', 10) + delta;
+                const max = parseInt(pageInput.max || '1', 10);
+                pageInput.value = Math.max(1, Math.min(next, max));
+                dropRowParam();
+                submit();
+            };
+            document.getElementById('prev-page').addEventListener('click', () => step(-1));
+            document.getElementById('next-page').addEventListener('click', () => step(1));
+
+            const scrollBtn = document.getElementById('scroll-top');
+            window.addEventListener('scroll', () => {
+                scrollBtn.classList.toggle('visible', window.scrollY > 600);
+            }, { passive: true });
+
+            if (FOCUS_ROW >= 0) {
+                const card = document.getElementById('row-' + FOCUS_ROW);
+                if (card) {
+                    card.classList.add('open');
+                    loadRow(card);
+                    card.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                }
+            }
+        });
+    </script>
+</body>
+</html>
