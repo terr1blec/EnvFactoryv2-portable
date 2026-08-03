@@ -17,7 +17,6 @@ from slime.utils.http_utils import post
 from slime.utils.trace_utils import build_sglang_meta_trace_attrs, trace_span
 from slime.utils.types import Sample
 
-from src.gen.prompts import TOOL_PARSE_ERROR
 from src.tools.tool_manager import get_tool_manager
 from src.tools.tool_parser import get_tool_parser
 from src.utils.parser import to_JSON
@@ -32,9 +31,9 @@ DEFAULT_TRUNCATE_SIDE = "middle"
 DEFAULT_TOOL_MANAGER_IN_THREAD = True
 DEFAULT_TOOL_MAX_WORKERS = 64
 DEFAULT_STOP_ON_MALFORMED_TOOL_CALLS = True
-
 DEFAULT_REWARD = {"score": 0.0, "success": 0.0, "penalty": 0.0, "graded": 0.0}
 DEFAULT_STRIP_REASONING = None
+TOOL_PARSE_ERROR = "Your previous messages look like a tool call but failed to parse. Please use the exact tool-calling format from your system prompt."
 
 _REASON_PROBE = "\x00reasoning\x00"
 
