@@ -268,11 +268,11 @@ class Qwen35ToolParser(ToolParser):
         self.tool_call_end_token: str = "</tool_call>"
         self.tool_response_start_token: str = "<tool_response>"
         self.tool_response_end_token: str = "</tool_response>"
-        self.tool_call_regex = re.compile(r"<tool_call>(.*?)</tool_call>", re.DOTALL)
-        # Alternations recover a call whose closing </function> is missing (second
-        # branch runs to end-of-content). The parameter regex terminates a value at
-        # </parameter>, the next <parameter=, </function>, or end — so a missing
-        # </parameter> neither drops the value nor swallows the following tag.
+        # Alternations recover a call whose closing tag is missing (second branch runs
+        # to end-of-content), for the wrapper and the function alike. The parameter regex
+        # terminates a value at </parameter>, the next <parameter=, </function>, or end —
+        # so a missing </parameter> neither drops the value nor swallows the following tag.
+        self.tool_call_regex = re.compile(r"<tool_call>(.*?)</tool_call>|<tool_call>(.*?)$", re.DOTALL)
         self.function_regex = re.compile(r"<function=(.*?)</function>|<function=(.*)$", re.DOTALL)
         self.parameter_regex = re.compile(
             r"<parameter=(.*?)(?:</parameter>|(?=<parameter=)|(?=</function>)|$)", re.DOTALL
@@ -311,16 +311,20 @@ class Qwen35ToolParser(ToolParser):
 
         Rules ported from the vLLM/verl Qwen3-Coder parser: the literal ``null``
         is type-agnostic ``None``, and a JSON-Schema union type (``type`` given
-        as a list, e.g. ``["integer", "number"]``) coerces as its first non-null
-        member rather than crashing on ``.strip()``.
+        as a list, e.g. ``["integer", "number"]``) coerces as the first non-null
+        member whose coercion sticks (verl reaches the same result for numeric
+        unions through its ``ast.literal_eval`` fallback).
         """
         if value.lower() == "null":
             return None
         if isinstance(schema_type, (list, tuple)):
-            schema_type = next(
-                (s for s in schema_type if str(s).lower() != "null"),
-                schema_type[0] if schema_type else None,
-            )
+            members = [s for s in schema_type if str(s).lower() != "null"]
+            for member in members:
+                coerced = Qwen35ToolParser._coerce(value, member)
+                is_string_member = str(member or "").strip().lower() in ("string", "str", "text", "varchar", "char", "enum")
+                if is_string_member or not isinstance(coerced, str):
+                    return coerced
+            return value
         t = str(schema_type or "").strip().lower()
         if t in ("string", "str", "text", "varchar", "char", "enum"):
             return value
@@ -370,8 +374,14 @@ class Qwen35ToolParser(ToolParser):
 
     def extract_tool_calls(self, text, tools=None) -> list:
         param_types = self._param_types(tools)
+        contents = [g1 or g2 for g1, g2 in self.tool_call_regex.findall(text)]
+        if not contents and self.tool_call_start_token in text:
+            # Back-off, matching verl: scan the whole text for <function= blocks. Like verl,
+            # this never fires without a <tool_call> token somewhere in the text, so a bare
+            # <function= block stays unparsed (and is handled as a malformed attempt).
+            contents = [text]
         tool_calls = []
-        for content in self.tool_call_regex.findall(text):
+        for content in contents:
             for g1, g2 in self.function_regex.findall(content.strip()):
                 func_str = g1 or g2
                 if ">" not in func_str:  # no name terminator -> unparseable
@@ -394,6 +404,10 @@ class Qwen35ToolParser(ToolParser):
 
     def count_tool_call_attempts(self, text: str) -> int:
         return text.count("<function=")
+
+    def is_tool_call_attempt(self, text: str) -> bool:
+        # A bare <function= block with a broken <tool_call> wrapper is still an attempt.
+        return self.tool_call_start_token in text or "<function=" in text
 
 
 TOOL_PARSERS_MAPPING: dict[str, type[ToolParser]] = {

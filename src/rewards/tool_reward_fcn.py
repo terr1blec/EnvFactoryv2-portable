@@ -12,12 +12,9 @@ logger = logging.getLogger(__name__)
 logger.setLevel(os.getenv("VERL_LOGGING_LEVEL", "WARN"))
 
 
-SCORE_FLOOR = -0.3
-
-
 def _reward(score=0.0, success=0.0, penalty=0.0, graded=0.0, success_bonus=0.0) -> dict:
     return {
-        "score": max(SCORE_FLOOR, score + success_bonus * success),
+        "score": max(0.0, score + success_bonus * success),
         "success": success,
         "penalty": penalty,
         "graded": graded,

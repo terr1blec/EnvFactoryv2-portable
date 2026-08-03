@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# GRPO | Qwen3 & Qwen3.5 | SGLang/vLLM
+# PPO | Qwen3 & Qwen3.5 | SGLang/vLLM
 set -xeuo pipefail
 
 unset ROCR_VISIBLE_DEVICES HIP_VISIBLE_DEVICES
@@ -22,8 +22,12 @@ export PYTHONPATH="$PROJECT_DIR:$PROJECT_DIR/verl:${PYTHONPATH:-}"
 # model / experiment
 MODEL_SIZE=${MODEL_SIZE:-4B}   # 2B, 4B or 9B
 MODEL_PATH=/data/user/mxubh/models/Qwen3.5/Qwen3.5-${MODEL_SIZE}
+CRITIC_MODEL_PATH=${CRITIC_MODEL_PATH:-$MODEL_PATH}
 project_name=ToolAgent3.5-${MODEL_SIZE}
-experiment_name=${project_name}-RL-grpo
+# Bump the suffix for every new experiment. checkpoints/, log_rollout/, log_validation/ and
+# the tensorboard run are ALL keyed on this name -- reusing it makes resume_mode=auto silently
+# resume the previous experiment's checkpoint and overwrite its logs (Exp 3, doc Problem 0).
+experiment_name=${project_name}-RL-ppo-exp4
 ckpt_dir=/data/user/mxubh/ToolAgent/checkpoints
 
 NNODES=1
@@ -56,26 +60,31 @@ ppo_micro_batch_size_per_gpu=1  # only consulted when use_dynamic_bsz=False
 fsdp_strategy=fsdp2
 
 # max_token_len_per_gpu * sp_size must be >= max_prompt_length + max_response_length
-# infer_token_len_per_gpu covers forward-only passes (old_log_prob / ref), which
-# store no activations and so tolerate ~2x the training budget.
+# infer_token_len_per_gpu covers forward-only passes (old_log_prob / ref / critic value),
+# which store no activations and so tolerate ~2x the training budget.
 case ${MODEL_SIZE} in
-    2B) sp_size=2; max_token_len_per_gpu=32768; infer_token_len_per_gpu=65536; rollout_gpu_mem_util=0.85 ;;
-    4B) sp_size=2; max_token_len_per_gpu=32768; infer_token_len_per_gpu=65536; rollout_gpu_mem_util=0.75 ;;
-    9B) sp_size=4; max_token_len_per_gpu=16384; infer_token_len_per_gpu=32768; rollout_gpu_mem_util=0.6  ;;
+    2B) sp_size=2; max_token_len_per_gpu=32768; infer_token_len_per_gpu=65536; rollout_gpu_mem_util=0.7;  critic_offload=False ;;
+    4B) sp_size=2; max_token_len_per_gpu=24576; infer_token_len_per_gpu=49152; rollout_gpu_mem_util=0.6;  critic_offload=False ;;
+    9B) sp_size=4; max_token_len_per_gpu=12288; infer_token_len_per_gpu=24576; rollout_gpu_mem_util=0.45; critic_offload=True  ;;
     *)  echo "Unknown MODEL_SIZE: ${MODEL_SIZE}" >&2; exit 1 ;;
 esac
 
 # optim
 actor_lr=2e-6
+critic_lr=3e-5
 lr_warmup_ratio=0.0
 lr_scheduler_type=constant      # constant, cosine, linear, ...
 weight_decay=0.01
 clip_grad=1.0
-kl_loss_coef=0.01
+critic_clip_grad=10.0
+kl_coef=0.002
+gamma=1.0
+lam=1.0                         # 1.0 = Monte-Carlo GAE (verl LLM convention); 0.95 lowers variance
 
 # policy loss
 clip_ratio_low=0.2
-clip_ratio_high=0.2 
+clip_ratio_high=0.2
+cliprange_value=0.5
 loss_agg_mode=token-mean        # token-mean | seq-mean-token-sum | seq-mean-token-mean | seq-mean-token-sum-norm
 entropy_coeff=0
 
@@ -88,7 +97,7 @@ rollout_is_batch_normalize=false # normalize IS weights to mean=1.0 before apply
 
 # rollout
 rollout_tp=1
-rollout_n=8
+rollout_n=1
 rollout_temperature=1.0
 rollout_top_p=1.0               # keep at 1.0/-1 so pi_rollout is the true model
 rollout_top_k=-1                # distribution -- truncated sampling biases the IS ratios
@@ -102,15 +111,21 @@ agent_num_workers=16            # asyncio agent-loop workers driving concurrent 
 
 # multi-turn tool use
 tool_format=qwen3_coder
-max_assistant_turns=24
+# 16 -> 24 cut at-cap rollouts 37.7% -> 18.3% for +5% step time; 24 still binds. Kept in sync
+# with run_grpo.sh so the two arms stay comparable.
+max_assistant_turns=32
 max_tool_response_length=1024
 
 # schedule
+critic_warmup=10
 total_epochs=10
 save_freq=20
 test_freq=5
 val_before_train=True
-resume_mode=auto                # auto or resume_path
+# disable = always start fresh. Second guard alongside the experiment_name bump; `auto` will
+# resume any checkpoint left under default_local_dir and silently restore its optimizer/LR
+# state over this script's values.
+resume_mode=disable             # disable, auto or resume_path
 resume_from_path=                # only used when resume_mode=resume_path, e.g. /data/user/mxubh/verl/checkpoints/...
 ########################### end user-adjustable ###########################
 
@@ -122,9 +137,13 @@ else
 fi
 
 ALGORITHM=(
-    algorithm.adv_estimator=grpo
-    algorithm.use_kl_in_reward=False
-    algorithm.norm_adv_by_std_in_grpo=True
+    algorithm.adv_estimator=gae
+    algorithm.gamma=${gamma}
+    algorithm.lam=${lam}
+    algorithm.use_kl_in_reward=True
+    algorithm.kl_penalty=low_var_kl
+    algorithm.kl_ctrl.type=fixed
+    algorithm.kl_ctrl.kl_coef=${kl_coef}
     algorithm.rollout_correction.rollout_is=${rollout_is}
     algorithm.rollout_correction.rollout_is_threshold=${rollout_is_threshold}
     algorithm.rollout_correction.rollout_is_batch_normalize=${rollout_is_batch_normalize}
@@ -178,9 +197,7 @@ ACTOR=(
     actor_rollout_ref.actor.clip_ratio_low=${clip_ratio_low}
     actor_rollout_ref.actor.clip_ratio_high=${clip_ratio_high}
     actor_rollout_ref.actor.loss_agg_mode=${loss_agg_mode}
-    actor_rollout_ref.actor.use_kl_loss=True
-    actor_rollout_ref.actor.kl_loss_coef=${kl_loss_coef}
-    actor_rollout_ref.actor.kl_loss_type=low_var_kl
+    actor_rollout_ref.actor.use_kl_loss=False
     actor_rollout_ref.actor.entropy_coeff=${entropy_coeff}
     actor_rollout_ref.actor.fsdp_config.param_offload=False
     actor_rollout_ref.actor.fsdp_config.optimizer_offload=False
@@ -223,7 +240,29 @@ REF=(
     actor_rollout_ref.ref.fsdp_config.param_offload=True
 )
 
+CRITIC=(
+    critic.strategy=${fsdp_strategy}
+    critic.model.path="$CRITIC_MODEL_PATH"
+    critic.model.use_remove_padding=True
+    critic.model.enable_gradient_checkpointing=True
+    critic.optim.lr=${critic_lr}
+    critic.optim.lr_warmup_steps_ratio=${lr_warmup_ratio}
+    critic.optim.lr_scheduler_type=${lr_scheduler_type}
+    critic.optim.weight_decay=${weight_decay}
+    critic.optim.clip_grad=${critic_clip_grad}
+    critic.cliprange_value=${cliprange_value}
+    critic.ppo_micro_batch_size_per_gpu=${ppo_micro_batch_size_per_gpu}
+    critic.use_dynamic_bsz=${use_dynamic_bsz}
+    critic.ppo_max_token_len_per_gpu=${max_token_len_per_gpu}
+    +critic.ppo_infer_max_token_len_per_gpu=${infer_token_len_per_gpu}
+    critic.ulysses_sequence_parallel_size=${sp_size}
+    critic.fsdp.ulysses_sequence_parallel_size=${sp_size}
+    critic.fsdp.param_offload=${critic_offload}
+    critic.fsdp.optimizer_offload=${critic_offload}
+)
+
 TRAINER=(
+    trainer.critic_warmup=${critic_warmup}
     trainer.logger='["console","tensorboard"]'
     trainer.project_name=${project_name}
     trainer.experiment_name=${experiment_name}
@@ -237,6 +276,7 @@ TRAINER=(
     trainer.default_local_dir=${ckpt_dir}/${experiment_name}
     trainer.resume_mode=${resume_mode}
     trainer.max_actor_ckpt_to_keep=3
+    trainer.max_critic_ckpt_to_keep=3
     trainer.validation_data_dir=log_validation/${experiment_name}
     trainer.rollout_data_dir=log_rollout/${experiment_name}
 )
@@ -253,5 +293,6 @@ python3 -m verl.trainer.main_ppo \
     "${ACTOR[@]}" \
     "${ROLLOUT[@]}" \
     "${REF[@]}" \
+    "${CRITIC[@]}" \
     "${TRAINER[@]}" \
     "$@"
