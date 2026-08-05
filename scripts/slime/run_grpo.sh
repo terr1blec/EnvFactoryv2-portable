@@ -15,6 +15,7 @@ pkill -9 python || true
 
 export PYTHONUNBUFFERED=1
 export HF_HUB_OFFLINE=1
+export PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True
 unset ROCR_VISIBLE_DEVICES HIP_VISIBLE_DEVICES
 unset http_proxy https_proxy HTTP_PROXY HTTPS_PROXY
 
@@ -31,7 +32,7 @@ MEGATRON_LM_DIR=/data/user/mxubh/slime_build/Megatron-LM
 MODEL_SIZE=4B          # 0.8B, 4B, 9B or 27B (see slime/scripts/models/)
 MODEL_PATH=/data/user/mxubh/models/Qwen3.5/Qwen3.5-${MODEL_SIZE}
 project_name=ToolAgent3.5-${MODEL_SIZE}
-experiment_name=${project_name}-grpo-exp1
+experiment_name=${project_name}-grpo-exp3
 ckpt_dir=/data/user/mxubh/ToolAgent/slime_checkpoints
 
 NNODES=1
@@ -44,24 +45,26 @@ val_files="$PROJECT_DIR/data/rl/toolagent_slime_val.jsonl"
 custom_config="$PROJECT_DIR/configs/slime/slime_config.yaml"
 
 # bsz
-rollout_batch_size=32
+rollout_batch_size=64
 n_samples_per_prompt=8
-global_batch_size=$((rollout_batch_size * n_samples_per_prompt))
+global_batch_size=256
+over_sampling_batch_size=80
 
 # tp & cp size | context & response length
 OFFLOAD_OPTIMIZER=0
 case ${MODEL_SIZE} in
     0.8B) TP_SIZE=1; CP_SIZE=1; MAX_TOKENS_PER_GPU=32768; ROLLOUT_GPUS_PER_ENGINE=1; MEM_FRACTION=0.85 ;;
-    4B)   TP_SIZE=2; CP_SIZE=2; MAX_TOKENS_PER_GPU=24576; ROLLOUT_GPUS_PER_ENGINE=1; MEM_FRACTION=0.75 ;;
+    4B)   TP_SIZE=2; CP_SIZE=2; MAX_TOKENS_PER_GPU=20480; ROLLOUT_GPUS_PER_ENGINE=1; MEM_FRACTION=0.75 ;;
     9B)   TP_SIZE=4; CP_SIZE=2; MAX_TOKENS_PER_GPU=16384; ROLLOUT_GPUS_PER_ENGINE=2; MEM_FRACTION=0.60 ;;
     27B)  TP_SIZE=8; CP_SIZE=1; MAX_TOKENS_PER_GPU=24576; ROLLOUT_GPUS_PER_ENGINE=4; MEM_FRACTION=0.60; OFFLOAD_OPTIMIZER=1 ;;
     *) echo "Unknown MODEL_SIZE: ${MODEL_SIZE}" >&2; exit 1 ;;
 esac
-max_context_length=$((CP_SIZE * MAX_TOKENS_PER_GPU))
-max_response_length=16384
+
+max_context_length=40960
+max_response_length=12288
 
 # training
-actor_lr=5e-6
+actor_lr=1e-5
 weight_decay=0.01
 clip_grad=1.0
 kl_loss_coef=0.01
@@ -77,8 +80,8 @@ val_temperature=0.7
 val_top_p=0.95
 val_n=4
 
-num_epoch=1
-save_interval=40
+num_epoch=3
+save_interval=20
 eval_interval=5
 
 # debug
@@ -88,6 +91,11 @@ debug_rollout_data_path="$PROJECT_DIR/log_rollout/${experiment_name}/rollout_dat
 
 if [ ! -f "${SLIME_DIR}/train.py" ]; then
     echo "slime submodule missing at ${SLIME_DIR}. Run: git submodule update --init --recursive" >&2
+    exit 1
+fi
+
+if [ "${max_context_length}" -gt $((CP_SIZE * MAX_TOKENS_PER_GPU)) ]; then
+    echo "max_context_length ${max_context_length} exceeds CP_SIZE * MAX_TOKENS_PER_GPU = $((CP_SIZE * MAX_TOKENS_PER_GPU))" >&2
     exit 1
 fi
 
@@ -133,6 +141,7 @@ ROLLOUT_ARGS=(
    --balance-data
    --router-policy consistent_hashing
    --dynamic-sampling-filter-path slime.rollout.filter_hub.dynamic_sampling_filters.check_reward_nonzero_std
+   --over-sampling-batch-size ${over_sampling_batch_size}
 )
 
 EVAL_ARGS=(
@@ -240,6 +249,7 @@ RUNTIME_ENV_JSON=$(cat <<EOF_JSON
     "NCCL_NVLS_ENABLE": "${HAS_NVLINK}",
     "HF_HUB_OFFLINE": "1",
     "PYTHONUNBUFFERED": "1",
+    "PYTORCH_CUDA_ALLOC_CONF": "expandable_segments:True",
     "TENSORBOARD_DIR": "${TENSORBOARD_DIR}",
     "LOGGING_LEVEL": "INFO"
   }

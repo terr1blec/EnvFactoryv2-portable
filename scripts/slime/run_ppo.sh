@@ -15,6 +15,7 @@ pkill -9 python || true
 
 export PYTHONUNBUFFERED=1
 export HF_HUB_OFFLINE=1
+export PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True
 unset ROCR_VISIBLE_DEVICES HIP_VISIBLE_DEVICES
 unset http_proxy https_proxy HTTP_PROXY HTTPS_PROXY
 
@@ -32,7 +33,7 @@ MODEL_SIZE=4B          # 0.8B, 4B, 9B or 27B (see slime/scripts/models/)
 MODEL_PATH=/data/user/mxubh/models/Qwen3.5/Qwen3.5-${MODEL_SIZE}
 project_name=ToolAgent3.5-${MODEL_SIZE}
 experiment_name=${project_name}-slime-ppo-exp1
-ckpt_dir=/data/user/mxubh/ToolAgent/checkpoints_slime
+ckpt_dir=/data/user/mxubh/ToolAgent/slime_checkpoints
 
 NNODES=1
 NGPUS_PER_NODE=8
@@ -46,24 +47,23 @@ custom_config="$PROJECT_DIR/configs/slime/slime_config.yaml"
 # Split actor/critic LRs: slime builds the critic args by deepcopy, so it would inherit --lr.
 megatron_config="$PROJECT_DIR/configs/slime/megatron_roles.yaml"
 
-# Budget for the WHOLE trajectory; generate() clamps each turn to what is left.
-max_response_length=16384
-
 # bsz
-rollout_batch_size=32
+rollout_batch_size=128
 n_samples_per_prompt=1
-global_batch_size=$((rollout_batch_size * n_samples_per_prompt))
+global_batch_size=64
 
 # tp & cp size | context & response length
 OFFLOAD_OPTIMIZER=0
 case ${MODEL_SIZE} in
-    0.8B) TP_SIZE=1; CP_SIZE=1; MAX_TOKENS_PER_GPU=24576; ROLLOUT_GPUS_PER_ENGINE=1; MEM_FRACTION=0.80 ;;
-    4B)   TP_SIZE=2; CP_SIZE=2; MAX_TOKENS_PER_GPU=12288; ROLLOUT_GPUS_PER_ENGINE=1; MEM_FRACTION=0.70 ;;
-    9B)   TP_SIZE=4; CP_SIZE=2; MAX_TOKENS_PER_GPU=12288; ROLLOUT_GPUS_PER_ENGINE=2; MEM_FRACTION=0.55 ;;
-    27B)  TP_SIZE=8; CP_SIZE=1; MAX_TOKENS_PER_GPU=24576; ROLLOUT_GPUS_PER_ENGINE=4; MEM_FRACTION=0.55; OFFLOAD_OPTIMIZER=1 ;;
+    0.8B) TP_SIZE=1; CP_SIZE=2; MAX_TOKENS_PER_GPU=24576; ROLLOUT_GPUS_PER_ENGINE=1; MEM_FRACTION=0.80 ;;
+    4B)   TP_SIZE=2; CP_SIZE=2; MAX_TOKENS_PER_GPU=20480; ROLLOUT_GPUS_PER_ENGINE=1; MEM_FRACTION=0.70 ;;
+    9B)   TP_SIZE=4; CP_SIZE=2; MAX_TOKENS_PER_GPU=20480; ROLLOUT_GPUS_PER_ENGINE=2; MEM_FRACTION=0.55 ;;
+    27B)  TP_SIZE=8; CP_SIZE=2; MAX_TOKENS_PER_GPU=24576; ROLLOUT_GPUS_PER_ENGINE=4; MEM_FRACTION=0.55; OFFLOAD_OPTIMIZER=1 ;;
     *) echo "Unknown MODEL_SIZE: ${MODEL_SIZE}" >&2; exit 1 ;;
 esac
-max_context_length=$((CP_SIZE * MAX_TOKENS_PER_GPU))
+
+max_context_length=40960
+max_response_length=12288
 
 # training
 actor_lr=2e-6
@@ -89,13 +89,21 @@ val_temperature=0.7
 val_top_p=0.95
 val_n=4
 
-num_epoch=10
+num_epoch=3
 save_interval=20
 eval_interval=5
+
+# debug
+debug_rollout_data_path="$PROJECT_DIR/log_rollout/${experiment_name}/rollout_data/{rollout_id}.pt"
 ########################### end user-adjustable ###########################
 
 if [ ! -f "${SLIME_DIR}/train.py" ]; then
     echo "slime submodule missing at ${SLIME_DIR}. Run: git submodule update --init --recursive" >&2
+    exit 1
+fi
+
+if [ "${max_context_length}" -gt $((CP_SIZE * MAX_TOKENS_PER_GPU)) ]; then
+    echo "max_context_length ${max_context_length} exceeds CP_SIZE * MAX_TOKENS_PER_GPU = $((CP_SIZE * MAX_TOKENS_PER_GPU))" >&2
     exit 1
 fi
 
@@ -107,6 +115,13 @@ if [ "$NVLINK_COUNT" -gt 0 ]; then HAS_NVLINK=1; else HAS_NVLINK=0; fi
 echo "HAS_NVLINK: $HAS_NVLINK (detected $NVLINK_COUNT NVLink references)"
 
 source "${SLIME_DIR}/scripts/models/qwen3.5-${MODEL_SIZE}.sh"
+
+DUMP_ARGS=()
+if [ -n "${debug_rollout_data_path}" ]; then
+   DUMP_ARGS=(
+      --save-debug-rollout-data "${debug_rollout_data_path}"
+   )
+fi
 
 CKPT_ARGS=(
    --hf-checkpoint "${MODEL_PATH}"
@@ -219,6 +234,7 @@ CUSTOM_ARGS=(
    --custom-config-path "${custom_config}"
    --custom-generate-function-path src.rollout.slime.generate.generate
    --custom-rm-path src.rollout.slime.reward.reward
+   --custom-reward-post-process-path src.rollout.slime.reward_post_process.post_process_rewards
    --reward-key score
 )
 
@@ -239,6 +255,7 @@ RUNTIME_ENV_JSON=$(cat <<EOF_JSON
     "NCCL_NVLS_ENABLE": "${HAS_NVLINK}",
     "HF_HUB_OFFLINE": "1",
     "PYTHONUNBUFFERED": "1",
+    "PYTORCH_CUDA_ALLOC_CONF": "expandable_segments:True",
     "TENSORBOARD_DIR": "${TENSORBOARD_DIR}",
     "LOGGING_LEVEL": "INFO"
   }
@@ -264,4 +281,5 @@ ray job submit --address="http://127.0.0.1:8265" \
    "${MISC_ARGS[@]}" \
    "${TENSORBOARD_ARGS[@]}" \
    "${CUSTOM_ARGS[@]}" \
+   "${DUMP_ARGS[@]}" \
    "$@"

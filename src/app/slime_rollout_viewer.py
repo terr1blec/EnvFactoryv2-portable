@@ -469,16 +469,22 @@ STATS_COLUMNS = [
      'tip': 'The mean raw reward, before group normalization. It includes the success bonus and has the length/format penalty already subtracted, and is clamped at zero.'},
     {'key': 'std_score', 'label': 'Score std', 'fmt': 'avg',
      'tip': 'The spread of raw rewards across all samples in scope. Not what GRPO uses — the advantage comes from the spread within each group, reported separately.'},
+    {'key': 'avg_penalty', 'label': 'Avg penalty', 'fmt': 'avg',
+     'tip': 'The mean penalty subtracted before the score was clamped: 0.05 per surplus tool call beyond the gold count (past a tolerance of 2) and 0.05 per malformed call, each capped at 0.5. It is a positive magnitude that was taken away, so rising here means scores are being eaten by verbosity or bad syntax rather than by the task.'},
+    {'key': 'penalized_pct', 'label': 'Penalized %', 'fmt': 'pct',
+     'tip': 'The share of trajectories carrying any penalty at all. Read it beside the average: a small mean spread over many samples is ordinary overshoot, while the same mean concentrated in a few is a handful of runaway episodes.'},
     {'key': 'success_pct', 'label': 'Success %', 'fmt': 'pct',
      'tip': 'The share of trajectories the grade function marked successful: every constraint held and every subgoal, core and secondary, passed.'},
     {'key': 'zero_pct', 'label': 'Zero %', 'fmt': 'pct',
      'tip': 'The share scoring exactly zero. A zero conflates three cases — a violated constraint, no subgoal passed, or the grader itself erroring — so it is a rate to watch, not a diagnosis.'},
-    {'key': 'degenerate_pct', 'label': 'Flat groups %', 'fmt': 'pct',
-     'tip': 'The share of prompt groups whose samples all scored the same. These carry zero advantage and are dropped by the dynamic-sampling filter; at 100% a step teaches nothing.'},
     {'key': 'group_std', 'label': 'Group std', 'fmt': 'avg',
      'tip': 'The mean within-group spread of scores. This is the signal GRPO actually learns from, so it matters more than the overall std beside it.'},
     {'key': 'removed_pct', 'label': 'Removed %', 'fmt': 'pct',
      'tip': 'The share marked remove_sample — rollouts that failed outright and are masked out of the loss.'},
+    {'key': 'truncated_pct', 'label': 'Truncated %', 'fmt': 'pct',
+     'tip': 'The share that ran out of budget mid-episode, hitting --rollout-max-response-len or --rollout-max-context-len. The trace is cut wherever it stood, so its reward grades an unfinished task and reads low for a reason the policy cannot fix by acting better.'},
+    {'key': 'aborted_pct', 'label': 'Aborted %', 'fmt': 'pct',
+     'tip': 'The share stopped from outside rather than by the model: generation was cancelled before the trajectory finished, which happens when the rollout batch is already full or the engine is reclaimed for a weight update. Their rewards say nothing about the policy.'},
     {'key': 'avg_turns', 'label': 'Avg turns', 'fmt': 'avg',
      'tip': 'The mean number of assistant turns per trajectory.'},
     {'key': 'avg_calls', 'label': 'Avg calls', 'fmt': 'avg',
@@ -502,6 +508,7 @@ def aggregate_samples(summaries):
     Consumes summaries lazily, so one function serves a page, a rollout and a run.
     """
     scores, lengths, trainable, prompts, groups = [], [], [], [], {}
+    penalties = []
     totals = Counter()
     n = warnings = 0
 
@@ -511,10 +518,13 @@ def aggregate_samples(summaries):
         lengths.append(summary['response_length'])
         trainable.append(summary['trainable_tokens'])
         prompts.append(summary['prompt_length'])
+        penalties.append(summary.get('penalty', 0.0) or 0.0)
         groups.setdefault(summary['group'], []).append(summary['score'])
         totals['success'] += 1 if summary['success'] else 0
         totals['zero'] += 1 if summary['score'] <= 0 else 0
         totals['removed'] += summary['removed']
+        totals['truncated'] += 1 if summary['status'] == 'truncated' else 0
+        totals['aborted'] += 1 if summary['status'] == 'aborted' else 0
         totals['turns'] += summary['num_turns']
         totals['calls'] += summary['num_tool_calls']
         totals['parse_fail'] += 1 if summary['num_parse_failures'] else 0
@@ -532,9 +542,13 @@ def aggregate_samples(summaries):
         'std_score': statistics.pstdev(scores) if n > 1 else 0.0,
         'min_score': min(scores),
         'max_score': max(scores),
+        'avg_penalty': statistics.fmean(penalties),
+        'penalized_pct': 100.0 * sum(1 for p in penalties if p) / n,
         'success_pct': 100.0 * totals['success'] / n,
         'zero_pct': 100.0 * totals['zero'] / n,
         'removed_pct': 100.0 * totals['removed'] / n,
+        'truncated_pct': 100.0 * totals['truncated'] / n,
+        'aborted_pct': 100.0 * totals['aborted'] / n,
         'degenerate_pct': 100.0 * degenerate / len(groups) if groups else 0.0,
         'group_std': statistics.fmean(group_stds) if group_stds else 0.0,
         'avg_turns': totals['turns'] / n,

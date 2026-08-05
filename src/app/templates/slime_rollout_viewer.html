@@ -190,7 +190,7 @@
         .usage-table td.stats-error { color: #dc2626; font-weight: 400; }
 
         /* ---------- Charts ---------- */
-        .charts { display: grid; grid-template-columns: 2fr 1fr; gap: 18px; margin-top: 18px; }
+        .charts { display: grid; grid-template-columns: 3fr 2fr; gap: 18px; margin-top: 18px; }
         .chart-box {
             border: 1px solid var(--border); border-radius: 12px;
             background: var(--surface-alt); padding: 14px 16px; min-width: 0;
@@ -219,11 +219,15 @@
         .chart-area { fill: var(--primary-soft); }
         .chart-dot { fill: var(--primary); cursor: pointer; }
         .chart-dot:hover { r: 5; }
-        .chart-bar { fill: var(--primary); opacity: 0.75; }
-        .chart-bar:hover { opacity: 1; }
-        .chart-bar.zero { fill: #dc2626; }
-        .chart-bar.full { fill: #16a34a; }
         .chart-current { stroke: #7c3aed; stroke-width: 2; stroke-dasharray: 4 3; }
+        /* Histogram: the bar carries its own gradient, so no fill rule here. */
+        .hist-bar { opacity: 0.92; transition: opacity 0.15s; }
+        .hist-bar:hover { opacity: 1; }
+        .hist-stub { fill: var(--border); }
+        .hist-base { stroke: var(--border); stroke-width: 1.5; }
+        .hist-count { fill: var(--muted); font-size: 9px; font-weight: 700; font-family: 'SFMono-Regular', monospace; }
+        .hist-mean { stroke: #7c3aed; stroke-width: 1.5; stroke-dasharray: 3 3; }
+        .hist-mean-tag { fill: #7c3aed; font-size: 9px; font-weight: 700; font-family: 'SFMono-Regular', monospace; }
 
         /* ---------- Row cards ---------- */
         .log-card {
@@ -956,31 +960,51 @@
         // Hand-rolled SVG: no charting dependency, a few dozen points at most.
         const TREND_METRICS = [
             {key: 'avg_score', label: 'Score', fmt: v => v.toFixed(3)},
-            {key: 'success_pct', label: 'Success %', fmt: v => v.toFixed(1) + '%'},
-            {key: 'degenerate_pct', label: 'Flat groups %', fmt: v => v.toFixed(1) + '%'},
+            {key: 'avg_penalty', label: 'Penalty', fmt: v => v.toFixed(3)},
+            {key: 'success_pct', label: 'Success', fmt: v => v.toFixed(1) + '%'},
+            {key: 'zero_pct', label: 'Zero', fmt: v => v.toFixed(1) + '%'},
+            {key: 'degenerate_pct', label: 'Flat groups', fmt: v => v.toFixed(1) + '%'},
+            {key: 'truncated_pct', label: 'Truncated', fmt: v => v.toFixed(1) + '%'},
+            {key: 'aborted_pct', label: 'Aborted', fmt: v => v.toFixed(1) + '%'},
             {key: 'group_std', label: 'Group std', fmt: v => v.toFixed(3)},
             {key: 'avg_prompt', label: 'Input', fmt: v => Math.round(v).toLocaleString()},
             {key: 'avg_response', label: 'Response', fmt: v => Math.round(v).toLocaleString()},
+            {key: 'avg_turns', label: 'Turns', fmt: v => v.toFixed(2)},
             {key: 'avg_calls', label: 'Calls', fmt: v => v.toFixed(2)},
         ];
         let TREND_SERIES = [];
         let TREND_METRIC = 'avg_score';
 
-        const W = 640, H = 190, PAD_L = 46, PAD_R = 10, PAD_T = 12, PAD_B = 26;
+        // Both charts share a height, so each viewBox is as wide as its grid column:
+        // the SVGs scale to 100% width, and equal aspect ratios would not.
+        const W = 640, W_HIST = 430, H = 190, PAD_L = 46, PAD_R = 10, PAD_T = 12, PAD_B = 26;
 
-        function svgWrap(inner) {
-            return `<svg viewBox="0 0 ${W} ${H}">${inner}</svg>`;
+        function svgWrap(inner, width = W) {
+            return `<svg viewBox="0 0 ${width} ${H}">${inner}</svg>`;
         }
 
-        function axes(min, max, ticks, fmt) {
+        function axes(min, max, ticks, fmt, width = W) {
             let out = '';
             for (let i = 0; i <= ticks; i++) {
                 const value = min + (max - min) * i / ticks;
                 const y = H - PAD_B - (H - PAD_T - PAD_B) * i / ticks;
-                out += `<line class="chart-grid" x1="${PAD_L}" y1="${y}" x2="${W - PAD_R}" y2="${y}"></line>`
+                out += `<line class="chart-grid" x1="${PAD_L}" y1="${y}" x2="${width - PAD_R}" y2="${y}"></line>`
                     + `<text class="chart-axis" x="${PAD_L - 6}" y="${y + 3}" text-anchor="end">${fmt(value)}</text>`;
             }
             return out;
+        }
+
+        // A run whose scores sit between 60 and 90 is a flat line against a 0-100
+        // axis, so the trend zooms to the data with a margin instead of anchoring
+        // at zero. Non-negative metrics keep their floor; percentages their ceiling.
+        function trendDomain(values, metric) {
+            const lo = Math.min(...values), hi = Math.max(...values);
+            const margin = (hi - lo) * 0.12 || Math.abs(hi) * 0.05 || 1;
+            const isPct = metric.key.endsWith('_pct');
+            return {
+                min: Math.max(0, lo - margin),
+                max: isPct ? Math.min(100, hi + margin) : hi + margin,
+            };
         }
 
         function renderTrend() {
@@ -992,7 +1016,7 @@
             }
             const metric = TREND_METRICS.find(m => m.key === TREND_METRIC) || TREND_METRICS[0];
             const values = TREND_SERIES.map(p => p[metric.key] || 0);
-            const max = Math.max(...values), min = Math.min(0, Math.min(...values));
+            const {min, max} = trendDomain(values, metric);
             const span = (max - min) || 1;
             const n = values.length;
             const x = i => PAD_L + (W - PAD_L - PAD_R) * (n === 1 ? 0.5 : i / (n - 1));
@@ -1040,6 +1064,22 @@
             window.location.href = url.toString();
         }
 
+        // Bars are rounded at the top only; a rect's rx would round the baseline too.
+        function barPath(x, y, w, h, r) {
+            r = Math.min(r, w / 2, h);
+            return `M${x},${y + h} L${x},${y + r} Q${x},${y} ${x + r},${y}`
+                + ` L${x + w - r},${y} Q${x + w},${y} ${x + w},${y + r} L${x + w},${y + h} Z`;
+        }
+
+        // Red at the zero bin, green at full marks, indigo for the partial credit between.
+        const HIST_GRADIENTS = '<defs>' + ['histZero:#f87171:#dc2626', 'histMid:#818cf8:#4f46e5',
+                                           'histFull:#4ade80:#16a34a'].map(spec => {
+            const [id, from, to] = spec.split(':');
+            return `<linearGradient id="${id}" x1="0" y1="0" x2="0" y2="1">`
+                + `<stop offset="0%" stop-color="${from}"></stop>`
+                + `<stop offset="100%" stop-color="${to}"></stop></linearGradient>`;
+        }).join('') + '</defs>';
+
         // The shape behind the mean: a learning run moves mass off the zero bar.
         function renderScoreHistogram() {
             const host = document.getElementById('score-chart');
@@ -1056,19 +1096,42 @@
                 counts[bin] += 1;
             });
             const max = Math.max(...counts) || 1;
-            const width = (W - PAD_L - PAD_R) / BINS;
+            const width = (W_HIST - PAD_L - PAD_R) / BINS;
+            const floor = H - PAD_B, ceiling = H - PAD_T - PAD_B;
+
             const bars = counts.map((c, i) => {
-                const h = (H - PAD_T - PAD_B) * c / max;
-                const cls = i === 0 ? 'chart-bar zero' : (i === BINS - 1 ? 'chart-bar full' : 'chart-bar');
+                const x = PAD_L + i * width + 1.5, w = width - 3;
                 const lo = (top * i / BINS).toFixed(2), hi = (top * (i + 1) / BINS).toFixed(2);
-                return `<rect class="${cls}" x="${PAD_L + i * width + 1}" y="${H - PAD_B - h}"`
-                    + ` width="${width - 2}" height="${h}">`
-                    + `<title>${c} sample${c === 1 ? '' : 's'} scoring ${lo}–${hi}</title></rect>`;
+                const tip = `<title>${c} sample${c === 1 ? '' : 's'} scoring ${lo}–${hi}</title>`;
+                // An empty bin still gets a sliver, so the run of bins reads as one axis.
+                if (!c) {
+                    return `<rect class="hist-stub" x="${x}" y="${floor - 2}" width="${w}" height="2"`
+                        + ` rx="1">${tip}</rect>`;
+                }
+                const h = Math.max(3, ceiling * c / max);
+                const fill = i === 0 ? 'histZero' : (i === BINS - 1 ? 'histFull' : 'histMid');
+                const label = `<text class="hist-count" x="${x + w / 2}"`
+                    + ` y="${Math.max(PAD_T + 7, floor - h - 4)}" text-anchor="middle">${c}</text>`;
+                return `<path class="hist-bar" fill="url(#${fill})"`
+                    + ` d="${barPath(x, floor - h, w, h, 3)}">${tip}</path>` + label;
             }).join('');
+
+            // Where the mean sits in the distribution — the number the stats table reports.
+            const mean = SCORES.reduce((a, b) => a + b, 0) / SCORES.length;
+            const mx = PAD_L + (W_HIST - PAD_L - PAD_R) * Math.min(1, Math.max(0, mean / top));
+            const flip = mx > W_HIST - PAD_R - 34;
+            const meanMark = `<line class="hist-mean" x1="${mx}" y1="${PAD_T - 2}" x2="${mx}" y2="${floor}"></line>`
+                + `<text class="hist-mean-tag" x="${mx + (flip ? -4 : 4)}" y="${PAD_T + 5}"`
+                + ` text-anchor="${flip ? 'end' : 'start'}">mean ${mean.toFixed(2)}</text>`;
+
             const labels = [0, BINS / 2, BINS].map(i =>
                 `<text class="chart-axis" x="${PAD_L + i * width}" y="${H - 8}" text-anchor="middle">`
                 + `${(top * i / BINS).toFixed(1)}</text>`).join('');
-            host.innerHTML = svgWrap(axes(0, max, 4, v => Math.round(v)) + bars + labels);
+            const baseline = `<line class="hist-base" x1="${PAD_L}" y1="${floor}" x2="${W_HIST - PAD_R}" y2="${floor}"></line>`;
+
+            host.innerHTML = svgWrap(
+                HIST_GRADIENTS + axes(0, max, Math.min(4, max), v => Math.round(v), W_HIST)
+                + baseline + bars + meanMark + labels, W_HIST);
         }
 
         // The run row and trend fill in once the whole-run pass lands.
