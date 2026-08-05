@@ -15,7 +15,6 @@ pkill -9 python || true
 
 export PYTHONUNBUFFERED=1
 export HF_HUB_OFFLINE=1
-export PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True
 unset ROCR_VISIBLE_DEVICES HIP_VISIBLE_DEVICES
 unset http_proxy https_proxy HTTP_PROXY HTTPS_PROXY
 
@@ -61,7 +60,7 @@ case ${MODEL_SIZE} in
 esac
 
 max_context_length=40960
-max_response_length=12288
+max_response_length=16384
 
 # training
 actor_lr=1e-5
@@ -249,7 +248,6 @@ RUNTIME_ENV_JSON=$(cat <<EOF_JSON
     "NCCL_NVLS_ENABLE": "${HAS_NVLINK}",
     "HF_HUB_OFFLINE": "1",
     "PYTHONUNBUFFERED": "1",
-    "PYTORCH_CUDA_ALLOC_CONF": "expandable_segments:True",
     "TENSORBOARD_DIR": "${TENSORBOARD_DIR}",
     "LOGGING_LEVEL": "INFO"
   }

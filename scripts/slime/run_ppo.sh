@@ -15,7 +15,6 @@ pkill -9 python || true
 
 export PYTHONUNBUFFERED=1
 export HF_HUB_OFFLINE=1
-export PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True
 unset ROCR_VISIBLE_DEVICES HIP_VISIBLE_DEVICES
 unset http_proxy https_proxy HTTP_PROXY HTTPS_PROXY
 
@@ -32,7 +31,7 @@ MEGATRON_LM_DIR=/data/user/mxubh/slime_build/Megatron-LM
 MODEL_SIZE=4B          # 0.8B, 4B, 9B or 27B (see slime/scripts/models/)
 MODEL_PATH=/data/user/mxubh/models/Qwen3.5/Qwen3.5-${MODEL_SIZE}
 project_name=ToolAgent3.5-${MODEL_SIZE}
-experiment_name=${project_name}-slime-ppo-exp1
+experiment_name=${project_name}-slime-ppo-exp3
 ckpt_dir=/data/user/mxubh/ToolAgent/slime_checkpoints
 
 NNODES=1
@@ -63,7 +62,7 @@ case ${MODEL_SIZE} in
 esac
 
 max_context_length=40960
-max_response_length=12288
+max_response_length=16384
 
 # training
 actor_lr=2e-6
@@ -255,7 +254,6 @@ RUNTIME_ENV_JSON=$(cat <<EOF_JSON
     "NCCL_NVLS_ENABLE": "${HAS_NVLINK}",
     "HF_HUB_OFFLINE": "1",
     "PYTHONUNBUFFERED": "1",
-    "PYTORCH_CUDA_ALLOC_CONF": "expandable_segments:True",
     "TENSORBOARD_DIR": "${TENSORBOARD_DIR}",
     "LOGGING_LEVEL": "INFO"
   }
