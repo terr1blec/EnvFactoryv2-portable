@@ -534,7 +534,6 @@ def aggregate_samples(summaries):
     if not n:
         return {}
     group_stds = [statistics.pstdev(v) if len(v) > 1 else 0.0 for v in groups.values()]
-    degenerate = sum(1 for v in groups.values() if len(set(v)) <= 1)
     return {
         'n_samples': n,
         'n_groups': len(groups),
@@ -549,7 +548,6 @@ def aggregate_samples(summaries):
         'removed_pct': 100.0 * totals['removed'] / n,
         'truncated_pct': 100.0 * totals['truncated'] / n,
         'aborted_pct': 100.0 * totals['aborted'] / n,
-        'degenerate_pct': 100.0 * degenerate / len(groups) if groups else 0.0,
         'group_std': statistics.fmean(group_stds) if group_stds else 0.0,
         'avg_turns': totals['turns'] / n,
         'avg_calls': totals['calls'] / n,
