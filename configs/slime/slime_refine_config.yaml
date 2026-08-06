@@ -1,0 +1,26 @@
+# slime | ToolAgent | GRPO + batch-echo self-refine | Qwen3.5
+# Same as slime_config.yaml except the refine block turns the batch echo on.
+
+# tool
+environment_config_path: configs/environment_config_v1.json
+tool_format: qwen3_coder
+max_interaction_turns: 32
+max_tool_response_length: 1024
+truncate_side: middle   # left | right | middle
+stop_on_tool_call_end: true
+stop_on_malformed_tool_calls: true
+tool_manager_in_thread: true
+tool_max_workers: 64
+save_messages: true # required by enable_refine (and for `--save-debug-rollout-data`)
+
+# reward
+reward_data_source: tool_agent
+reward_trace_weight: 0.5
+reward_state_weight: 0.5
+reward_success_bonus: 0.3
+
+# self-refine rollout
+enable_refine: true
+refine_ratio: 0.5                   # P(a trained group is echoed); deterministic per group_index
+refine_saturation_reward: 1.3       # reward ceiling (trace 0.5 + state 0.5 + bonus 0.3): skip echoing groups where every sibling is perfect
+refine_max_reference_chars: 16000   # ~4k tokens; total cap on the reference turns (observations already trimmed to max_tool_response_length)

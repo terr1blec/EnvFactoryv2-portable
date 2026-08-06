@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import copy
 import functools
 import json
 import logging
@@ -17,6 +18,7 @@ from slime.utils.http_utils import post
 from slime.utils.trace_utils import build_sglang_meta_trace_attrs, trace_span
 from slime.utils.types import Sample
 
+from src.rollout.slime.refine import build_refine_messages, copy_similarity
 from src.tools.tool_manager import get_tool_manager
 from src.tools.tool_parser import get_tool_parser
 from src.utils.parser import to_JSON
@@ -214,13 +216,72 @@ def call_tools(
 async def generate(args, sample: Sample, sampling_params: dict, evaluation: bool = False) -> Sample:
     """Run one multi-turn tool-agent rollout and return the trainable sample."""
     try:
-        return await _generate(args, sample, sampling_params, evaluation)
+        # Eval samples are never echoed, so eval is always plain: it measures the deployed skill.
+        if not _cfg(args, "enable_refine", False) or evaluation:
+            return await _generate(args, sample, sampling_params, evaluation)
+        return await refine(args, sample, sampling_params, evaluation)
     except AssertionError:
         # Misconfiguration hits every sample so we fail loudly.
         raise
     except Exception as e:
         logger.exception(f"⚠️ Unexpected error in tool-agent rollout for sample {sample.index}: {e}.")
         return _mark_failed(sample, f"{type(e).__name__}: {e}")
+
+
+async def refine(args, sample: Sample, sampling_params: dict, evaluation: bool) -> Sample:
+    """Batch-by-batch refine: the log hook requeues the just-trained batch as "echo" copies whose
+    metadata already embeds the sanitized previous attempt; everything else runs plain.
+
+    Fresh dataset prompts have no ``refine_reference`` and run plain, filling the next echo. The
+    echo copies are drained from the data-source buffer at the next rollout step, so a reference
+    is exactly one optimizer step stale.
+    """
+    metadata = to_JSON(sample.metadata, force_return_dict=True)
+    sample.metadata = metadata
+    # Consume the reference: the switched prompt carries it from here on.
+    reference = metadata.pop("refine_reference", None)
+    if not isinstance(reference, dict) or not reference.get("messages"):
+        return await _run_generate(args, sample, sampling_params, evaluation)
+    return await _run_refine(args, sample, sampling_params, evaluation, reference["messages"], reference.get("score"))
+
+
+async def _run_generate(args, sample: Sample, sampling_params: dict, evaluation: bool) -> Sample:
+    """Plain rollout, stamped so the log hook can tell it apart from refine."""
+    result = await _generate(args, sample, sampling_params, evaluation)
+    if isinstance(result.metadata, dict):
+        result.metadata["refine_stats"] = {"is_refine": 0}
+    return result
+
+
+async def _run_refine(
+    args, sample: Sample, sampling_params: dict, evaluation: bool, reference_messages: list[dict], reference_score,
+) -> Sample:
+    """Switch the prompt to include the reference attempt, then generate like any other sample.
+
+    Prompt handling is identical to a plain rollout: if the switched prompt exceeds the context
+    budget, ``_generate`` marks the sample failed, exactly as it would for an oversized fresh
+    prompt.
+    """
+    messages = to_JSON(sample.prompt)
+    messages = list(messages) if isinstance(messages, list) else [{"role": "user", "content": sample.prompt}]
+    sample.prompt = build_refine_messages(messages, reference_messages)
+    metadata = to_JSON(sample.metadata, force_return_dict=True)
+    # The whole group shares this prompt prefix; route it to one engine so it is cached once.
+    metadata["routing_key"] = f"refine-{sample.group_index}"
+    sample.metadata = metadata
+
+    result = await _generate(args, sample, sampling_params, evaluation)
+    metadata = result.metadata if isinstance(result.metadata, dict) else {}
+    if isinstance(reference_score, (int, float)):
+        metadata["pass1"] = {"score": float(reference_score)}
+    reference_text = "\n".join(m.get("content") or "" for m in reference_messages if m.get("role") == "assistant")
+    tool_parser = get_tool_parser(_cfg(args, "tool_format", DEFAULT_TOOL_FORMAT))
+    metadata["refine_stats"] = {
+        "is_refine": 1,
+        "reference_turns": len(reference_messages),
+        "copy_similarity": copy_similarity(result.response, reference_text, tool_parser),
+    }
+    return result
 
 
 async def _generate(args, sample: Sample, sampling_params: dict, evaluation: bool) -> Sample:
@@ -244,7 +305,9 @@ async def _generate(args, sample: Sample, sampling_params: dict, evaluation: boo
     environment_config_path = _cfg(args, "environment_config_path") or metadata.get("environment_config_path")
     assert environment_config_path, "❌ The `environment_config_path` must be set for tool-agent rollout."
 
-    initial_state = to_JSON(metadata.get("initial_state"), force_return_dict=True)
+    # Deep-copy the initial state: env classes may alias (and mutate) nested structures, and the
+    # batch-refine echo path re-serves this metadata as a fresh sample after the rollout.
+    initial_state = copy.deepcopy(to_JSON(metadata.get("initial_state"), force_return_dict=True))
     envs = to_JSON(metadata.get("envs"))
     if not isinstance(envs, list):
         envs = []
@@ -285,11 +348,12 @@ async def _generate(args, sample: Sample, sampling_params: dict, evaluation: boo
     if not tool_schemas:
         logger.warning(f"⚠️ No tools resolved for sample {sample.index} with envs={envs}.")
 
-    # Address the router, pinning the sample to one engine so its prefix stays cached.
+    # Address the router, pinning the sample to one engine so its prefix stays cached. A refine
+    # group shares one routing key so its common reference prefix is cached on a single engine.
     url = f"http://{args.sglang_router_ip}:{args.sglang_router_port}/generate"
     headers = None
     if getattr(args, "router_policy", None) == "consistent_hashing":
-        headers = {"X-SMG-Routing-Key": session_id}
+        headers = {"X-SMG-Routing-Key": metadata.get("routing_key") or session_id}
 
     client_ids: dict[str, str] = {}
     rollout_state: dict[str, Any] = {env: initial_state.get(env, {}) for env in envs}
