@@ -20,6 +20,8 @@ _JSON_SCALARS = (str, int, float, bool)
 _CHATML_MARKUP_RE = re.compile(r"<\|endoftext\|>|<\|im_end\|>|<\|im_start\|>(?:system|user|assistant)\n?")
 _DEEPSEEK_MARKUP_RE = re.compile(r"<｜begin▁of▁sentence｜>|<｜end▁of▁sentence｜>|<｜User｜>|<｜Assistant｜>")
 
+_DSML_TOKEN = r"[｜|]{1,2}DSML[｜|]{1,2}"
+
 
 def _to_jsonable(value):
     """Narrow an ``ast.literal_eval`` result to something ``json.dumps`` accepts."""
@@ -181,43 +183,107 @@ class DeepSeek_V4ToolParser(ToolParser):
         self.tool_response_start_token: str = "<tool_result>"
         self.tool_response_end_token: str = "</tool_result>"
         self.chat_markup_regex = _DEEPSEEK_MARKUP_RE
+        # Second alternative accepts the self-closing parameter-less form
+        # <invoke name="f" /> (body group is then None).
         self.invoke_regex = re.compile(
-            r"<invoke\s+name=\"(?P<name>[^\"]+)\"\s*>(?P<body>.*?)</invoke>",
+            r"<invoke\s+name=\"(?P<name>[^\"]+)\"\s*(?:/>|>(?P<body>.*?)</invoke>)",
             re.DOTALL,
         )
+        # string="..." is optional: updated checkpoints sometimes omit it
+        # (values then decode best-effort: JSON if valid, else raw string).
         self.parameter_regex = re.compile(
-            r"<parameter\s+name=\"(?P<key>[^\"]+)\"\s+string=\"(?P<is_str>true|false)\"\s*>"
+            r"<parameter\s+name=\"(?P<key>[^\"]*)\"(?:\s+string=\"(?P<is_str>true|false)\")?\s*>"
             r"(?P<value>.*?)</parameter>",
             re.DOTALL,
         )
+        # DSML normalization (see class docstring), applied in this order so the
+        # more specific shapes win before the generic ones.
+        self._dsml_header_re = re.compile(
+            rf"<{_DSML_TOKEN}name>\s*([^<>\n]+?)\s*</{_DSML_TOKEN}name>"
+        )
+        self._dsml_keyword_re = re.compile(rf"<{_DSML_TOKEN}\s*(name=\"[^\"]*\"[^<>]*)>")
+        self._dsml_prefix_re = re.compile(
+            rf"(</?){_DSML_TOKEN}(?=(?:tool_calls|invoke|parameter)\b)"
+        )
+        self._dsml_splice_re = re.compile(rf"(?<=[A-Za-z_]){_DSML_TOKEN}(?=[A-Za-z_])")
+        self._dsml_bare_close_re = re.compile(rf"</{_DSML_TOKEN}>")
+        self._dsml_tag_scan_re = re.compile(
+            rf"</{_DSML_TOKEN}>|</?(?:tool_calls|invoke|parameter)\b[^<>]*>"
+        )
+        self._dsml_any_re = re.compile(rf"<{_DSML_TOKEN}")
+        self._dsml_residue_re = re.compile(rf"</?{_DSML_TOKEN}[^<>\n]*>?")
+
+    def _normalize_dsml(self, text: str) -> str:
+        """Rewrite DSML-token tag variants into canonical <tool_calls>/<invoke>/<parameter> tags."""
+        if "DSML" not in text:
+            return text
+        text = self._dsml_header_re.sub(r'<invoke name="\1">', text)
+
+        def _keyword(m):
+            attrs = m.group(1).strip()
+            return f"<{'parameter' if 'string=' in attrs else 'invoke'} {attrs}>"
+
+        text = self._dsml_keyword_re.sub(_keyword, text)
+        text = self._dsml_prefix_re.sub(r"\1", text)
+        text = self._dsml_splice_re.sub("", text)
+        if self._dsml_bare_close_re.search(text):
+            # A bare </｜DSML｜> closes the innermost open tag.
+            parts, stack, last = [], [], 0
+            for m in self._dsml_tag_scan_re.finditer(text):
+                tag = m.group(0)
+                if self._dsml_bare_close_re.fullmatch(tag):
+                    parts.append(text[last:m.start()])
+                    parts.append(f"</{stack.pop() if stack else 'tool_calls'}>")
+                    last = m.end()
+                elif tag.startswith("</"):
+                    if stack:
+                        stack.pop()
+                else:
+                    for name in ("tool_calls", "invoke", "parameter"):
+                        if tag.startswith(f"<{name}"):
+                            stack.append(name)
+                            break
+            parts.append(text[last:])
+            text = "".join(parts)
+        return text
 
     def extract_tool_calls(self, text, tools=None) -> list:
+        text = self._normalize_dsml(text)
         tool_calls = []
         for invoke in self.invoke_regex.finditer(text):
             name = invoke.group("name")
-            body = invoke.group("body")
+            body = invoke.group("body") or ""
             arguments = {}
             params = list(self.parameter_regex.finditer(body))
             if params:
                 for param in params:
                     key = param.group("key")
+                    if not key:
+                        # <parameter name=""> — drop the malformed parameter but
+                        # keep the surrounding call.
+                        continue
                     raw = param.group("value")
-                    if param.group("is_str") == "true":
+                    is_str = param.group("is_str")
+                    if is_str == "true":
                         # string="true" -> value is a raw string, kept verbatim.
                         arguments[key] = raw
                     else:
-                        # string="false" -> value is JSON. Fall back to the raw
-                        # string on invalid JSON so one bad parameter does not
-                        # discard the whole tool call.
+                        # string="false" -> value is JSON; attribute omitted ->
+                        # best-effort JSON. Fall back to the raw string on
+                        # invalid JSON so one bad parameter does not discard the
+                        # whole tool call.
                         try:
                             arguments[key] = json.loads(raw)
                         except Exception:
-                            logger.error(f"⚠️ Parameter '{key}' is not valid JSON, keeping raw string")
+                            if is_str == "false":
+                                logger.error(f"⚠️ Parameter '{key}' is not valid JSON, keeping raw string")
                             arguments[key] = raw
             else:
                 # No <parameter> tags: either a parameter-less call (empty body
                 # -> {}) or the direct-JSON body variant <invoke ...>{...}</...>.
-                stripped = body.strip()
+                # Orphan <parameter>/</parameter> fragments (broken markup with
+                # no recoverable key/value) are junk, not JSON.
+                stripped = re.sub(r"</?parameter[^<>]*>", "", body).strip()
                 if not stripped:
                     arguments = {}
                 else:
@@ -241,15 +307,24 @@ class DeepSeek_V4ToolParser(ToolParser):
 
     def strip_tool_calls(self, text: str) -> str:
         # Also clean up bare <invoke> blocks and stray <tool_calls> tags outside a closed block
+        text = self._normalize_dsml(text)
         text = super().strip_tool_calls(text)
         text = self.invoke_regex.sub("", text)
+        # Drop unnormalizable DSML residue (truncated tags like <｜｜DSML｜｜t).
+        text = self._dsml_residue_re.sub("", text)
         return re.sub(r"</?tool_calls>", "", text).strip()
 
     def count_tool_call_attempts(self, text: str) -> int:
-        return len(re.findall(r"<invoke[\s>]", text))
+        return len(re.findall(r"<invoke[\s>]", self._normalize_dsml(text)))
 
     def is_tool_call_attempt(self, text: str) -> bool:
-        return self.tool_call_start_token in text or 'invoke name="' in text
+        text = self._normalize_dsml(text)
+        # Leftover DSML tag residue still signals an (unparseable) attempt.
+        return (
+            self.tool_call_start_token in text
+            or 'invoke name="' in text
+            or bool(self._dsml_any_re.search(text))
+        )
 
 
 class Qwen35ToolParser(ToolParser):
