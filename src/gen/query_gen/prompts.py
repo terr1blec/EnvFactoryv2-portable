@@ -192,6 +192,14 @@ At each step, you will receive either the user's request/reply or the tool call 
 - When you believe the task is completed, provide a direct and concise response to the user's original request.
 """
 
+SOLVE_AGENT_PLANNING_PROMPT = """You are a helpful assistant fulfilling the user's request in a tool-use environment.
+On receiving the user's request, first lay out a short plan: the goal and the numbered steps you intend to take. Then start executing it in the same reply.
+At each following step, you will receive either the user's reply or the tool call results.
+- Follow your plan step by step, select proper tools from the tool set, and provide complete, valid parameters.
+- If a result contradicts the plan, briefly revise the remaining steps and continue.
+- When you believe the task is completed, provide a direct and concise response to the user's original request.
+"""
+
 # =============================================================================
 # Judge Agent
 # =============================================================================

@@ -23,6 +23,7 @@ class Attempt:
     final_state: State = field(default_factory=dict)
     state_diff: str = ""
     termination_reason: str = ""
+    plan_nudged: bool = False # Whether the plan-mode agent had to be nudged into executing
     judge: Judge = field(default_factory=Judge)
     grade_score: Optional[float] = None
     grade_success: Optional[bool] = None

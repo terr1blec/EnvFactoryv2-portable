@@ -17,6 +17,7 @@ from dotenv import load_dotenv
 from agents import Agent, Runner, set_tracing_disabled
 
 from src.gen import Gen, GenConfig
+from src.gen.prompts import PLAN_WITHOUT_ACTION_ERROR
 from src.tools.tool_manager import ToolManager
 from src.tools.tool_template import render_tools
 from src.tools.tool_grade import compile_grade_fcn
@@ -38,7 +39,7 @@ from src.gen.query_gen.prompts import (
     PLAN_AGENT_PROMPT, PLAN_AGENT_USER_PROMPT,
     SEED_AGENT_USER_PROMPT,
     EVOLVE_AGENT_PROMPT, EVOLVE_PROPOSE_USER_PROMPT, EVOLVE_MUTATE_USER_PROMPT, EVOLVE_REPAIR_USER_PROMPT,
-    SOLVE_AGENT_PROMPT,
+    SOLVE_AGENT_PROMPT, SOLVE_AGENT_PLANNING_PROMPT,
     JUDGE_AGENT_USER_PROMPT,
     AGENT_JUDGE_PROMPT, AGENT_JUDGE_USER_PROMPT,
     SELECT_AGENT_PROMPT, SELECT_AGENT_USER_PROMPT,
@@ -84,6 +85,7 @@ class QueryGenConfig(GenConfig):
     pass_k: int = 8
     max_tool_response_len: int = 1024
     max_interaction_steps: int = 12
+    solve_agent_mode: Literal["react", "plan"] = "plan"
 
     # Judge
     judge_backend: Literal["llm", "agent"] = "llm"
@@ -107,6 +109,9 @@ class QueryGenConfig(GenConfig):
 
         if self.judge_backend not in ("llm", "agent"):
             raise ValueError("judge_backend must be either 'llm' or 'agent'")
+
+        if self.solve_agent_mode not in ("react", "plan"):
+            raise ValueError("solve_agent_mode must be either 'react' or 'plan'")
 
         self.environment_config_path = Path(self.environment_config_path)
         self.sketch_folder = Path(self.sketch_folder)
@@ -211,7 +216,8 @@ class QueryGen(Gen):
         """Get assistant tools and system prompt."""
         tools = self.tool_manager.filter_tools(context.envs)
         context.assistant_tools = tools
-        context.assistant_prompt = self.template.build_system(SOLVE_AGENT_PROMPT, tools)
+        solve_prompt = SOLVE_AGENT_PLANNING_PROMPT if self.config.solve_agent_mode == "plan" else SOLVE_AGENT_PROMPT
+        context.assistant_prompt = self.template.build_system(solve_prompt, tools)
         context.agent_judge_prompt = self.template.build_system(AGENT_JUDGE_PROMPT, tools)
 
     def _render_environments(self, env_names: List[str]) -> str:
@@ -465,8 +471,9 @@ class QueryGen(Gen):
                 final_state=final_state,
                 state_diff=self._render_state_diff(turn.init_state, final_state),
                 termination_reason=termination_reason,
+                plan_nudged=plan_nudged,
             )
-            for trajectory, final_state, termination_reason in results
+            for trajectory, final_state, termination_reason, plan_nudged in results
         ]
 
         # Use LLM-as-Judge
@@ -550,7 +557,7 @@ class QueryGen(Gen):
 
         return QueryGenState.Terminated
 
-    async def _solve_one(self, context: QueryGenContext, k: int, *, sub_id: str) -> Tuple[List[dict], Dict[str, dict], str]:
+    async def _solve_one(self, context: QueryGenContext, k: int, *, sub_id: str) -> Tuple[List[dict], Dict[str, dict], str, bool]:
         """Solve the task with tool agentic loop."""
         # Prepare
         agent = self.solve_agent
@@ -563,6 +570,7 @@ class QueryGen(Gen):
         client_ids = {}
         final_state = deepcopy(init_state)
         solve_step = 0
+        nudged = False
         termination_reason = "error"
 
         # Carry the assistant memory
@@ -587,6 +595,16 @@ class QueryGen(Gen):
                 prompt, reason = self._handle_agent_output(trajectory, output.final_output, reasoning_content, call_tool)
                 solve_step += 1
                 if prompt is None:
+                    # In "plan" mode the agent is told to plan first, so it may end a turn having
+                    # only written the plan. That reads as a final answer here and would end the
+                    # attempt before any tool ran, so nudge it into execution once.
+                    if not nudged and self.config.solve_agent_mode == "plan" and not any(
+                        step.get("tools") for step in trajectory
+                    ):
+                        nudged = True
+                        trajectory.append({"role": "user", "content": PLAN_WITHOUT_ACTION_ERROR})
+                        prompt = PLAN_WITHOUT_ACTION_ERROR
+                        continue
                     termination_reason = reason
                     break
             else:
@@ -601,7 +619,7 @@ class QueryGen(Gen):
             for env, client_id in client_ids.items():
                 final_state[env] = self.tool_manager.close_client(client_id)
 
-        return trajectory, final_state, termination_reason
+        return trajectory, final_state, termination_reason, nudged
 
     @retry("judge_agent")
     async def _agent_judge_one(self, context: QueryGenContext, k: int, *, sub_id: str) -> None:
@@ -882,6 +900,7 @@ class QueryGen(Gen):
             "error": error,
             "envs": context.envs,
             "scenario": context.scenario,
+            "solve_agent_mode": self.config.solve_agent_mode,
             "init_state": context.init_state,
             "turns": [asdict(turn) for turn in context.turns],
         }
