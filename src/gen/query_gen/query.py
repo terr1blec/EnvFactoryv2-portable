@@ -53,6 +53,7 @@ class Task:
 
     consistency: Optional[float] = None  # Agreement between judge and grade.
     separation: Optional[float] = None # Sepration between judge-correct group and judge-incorrect group
+    grade_suspicions: List[str] = field(default_factory=list) # Why the kept grade function is still distrusted
 
     @property
     def successful_attempts(self) -> List[Attempt]:

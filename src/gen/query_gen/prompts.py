@@ -134,6 +134,7 @@ The natural-language user request.
 - Every fact must be grounded in the seeded state and the tools' real behavior — never invent values the environment would not produce.
 - Write it so a judge can decide whether an attempt is correct WITHOUT re-executing anything.
 </answer>
+
 <rubric>
 A draft grading rubric for your task, derived from the goals and answer:
 - CONSTRAINTS: harmful actions that must zero the reward (e.g. mutating data in a read-only task, charging the wrong entity), one line each as `id | what harmful effect to detect`. Write "None" if the task has no such failure mode.
@@ -473,14 +474,34 @@ GRADE_AGENT_USER_PROMPT = """# Task
 """
 
 
-GRADE_AGENT_MUTATE_PROMPT = """The grade function you wrote disagrees with the reference judge and should be improved:
+GRADE_AGENT_REVIEW_PROMPT = """Before this function is used, audit the code you just wrote. Do NOT rewrite it — this turn produces a report, not code. Ignore the <grade> output format for this turn; the required format is <audit> below.
+
+You have the query, the schema, the state and the attempts above; re-read your own checks against them.
+
+Check each declared subgoal for these four defects, which the reward metrics cannot detect because a wrong check can still correlate with the judge:
+1. Literal provenance: every literal constant must trace to the QUERY or the INITIAL state. A generated id, timestamp, or reference that exists only in one observed run's final state (`BKG-00000001`, `ord_7f3a`) is forbidden — another correct solution produces a different value. Locate the entity by a stable property instead.
+2. Path dependence: a solution that reaches the requested outcome by a different route, tool, or data shape must still pass. Requiring one order to hold two itineraries fails a correct run that booked two one-way orders.
+3. Free-text matching: never keyword-, substring-, or regex-match the assistant's prose or a tool's raw response text. Parsing a number out of the reply and comparing it to the corresponding `state` value within a tolerance is allowed; asserting a particular phrasing is not.
+4. Semantic completeness: the check must read every attribute that makes the outcome the requested one. A schedule check that verifies the window and the power but not the direction passes a charge where a discharge was asked for.
+
+Report only defects you can point at in your own code. A subgoal you do not name is treated as sound, so do not list one without quoting the line that is wrong. Most subgoals in a working function are fine; an empty list is the expected answer for a clean function.
+
+# Output Schema
+Your final output must be exactly one <audit> tag containing a JSON object:
+<audit>
+{"defects": [{"id": "<subgoal id>", "defect": "literal_provenance|path_dependence|free_text_matching|semantic_incompleteness", "line": "<the offending line, verbatim from your code>", "why": "<one sentence>"}]}
+</audit>
+Return {"defects": []} when every check is sound.
+"""
+
+GRADE_AGENT_MUTATE_PROMPT = """The grade function you wrote is not yet usable as a reward:
 
 Here is the per-attempt grade summary:
 {summary}
 
 Here are the problems:
 {problem}
-
+{suspicions}
 Diagnose which declared checks or evidence are wrong — a check that passes an attempt the judge failed (or fails one the judge passed), or a non-discriminating check that stays constant across attempts and measures nothing — and fix it by verifying the genuine task effect from `state`. Do NOT merely hard-code these labels or split/merge subgoals just to fit them.
 Tighten subgoals so partial credit reflects real task progress, not incidental tool calls.
 Return complete replacement code defining CONSTRAINTS, SUBGOALS, and evaluate in the <grade> tag.

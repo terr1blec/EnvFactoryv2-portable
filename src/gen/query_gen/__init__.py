@@ -21,6 +21,9 @@ from src.gen.prompts import PLAN_WITHOUT_ACTION_ERROR
 from src.tools.tool_manager import ToolManager
 from src.tools.tool_template import render_tools
 from src.tools.tool_grade import compile_grade_fcn
+from src.tools.grade_signals import (
+    inspect_outcomes, parse_audit_report, render_for_rewrite, subgoal_vectors, unquoted_subgoals,
+)
 from src.utils.decorator import retry
 from src.utils.diff import diff_dict
 from src.utils.parser import to_bool
@@ -43,7 +46,7 @@ from src.gen.query_gen.prompts import (
     JUDGE_AGENT_USER_PROMPT,
     AGENT_JUDGE_PROMPT, AGENT_JUDGE_USER_PROMPT,
     SELECT_AGENT_PROMPT, SELECT_AGENT_USER_PROMPT,
-    GRADE_AGENT_PROMPT, GRADE_AGENT_USER_PROMPT, GRADE_AGENT_MUTATE_PROMPT
+    GRADE_AGENT_PROMPT, GRADE_AGENT_USER_PROMPT, GRADE_AGENT_MUTATE_PROMPT, GRADE_AGENT_REVIEW_PROMPT
 )
 
 load_dotenv()
@@ -858,8 +861,31 @@ class QueryGen(Gen):
         mean_incorrect = sum(cal_incorrect_rewards) / len(cal_incorrect_rewards) if cal_incorrect_rewards else float("nan")
         separation = mean_correct - mean_incorrect if cal_correct_rewards and cal_incorrect_rewards else float("nan")
 
-        # Record the grade function together with the per-attempt scores it produced, so a saved
-        # sample always reproduces its own scores when the saved function is re-run.
+        # Audit the implementation in the same session, where the query, schema, state and attempts
+        # are already in context. Catches what the reward metrics cannot see: literals from one run,
+        # path dependence, text matching, missing attributes. The audit only REPORTS — rewriting
+        # stays with the mutate loop below, which re-measures consistency, so no rewrite lands
+        # unchecked.
+        review = await Runner.run(
+            agent, input=GRADE_AGENT_REVIEW_PROMPT, session=session, context=context,
+            max_turns=self.config.max_agent_turns,
+        )
+        review_json = await self.log(id=context.id, sub_id=sub_id, agent=agent, output=review)
+
+        # Whether this function is trustworthy, not merely correlated with the judge. Three sources,
+        # one per thing only that source can see: the cross-attempt vectors, the agent's reading of
+        # its own source, and whether the designer's cited query span exists at all.
+        suspicions = (
+            inspect_outcomes(
+                subgoal_vectors([r.to_dict() for r in grade_reports], [s["id"] for s in grade_fcn.subgoals]),
+                [bool(a.judge.decision) for a in task.attempts],
+            )
+            + parse_audit_report(review_json.get("audit"))
+            + unquoted_subgoals(task.rubric_draft, task.query)
+        )
+
+        # Record the grade function together with the per-attempt scores and the suspicions it drew,
+        # so a saved sample always reproduces its own scores and carries its own verdict.
         if not task.grade_fcn or consistency > (task.consistency or 0.0):
             task.grade_fcn = code
             task.grade_acc = total_reward / len(task.attempts)
@@ -871,6 +897,7 @@ class QueryGen(Gen):
             task.grade_heldout_consistency = heldout_consistency
             task.consistency = consistency
             task.separation = separation
+            task.grade_suspicions = [str(s) for s in suspicions]
 
         cal_str = "N/A" if calibration_consistency is None else f"{calibration_consistency:.2f}"
         held_str = "N/A" if heldout_consistency is None else f"{heldout_consistency:.2f}"
@@ -880,7 +907,7 @@ class QueryGen(Gen):
             task.grade_acc, task.consistency, cal_str, held_str, sep_str,
         )
 
-        # Mutate the grade function based on overall consistency, seperation, and discrimination
+        # Mutate the grade function based on overall consistency and seperation
         problem = ""
         consistency_ok = consistency > self.config.consistency_threshold
         separation_ok = math.isnan(separation) or separation >= self.config.seperation_threshold
@@ -889,9 +916,20 @@ class QueryGen(Gen):
         if not separation_ok:
             problem += f"The seperation between the rewards of judge-correct groups and judge-incorrect groups is {separation}, which is lower than our threshold {self.config.seperation_threshold}.\n"
 
-        assert consistency_ok and separation_ok, GRADE_AGENT_MUTATE_PROMPT.format(
+        # Rewriting re-enters this same gate, so a rewrite that clears a suspicion but wrecks
+        # consistency cannot land either.
+        if suspicions:
+            self.logger.logger.info("🔎 Grade function suspect on %d count(s): %s", len(suspicions),
+                                    "; ".join(s.subgoal_id for s in suspicions))
+
+        assert consistency_ok and separation_ok and not suspicions, GRADE_AGENT_MUTATE_PROMPT.format(
             summary="\n".join(calibration_summary),
             problem=problem,
+            suspicions=(
+                f"\nThe cross-attempt readings below are computed facts, not guesses:\n"
+                f"{render_for_rewrite(suspicions)}\n"
+                if suspicions else ""
+            ),
         )
 
     async def terminate(self, context: QueryGenContext, completed: bool = False, error: Optional[str] = None) -> None:
