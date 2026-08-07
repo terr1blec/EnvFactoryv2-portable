@@ -35,6 +35,7 @@ class Task:
     query: str = ""
     goals: str = ""
     answer: str = ""
+    rubric_draft: str = "" # Draft grading rubric proposed by the EvolveAgent
 
     evolve_step: int = 0
     mode: str = "propose"

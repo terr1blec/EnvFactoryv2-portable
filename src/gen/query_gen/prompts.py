@@ -134,6 +134,15 @@ The natural-language user request.
 - Every fact must be grounded in the seeded state and the tools' real behavior — never invent values the environment would not produce.
 - Write it so a judge can decide whether an attempt is correct WITHOUT re-executing anything.
 </answer>
+<rubric>
+A draft grading rubric for your task, derived from the goals and answer:
+- CONSTRAINTS: harmful actions that must zero the reward (e.g. mutating data in a read-only task, charging the wrong entity), one line each as `id | what harmful effect to detect`. Write "None" if the task has no such failure mode.
+- SUBGOALS: the requested outcomes, one line each as `id | tier(core|secondary) | requires(comma-separated subgoal ids or -) | quote | the verifiable end-state effect that proves it (entities created/updated, status transitions, exact values)`.
+`quote` must be copied character-for-character from your own <query> above — the span that asks for this outcome. It is what lets the grader tell a requirement from an inference. Two rules follow from it:
+- If no span of the query asks for an outcome, do not list it as a subgoal. The goals and the answer are your paraphrase, not the user's request.
+- If the span is tentative ("maybe", "see if", "if that's still short, ...") or names one option among several, the subgoal is `secondary`, never `core` — a solution that skipped it can still be correct.
+Ground every entry in the seeded state and the tools' real behavior; describe verifiable effects, not procedures or tool-call sequences.
+</rubric>
 """
 
 EVOLVE_PROPOSE_USER_PROMPT = """# Scenario
@@ -164,7 +173,7 @@ Draw the added difficulty from what the assistant must derive (implicit referenc
 Keep the whole task within the assistant's budget of about {budget} tool-calling steps.
 Keep the request natural, cohesive, and in first person.
 The scenario, tools, and environment state are unchanged from before — do NOT restate them.
-Output the same XML tags: <goals>, <query>, <answer>.
+Output the same XML tags: <goals>, <query>, <answer>, <rubric>.
 """
 
 EVOLVE_REPAIR_USER_PROMPT = """# Current Task
@@ -179,7 +188,7 @@ Relax or clarify whatever made it impossible — a reference the assistant canno
 Repair by re-grounding the blocker, not by writing the answer into the query: if your fix states the schedule, the numbers, or the exact steps, the task is destroyed.
 Keep the request natural, cohesive, and in first person.
 The scenario, tools, and environment state are unchanged from before — do NOT restate them.
-Output the same XML tags: <goals>, <query>, <answer>.
+Output the same XML tags: <goals>, <query>, <answer>, <rubric>.
 """
 
 # =============================================================================
@@ -319,6 +328,8 @@ SELECT_AGENT_USER_PROMPT = """# Conversation History
 GRADE_AGENT_PROMPT = """# Role
 You write an executable Python verifier for one agent task. 
 It declares the task's hard constraints and the independently requested subgoals, then inspects the attempt to decide check by check what was satisfied.
+You receive a rubric draft from the task designer listing intended constraints and subgoals. Use it as the skeleton: keep its ids, tiers, and requires when they hold, and fix, drop, or add entries when the observed attempts, state, or schema show a draft entry is wrong, unverifiable, or missing. The final machine-verifiable rubric is your responsibility, not the draft's.
+Each draft subgoal carries the `quote` — the span of the QUERY that asks for it. Judge scope against that quote, not against the goals or the reference answer: a subgoal whose quote does not actually demand the outcome does not belong, and one whose quote is tentative ("maybe", "see if") must not be core. Where the QUERY and the goals disagree, the QUERY wins.
 
 # Inputs
 1. `trajectory`: a list of dicts, each with `role` and `content`.
@@ -444,6 +455,12 @@ GRADE_AGENT_USER_PROMPT = """# Task
 
 # Reference Answer (For reference only)
 {answer}
+
+# Rubric Draft (from the task designer)
+{rubric}
+
+# Environment Config Schema
+{schema}
 
 # Attempts
 {attempts}

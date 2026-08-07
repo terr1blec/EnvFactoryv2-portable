@@ -443,12 +443,15 @@ class QueryGen(Gen):
         assert "goals" in output_json, "Your final output must include the XML tag <goals></goals>."
         assert "query" in output_json, "Your final output must include the XML tag <query></query>."
         assert "answer" in output_json, "Your final output must include the XML tag <answer></answer>."
+        assert "rubric" in output_json, "Your final output must include the XML tag <rubric></rubric>."
+        rubric = output_json["rubric"]
 
         # Record
         turn.tasks.append(Task(
             query=output_json["query"],
             goals=output_json["goals"],
             answer=output_json["answer"],
+            rubric_draft=rubric if isinstance(rubric, str) else json.dumps(rubric, ensure_ascii=False),
             evolve_step=evolve_step,
             mode=mode,
         ))
@@ -794,6 +797,8 @@ class QueryGen(Gen):
                 query=task.query,
                 goals=task.goals,
                 answer=task.answer,
+                rubric=task.rubric_draft or "No rubric draft provided.",
+                schema=self.tool_manager.get_config_schema(context.envs, mode="Python"),
                 attempts=self._render_attempts(task, indices=calibration_indices),
                 best_final_state=json.dumps(best_attempt.final_state, ensure_ascii=False, indent=2),
                 best_state_diff=best_attempt.state_diff,
