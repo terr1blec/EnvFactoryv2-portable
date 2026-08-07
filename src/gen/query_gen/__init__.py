@@ -801,12 +801,11 @@ class QueryGen(Gen):
         calibration_summary = []
         cal_correct_rewards = []
         cal_incorrect_rewards = []
+        grade_reports = []
 
         for i, attempt in enumerate(task.attempts):
             grade_report = grade_fcn.evaluate(attempt.trajectory, attempt.final_state)
-            attempt.grade_score = grade_report.reward
-            attempt.grade_success = grade_report.success
-            attempt.grade_report = grade_report.to_dict()
+            grade_reports.append(grade_report)
             total_reward += grade_report.reward
             pair = (bool(attempt.judge.decision), bool(grade_report.success))
 
@@ -836,10 +835,15 @@ class QueryGen(Gen):
         mean_incorrect = sum(cal_incorrect_rewards) / len(cal_incorrect_rewards) if cal_incorrect_rewards else float("nan")
         separation = mean_correct - mean_incorrect if cal_correct_rewards and cal_incorrect_rewards else float("nan")
 
-        # Record the grade function
+        # Record the grade function together with the per-attempt scores it produced, so a saved
+        # sample always reproduces its own scores when the saved function is re-run.
         if not task.grade_fcn or consistency > (task.consistency or 0.0):
             task.grade_fcn = code
             task.grade_acc = total_reward / len(task.attempts)
+            for attempt, grade_report in zip(task.attempts, grade_reports):
+                attempt.grade_score = grade_report.reward
+                attempt.grade_success = grade_report.success
+                attempt.grade_report = grade_report.to_dict()
             task.grade_calibration_consistency = calibration_consistency
             task.grade_heldout_consistency = heldout_consistency
             task.consistency = consistency
