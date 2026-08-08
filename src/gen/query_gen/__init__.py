@@ -813,11 +813,14 @@ class QueryGen(Gen):
         )
         output_json = await self.log(id=context.id, sub_id=sub_id, agent=agent, output=output)
 
-        # Compile the grade function
-        if "grade" in output_json:
-            code = output_json["grade"]
-        else:
-            code = output.final_output
+        # Compile the grade function. A rewrite that answers in the review turn's <audit> format
+        # instead of <grade> would otherwise reach compile_grade_fcn as prose and fail there with a
+        # message that says nothing about the real mistake.
+        code = output_json.get("grade") or output.final_output
+        assert "audit" not in output_json, (
+            "This turn must return the grade function in a <grade> tag. The <audit> format belongs "
+            "to the review turn only."
+        )
         grade_fcn = compile_grade_fcn(code)
 
         # Run the grade function

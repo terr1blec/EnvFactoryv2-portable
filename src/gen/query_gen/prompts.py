@@ -474,7 +474,7 @@ GRADE_AGENT_USER_PROMPT = """# Task
 """
 
 
-GRADE_AGENT_REVIEW_PROMPT = """Before this function is used, audit the code you just wrote. Do NOT rewrite it — this turn produces a report, not code. Ignore the <grade> output format for this turn; the required format is <audit> below.
+GRADE_AGENT_REVIEW_PROMPT = """Before this function is used, audit the code you just wrote. For THIS TURN ONLY, produce a report rather than code: the <audit> format below replaces <grade> here, and reverts on the next turn.
 
 You have the query, the schema, the state and the attempts above; re-read your own checks against them.
 
@@ -486,6 +486,8 @@ Check each declared subgoal for these four defects, which the reward metrics can
 
 Report only defects you can point at in your own code. A subgoal you do not name is treated as sound, so do not list one without quoting the line that is wrong. Most subgoals in a working function are fine; an empty list is the expected answer for a clean function.
 
+Report a defect only when you can name a concrete attempt it misjudges: a correct solution this check would fail, or an incorrect one it would pass. "This check could verify more" is not a defect — every check can always verify more, and a rubric that demands every attribute rejects every solution. In particular, do not report a missing attribute the QUERY never constrains, nor an alternative the environment cannot produce.
+
 # Output Schema
 Your final output must be exactly one <audit> tag containing a JSON object:
 <audit>
@@ -494,7 +496,7 @@ Your final output must be exactly one <audit> tag containing a JSON object:
 Return {"defects": []} when every check is sound.
 """
 
-GRADE_AGENT_MUTATE_PROMPT = """The grade function you wrote is not yet usable as a reward:
+GRADE_AGENT_MUTATE_PROMPT = """The grade function you wrote is not yet usable as a reward. This turn produces CODE, not an audit report: the <audit> format from the review turn does not apply here, and the <grade> tag is required again.
 
 Here is the per-attempt grade summary:
 {summary}
