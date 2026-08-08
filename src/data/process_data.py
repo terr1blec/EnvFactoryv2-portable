@@ -4,7 +4,7 @@ import random
 import re
 from pathlib import Path
 
-from src.gen.query_gen.prompts import SOLVE_AGENT_PROMPT as INSTRUCTION
+from src.gen.query_gen.prompts import SOLVE_AGENT_PROMPT, SOLVE_AGENT_PLANNING_PROMPT
 from src.tools.tool_manager import ToolManager
 from src.utils.parser import to_JSON
 
@@ -16,6 +16,15 @@ _MALFORMED_CALL_RE = re.compile(
     r"|[\w.]+\(\) (got an unexpected keyword argument"       # wrong argument name
     r"|missing \d+ required|takes \d+ positional argument)"  # wrong argument count
 )
+
+
+def _solve_instruction(sample: dict) -> str:
+    """The solve-agent system prompt the sample's trajectories were generated under.
+
+    Samples saved before ``solve_agent_mode`` existed carry no such key and were all
+    generated in "react" mode, so that is the fallback.
+    """
+    return SOLVE_AGENT_PLANNING_PROMPT if sample.get("solve_agent_mode") == "plan" else SOLVE_AGENT_PROMPT
 
 
 def _trajectory_to_messages(trajectory: list) -> list:
@@ -130,6 +139,7 @@ def convert_to_verl_format(sample: dict, data_source: str = "tool_agent", agent_
     """Convert one sample into verl RL rows, one per solvable task, with prior turns as frozen history."""
     rows = []
     history = []
+    instruction = _solve_instruction(sample)
     for turn in sample.get("turns") or []:
         init_state = turn.get("init_state") or {}
         initial_state = json.dumps(init_state, ensure_ascii=False)
@@ -144,7 +154,7 @@ def convert_to_verl_format(sample: dict, data_source: str = "tool_agent", agent_
                 continue
             query = task.get("query", "")
 
-            prompt = [{"role": "system", "content": INSTRUCTION}]
+            prompt = [{"role": "system", "content": instruction}]
             prompt.extend(history)
             prompt.append({"role": "user", "content": query})
 
@@ -179,6 +189,7 @@ def convert_to_slime_format(sample: dict) -> list:
     """Convert one sample into slime RL rows, one per solvable task, with prior turns as frozen history."""
     rows = []
     history = []
+    instruction = _solve_instruction(sample)
     for turn in sample.get("turns") or []:
         init_state = turn.get("init_state") or {}
 
@@ -191,7 +202,7 @@ def convert_to_slime_format(sample: dict) -> list:
                 continue
             query = task.get("query", "")
 
-            prompt = [{"role": "system", "content": INSTRUCTION}]
+            prompt = [{"role": "system", "content": instruction}]
             prompt.extend(history)
             prompt.append({"role": "user", "content": query})
 
@@ -316,6 +327,7 @@ def convert_to_swift_format(
 
     rows = []
     history = []
+    instruction = _solve_instruction(sample)
     tools = json.dumps(tool_manager.filter_tools(sample["envs"]), ensure_ascii=False)
     for turn in sample["turns"]:
         for task in turn["tasks"]:
@@ -324,7 +336,7 @@ def convert_to_swift_format(
                 if not _is_trainable(attempt):
                     continue
                 messages = (
-                    [{"role": "system", "content": INSTRUCTION}]
+                    [{"role": "system", "content": instruction}]
                     + history
                     + _trajectory_to_swift_messages(trajectory=attempt["trajectory"])
                 )

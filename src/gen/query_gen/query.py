@@ -23,6 +23,7 @@ class Attempt:
     final_state: State = field(default_factory=dict)
     state_diff: str = ""
     termination_reason: str = ""
+    plan_nudged: bool = False # Whether the plan-mode agent had to be nudged into executing
     judge: Judge = field(default_factory=Judge)
     grade_score: Optional[float] = None
     grade_success: Optional[bool] = None
@@ -34,6 +35,7 @@ class Task:
     query: str = ""
     goals: str = ""
     answer: str = ""
+    rubric_draft: str = "" # Draft grading rubric proposed by the EvolveAgent
 
     evolve_step: int = 0
     mode: str = "propose"
@@ -51,6 +53,7 @@ class Task:
 
     consistency: Optional[float] = None  # Agreement between judge and grade.
     separation: Optional[float] = None # Sepration between judge-correct group and judge-incorrect group
+    grade_suspicions: List[str] = field(default_factory=list) # Why the kept grade function is still distrusted
 
     @property
     def successful_attempts(self) -> List[Attempt]:

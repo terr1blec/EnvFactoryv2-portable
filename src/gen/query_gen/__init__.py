@@ -17,9 +17,13 @@ from dotenv import load_dotenv
 from agents import Agent, Runner, set_tracing_disabled
 
 from src.gen import Gen, GenConfig
+from src.gen.prompts import PLAN_WITHOUT_ACTION_ERROR
 from src.tools.tool_manager import ToolManager
 from src.tools.tool_template import render_tools
 from src.tools.tool_grade import compile_grade_fcn
+from src.tools.grade_signals import (
+    inspect_outcomes, parse_audit_report, render_for_rewrite, subgoal_vectors, unquoted_subgoals,
+)
 from src.utils.decorator import retry
 from src.utils.diff import diff_dict
 from src.utils.parser import to_bool
@@ -38,11 +42,11 @@ from src.gen.query_gen.prompts import (
     PLAN_AGENT_PROMPT, PLAN_AGENT_USER_PROMPT,
     SEED_AGENT_USER_PROMPT,
     EVOLVE_AGENT_PROMPT, EVOLVE_PROPOSE_USER_PROMPT, EVOLVE_MUTATE_USER_PROMPT, EVOLVE_REPAIR_USER_PROMPT,
-    SOLVE_AGENT_PROMPT,
+    SOLVE_AGENT_PROMPT, SOLVE_AGENT_PLANNING_PROMPT,
     JUDGE_AGENT_USER_PROMPT,
     AGENT_JUDGE_PROMPT, AGENT_JUDGE_USER_PROMPT,
     SELECT_AGENT_PROMPT, SELECT_AGENT_USER_PROMPT,
-    GRADE_AGENT_PROMPT, GRADE_AGENT_USER_PROMPT, GRADE_AGENT_MUTATE_PROMPT
+    GRADE_AGENT_PROMPT, GRADE_AGENT_USER_PROMPT, GRADE_AGENT_MUTATE_PROMPT, GRADE_AGENT_REVIEW_PROMPT
 )
 
 load_dotenv()
@@ -84,6 +88,7 @@ class QueryGenConfig(GenConfig):
     pass_k: int = 8
     max_tool_response_len: int = 1024
     max_interaction_steps: int = 12
+    solve_agent_mode: Literal["react", "plan"] = "plan"
 
     # Judge
     judge_backend: Literal["llm", "agent"] = "llm"
@@ -107,6 +112,9 @@ class QueryGenConfig(GenConfig):
 
         if self.judge_backend not in ("llm", "agent"):
             raise ValueError("judge_backend must be either 'llm' or 'agent'")
+
+        if self.solve_agent_mode not in ("react", "plan"):
+            raise ValueError("solve_agent_mode must be either 'react' or 'plan'")
 
         self.environment_config_path = Path(self.environment_config_path)
         self.sketch_folder = Path(self.sketch_folder)
@@ -211,7 +219,8 @@ class QueryGen(Gen):
         """Get assistant tools and system prompt."""
         tools = self.tool_manager.filter_tools(context.envs)
         context.assistant_tools = tools
-        context.assistant_prompt = self.template.build_system(SOLVE_AGENT_PROMPT, tools)
+        solve_prompt = SOLVE_AGENT_PLANNING_PROMPT if self.config.solve_agent_mode == "plan" else SOLVE_AGENT_PROMPT
+        context.assistant_prompt = self.template.build_system(solve_prompt, tools)
         context.agent_judge_prompt = self.template.build_system(AGENT_JUDGE_PROMPT, tools)
 
     def _render_environments(self, env_names: List[str]) -> str:
@@ -437,12 +446,15 @@ class QueryGen(Gen):
         assert "goals" in output_json, "Your final output must include the XML tag <goals></goals>."
         assert "query" in output_json, "Your final output must include the XML tag <query></query>."
         assert "answer" in output_json, "Your final output must include the XML tag <answer></answer>."
+        assert "rubric" in output_json, "Your final output must include the XML tag <rubric></rubric>."
+        rubric = output_json["rubric"]
 
         # Record
         turn.tasks.append(Task(
             query=output_json["query"],
             goals=output_json["goals"],
             answer=output_json["answer"],
+            rubric_draft=rubric if isinstance(rubric, str) else json.dumps(rubric, ensure_ascii=False),
             evolve_step=evolve_step,
             mode=mode,
         ))
@@ -465,8 +477,9 @@ class QueryGen(Gen):
                 final_state=final_state,
                 state_diff=self._render_state_diff(turn.init_state, final_state),
                 termination_reason=termination_reason,
+                plan_nudged=plan_nudged,
             )
-            for trajectory, final_state, termination_reason in results
+            for trajectory, final_state, termination_reason, plan_nudged in results
         ]
 
         # Use LLM-as-Judge
@@ -550,7 +563,7 @@ class QueryGen(Gen):
 
         return QueryGenState.Terminated
 
-    async def _solve_one(self, context: QueryGenContext, k: int, *, sub_id: str) -> Tuple[List[dict], Dict[str, dict], str]:
+    async def _solve_one(self, context: QueryGenContext, k: int, *, sub_id: str) -> Tuple[List[dict], Dict[str, dict], str, bool]:
         """Solve the task with tool agentic loop."""
         # Prepare
         agent = self.solve_agent
@@ -563,6 +576,7 @@ class QueryGen(Gen):
         client_ids = {}
         final_state = deepcopy(init_state)
         solve_step = 0
+        nudged = False
         termination_reason = "error"
 
         # Carry the assistant memory
@@ -587,6 +601,16 @@ class QueryGen(Gen):
                 prompt, reason = self._handle_agent_output(trajectory, output.final_output, reasoning_content, call_tool)
                 solve_step += 1
                 if prompt is None:
+                    # In "plan" mode the agent is told to plan first, so it may end a turn having
+                    # only written the plan. That reads as a final answer here and would end the
+                    # attempt before any tool ran, so nudge it into execution once.
+                    if not nudged and self.config.solve_agent_mode == "plan" and not any(
+                        step.get("tools") for step in trajectory
+                    ):
+                        nudged = True
+                        trajectory.append({"role": "user", "content": PLAN_WITHOUT_ACTION_ERROR})
+                        prompt = PLAN_WITHOUT_ACTION_ERROR
+                        continue
                     termination_reason = reason
                     break
             else:
@@ -601,7 +625,7 @@ class QueryGen(Gen):
             for env, client_id in client_ids.items():
                 final_state[env] = self.tool_manager.close_client(client_id)
 
-        return trajectory, final_state, termination_reason
+        return trajectory, final_state, termination_reason, nudged
 
     @retry("judge_agent")
     async def _agent_judge_one(self, context: QueryGenContext, k: int, *, sub_id: str) -> None:
@@ -776,6 +800,8 @@ class QueryGen(Gen):
                 query=task.query,
                 goals=task.goals,
                 answer=task.answer,
+                rubric=task.rubric_draft or "No rubric draft provided.",
+                schema=self.tool_manager.get_config_schema(context.envs, mode="Python"),
                 attempts=self._render_attempts(task, indices=calibration_indices),
                 best_final_state=json.dumps(best_attempt.final_state, ensure_ascii=False, indent=2),
                 best_state_diff=best_attempt.state_diff,
@@ -787,11 +813,14 @@ class QueryGen(Gen):
         )
         output_json = await self.log(id=context.id, sub_id=sub_id, agent=agent, output=output)
 
-        # Compile the grade function
-        if "grade" in output_json:
-            code = output_json["grade"]
-        else:
-            code = output.final_output
+        # Compile the grade function. A rewrite that answers in the review turn's <audit> format
+        # instead of <grade> would otherwise reach compile_grade_fcn as prose and fail there with a
+        # message that says nothing about the real mistake.
+        code = output_json.get("grade") or output.final_output
+        assert "audit" not in output_json, (
+            "This turn must return the grade function in a <grade> tag. The <audit> format belongs "
+            "to the review turn only."
+        )
         grade_fcn = compile_grade_fcn(code)
 
         # Run the grade function
@@ -801,12 +830,11 @@ class QueryGen(Gen):
         calibration_summary = []
         cal_correct_rewards = []
         cal_incorrect_rewards = []
+        grade_reports = []
 
         for i, attempt in enumerate(task.attempts):
             grade_report = grade_fcn.evaluate(attempt.trajectory, attempt.final_state)
-            attempt.grade_score = grade_report.reward
-            attempt.grade_success = grade_report.success
-            attempt.grade_report = grade_report.to_dict()
+            grade_reports.append(grade_report)
             total_reward += grade_report.reward
             pair = (bool(attempt.judge.decision), bool(grade_report.success))
 
@@ -836,14 +864,43 @@ class QueryGen(Gen):
         mean_incorrect = sum(cal_incorrect_rewards) / len(cal_incorrect_rewards) if cal_incorrect_rewards else float("nan")
         separation = mean_correct - mean_incorrect if cal_correct_rewards and cal_incorrect_rewards else float("nan")
 
-        # Record the grade function
+        # Audit the implementation in the same session, where the query, schema, state and attempts
+        # are already in context. Catches what the reward metrics cannot see: literals from one run,
+        # path dependence, text matching, missing attributes. The audit only REPORTS — rewriting
+        # stays with the mutate loop below, which re-measures consistency, so no rewrite lands
+        # unchecked.
+        review = await Runner.run(
+            agent, input=GRADE_AGENT_REVIEW_PROMPT, session=session, context=context,
+            max_turns=self.config.max_agent_turns,
+        )
+        review_json = await self.log(id=context.id, sub_id=sub_id, agent=agent, output=review)
+
+        # Whether this function is trustworthy, not merely correlated with the judge. Three sources,
+        # one per thing only that source can see: the cross-attempt vectors, the agent's reading of
+        # its own source, and whether the designer's cited query span exists at all.
+        suspicions = (
+            inspect_outcomes(
+                subgoal_vectors([r.to_dict() for r in grade_reports], [s["id"] for s in grade_fcn.subgoals]),
+                [bool(a.judge.decision) for a in task.attempts],
+            )
+            + parse_audit_report(review_json.get("audit"))
+            + unquoted_subgoals(task.rubric_draft, task.query)
+        )
+
+        # Record the grade function together with the per-attempt scores and the suspicions it drew,
+        # so a saved sample always reproduces its own scores and carries its own verdict.
         if not task.grade_fcn or consistency > (task.consistency or 0.0):
             task.grade_fcn = code
             task.grade_acc = total_reward / len(task.attempts)
+            for attempt, grade_report in zip(task.attempts, grade_reports):
+                attempt.grade_score = grade_report.reward
+                attempt.grade_success = grade_report.success
+                attempt.grade_report = grade_report.to_dict()
             task.grade_calibration_consistency = calibration_consistency
             task.grade_heldout_consistency = heldout_consistency
             task.consistency = consistency
             task.separation = separation
+            task.grade_suspicions = [str(s) for s in suspicions]
 
         cal_str = "N/A" if calibration_consistency is None else f"{calibration_consistency:.2f}"
         held_str = "N/A" if heldout_consistency is None else f"{heldout_consistency:.2f}"
@@ -853,7 +910,7 @@ class QueryGen(Gen):
             task.grade_acc, task.consistency, cal_str, held_str, sep_str,
         )
 
-        # Mutate the grade function based on overall consistency, seperation, and discrimination
+        # Mutate the grade function based on overall consistency and seperation
         problem = ""
         consistency_ok = consistency > self.config.consistency_threshold
         separation_ok = math.isnan(separation) or separation >= self.config.seperation_threshold
@@ -862,9 +919,20 @@ class QueryGen(Gen):
         if not separation_ok:
             problem += f"The seperation between the rewards of judge-correct groups and judge-incorrect groups is {separation}, which is lower than our threshold {self.config.seperation_threshold}.\n"
 
-        assert consistency_ok and separation_ok, GRADE_AGENT_MUTATE_PROMPT.format(
+        # Rewriting re-enters this same gate, so a rewrite that clears a suspicion but wrecks
+        # consistency cannot land either.
+        if suspicions:
+            self.logger.logger.info("🔎 Grade function suspect on %d count(s): %s", len(suspicions),
+                                    "; ".join(s.subgoal_id for s in suspicions))
+
+        assert consistency_ok and separation_ok and not suspicions, GRADE_AGENT_MUTATE_PROMPT.format(
             summary="\n".join(calibration_summary),
             problem=problem,
+            suspicions=(
+                f"\nThe cross-attempt readings below are computed facts, not guesses:\n"
+                f"{render_for_rewrite(suspicions)}\n"
+                if suspicions else ""
+            ),
         )
 
     async def terminate(self, context: QueryGenContext, completed: bool = False, error: Optional[str] = None) -> None:
@@ -878,6 +946,7 @@ class QueryGen(Gen):
             "error": error,
             "envs": context.envs,
             "scenario": context.scenario,
+            "solve_agent_mode": self.config.solve_agent_mode,
             "init_state": context.init_state,
             "turns": [asdict(turn) for turn in context.turns],
         }

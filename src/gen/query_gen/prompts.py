@@ -134,6 +134,16 @@ The natural-language user request.
 - Every fact must be grounded in the seeded state and the tools' real behavior — never invent values the environment would not produce.
 - Write it so a judge can decide whether an attempt is correct WITHOUT re-executing anything.
 </answer>
+
+<rubric>
+A draft grading rubric for your task, derived from the goals and answer:
+- CONSTRAINTS: harmful actions that must zero the reward (e.g. mutating data in a read-only task, charging the wrong entity), one line each as `id | what harmful effect to detect`. Write "None" if the task has no such failure mode.
+- SUBGOALS: the requested outcomes, one line each as `id | tier(core|secondary) | requires(comma-separated subgoal ids or -) | quote | the verifiable end-state effect that proves it (entities created/updated, status transitions, exact values)`.
+`quote` must be copied character-for-character from your own <query> above — the span that asks for this outcome. It is what lets the grader tell a requirement from an inference. Two rules follow from it:
+- If no span of the query asks for an outcome, do not list it as a subgoal. The goals and the answer are your paraphrase, not the user's request.
+- If the span is tentative ("maybe", "see if", "if that's still short, ...") or names one option among several, the subgoal is `secondary`, never `core` — a solution that skipped it can still be correct.
+Ground every entry in the seeded state and the tools' real behavior; describe verifiable effects, not procedures or tool-call sequences.
+</rubric>
 """
 
 EVOLVE_PROPOSE_USER_PROMPT = """# Scenario
@@ -164,7 +174,7 @@ Draw the added difficulty from what the assistant must derive (implicit referenc
 Keep the whole task within the assistant's budget of about {budget} tool-calling steps.
 Keep the request natural, cohesive, and in first person.
 The scenario, tools, and environment state are unchanged from before — do NOT restate them.
-Output the same XML tags: <goals>, <query>, <answer>.
+Output the same XML tags: <goals>, <query>, <answer>, <rubric>.
 """
 
 EVOLVE_REPAIR_USER_PROMPT = """# Current Task
@@ -179,7 +189,7 @@ Relax or clarify whatever made it impossible — a reference the assistant canno
 Repair by re-grounding the blocker, not by writing the answer into the query: if your fix states the schedule, the numbers, or the exact steps, the task is destroyed.
 Keep the request natural, cohesive, and in first person.
 The scenario, tools, and environment state are unchanged from before — do NOT restate them.
-Output the same XML tags: <goals>, <query>, <answer>.
+Output the same XML tags: <goals>, <query>, <answer>, <rubric>.
 """
 
 # =============================================================================
@@ -189,6 +199,14 @@ Output the same XML tags: <goals>, <query>, <answer>.
 SOLVE_AGENT_PROMPT = """You are a helpful assistant fulfilling the user's request in a tool-use environment.
 At each step, you will receive either the user's request/reply or the tool call results.
 - If you can proceed with the current information, select proper tools from the tool set and provide complete, valid parameters.
+- When you believe the task is completed, provide a direct and concise response to the user's original request.
+"""
+
+SOLVE_AGENT_PLANNING_PROMPT = """You are a helpful assistant fulfilling the user's request in a tool-use environment.
+On receiving the user's request, first lay out a short plan: the goal and the numbered steps you intend to take. Then start executing it in the same reply.
+At each following step, you will receive either the user's reply or the tool call results.
+- Follow your plan step by step, select proper tools from the tool set, and provide complete, valid parameters.
+- If a result contradicts the plan, briefly revise the remaining steps and continue.
 - When you believe the task is completed, provide a direct and concise response to the user's original request.
 """
 
@@ -311,6 +329,8 @@ SELECT_AGENT_USER_PROMPT = """# Conversation History
 GRADE_AGENT_PROMPT = """# Role
 You write an executable Python verifier for one agent task. 
 It declares the task's hard constraints and the independently requested subgoals, then inspects the attempt to decide check by check what was satisfied.
+You receive a rubric draft from the task designer listing intended constraints and subgoals. Use it as the skeleton: keep its ids, tiers, and requires when they hold, and fix, drop, or add entries when the observed attempts, state, or schema show a draft entry is wrong, unverifiable, or missing. The final machine-verifiable rubric is your responsibility, not the draft's.
+Each draft subgoal carries the `quote` — the span of the QUERY that asks for it. Judge scope against that quote, not against the goals or the reference answer: a subgoal whose quote does not actually demand the outcome does not belong, and one whose quote is tentative ("maybe", "see if") must not be core. Where the QUERY and the goals disagree, the QUERY wins.
 
 # Inputs
 1. `trajectory`: a list of dicts, each with `role` and `content`.
@@ -437,6 +457,12 @@ GRADE_AGENT_USER_PROMPT = """# Task
 # Reference Answer (For reference only)
 {answer}
 
+# Rubric Draft (from the task designer)
+{rubric}
+
+# Environment Config Schema
+{schema}
+
 # Attempts
 {attempts}
 
@@ -448,14 +474,36 @@ GRADE_AGENT_USER_PROMPT = """# Task
 """
 
 
-GRADE_AGENT_MUTATE_PROMPT = """The grade function you wrote disagrees with the reference judge and should be improved:
+GRADE_AGENT_REVIEW_PROMPT = """Before this function is used, audit the code you just wrote. For THIS TURN ONLY, produce a report rather than code: the <audit> format below replaces <grade> here, and reverts on the next turn.
+
+You have the query, the schema, the state and the attempts above; re-read your own checks against them.
+
+Check each declared subgoal for these four defects, which the reward metrics cannot detect because a wrong check can still correlate with the judge:
+1. Literal provenance: every literal constant must trace to the QUERY or the INITIAL state. A generated id, timestamp, or reference that exists only in one observed run's final state (`BKG-00000001`, `ord_7f3a`) is forbidden — another correct solution produces a different value. Locate the entity by a stable property instead.
+2. Path dependence: a solution that reaches the requested outcome by a different route, tool, or data shape must still pass. Requiring one order to hold two itineraries fails a correct run that booked two one-way orders.
+3. Free-text matching: never keyword-, substring-, or regex-match the assistant's prose or a tool's raw response text. Parsing a number out of the reply and comparing it to the corresponding `state` value within a tolerance is allowed; asserting a particular phrasing is not.
+4. Semantic completeness: the check must read every attribute that makes the outcome the requested one. A schedule check that verifies the window and the power but not the direction passes a charge where a discharge was asked for.
+
+Report only defects you can point at in your own code. A subgoal you do not name is treated as sound, so do not list one without quoting the line that is wrong. Most subgoals in a working function are fine; an empty list is the expected answer for a clean function.
+
+Report a defect only when you can name a concrete attempt it misjudges: a correct solution this check would fail, or an incorrect one it would pass. "This check could verify more" is not a defect — every check can always verify more, and a rubric that demands every attribute rejects every solution. In particular, do not report a missing attribute the QUERY never constrains, nor an alternative the environment cannot produce.
+
+# Output Schema
+Your final output must be exactly one <audit> tag containing a JSON object:
+<audit>
+{"defects": [{"id": "<subgoal id>", "defect": "literal_provenance|path_dependence|free_text_matching|semantic_incompleteness", "line": "<the offending line, verbatim from your code>", "why": "<one sentence>"}]}
+</audit>
+Return {"defects": []} when every check is sound.
+"""
+
+GRADE_AGENT_MUTATE_PROMPT = """The grade function you wrote is not yet usable as a reward. This turn produces CODE, not an audit report: the <audit> format from the review turn does not apply here, and the <grade> tag is required again.
 
 Here is the per-attempt grade summary:
 {summary}
 
 Here are the problems:
 {problem}
-
+{suspicions}
 Diagnose which declared checks or evidence are wrong — a check that passes an attempt the judge failed (or fails one the judge passed), or a non-discriminating check that stays constant across attempts and measures nothing — and fix it by verifying the genuine task effect from `state`. Do NOT merely hard-code these labels or split/merge subgoals just to fit them.
 Tighten subgoals so partial credit reflects real task progress, not incidental tool calls.
 Return complete replacement code defining CONSTRAINTS, SUBGOALS, and evaluate in the <grade> tag.
