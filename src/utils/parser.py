@@ -2,6 +2,8 @@
 
 import json
 import re
+from datetime import datetime
+from typing import Optional
 
 # A whole string that is one Markdown code fence: ```lang\n ... \n``` (closing fence optional)
 _FENCE_BLOCK_RE = re.compile(r"^```[a-zA-Z0-9_+.-]*[^\S\n]*\n(.*?)\n?```$", re.DOTALL)
@@ -20,6 +22,27 @@ def strip_code_fences(text: str) -> str:
         body = _FENCE_OPEN_RE.sub("", stripped)
         return re.sub(r"\n?```$", "", body).strip()
     return text
+
+
+def parse_iso_time(text) -> Optional[str]:
+    """Normalize an ISO 8601 timestamp, or None when it cannot be parsed."""
+    try:
+        return datetime.fromisoformat(str(text).strip().replace("Z", "+00:00")).isoformat()
+    except (TypeError, ValueError):
+        return None
+
+
+def truncate(text: str, max_len: int) -> str:
+    """Truncate overly long text around a middle marker."""
+    if len(text) <= max_len:
+        return text
+    marker = " ... (truncated) ... "
+    budget = max_len - len(marker) - 1
+    if budget < 2:
+        return text[:max(max_len - 1, 0)]
+    head = (budget + 1) // 2
+    tail = budget - head
+    return text[:head] + marker + text[len(text) - tail:]
 
 
 def to_bool(text) -> bool:
@@ -68,6 +91,14 @@ def to_JSON(text, force_return_dict: bool = False) -> dict:
     return text
 
 
+# HTML tag names that are never wrapper tags in our schemas
+_HTML_TAG_NAMES = frozenset({
+    "p", "div", "span", "br", "a", "li", "ul", "ol", "table", "thead", "tbody", "tr", "td", "th",
+    "b", "i", "u", "em", "strong", "code", "pre", "h1", "h2", "h3", "h4", "h5", "h6",
+    "img", "script", "style", "html", "body", "head", "form", "input", "button", "label",
+})
+
+
 def parse_structured_output(text: str) -> dict:
     """Parse a string of XML-like tags."""
     OPEN_TAG = r'<([a-zA-Z_][a-zA-Z0-9_-]*)\s*>'
@@ -77,7 +108,7 @@ def parse_structured_output(text: str) -> dict:
     text = text.strip()
 
     # Repair a missing closing tag at the END: "<a>..." -> "<a>...</a>"
-    open_matches = list(re.finditer(OPEN_TAG, text))
+    open_matches = [m for m in re.finditer(OPEN_TAG, text) if m.group(1).lower() not in _HTML_TAG_NAMES]
     if open_matches:
         last_open = open_matches[-1]
         tag = last_open.group(1)
@@ -85,7 +116,7 @@ def parse_structured_output(text: str) -> dict:
             text += f"</{tag}>"
 
     # Repair a missing opening tag at the START: "...</a>" -> "<a>...</a>"
-    close_matches = list(re.finditer(CLOSE_TAG, text))
+    close_matches = [m for m in re.finditer(CLOSE_TAG, text) if m.group(1).lower() not in _HTML_TAG_NAMES]
     if close_matches:
         first_close = close_matches[0]
         tag = first_close.group(1)

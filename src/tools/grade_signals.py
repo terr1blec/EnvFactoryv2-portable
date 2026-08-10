@@ -1,11 +1,11 @@
 """Deciding whether a generated grade function is trustworthy enough to reward with.
 
-The consistency and separation gates only measure how a grade function's verdicts CORRELATE with
-the judge's. A check can clear both while still being wrong — hard-coding an id that only one run
-produces, matching the assistant's phrasing, or asserting something true of the seeded environment
-regardless of what the agent did. Those are the failures this module names.
+Consistency and separation only measure how a grade function's verdicts CORRELATE with the judge's.
+A check can clear both while still being wrong — hard-coding an id that only one run produces,
+matching the assistant's phrasing, or asserting something true of the seeded environment regardless
+of what the agent did. Those are the failures this module names.
 
-Each suspicion comes from whichever mechanism can actually see it:
+Everything code can measure is computed here and handed to an independent audit agent as evidence:
 
 - Comparing one subgoal's result ACROSS attempts. A single attempt cannot reveal that a check never
   passes, that the judge accepted attempts it fails, or that two checks score one outcome twice.
@@ -13,12 +13,12 @@ Each suspicion comes from whichever mechanism can actually see it:
 - Checking a cited span against the query. The rubric skeleton makes the task designer quote the
   words that ask for each subgoal; verifying the quote exists is what makes that rule binding
   (`unquoted_subgoals`).
-- Reading the check's own source. Whether a literal traces to the query, whether the check depends
-  on one solution's path, whether it matches free text — visible only by reading the code, so the
-  grade agent audits its own output and reports back (`parse_audit_report`).
+- Grading the untouched initial state as a negative control (`noop_suspicion`).
 
-All three produce `Suspicion` records, so the caller treats them alike: any suspicion means the
-function is not yet trustworthy, and `render_for_rewrite` says why.
+These `Suspicion` records are observations, not verdicts: each states a measured fact and the audit
+agent decides whether it reveals a defect or has an innocent explanation. The auditor's defect list
+(`parse_audit_review`) is the final word — an empty list accepts the function — and only when the
+audit itself is unreadable do the raw observations gate directly.
 """
 from dataclasses import dataclass
 from typing import Dict, List, Optional, Sequence
@@ -27,13 +27,21 @@ import json
 import re
 
 
-#: Suspicions a model reports about its own code. Anything outside this set is dropped, so a
-#: mislabelled finding cannot invent a new failure mode the rewrite prompt has no guidance for.
+#: Defect kinds the audit agent may report: code-reading findings, confirmed computed observations,
+#: and metric anomalies. Anything outside this set is dropped, so a mislabelled finding cannot
+#: invent a failure mode the rewrite prompt has no guidance for.
 AUDIT_KINDS = frozenset({
     "literal_provenance",
     "path_dependence",
     "free_text_matching",
     "semantic_incompleteness",
+    "raises",
+    "never_passes",
+    "judge_overrode",
+    "same_vector",
+    "unquoted",
+    "init_noop",
+    "metrics_gap",
 })
 
 
@@ -67,14 +75,14 @@ def subgoal_vectors(reports: Sequence[dict], ids: Sequence[str]) -> Dict[str, Li
 def inspect_outcomes(
     vectors: Dict[str, List[Optional[bool]]], judge_decisions: Sequence[bool]
 ) -> List[Suspicion]:
-    """Suspicions visible only by comparing a subgoal's result across every attempt.
+    """Observations visible only by comparing a subgoal's result across every attempt.
 
-    A check that no attempt satisfies is reading the wrong place or demanding the unattainable. One
-    the judge overrode is not the requirement it claims to be. Two checks that vary together, and
-    never apart, may be scoring a single outcome twice — checks that never vary at all are excluded,
-    because agreeing on a constant carries no evidence that they measure the same thing. Constancy
-    is judged over the attempts actually scored, so a crash is reported as its own suspicion rather
-    than masquerading as a third outcome.
+    Each states what was measured — a check that raised, one no attempt satisfied, one the judge's
+    accepted attempts fail, two checks with identical vectors — without concluding what it means;
+    the audit agent judges that. Checks that never vary are excluded from the twin comparison,
+    because agreeing on a constant carries no evidence that they measure the same thing, and
+    constancy is judged over the attempts actually scored, so a crash is reported as its own
+    observation rather than masquerading as a third outcome.
     """
     correct = [i for i, decided_correct in enumerate(judge_decisions) if decided_correct]
     suspicions: List[Suspicion] = []
@@ -91,56 +99,69 @@ def inspect_outcomes(
 
         if scored and not any(scored):
             suspicions.append(Suspicion(
-                sid, "never_passes",
-                "no attempt ever satisfied it, so it reads the wrong place or demands something"
-                " unattainable"))
+                sid, "never_passes", "no scored attempt satisfied this check"))
 
         overridden = [i for i in correct if vector[i] is False]
         if overridden:
             suspicions.append(Suspicion(
                 sid, "judge_overrode",
-                f"the judge accepted attempts {overridden} that this check fails — either the check"
-                f" demands more than the query asked, or the judge was wrong on those attempts"))
+                f"the judge accepted attempts {overridden} that this check fails"))
 
         twins = frozenset([sid, *(o for o in vectors if o != sid and vectors[o] == vector)])
         if len(twins) > 1 and len(set(scored)) > 1 and twins not in seen_twins:
             seen_twins.add(twins)
             suspicions.append(Suspicion(
                 ", ".join(sorted(twins)), "same_vector",
-                f"these {len(twins)} checks agreed on every attempt AND disagreed with each other on"
-                f" none, so they may read one outcome drawing {len(twins)} shares of the reward"))
+                f"these {len(twins)} checks returned the identical result on every attempt while"
+                f" both varying across attempts"))
 
     return suspicions
 
 
-def parse_audit_report(payload) -> List[Suspicion]:
-    """Read the grade agent's audit of its own code into suspicions.
+def parse_audit_review(review_json: dict) -> Optional[List[dict]]:
+    """Read the audit agent's output into its defect list, or ``None`` when unreadable.
 
-    The payload is whatever came back inside the ``<audit>`` tag: already-parsed JSON, a JSON
-    string, or something unusable. Entries without a known kind and a subgoal id are dropped — an
-    audit that cannot be read simply raises nothing, and the outcome inspection above still runs.
+    The ``<audit>`` payload may arrive as parsed JSON, a JSON string, or duplicated tags (take the
+    last). A readable audit returns a list — empty means the auditor accepts the function — with
+    each defect keeping ``id``, ``defect``, ``line``, ``why``, and ``fix``. Entries without an id
+    and a known kind are dropped. ``None`` tells the caller no verdict exists, so the computed
+    observations must gate directly.
     """
+    payload = review_json.get("audit")
+    if isinstance(payload, list):
+        payload = payload[-1]
     if isinstance(payload, str):
         try:
             payload = json.loads(payload)
         except json.JSONDecodeError:
-            return []
-    if not isinstance(payload, dict):
-        return []
-
-    findings = payload.get("defects")
-    if not isinstance(findings, list):
-        return []
+            payload = None
+    if not isinstance(payload, dict) or not isinstance(payload.get("defects"), list):
+        return None
 
     return [
-        Suspicion(f["id"], f["defect"], " ".join(str(f.get(k, "")) for k in ("why", "line")).strip())
-        for f in findings
+        {k: str(f.get(k, "")).strip() for k in ("id", "defect", "line", "why", "fix")}
+        for f in payload["defects"]
         if isinstance(f, dict) and f.get("id") and f.get("defect") in AUDIT_KINDS
     ]
 
 
+def render_defects(defects: Sequence[dict]) -> str:
+    """Render the auditor's defects as rewrite feedback, or "" when the list is empty."""
+    lines = []
+    for d in defects:
+        line = f"- {d['id']} | {d['defect']} | {d['why']}"
+        if d.get("line"):
+            line += f" (offending line: {d['line']})"
+        if d.get("fix"):
+            line += f"\n  Fix: {d['fix']}"
+        lines.append(line)
+    return "\n".join(lines)
+
+
 def render_outcome_table(
-    vectors: Dict[str, List[Optional[bool]]], judge_decisions: Sequence[bool]
+    vectors: Dict[str, List[Optional[bool]]],
+    judge_decisions: Sequence[bool],
+    rewards: Optional[Sequence[float]] = None,
 ) -> str:
     """Render every subgoal's per-attempt vector as a markdown table, suspicions annotated.
 
@@ -155,10 +176,25 @@ def render_outcome_table(
     header = "| subgoal | " + " | ".join(f"a{i}" for i in range(len(judge_decisions))) + " | reading |"
     lines = [header, "|" + "---|" * (len(judge_decisions) + 2),
              "| judge | " + " | ".join("T" if d else "F" for d in judge_decisions) + " | reference verdict |"]
+    if rewards is not None:
+        lines.append("| reward | " + " | ".join(f"{r:.2f}" for r in rewards) + " | total reward per attempt |")
     for sid, vector in vectors.items():
         cells = " | ".join("T" if v else ("F" if v is False else "?") for v in vector)
         lines.append(f"| {sid} | {cells} | {' | '.join(raised.get(sid, ['ok']))} |")
     return "\n".join(lines)
+
+
+def noop_suspicion(report) -> Optional[Suspicion]:
+    """Observation when grading the untouched initial state already earns credit.
+
+    The report comes from evaluating the grade function against the seed state with no tool calls.
+    """
+    if not (report.success or report.reward > 0):
+        return None
+    return Suspicion(
+        "<init_noop>", "init_noop",
+        f"the untouched initial state, with no tool call made, scores reward {report.reward:.2f}"
+        f"{' with full success' if report.success else ''}")
 
 
 def unquoted_subgoals(rubric_draft: str, query: str) -> List[Suspicion]:
@@ -196,8 +232,7 @@ def unquoted_subgoals(rubric_draft: str, query: str) -> List[Suspicion]:
         if missing:
             suspicions.append(Suspicion(
                 subgoal_id, "unquoted",
-                f"its cited span {missing[0].strip()!r} does not appear in the query, so nothing"
-                f" shows the user asked for this outcome"))
+                f"its cited span {missing[0].strip()!r} does not appear anywhere in the query"))
 
     return suspicions
 

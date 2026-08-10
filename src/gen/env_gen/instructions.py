@@ -7,8 +7,6 @@ from src.gen.env_gen.prompts import (
     RESEARCH_AGENT_PROMPT_COMPLEX,
     DRAFT_AGENT_PROMPT_REAL,
     DRAFT_AGENT_PROMPT_COMPLEX,
-    VALIDATE_AGENT_PROMPT_REAL,
-    VALIDATE_AGENT_PROMPT_COMPLEX,
 )
 
 
@@ -29,25 +27,18 @@ def get_draft_agent_instructions(context: RunContextWrapper, agent: Agent) -> st
     ctx = context.context
     mode = ctx.config.mode.value
     if mode == "real":
-        return DRAFT_AGENT_PROMPT_REAL
+        prompt = DRAFT_AGENT_PROMPT_REAL
     elif mode == "complex":
-        return DRAFT_AGENT_PROMPT_COMPLEX
+        prompt = DRAFT_AGENT_PROMPT_COMPLEX
     else:
         raise ValueError(f"Unknown mode: {mode}")
-
-
-def get_test_agent_instructions(context: RunContextWrapper, agent: Agent) -> str:
-    """Dynamic instructions for TestAgent (judge_backend="test")."""
-    ctx = context.context
-    mode = ctx.config.mode.value
-    if mode == "real":
-        return VALIDATE_AGENT_PROMPT_REAL
-    elif mode == "complex":
-        return VALIDATE_AGENT_PROMPT_COMPLEX
-    else:
-        raise ValueError(f"Unknown mode: {mode}")
+    return (
+        prompt
+        .replace("{max_guidelines}", str(ctx.config.max_guidelines))
+        .replace("{max_tools}", str(ctx.config.max_tools))
+    )
 
 
 def get_agent_judge_instructions(context: RunContextWrapper, agent: Agent) -> str:
-    """Dynamic instructions for JudgeAgent (judge_backend="agent_as_judge")."""
+    """Dynamic instructions for JudgeAgent (agent-as-judge)."""
     return context.context.judge_prompt

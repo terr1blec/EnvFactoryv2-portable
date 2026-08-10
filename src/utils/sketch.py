@@ -26,12 +26,13 @@ def load_sketch(env_name: str, sketch_folder: Path) -> dict:
 
 def _render_sketches_by_domain(sketches: List[dict]) -> str:
     """Render a list of sketch dicts as a domain-grouped Markdown summary."""
-    by_domain: Dict[str, List[Tuple[str, str]]] = {}
+    by_domain: Dict[str, List[Tuple[str, str, str]]] = {}
     for sketch in sketches:
         name = sketch.get("name") or "Unknown"
         description = (sketch.get("description") or "").strip()
         domain = sketch.get("domain") or "uncategorized"
-        by_domain.setdefault(domain, []).append((name, description))
+        tools = ", ".join(t.get("name", "") for t in sketch.get("tools") or [] if isinstance(t, dict))
+        by_domain.setdefault(domain, []).append((name, description, tools))
 
     if not by_domain:
         return "No existing environments. This is the first environment to be generated."
@@ -39,29 +40,18 @@ def _render_sketches_by_domain(sketches: List[dict]) -> str:
     sections = []
     for domain in sorted(by_domain):
         lines = [f"## Domain: {domain}"]
-        for name, description in sorted(by_domain[domain]):
-            lines.append(f"- **{name}**: {description}" if description else f"- **{name}**")
+        for name, description, tools in sorted(by_domain[domain]):
+            line = f"- **{name}**: {description}" if description else f"- **{name}**"
+            if tools:
+                line += f"\n  - Tools: {tools}"
+            lines.append(line)
         sections.append("\n".join(lines))
 
     return "\n\n".join(sections)
 
 
 def load_sketches_from_config(config_path: Path, sketch_folder: Path) -> str:
-    """Render the sketches of environments registered in the environment config.
-
-    Reads the environment config (a JSON object mapping each environment name to
-    a path), then loads each registered environment's sketch from
-    `<sketch_folder>/<env_name>.json` and groups them by domain. Only environments
-    listed in the config are included.
-
-    Args:
-        config_path: Path to the environment config JSON file.
-        sketch_folder: Path to the folder containing sketch JSON files.
-
-    Returns:
-        A formatted string of sketches grouped by domain, or a message
-        indicating no environments are registered yet.
-    """
+    """Render the sketches of environments registered in the environment config."""
     config_path = Path(config_path)
     sketch_folder = Path(sketch_folder)
     try:
@@ -76,7 +66,7 @@ def load_sketches_from_config(config_path: Path, sketch_folder: Path) -> str:
     for env_name in registry:
         sketch_path = sketch_folder / f"{env_name}.json"
         if not sketch_path.exists():
-            logger.warning("Skipping %s: sketch not found at %s", env_name, sketch_path)
+            logger.warning("⚠️ Skipping %s: sketch not found at %s", env_name, sketch_path)
             continue
         try:
             sketch = json.loads(sketch_path.read_text(encoding="utf-8"))

@@ -628,6 +628,7 @@
                             <th>Completion</th>
                             <th>All</th>
                             <th>Cache Hit Rate</th>
+                            <th>Cost</th>
                         </tr>
                     </thead>
                     <tbody>
@@ -646,6 +647,7 @@
                                 <td>{{ "{:,}".format(group.total.completion_tokens) }}</td>
                                 <td>{{ "{:,}".format(group.total.total_tokens) }}</td>
                                 <td>{{ group.total.cache_hit_rate }}</td>
+                                <td>{{ group.total.cost_str }}</td>
                             </tr>
                             {% for sub_id, usage in group.subs.items() %}
                                 <tr class="sub-row" data-agent-idx="{{ agent_idx }}" hidden>
@@ -656,6 +658,7 @@
                                     <td>{{ "{:,}".format(usage.completion_tokens) }}</td>
                                     <td>{{ "{:,}".format(usage.total_tokens) }}</td>
                                     <td>{{ usage.cache_hit_rate }}</td>
+                                    <td>{{ usage.cost_str }}</td>
                                 </tr>
                             {% endfor %}
                         {% endfor %}
@@ -667,6 +670,7 @@
                             <td>{{ "{:,}".format(usage_total.completion_tokens) }}</td>
                             <td>{{ "{:,}".format(usage_total.total_tokens) }}</td>
                             <td>{{ usage_total.cache_hit_rate }}</td>
+                            <td>{{ usage_total.cost_str }}</td>
                         </tr>
                     </tbody>
                 </table>
@@ -802,6 +806,8 @@
 
         function renderMessages(messages) {
             return messages.map(msg => {
+                if ('user' in msg)
+                    return block('user', 'fa-user', 'User', asContent(msg.user), true);
                 if ('reasoning_content' in msg)
                     return block('reasoning', 'fa-brain', 'Reasoning', asContent(msg.reasoning_content), true);
                 if ('tool_call' in msg) {

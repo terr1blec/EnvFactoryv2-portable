@@ -1,52 +1,50 @@
 import asyncio
 import json
+import re
 import traceback
 from copy import deepcopy
 from dataclasses import asdict, dataclass, field
-from datetime import datetime
 from enum import Enum
 from pathlib import Path
 from typing import Dict, List, Literal, Optional, Tuple
 from uuid import uuid4
 
 import math
-import random
 
 from dotenv import load_dotenv
 
-from agents import Agent, Runner, set_tracing_disabled
+from agents import Agent, set_tracing_disabled
 
 from src.gen import Gen, GenConfig
-from src.gen.prompts import PLAN_WITHOUT_ACTION_ERROR
 from src.tools.tool_manager import ToolManager
 from src.tools.tool_template import render_tools
 from src.tools.tool_grade import compile_grade_fcn
 from src.tools.grade_signals import (
-    inspect_outcomes, parse_audit_report, render_for_rewrite, subgoal_vectors, unquoted_subgoals,
+    inspect_outcomes, noop_suspicion, parse_audit_review, render_defects, render_for_rewrite, render_outcome_table,
+    subgoal_vectors, unquoted_subgoals,
 )
 from src.utils.decorator import retry
 from src.utils.diff import diff_dict
-from src.utils.parser import to_bool
-from src.utils.sample import sample_environments
-from src.utils.sketch import load_sketch
-from src.utils.agent_tools import (
-    search, batch_search, extract, get_sub_domains, read_sketch,
-)
+from src.utils.parser import strip_code_fences, to_bool, truncate
 from src.gen.query_gen.instructions import (
     get_judge_agent_instructions,
     get_seed_agent_instructions,
     get_solve_agent_instructions,
 )
-from src.gen.query_gen.query import Turn, Task, Attempt
+from src.gen.query_gen.metrics import dependency_density, schema_field_names
+from src.gen.query_gen.query import (
+    Turn, Task, Attempt, TodoItem,
+    load_todo_item, mark_covered_done, pending_todos, skip_pending,
+)
 from src.gen.query_gen.prompts import (
-    PLAN_AGENT_PROMPT, PLAN_AGENT_USER_PROMPT,
     SEED_AGENT_USER_PROMPT,
     EVOLVE_AGENT_PROMPT, EVOLVE_PROPOSE_USER_PROMPT, EVOLVE_MUTATE_USER_PROMPT, EVOLVE_REPAIR_USER_PROMPT,
-    SOLVE_AGENT_PROMPT, SOLVE_AGENT_PLANNING_PROMPT,
+    SOLVE_AGENT_PROMPT,
     JUDGE_AGENT_USER_PROMPT,
     AGENT_JUDGE_PROMPT, AGENT_JUDGE_USER_PROMPT,
     SELECT_AGENT_PROMPT, SELECT_AGENT_USER_PROMPT,
-    GRADE_AGENT_PROMPT, GRADE_AGENT_USER_PROMPT, GRADE_AGENT_MUTATE_PROMPT, GRADE_AGENT_REVIEW_PROMPT
+    GRADE_AGENT_PROMPT, GRADE_AGENT_USER_PROMPT, GRADE_AGENT_MUTATE_PROMPT,
+    GRADE_AUDIT_AGENT_PROMPT, GRADE_AUDIT_AGENT_USER_PROMPT, GRADE_AUDIT_RETRY_PROMPT,
 )
 
 load_dotenv()
@@ -54,7 +52,7 @@ set_tracing_disabled(True)
 
 
 class QueryGenState(Enum):
-    Planning = "plan"
+    Seeding = "seed"
     Evolving = "evolve"
     Solving = "solve"
     Terminated = "terminate"
@@ -63,32 +61,24 @@ class QueryGenState(Enum):
 @dataclass
 class QueryGenConfig(GenConfig):
     # Model configuration
-    plan_model: str = "deepseek"
     seed_model: str = "deepseek"
     evolve_model: str = "deepseek"
     solve_model: str = "deepseek"
     judge_model: str = "deepseek"
     select_model: str = "deepseek"
     grade_model: str = "deepseek"
-    user_model: str = "deepseek"
+    grade_audit_model: str = "deepseek"
 
     # Pipeline configuration
     max_retries: int = 3
-    max_turns: int = 3
+    max_turns: int = 8 # Global turn budget per chain across rounds
     max_iterations_per_turn: int = 8
     max_agent_turns: int = 15
-
-    # Environment sampling
-    sample_strategy: str = "naive"
-    min_envs: int = 1
-    max_envs: int = 4
-    seed: int = 42
 
     # Solve
     pass_k: int = 8
     max_tool_response_len: int = 1024
-    max_interaction_steps: int = 12
-    solve_agent_mode: Literal["react", "plan"] = "plan"
+    max_interaction_steps: int = 30
 
     # Judge
     judge_backend: Literal["llm", "agent"] = "llm"
@@ -97,10 +87,6 @@ class QueryGenConfig(GenConfig):
     max_evolve: int = 3
     max_repair: int = 2 # Abort evolving when two successive repair failed
     accept_threshold: float = 0.5
-
-    # Grade
-    consistency_threshold: float = 0.8
-    seperation_threshold: float = 0.15
 
     # File management
     environment_config_path: str = "config/environment_config.json"
@@ -113,9 +99,6 @@ class QueryGenConfig(GenConfig):
         if self.judge_backend not in ("llm", "agent"):
             raise ValueError("judge_backend must be either 'llm' or 'agent'")
 
-        if self.solve_agent_mode not in ("react", "plan"):
-            raise ValueError("solve_agent_mode must be either 'react' or 'plan'")
-
         self.environment_config_path = Path(self.environment_config_path)
         self.sketch_folder = Path(self.sketch_folder)
         self.save_folder = Path(self.save_folder)
@@ -127,8 +110,17 @@ class QueryGenContext:
     config: QueryGenConfig
     id: str
 
-    # Envs
+    # Lifecycle
+    status: str = "pending"  # pending -> generating -> completed; completed is stamped by terminate
+    error: Optional[str] = None  # Set by gen when a chain aborts; completed stays false in the sample
+
+    # Plan
+    persona: str = ""
     scenario: str = ""
+    todo_list: List[TodoItem] = field(default_factory=list)
+    clock: str = ""
+
+    # Envs
     envs: List[str] = field(default_factory=list)
     init_state: Dict[str, dict] = field(default_factory=dict)
     assistant_tools: List[dict] = field(default_factory=list)
@@ -151,33 +143,32 @@ def _balanced_consistency(pairs: List[Tuple[bool, bool]]) -> Optional[float]:
     return sum(parts) / len(parts) if parts else None
 
 
+def _parse_covered(value) -> List[str]:
+    """Normalize <covered> (a comma-separated string or a JSON list) into todo ids."""
+    if isinstance(value, list):
+        ids = [str(v).strip() for v in value]
+    else:
+        ids = [v.strip() for v in str(value).split(",")]
+    return [v for v in ids if v]
+
+
 class QueryGen(Gen):
     def __init__(self, config: QueryGenConfig):
         self.tool_manager = ToolManager(str(config.environment_config_path))
         super().__init__(config)
-        self.rng = random.Random(self.config.seed)
 
     def load_models(self):
         """Load models and settings through litellm interface."""
-        self.plan_model = self._load_model(self.config.plan_model)
-        self.seed_model = self._load_model(self.config.seed_model)
-        self.evolve_model = self._load_model(self.config.evolve_model)
+        self.seed_model = self._load_model(self.config.seed_model, replay_reasoning=False)
+        self.evolve_model = self._load_model(self.config.evolve_model, replay_reasoning=False)
         self.solve_model = self._load_model(self.config.solve_model)
         self.judge_model = self._load_model(self.config.judge_model)
-        self.select_model = self._load_model(self.config.select_model)
-        self.grade_model = self._load_model(self.config.grade_model)
-        self.user_model = self._load_model(self.config.user_model)
-        self.model_settings = self._load_model_setting()
+        self.select_model = self._load_model(self.config.select_model, replay_reasoning=False)
+        self.grade_model = self._load_model(self.config.grade_model, replay_reasoning=False)
+        self.grade_audit_model = self._load_model(self.config.grade_audit_model, replay_reasoning=False)
 
     def load_agents(self):
         """Load and initialize agents using OpenAI Agent SDK."""
-        self.plan_agent = Agent(
-            name="PlanAgent",
-            model=self.plan_model,
-            model_settings=self.model_settings,
-            instructions=PLAN_AGENT_PROMPT,
-            tools=[search, batch_search, extract, get_sub_domains, read_sketch],
-        )
         self.seed_agent = Agent(
             name="SeedAgent",
             model=self.seed_model,
@@ -205,7 +196,7 @@ class QueryGen(Gen):
         self.select_agent = Agent(
             name="SelectAgent",
             model=self.select_model,
-            model_settings=self.model_settings,
+            model_settings=self.non_think_model_settings,
             instructions=SELECT_AGENT_PROMPT,
         )
         self.grade_agent = Agent(
@@ -214,24 +205,19 @@ class QueryGen(Gen):
             model_settings=self.model_settings,
             instructions=GRADE_AGENT_PROMPT,
         )
+        self.grade_audit_agent = Agent(
+            name="GradeAuditAgent",
+            model=self.grade_audit_model,
+            model_settings=self.model_settings,
+            instructions=GRADE_AUDIT_AGENT_PROMPT,
+        )
 
     def _prepare_context(self, context: QueryGenContext) -> None:
         """Get assistant tools and system prompt."""
         tools = self.tool_manager.filter_tools(context.envs)
         context.assistant_tools = tools
-        solve_prompt = SOLVE_AGENT_PLANNING_PROMPT if self.config.solve_agent_mode == "plan" else SOLVE_AGENT_PROMPT
-        context.assistant_prompt = self.template.build_system(solve_prompt, tools)
+        context.assistant_prompt = self.template.build_system(SOLVE_AGENT_PROMPT, tools)
         context.agent_judge_prompt = self.template.build_system(AGENT_JUDGE_PROMPT, tools)
-
-    def _render_environments(self, env_names: List[str]) -> str:
-        """Render the sampled environments (name, domain, description) for the PlanAgent."""
-        sections = []
-        for name in env_names:
-            sketch = load_sketch(name, self.config.sketch_folder)
-            domain = sketch.get("domain") or "uncategorized"
-            description = (sketch.get("description") or "").strip()
-            sections.append(f"## {name} (domain: {domain})\n{description}")
-        return "\n\n".join(sections)
 
     def _render_state_diff(self, init_state: Dict[str, dict], final_state: Dict[str, dict]) -> str:
         """Render the diff between the initial and final environment state."""
@@ -242,37 +228,25 @@ class QueryGen(Gen):
                 blocks.append(f"## {env}\n" + "\n".join(changes))
         return "\n\n".join(blocks) if blocks else "No environment state changed."
 
-    def _truncate_step(self, text: str) -> str:
-        """Truncate overly long step."""
-        max_len = self.config.max_tool_response_len
-        if len(text) <= max_len:
-            return text
-        marker = " ... (truncated) ... "
-        budget = max_len - len(marker) - 1
-        if budget < 2:
-            return text[:max(max_len - 1, 0)]
-        head = (budget + 1) // 2
-        tail = budget - head
-        return text[:head] + marker + text[len(text) - tail:]
-
     def _format_trajectory(self, trajectory: List[dict]) -> str:
         """Render a complete trajectory with truncation."""
         lines = []
+        max_len = self.config.max_tool_response_len
         trajectory = trajectory[1:] if trajectory[0]["role"] == "user" else trajectory
         for i, step in enumerate(trajectory):
             role, content, tools = step["role"], step["content"], step.get("tools", [])
-            content = self._truncate_step(content)
-            tools = json.dumps([self._truncate_step(t) for t in tools], ensure_ascii=False) # tool calls or tool responses
+            content = truncate(content, max_len)
+            tools = json.dumps([truncate(t, max_len) for t in tools], ensure_ascii=False) # tool calls or tool responses
             lines.append(f"- {i+1}. [{role}] {content}\n{tools}")
 
         return "\n".join(lines)
 
     def _render_attempts(self, task: Task, max_correct: int = 2, max_failed: int = 2, indices: Optional[List[int]] = None) -> str:
-        """Render attempts preserving original order — beyond-limit attempts show heading only."""
+        """Render attempts labelled by GLOBAL index, so grade summaries and outcome tables match."""
         blocks = []
         correct = failed = 0
         indices = indices or list(range(len(task.attempts)))
-        for i, index in enumerate(indices):
+        for index in indices:
             attempt = task.attempts[index]
             if attempt.judge.decision:
                 show_detail = correct < max_correct
@@ -286,7 +260,7 @@ class QueryGen(Gen):
                 evidence = json.dumps(evidence, ensure_ascii=False)
             evidence_line = f"Judge Evidence: {evidence}\n" if evidence else ""
             blocks.append(
-                f"## Attempt {i} (Judge: {verdict})\n"
+                f"## Attempt {index} (Judge: {verdict})\n"
                 f"{evidence_line}"
                 f"{self._format_trajectory(attempt.trajectory) if show_detail else "The attempt detail is hidden."}"
             )
@@ -301,64 +275,17 @@ class QueryGen(Gen):
         ]
         return "\n\n".join(blocks) if blocks else "No previous conversation."
 
-    async def plan(self, context: QueryGenContext) -> QueryGenState:
-        """Sample environments, plan a cohesive scenario, and seed each environment's config."""
-        # Sample environments
-        if not context.envs:
-            available = self.tool_manager.servers
-            if not available:
-                raise ValueError("No environments are registered; nothing to sample.")
-            envs = sample_environments(
-                available, self.config.min_envs, self.config.max_envs,
-                strategy=self.config.sample_strategy, rng=self.rng,
-            )
-            self.logger.logger.info("🎲 Sampled %d environment(s): %s", len(envs), ", ".join(envs))
-            context.envs = envs
-
-        # Plan a cohesive scenario
-        await self._plan_scenario(context)
-
-        # Seed the environment state for each env
-        for env in context.envs:
-            if env not in context.init_state:
-                await self._seed_state(context, env)
-
-        # Check whether all state for environments exist
-        for env in context.envs:
-            if env not in context.init_state:
-                self.logger.logger.warning("❌ Fail to seed states for all environments. Abort.")
-                return QueryGenState.Evolving
-
-        # Render assistant system prompt for convenience
-        self._prepare_context(context)
-        return QueryGenState.Evolving
-
-    @retry("plan_agent")
-    async def _plan_scenario(self, context: QueryGenContext) -> None:
-        """Design a real-world scenario that ties the sampled environments together."""
-        if context.scenario:
-            return
-
-        # Prepare session and prompt
-        agent = self.plan_agent
-        session = self.context_manager.get_session(id=context.id, sub_id=agent.name)
-        prompt = self.context_manager.get_prompt(id=context.id, sub_id=agent.name)
-        if prompt is None:
-            environments = self._render_environments(context.envs)
-            prompt = PLAN_AGENT_USER_PROMPT.format(environments=environments)
-
-        # Run the agent
-        output = await Runner.run(
-            agent, input=prompt, session=session, context=context, max_turns=self.config.max_agent_turns,
+    def _render_remaining_todos(self, context: QueryGenContext) -> str:
+        """Render the pending todo items as `[n] id: description`, numbered from the next one."""
+        pending = pending_todos(context.todo_list)
+        if not pending:
+            return "No remaining todo items."
+        return "\n".join(
+            f"[{i+1}] {item.id}: {item.goal}" for i, item in enumerate(pending)
         )
-        output_json = await self.log(id=context.id, sub_id=agent.name, agent=agent, output=output)
-
-        # Validate the agent output
-        assert "scenario" in output_json, "Your final output must include the XML tag <scenario></scenario>."
-        context.scenario = output_json["scenario"]
 
     @retry("seed_agent")
-    async def _seed_state(self, context: QueryGenContext, env: str) -> None:
+    async def _seed_one(self, context: QueryGenContext, env: str) -> None:
         """Generate and validate the initial database state for ONE environment."""
         # Prepare session and prompt
         agent = self.seed_agent
@@ -373,7 +300,7 @@ class QueryGen(Gen):
             )
 
         # Run the agent
-        output = await Runner.run(
+        output = await self._run_agent(
             agent, input=prompt, session=session, context=context, max_turns=self.config.max_agent_turns,
         )
         output_json = await self.log(id=context.id, sub_id=agent.name, agent=agent, output=output)
@@ -385,13 +312,32 @@ class QueryGen(Gen):
         assert result.startswith("Successfully"), result
         context.init_state[env] = env_state
 
+    async def seed(self, context: QueryGenContext) -> QueryGenState:
+        """Seed the initial database state for each provisioned environment."""
+        # Seed the environment state for each env
+        for env in context.envs:
+            if env not in context.init_state:
+                await self._seed_one(context, env)
+
+        # Check whether all state for environments exist
+        for env in context.envs:
+            if env not in context.init_state:
+                self.logger.logger.warning("❌ Fail to seed states for all environments. Abort.")
+                return QueryGenState.Terminated
+
+        # Render assistant system prompt for convenience
+        self._prepare_context(context)
+        return QueryGenState.Evolving
+
     @retry("evolve_agent")
     async def evolve(self, context: QueryGenContext) -> QueryGenState:
         """Propose a fresh query, mutate the current query harder, or repair it toward solvability."""
         # Start a new turn
         if context.current_turn is None:
-            last_state = context.turns[-1].final_state if context.turns else context.init_state
-            context.current_turn = Turn(init_state=deepcopy(last_state))
+            last_state = context.turns[-1].final_state if context.turns else {}
+            context.current_turn = Turn(
+                init_state=deepcopy({**context.init_state, **last_state}),
+            )
 
         turn = context.current_turn
         task = turn.current_task
@@ -409,23 +355,22 @@ class QueryGen(Gen):
         turn_idx = len(context.turns)
         sub_id = f"{agent.name}:{turn_idx}"
         session = self.context_manager.get_session(id=context.id, sub_id=sub_id)
-        prompt = self.context_manager.get_prompt(id=context.id, sub_id=sub_id)
-        budget = self.config.max_interaction_steps
+        prompt = self.context_manager.get_prompt(id=context.id, sub_id=agent.name)
         if prompt is None:
             if mode == "propose":
                 prompt = EVOLVE_PROPOSE_USER_PROMPT.format(
                     scenario=context.scenario,
+                    remaining_todos=self._render_remaining_todos(context),
+                    clock=context.clock or "unspecified",
                     tools=render_tools(context.assistant_tools, mode="md"),
                     init_state=json.dumps(turn.init_state, ensure_ascii=False, indent=2),
                     history=self._render_history(context),
-                    budget=budget,
                 )
             elif mode == "repair":
                 prompt = EVOLVE_REPAIR_USER_PROMPT.format(
                     query=task.query,
                     n_total=len(task.attempts),
                     failed_attempts=self._render_attempts(task, max_failed=3),
-                    budget=budget,
                 )
             else:
                 prompt = EVOLVE_MUTATE_USER_PROMPT.format(
@@ -433,30 +378,33 @@ class QueryGen(Gen):
                     n_correct=len(task.successful_attempts),
                     n_total=len(task.attempts),
                     attempts=self._render_attempts(task),
-                    budget=budget,
                 )
 
         # Run the agent
-        output = await Runner.run(
+        output = await self._run_agent(
             agent, input=prompt, session=session, context=context, max_turns=self.config.max_agent_turns,
         )
         output_json = await self.log(id=context.id, sub_id=sub_id, agent=agent, output=output)
 
         # Validate the agent output
-        assert "goals" in output_json, "Your final output must include the XML tag <goals></goals>."
         assert "query" in output_json, "Your final output must include the XML tag <query></query>."
-        assert "answer" in output_json, "Your final output must include the XML tag <answer></answer>."
         assert "rubric" in output_json, "Your final output must include the XML tag <rubric></rubric>."
+        assert "covered" in output_json, "Your final output must include the XML tag <covered></covered>."
         rubric = output_json["rubric"]
+        covered = _parse_covered(output_json["covered"])
+        pending_ids = {item.id for item in pending_todos(context.todo_list)}
+        assert covered and len(covered) == len(set(covered)) and set(covered) <= pending_ids, (
+            "<covered> must be a non-empty list of pending todo ids without repeats, "
+            f"e.g. order_sample, bench_test_sample; got {covered}."
+        )
 
         # Record
         turn.tasks.append(Task(
             query=output_json["query"],
-            goals=output_json["goals"],
-            answer=output_json["answer"],
             rubric_draft=rubric if isinstance(rubric, str) else json.dumps(rubric, ensure_ascii=False),
             evolve_step=evolve_step,
             mode=mode,
+            covered=covered,
         ))
         return QueryGenState.Solving
 
@@ -477,14 +425,14 @@ class QueryGen(Gen):
                 final_state=final_state,
                 state_diff=self._render_state_diff(turn.init_state, final_state),
                 termination_reason=termination_reason,
-                plan_nudged=plan_nudged,
             )
-            for trajectory, final_state, termination_reason, plan_nudged in results
+            for trajectory, final_state, termination_reason in results
         ]
 
         # Use LLM-as-Judge
+        judge_results = []
         if self.config.judge_backend == "llm":
-            await asyncio.gather(
+            judge_results = await asyncio.gather(
                 *(self._judge_one(context, k, sub_id=f"{self.judge_agent.name}:{turn_idx}:{task.evolve_step}:{k}")
                 for k in range(len(task.attempts))),
                 return_exceptions=True,
@@ -492,10 +440,19 @@ class QueryGen(Gen):
 
         # Use Agent-as-Judge
         elif self.config.judge_backend == "agent":
-            await asyncio.gather(
+            judge_results = await asyncio.gather(
                 *(self._agent_judge_one(context, k, sub_id=f"{self.judge_agent.name}:{turn_idx}:{task.evolve_step}:{k}")
                 for k in range(len(task.attempts))),
                 return_exceptions=True,
+            )
+
+        # Mark the failed judge
+        judge_errors = [(k, r) for k, r in enumerate(judge_results) if isinstance(r, Exception)]
+        for k, _ in judge_errors:
+            task.attempts[k].judge.termination_reason = "error"
+        if judge_errors:
+            self.logger.logger.warning(
+                "⚠️ %d/%d judge calls failed after retries (first error: %s)", len(judge_errors), len(task.attempts), judge_errors[0][1],
             )
 
         task.judge_acc = sum(a.judge.decision for a in task.attempts) / len(task.attempts) if task.attempts else 0.0
@@ -537,15 +494,30 @@ class QueryGen(Gen):
         if not (task.evolve_step >= self.config.max_evolve or accepted or aborted):
             return QueryGenState.Evolving
 
-        # Discard the unsolvable turn
+        # TODO: Think about whether this is necessary
+        # Discard the unsolvable turn and skip the todo item it got stuck on
         if turn.best_task is None:
-            self.logger.logger.info("❌ Stop evolving without a solvable task.")
-            return QueryGenState.Terminated
+            evidence = next(
+                (a.judge.evidence for a in reversed(task.attempts) if a.judge.evidence), ""
+            )
+            skipped = skip_pending(
+                context.todo_list,
+                f"repair_exhausted: {truncate(str(evidence), self.config.max_tool_response_len)}",
+                ids=task.covered,
+            )
+            self.logger.logger.info(
+                "⏭️ Stop evolving without a solvable task; skipping todo item: %s",
+                skipped.goal if skipped else "none",
+            )
+            context.current_turn = None
+            self.context_manager.close_session(context.id)
+            return self._route(context)
 
         # Commit the finished turn
         self.logger.logger.info("🏁 Finish evolving with best judge acc %.2f. and grade score %.2f", turn.best_task.judge_acc, turn.best_task.grade_acc)
         turn.final_state = turn.best_task.best_attempt.final_state
         context.turns.append(turn)
+        mark_covered_done(context.todo_list, turn.best_task.covered)
 
         # Record the gold attempt's trajectory as assistant memory for the next turn
         gold_task = turn.best_task
@@ -555,15 +527,11 @@ class QueryGen(Gen):
         context.assistant_memory = await gold_session.get_items()
 
         # Route
+        context.current_turn = None
         self.context_manager.close_session(context.id)
-        if len(context.turns) < self.config.max_turns:
-            self.logger.logger.info("➡️ Turn %d succeed; starting the next turn.", len(context.turns))
-            context.current_turn = None
-            return QueryGenState.Evolving
+        return self._route(context)
 
-        return QueryGenState.Terminated
-
-    async def _solve_one(self, context: QueryGenContext, k: int, *, sub_id: str) -> Tuple[List[dict], Dict[str, dict], str, bool]:
+    async def _solve_one(self, context: QueryGenContext, k: int, *, sub_id: str) -> Tuple[List[dict], Dict[str, dict], str]:
         """Solve the task with tool agentic loop."""
         # Prepare
         agent = self.solve_agent
@@ -576,12 +544,13 @@ class QueryGen(Gen):
         client_ids = {}
         final_state = deepcopy(init_state)
         solve_step = 0
-        nudged = False
         termination_reason = "error"
 
         # Carry the assistant memory
         if context.assistant_memory:
             await session.add_items(context.assistant_memory)
+
+        self.logger.reset_run(context.id, sub_id, agent)
 
         def call_tool(tc) -> str:
             env = self.tool_manager.resolve_server(tc.name)
@@ -593,30 +562,22 @@ class QueryGen(Gen):
         # Start the tool agentic loop
         try:
             while solve_step < self.config.max_interaction_steps:
-                output = await Runner.run(
+                output = await self._run_agent(
                     agent, input=prompt, session=session, context=context, max_turns=self.config.max_agent_turns,
                 )
-                output_json = await self.log(id=context.id, sub_id=sub_id, agent=agent, output=output)
+                output_json = await self.log(
+                    id=context.id, sub_id=sub_id, agent=agent, output=output, aggregate=True,
+                )
                 reasoning_content = output_json["reasoning_content"]
                 prompt, reason = self._handle_agent_output(trajectory, output.final_output, reasoning_content, call_tool)
                 solve_step += 1
                 if prompt is None:
-                    # In "plan" mode the agent is told to plan first, so it may end a turn having
-                    # only written the plan. That reads as a final answer here and would end the
-                    # attempt before any tool ran, so nudge it into execution once.
-                    if not nudged and self.config.solve_agent_mode == "plan" and not any(
-                        step.get("tools") for step in trajectory
-                    ):
-                        nudged = True
-                        trajectory.append({"role": "user", "content": PLAN_WITHOUT_ACTION_ERROR})
-                        prompt = PLAN_WITHOUT_ACTION_ERROR
-                        continue
                     termination_reason = reason
                     break
             else:
                 await self._finalize(
                     trajectory, agent, prompt, session=session, context=context,
-                    sub_id=sub_id, max_turns=self.config.max_agent_turns,
+                    sub_id=sub_id, max_turns=self.config.max_agent_turns, aggregate=True,
                 )
                 termination_reason = "max_step"
         except Exception as e:
@@ -624,8 +585,9 @@ class QueryGen(Gen):
         finally:
             for env, client_id in client_ids.items():
                 final_state[env] = self.tool_manager.close_client(client_id)
+            self.logger.flush_run(context.id, sub_id)
 
-        return trajectory, final_state, termination_reason, nudged
+        return trajectory, final_state, termination_reason
 
     @retry("judge_agent")
     async def _agent_judge_one(self, context: QueryGenContext, k: int, *, sub_id: str) -> None:
@@ -651,6 +613,7 @@ class QueryGen(Gen):
         decision = None
         evidence = ""
         termination_reason = "error"
+        self.logger.reset_run(context.id, sub_id, agent)
 
         def call_tool(tc) -> str:
             env = self.tool_manager.resolve_server(tc.name)
@@ -662,10 +625,12 @@ class QueryGen(Gen):
         # Start the tool agentic loop
         try:
             while judge_step < self.config.max_interaction_steps:
-                output = await Runner.run(
+                output = await self._run_agent(
                     agent, input=prompt, session=session, context=context, max_turns=self.config.max_agent_turns,
                 )
-                output_json = await self.log(id=context.id, sub_id=sub_id, agent=agent, output=output)
+                output_json = await self.log(
+                    id=context.id, sub_id=sub_id, agent=agent, output=output, aggregate=True,
+                )
                 reasoning_content = output_json["reasoning_content"]
                 prompt, reason = self._handle_agent_output(trajectory, output.final_output, reasoning_content, call_tool)
                 judge_step += 1
@@ -681,7 +646,7 @@ class QueryGen(Gen):
             else:
                 output_json = await self._finalize(
                     trajectory, agent, prompt, session=session, context=context,
-                    sub_id=sub_id, max_turns=self.config.max_agent_turns,
+                    sub_id=sub_id, max_turns=self.config.max_agent_turns, aggregate=True,
                 )
                 if ("decision" in output_json) and ("evidence" in output_json):
                     termination_reason = "max_step"
@@ -694,6 +659,7 @@ class QueryGen(Gen):
         finally:
             for env, client_id in client_ids.items():
                 final_state[env] = self.tool_manager.close_client(client_id)
+            self.logger.flush_run(context.id, sub_id)
 
             attempt.judge.mode = "agent"
             attempt.judge.trajectory = trajectory
@@ -714,16 +680,15 @@ class QueryGen(Gen):
         if prompt is None:
             prompt = JUDGE_AGENT_USER_PROMPT.format(
                 scenario=context.scenario,
+                clock=context.clock or "unspecified",
                 history=self._render_history(context),
                 query=task.query,
-                goals=task.goals,
-                answer=task.answer,
                 trajectory=self._format_trajectory(attempt.trajectory),
                 state_diff=attempt.state_diff,
             )
 
         # Run the agent
-        output = await Runner.run(
+        output = await self._run_agent(
             agent, input=prompt, session=session, context=context, max_turns=self.config.max_agent_turns,
         )
         output_json = await self.log(id=context.id, sub_id=sub_id, agent=agent, output=output)
@@ -759,13 +724,11 @@ class QueryGen(Gen):
             prompt = SELECT_AGENT_USER_PROMPT.format(
                 history=self._render_history(context),
                 query=task.query,
-                goals=task.goals,
-                answer=task.answer,
                 candidates=candidates,
             )
 
         # Run the agent
-        output = await Runner.run(
+        output = await self._run_agent(
             agent, input=prompt, session=session, context=context, max_turns=self.config.max_agent_turns,
         )
         output_json = await self.log(id=context.id, sub_id=sub_id, agent=agent, output=output)
@@ -798,8 +761,6 @@ class QueryGen(Gen):
         if prompt is None:
             prompt = GRADE_AGENT_USER_PROMPT.format(
                 query=task.query,
-                goals=task.goals,
-                answer=task.answer,
                 rubric=task.rubric_draft or "No rubric draft provided.",
                 schema=self.tool_manager.get_config_schema(context.envs, mode="Python"),
                 attempts=self._render_attempts(task, indices=calibration_indices),
@@ -808,88 +769,108 @@ class QueryGen(Gen):
             )
 
         # Run the agent
-        output = await Runner.run(
+        output = await self._run_agent(
             agent, input=prompt, session=session, context=context, max_turns=self.config.max_agent_turns,
         )
         output_json = await self.log(id=context.id, sub_id=sub_id, agent=agent, output=output)
 
-        # Compile the grade function. A rewrite that answers in the review turn's <audit> format
-        # instead of <grade> would otherwise reach compile_grade_fcn as prose and fail there with a
-        # message that says nothing about the real mistake.
-        code = output_json.get("grade") or output.final_output
-        assert "audit" not in output_json, (
-            "This turn must return the grade function in a <grade> tag. The <audit> format belongs "
-            "to the review turn only."
-        )
+        # Compile the grade function
+        match = re.search(r"(?s)<grade>(.*)</grade>", output.final_output)
+        code = match.group(1) if match else output_json.get("grade") or output.final_output
+        if isinstance(code, list):
+            code = code[-1]
+        code = strip_code_fences(code.strip())
         grade_fcn = compile_grade_fcn(code)
 
-        # Run the grade function
-        total_reward = 0.0
-        calibration_pairs: List[Tuple[bool, bool]] = []
-        heldout_pairs: List[Tuple[bool, bool]] = []
-        calibration_summary = []
-        cal_correct_rewards = []
-        cal_incorrect_rewards = []
-        grade_reports = []
+        # Score and audit; an unusable function raises the mutate prompt into the retry mailbox
+        await self._grade_audit(context, code=code, grade_fcn=grade_fcn, sub_id=sub_id)
 
-        for i, attempt in enumerate(task.attempts):
-            grade_report = grade_fcn.evaluate(attempt.trajectory, attempt.final_state)
-            grade_reports.append(grade_report)
-            total_reward += grade_report.reward
-            pair = (bool(attempt.judge.decision), bool(grade_report.success))
+    async def _grade_audit(self, context: QueryGenContext, *, code: str, grade_fcn, sub_id: str) -> None:
+        """Score every attempt with the compiled function, then let the audit agent judge it."""
+        task = context.current_turn.current_task
+        heldout = set(task.grade_heldout_indices or [])
+        calibration = [i for i in range(len(task.attempts)) if i not in heldout]
 
-            if i in heldout_indices:
-                heldout_pairs.append(pair)
-                continue
-
-            calibration_pairs.append(pair)
-            (cal_correct_rewards if attempt.judge.decision else cal_incorrect_rewards).append(grade_report.reward)
-            calibration_summary.append(
-                f"Attempt {len(calibration_summary)} | "
-                f"Judge Decision {attempt.judge.decision} | "
-                f"Grade Success {grade_report.success} | "
-                f"Grade Reward {grade_report.reward:.3f} | "
-                f"Failed Constraints {grade_report.failed_constraint_ids} | "
-                f"Failed Subgoals {grade_report.failed_subgoal_ids} | "
-                f"Report {json.dumps(grade_report.to_dict(), ensure_ascii=False)}"
-            )
-
-        # Calculate consistency
-        consistency = _balanced_consistency(calibration_pairs + heldout_pairs) or 0.0
-        calibration_consistency = _balanced_consistency(calibration_pairs)
-        heldout_consistency = _balanced_consistency(heldout_pairs)
-
-        # Calculate reward seperation
-        mean_correct = sum(cal_correct_rewards) / len(cal_correct_rewards) if cal_correct_rewards else float("nan")
-        mean_incorrect = sum(cal_incorrect_rewards) / len(cal_incorrect_rewards) if cal_incorrect_rewards else float("nan")
-        separation = mean_correct - mean_incorrect if cal_correct_rewards and cal_incorrect_rewards else float("nan")
-
-        # Audit the implementation in the same session, where the query, schema, state and attempts
-        # are already in context. Catches what the reward metrics cannot see: literals from one run,
-        # path dependence, text matching, missing attributes. The audit only REPORTS — rewriting
-        # stays with the mutate loop below, which re-measures consistency, so no rewrite lands
-        # unchecked.
-        review = await Runner.run(
-            agent, input=GRADE_AGENT_REVIEW_PROMPT, session=session, context=context,
-            max_turns=self.config.max_agent_turns,
+        # Score every attempt; the summary keeps global attempt indices to match the outcome table
+        grade_reports = [grade_fcn.evaluate(a.trajectory, a.final_state) for a in task.attempts]
+        judge_decisions = [bool(a.judge.decision) for a in task.attempts]
+        pairs = list(zip(judge_decisions, (bool(r.success) for r in grade_reports)))
+        total_reward = sum(r.reward for r in grade_reports)
+        summary = "\n".join(
+            f"Attempt {i} | Judge Decision {judge_decisions[i]} | "
+            f"Grade Success {grade_reports[i].success} | Grade Reward {grade_reports[i].reward:.3f} | "
+            f"Failed Constraints {grade_reports[i].failed_constraint_ids} | "
+            f"Failed Subgoals {grade_reports[i].failed_subgoal_ids}"
+            for i in calibration
         )
-        review_json = await self.log(id=context.id, sub_id=sub_id, agent=agent, output=review)
 
-        # Whether this function is trustworthy, not merely correlated with the judge. Three sources,
-        # one per thing only that source can see: the cross-attempt vectors, the agent's reading of
-        # its own source, and whether the designer's cited query span exists at all.
+        # Calculate consistency and reward seperation
+        consistency = _balanced_consistency(pairs) or 0.0
+        calibration_consistency = _balanced_consistency([pairs[i] for i in calibration])
+        heldout_consistency = _balanced_consistency([pairs[i] for i in sorted(heldout)])
+        cal_correct_rewards = [grade_reports[i].reward for i in calibration if judge_decisions[i]]
+        cal_incorrect_rewards = [grade_reports[i].reward for i in calibration if not judge_decisions[i]]
+        separation = (
+            sum(cal_correct_rewards) / len(cal_correct_rewards) - sum(cal_incorrect_rewards) / len(cal_incorrect_rewards)
+            if cal_correct_rewards and cal_incorrect_rewards else float("nan")
+        )
+
+        cal_str = "N/A" if calibration_consistency is None else f"{calibration_consistency:.2f}"
+        held_str = "N/A" if heldout_consistency is None else f"{heldout_consistency:.2f}"
+        sep_str = "N/A" if math.isnan(separation) else f"{separation:.2f}"
+        metrics = (
+            f"- Balanced consistency between grade successes and judge decisions: {consistency:.2f} overall"
+            f" | calibration {cal_str} | held-out {held_str}.\n"
+            f"- Reward separation (mean reward of judge-correct minus judge-incorrect calibration attempts): {sep_str}."
+        )
+
+        # Computed observations: cross-attempt vectors, uncited query spans, init-state negative control
+        vectors = subgoal_vectors([r.to_dict() for r in grade_reports], [s["id"] for s in grade_fcn.subgoals])
         suspicions = (
-            inspect_outcomes(
-                subgoal_vectors([r.to_dict() for r in grade_reports], [s["id"] for s in grade_fcn.subgoals]),
-                [bool(a.judge.decision) for a in task.attempts],
-            )
-            + parse_audit_report(review_json.get("audit"))
+            inspect_outcomes(vectors, judge_decisions)
             + unquoted_subgoals(task.rubric_draft, task.query)
         )
+        noop = noop_suspicion(grade_fcn.evaluate(
+            [{"role": "user", "content": task.query}], context.current_turn.init_state,
+        ))
+        if noop:
+            suspicions.append(noop)
 
-        # Record the grade function together with the per-attempt scores and the suspicions it drew,
-        # so a saved sample always reproduces its own scores and carries its own verdict.
-        if not task.grade_fcn or consistency > (task.consistency or 0.0):
+        # Run the grade audit agent with retry
+        audit_sub_id = f"{sub_id}:audit"
+        audit_session = self.context_manager.reset_session(id=context.id, sub_id=audit_sub_id)
+        audit_input = GRADE_AUDIT_AGENT_USER_PROMPT.format(
+            query=task.query,
+            schema=self.tool_manager.get_config_schema(context.envs, mode="Python"),
+            init_state=json.dumps(context.current_turn.init_state, ensure_ascii=False, indent=2),
+            code=code,
+            metrics=metrics,
+            outcomes=render_outcome_table(vectors, judge_decisions, rewards=[r.reward for r in grade_reports]),
+        )
+
+        defects = None
+        for _ in range(self.config.max_retries + 1):
+            review = await self._run_agent(
+                self.grade_audit_agent, input=audit_input, session=audit_session,
+                context=context, max_turns=self.config.max_agent_turns,
+            )
+            review_json = await self.log(id=context.id, sub_id=audit_sub_id, agent=self.grade_audit_agent, output=review)
+            defects = parse_audit_review(review_json)
+            if defects is not None:
+                break
+            self.logger.logger.warning("⚠️ Grade audit output unparsable; asking the auditor to reformat.")
+            audit_input = GRADE_AUDIT_RETRY_PROMPT
+
+        usable = not defects
+        findings = (
+            f"\nAn independent auditor read the code and the outcomes; the defects it reports:\n"
+            f"{render_defects(defects)}\n"
+            if defects else ""
+        )
+        verdict = "unreadable" if defects is None else ("accept" if not defects else "revise")
+
+        # Record the accepted function, or the highest-consistency rejected one when no round ever passes
+        if usable or not task.grade_fcn or consistency > (task.consistency or 0.0):
             task.grade_fcn = code
             task.grade_acc = total_reward / len(task.attempts)
             for attempt, grade_report in zip(task.attempts, grade_reports):
@@ -900,105 +881,110 @@ class QueryGen(Gen):
             task.grade_heldout_consistency = heldout_consistency
             task.consistency = consistency
             task.separation = separation
-            task.grade_suspicions = [str(s) for s in suspicions]
+            task.grade_suspicions = [str(s) for s in suspicions] + [
+                f"auditor: {d['id']} | {d['defect']} | {d['why']}" for d in (defects or [])
+            ]
+            task.grade_trustworthy = usable
 
-        cal_str = "N/A" if calibration_consistency is None else f"{calibration_consistency:.2f}"
-        held_str = "N/A" if heldout_consistency is None else f"{heldout_consistency:.2f}"
-        sep_str = "N/A" if math.isnan(separation) else f"{separation:.2f}"
         self.logger.logger.info(
-            "🧮 Grade Score = %.2f | Consistency = %.2f | Calibration = %s | Held-out = %s | Separation = %s",
-            task.grade_acc, task.consistency, cal_str, held_str, sep_str,
+            "🧮 Grade Score = %.2f | Consistency = %.2f | Calibration = %s | Held-out = %s | Separation = %s | Audit Verdict = %s",
+            task.grade_acc, task.consistency, cal_str, held_str, sep_str, verdict,
         )
-
-        # Mutate the grade function based on overall consistency and seperation
-        problem = ""
-        consistency_ok = consistency > self.config.consistency_threshold
-        separation_ok = math.isnan(separation) or separation >= self.config.seperation_threshold
-        if not consistency_ok:
-            problem += f"The consistency between the judge decisions and your grade successes is {consistency}, which is lower than our threshold {self.config.consistency_threshold}.\n"
-        if not separation_ok:
-            problem += f"The seperation between the rewards of judge-correct groups and judge-incorrect groups is {separation}, which is lower than our threshold {self.config.seperation_threshold}.\n"
-
-        # Rewriting re-enters this same gate, so a rewrite that clears a suspicion but wrecks
-        # consistency cannot land either.
         if suspicions:
-            self.logger.logger.info("🔎 Grade function suspect on %d count(s): %s", len(suspicions),
-                                    "; ".join(s.subgoal_id for s in suspicions))
+            self.logger.logger.info("🔎 Computed observations on %d count(s): %s", len(suspicions), "; ".join(s.subgoal_id for s in suspicions))
 
-        assert consistency_ok and separation_ok and not suspicions, GRADE_AGENT_MUTATE_PROMPT.format(
-            summary="\n".join(calibration_summary),
-            problem=problem,
-            suspicions=(
-                f"\nThe cross-attempt readings below are computed facts, not guesses:\n"
-                f"{render_for_rewrite(suspicions)}\n"
-                if suspicions else ""
-            ),
-        )
+        # Rewrites re-enter this same gate, so clearing a defect cannot come at consistency's expense
+        assert usable, GRADE_AGENT_MUTATE_PROMPT.format(summary=summary, findings=findings)
+
+    def _route(self, context: QueryGenContext) -> QueryGenState:
+        """Route after finishing the current turn based on the pending todo items."""
+        if len(context.turns) >= self.config.max_turns:
+            return QueryGenState.Terminated
+        if pending_todos(context.todo_list):
+            self.logger.logger.info("➡️ Turn %d done; starting the next turn.", len(context.turns))
+            return QueryGenState.Evolving
+        return QueryGenState.Terminated
 
     async def terminate(self, context: QueryGenContext, completed: bool = False, error: Optional[str] = None) -> None:
         """Persist final artifacts, dump the run log, and close sessions."""
-        name = f"{datetime.now().strftime('%Y%m%d_%H%M%S')}-evo_{self.config.evolve_model}-sol_{self.config.solve_model}-seed{self.config.seed}"
+        # Dump the log first so the sample below shares its filename
+        name = await self.dump_log(context.id, f"evo_{self.config.evolve_model}", f"sol_{self.config.solve_model}")
 
         # Save the sample
+        metrics = {
+            "turns": len(context.turns),
+            "todos_done": sum(t.status == "done" for t in context.todo_list),
+            "todos_skipped": sum(t.status == "skipped" for t in context.todo_list),
+            "dependency_density": dependency_density(
+                context.turns,
+                exclude_tokens=schema_field_names(self.tool_manager.get_config_schema(context.envs, mode="Python")),
+            ),
+        }
         sample = {
             "id": context.id,
+            "status": "completed",
             "completed": completed,
             "error": error,
             "envs": context.envs,
+            "persona": context.persona,
             "scenario": context.scenario,
-            "solve_agent_mode": self.config.solve_agent_mode,
+            "clock": context.clock,
+            "todo_list": [asdict(t) for t in context.todo_list],
+            "metrics": metrics,
             "init_state": context.init_state,
             "turns": [asdict(turn) for turn in context.turns],
         }
-        save_path = self.config.save_folder / f"{name}.json"
+        save_path = self.config.save_folder / name
         save_path.write_text(json.dumps(sample, ensure_ascii=False, indent=2), encoding="utf-8")
         self.logger.logger.info("✅ Query sample saved to %s", save_path)
-
-        # Dump log
-        log_filename = f"{name}.json"
-        await self.logger.dump_log(context.id, log_filename)
-        self.logger.logger.info("💾 Logs dumped to %s", log_filename)
+        self.logger.logger.info(
+            "📊 Turns %d | Todos done %d, skipped %d | Dependency density %.2f",
+            metrics["turns"], metrics["todos_done"],
+            metrics["todos_skipped"], metrics["dependency_density"],
+        )
+        context.status = "completed"
 
         # Close session
         self.context_manager.close_session(context.id)
 
-    async def gen(self, ckpt_path: Optional[str | Path] = None):
-        context = QueryGenContext(config=self.config, id=uuid4().hex)
+    async def gen(self, ckpt_path: Optional[str | Path] = None, context: Optional[QueryGenContext] = None, *, finalize: bool = False, **overrides) -> QueryGenContext:
+        self._replace_config(**overrides)
+        context = context or QueryGenContext(config=self.config, id=uuid4().hex)
+        context.status, context.error = "generating", None
 
-        # Resume from checkpoint if provided
-        if ckpt_path:
-            try:
+        # Run standalone: restore a checkpoint or take an already-planned context, then finalize
+        try:
+            if ckpt_path:
                 ckpt = json.loads(Path(ckpt_path).read_text(encoding="utf-8"))
                 context.envs = ckpt["envs"]
-                context.scenario = ckpt["scenario"]
+                context.persona = ckpt.get("persona", "")
+                context.scenario = ckpt.get("scenario", "")
+                context.clock = ckpt.get("clock", "")
+                context.todo_list = [load_todo_item(t) for t in ckpt.get("todo_list", [])]
                 context.init_state = ckpt["init_state"]
-                self._prepare_context(context)
-                self.logger.logger.info(
-                    "📌 Resumed from checkpoint %s | envs: %s", ckpt_path, ", ".join(context.envs)
-                )
-                state = QueryGenState.Evolving
-            except Exception as e:
-                self.logger.logger.error("❌ Failed to resume from checkpoint %s due to $s", ckpt_path, e)
-                state = QueryGenState.Planning
-        else:
-            state = QueryGenState.Planning
-        
-        # Start the main loop
-        error = None
-        try:
-            for iteration in range(self.config.max_turns * self.config.max_iterations_per_turn):
-                self.logger.logger.info("🔄 Iter: %d | State: %s", iteration, state.value)
+                for item in context.todo_list:
+                    item.status, item.skip_reason = "pending", ""
+                self.logger.logger.info("📌 Resumed from checkpoint %s | envs: %s", ckpt_path, ", ".join(context.envs))
+            if not finalize:
+                if not context.todo_list:
+                    raise ValueError("QueryGen.gen() requires a checkpoint or an already-planned context.")
+                state = QueryGenState.Seeding
+                for iteration in range(self.config.max_turns * self.config.max_iterations_per_turn):
+                    self.logger.logger.info("🔄 Iter: %d | State: %s", iteration, state.value)
 
-                if state == QueryGenState.Planning:
-                    state = await self.plan(context)
-                elif state == QueryGenState.Evolving:
-                    state = await self.evolve(context)
-                elif state == QueryGenState.Solving:
-                    state = await self.solve(context)
-                elif state == QueryGenState.Terminated:
-                    break
+                    if state == QueryGenState.Seeding:
+                        state = await self.seed(context)
+                    elif state == QueryGenState.Evolving:
+                        state = await self.evolve(context)
+                    elif state == QueryGenState.Solving:
+                        state = await self.solve(context)
+                    elif state == QueryGenState.Terminated:
+                        break
         except Exception:
-            error = traceback.format_exc()
-            self.logger.logger.exception("❌ Pipeline aborted, saving artifacts and logs: {error}.")
-        finally:
-            await self.terminate(context, completed=(state == QueryGenState.Terminated), error=error)
+            context.error = traceback.format_exc()
+            self.logger.logger.exception("❌ Pipeline aborted, saving artifacts and logs.")
+
+        # Finalize only a finished chain; early stops stay "generating" so ScenGen can re-plan them
+        if context.error is not None or finalize or len(context.turns) >= self.config.max_turns:
+            await self.terminate(context, completed=context.error is None, error=context.error)
+        return context

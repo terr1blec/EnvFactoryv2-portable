@@ -12,8 +12,16 @@ insert / delete / reorder shows up as a single add/remove rather than a cascade 
 positional changes. Lists without such a key fall back to index-based matching.
 """
 
+import difflib
 import json
 from typing import Any, List, Optional
+
+
+def unified_text_diff(old: str, new: str, fromfile: str = "prior", tofile: str = "revised") -> str:
+    """Unified diff of two texts; empty string when there is no textual change."""
+    return "\n".join(
+        difflib.unified_diff(old.splitlines(), new.splitlines(), fromfile=fromfile, tofile=tofile, lineterm="")
+    )
 
 
 def _list_identity_key(items: List[Any]) -> Optional[str]:

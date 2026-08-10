@@ -9,6 +9,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Dict, List, Tuple
 
+from pydantic_core import PydanticSerializationError
+
 from .tool_schema import OpenAIFunctionToolSchema, build_schema_from_fn
 
 # Unique module name to prevent collision
@@ -102,12 +104,16 @@ def _check_no_unordered_fields(database_schema: list) -> List[str]:
 def _check_load_dump_consistency(tool_class) -> List[str]:
     """Check consistency for `MainModel(**config).model_dump() == config`."""
     try:
-        base = tool_class({}).config.model_dump(mode="json")
+        base = tool_class({}).config.model_dump(mode="json", warnings="error")
+    except PydanticSerializationError as e:
+        return [
+            f"Default state does not match its declared schema: {e}. Every default (including `default_factory`) must produce the declared model type, not a plain dict."
+        ]
     except Exception:
         return []
 
     try:
-        if tool_class(base).config.model_dump(mode="json") != base:
+        if tool_class(base).config.model_dump(mode="json", warnings="error") != base:
             return ["Inconsistent state: `TOOL_CLASS(config.model_dump())` produced a different state."]
     except Exception as e:
         return [f"Inconsistent state: `TOOL_CLASS(config.model_dump())` raised {e!r}."]

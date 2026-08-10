@@ -423,18 +423,12 @@ _TOOL_BUDGET = {
     "write_code": 1,
     "edit_code": 5,
     "read_code": 3,
-    "read_test": 3,
-    "write_test": 1,
-    "edit_test": 4,
 }
 
-def _env_paths(ctx: RunContextWrapper) -> tuple[Path, Path]:
-    """Resolve the (code, test) file paths for the env under construction."""
+def _code_path(ctx: RunContextWrapper) -> Path:
+    """Resolve the code file path for the env under construction."""
     context = ctx.context
-    return (
-        context.config.temp_folder / f"{context.env_name}_code.py",
-        context.config.temp_folder / f"{context.env_name}_test.py",
-    )
+    return context.config.temp_folder / f"{context.env_name}_code.py"
 
 def _over_budget(ctx: RunContextWrapper, tool: str, guidance: str) -> Optional[str]:
     """Return a refusal message if `tool`'s per-round budget is spent, else None (never records the call itself)."""
@@ -446,22 +440,15 @@ def _over_budget(ctx: RunContextWrapper, tool: str, guidance: str) -> Optional[s
         return f"The budget for {tool} has been reached. {guidance}"
     return None
 
-# Tool budgets shown together in the footer, keyed by agent family.
-_BUDGET_GROUPS = {
-    "code": ["read_code", "write_code", "edit_code"],
-    "test": ["read_test", "write_test", "edit_test"],
-}
-
 def _record_call(ctx: RunContextWrapper, tool: str) -> str:
-    """Count one use of `tool` and return the caller family's `[Budget]: name: left/limit, ...` footer."""
+    """Count one use of `tool` and return the `[Budget]: name: left/limit, ...` footer."""
     counts = ctx.context.tool_calls
     counts[tool] = counts.get(tool, 0) + 1
     if tool not in _TOOL_BUDGET:
         return ""
-    group = _BUDGET_GROUPS["test"] if tool.endswith("_test") else _BUDGET_GROUPS["code"]
     remaining = ", ".join(
         f"{name}: {max(0, _TOOL_BUDGET[name] - counts.get(name, 0))}/{_TOOL_BUDGET[name]}"
-        for name in group
+        for name in _TOOL_BUDGET
     )
     return f"\n\n[Remaining Budget]: {remaining} left this round."
 
@@ -646,30 +633,6 @@ def _apply_edits(
     header = f"Applied {len(edits)} edit(s) at {len(spans)} location(s). Updated region(s), shown with their current line numbers:"
     return True, f"{header}\n{_render_after_edit(new_text, placements)}"
 
-async def _run_combined_test(code_path: Path, test_path: Path) -> str:
-    """Concatenate implementation + test, run in a subprocess, and format the output."""
-    if not code_path.exists():
-        return '<execution>\nError: No implementation is available to test.\n</execution>'
-    if not test_path.exists():
-        return '<execution>\nError: No test script has been saved yet.\n</execution>'
-
-    code = code_path.read_text(encoding="utf-8")
-    test_code = test_path.read_text(encoding="utf-8")
-    combined_code = f"{code}\n\n{test_code}\n"
-    try:
-        result = await _run_python([sys.executable, "-"], stdin=combined_code)
-    except Exception as e:
-        return f'<execution>\nError: {e}\n</execution>'
-
-    stdout = result.stdout.strip() or "(no standard output)"
-    stderr = result.stderr.strip() or "(no standard error)"
-    return (
-        f'<execution exit_code="{result.returncode}">\n'
-        f'<stdout>\n{stdout}\n</stdout>\n'
-        f'<stderr>\n{stderr}\n</stderr>\n'
-        f'</execution>'
-    )
-
 # ═══════════════════════════════════════════════════════════════════════════
 # Code Agent Tools
 # ═══════════════════════════════════════════════════════════════════════════
@@ -688,7 +651,7 @@ async def write_code(
         check_syntax(code)
     except SyntaxError as e:
         return f"Not saved — the implementation has a syntax error: {e}. Fix it and call `write_code` again (a blocked save does not spend the budget)."
-    code_path, _ = _env_paths(ctx)
+    code_path = _code_path(ctx)
     try:
         code_path.write_text(code, encoding="utf-8")
     except Exception as e:
@@ -712,7 +675,7 @@ async def read_code(
     )
     if guard:
         return guard
-    code_path, _ = _env_paths(ctx)
+    code_path = _code_path(ctx)
     return _read_numbered(code_path, offset, limit, "No implementation has been saved yet — call `write_code` first.", "implementation") + _record_call(ctx, "read_code")
 
 
@@ -737,83 +700,9 @@ async def edit_code(
     guard = _over_budget(ctx, "edit_code", "Batch all remaining fixes into fewer edits, or finalize your output.")
     if guard:
         return guard
-    code_path, _ = _env_paths(ctx)
+    code_path = _code_path(ctx)
     changed, report = _apply_edits(code_path, edits, "No implementation has been saved yet. Please call `write_code` first to create it.", syntax_check=True)
     footer = _record_call(ctx, "edit_code")
     if not changed:
         report += " (This failed attempt still counted against your edit_code budget.)"
     return report + footer
-
-# ═══════════════════════════════════════════════════════════════════════════
-# Test Agent Tools
-# ═══════════════════════════════════════════════════════════════════════════
-
-@function_tool(timeout=10.0)
-async def read_test(
-    ctx: RunContextWrapper,
-    offset: Annotated[int, Field(description="1-based line number to start reading from.", ge=1)] = 1,
-    limit: Annotated[int, Field(description="Maximum number of lines to read.", ge=1, le=2000)] = 2000,
-) -> str:
-    """Read the saved test script, each line prefixed with a display-only `NNNN: ` number.
-
-    Use this when unsure of the script's exact current text before an `edit_test`; never include
-    the prefixes in `old_code`. Reads are budgeted per round, so prefer text already visible in
-    the conversation.
-    """
-    guard = _over_budget(ctx, "read_test", "Work from what you have already seen, or finalize your output.")
-    if guard:
-        return guard
-    _, test_path = _env_paths(ctx)
-    return _read_numbered(test_path, offset, limit, "No test script has been saved yet.", "test script") + _record_call(ctx, "read_test")
-
-@function_tool(timeout=60.0)
-async def write_test(
-    ctx: RunContextWrapper,
-    code: Annotated[str, Field(description="The complete test script, as one self-contained block.")],
-) -> str:
-    """Save the complete test script, replacing any previous version, then run it.
-
-    The script executes combined with the implementation under test — reference `TOOL_CLASS`,
-    `DATABASE_SCHEMA`, and the model classes directly, no imports needed — and the run output is
-    returned. Usable once per round — write the full script here, then refine with `edit_test`.
-    """
-    guard = _over_budget(ctx, "write_test", "The test script is already saved this round; refine it with a targeted edit, or finalize your output.")
-    if guard:
-        return guard
-    code_path, test_path = _env_paths(ctx)
-    try:
-        test_path.write_text(_normalize_newlines(code), encoding="utf-8")
-    except Exception as e:
-        return f"Error saving test script: {e}"
-
-    footer = _record_call(ctx, "write_test")
-    execution = await _run_combined_test(code_path, test_path)
-    return f"Test script saved and executed against the implementation:\n{execution}{footer}"
-
-@function_tool(timeout=60.0, strict_mode=False)
-async def edit_test(
-    ctx: RunContextWrapper,
-    edits: Annotated[List[Dict[str, Any]], Field(
-        description="A non-empty list of exact-text replacements, applied atomically (all-or-nothing). "
-                    "Each item: `old_code` (exact text to find, copied verbatim from the script, unique "
-                    "unless replace_all), `new_code` (replacement), optional `replace_all` (bool, "
-                    "default false). Do not prepend `NNNN: ` line-number markers to old_code."
-    )],
-) -> str:
-    """Edit the test script by exact-text replacement, all-or-nothing, then re-run it.
-
-    Each `old_code` must match the current script verbatim; if any edit fails, nothing is written
-    and the script is not re-run. Only successful calls spend budget, but a failed match wastes a
-    turn — copy `old_code` exactly from the current script.
-    """
-    guard = _over_budget(ctx, "edit_test", "Finalize your validation output.")
-    if guard:
-        return guard
-    code_path, test_path = _env_paths(ctx)
-    changed, report = _apply_edits(test_path, edits, "No test script has been saved yet — call `write_test` first to create it.", read_tool="read_test")
-    if not changed:
-        return report
-
-    footer = _record_call(ctx, "edit_test")
-    execution = await _run_combined_test(code_path, test_path)
-    return f"{report}\nRe-executed against the implementation:\n{execution}{footer}"

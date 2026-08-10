@@ -1,9 +1,16 @@
 import json
 import os
 import re
+import sys
 import time
 
+_BASE_DIR = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+if _BASE_DIR not in sys.path:
+    sys.path.insert(0, _BASE_DIR)
+
 from flask import Blueprint, render_template, request, jsonify
+
+from src.utils.pricing import estimate_cost
 
 # Mounted at /logs by viewer.py, the single entry point for both viewers.
 log_bp = Blueprint('logs', __name__)
@@ -16,7 +23,6 @@ LOG_FILE_EXTENSION = ".json"
 # such as ``experiments/**/trace.json``, which would otherwise all collapse onto
 # the colliding ids "trace"/"result".
 _RUN_FILENAME_RE = re.compile(r'\d{8}_\d{6}')
-_BASE_DIR = os.path.dirname(os.path.dirname(os.path.dirname(__file__)))
 _LOG_ROOT = os.path.join(_BASE_DIR, "log")
 
 _scan_cache = {}              # cache_key -> {'files': [paths], 'ts': float}
@@ -108,7 +114,7 @@ def find_run_index(run_id, indices):
 def _normalize_usage(usage):
     """Normalize an entry's token usage into a fixed shape with int defaults."""
     usage = usage or {}
-    return {
+    normalized = {
         'model': usage.get('model', ''),
         'requests': usage.get('requests', 0) or 0,
         'prompt_tokens': usage.get('prompt_tokens', 0) or 0,
@@ -120,6 +126,13 @@ def _normalize_usage(usage):
         'reasoning_tokens': usage.get('reasoning_tokens', 0) or 0,
         'total_tokens': usage.get('total_tokens', 0) or 0,
     }
+    # Logs written before the cost field existed carry model + tokens, so recompute
+    # instead of showing N/A; a genuinely unknown model stays None either way.
+    normalized['cost'] = usage['cost'] if 'cost' in usage else estimate_cost(
+        normalized['model'], normalized['prompt_tokens'],
+        usage.get('cache_hit_tokens'), normalized['completion_tokens'],
+    )
+    return normalized
 
 
 def parse_log_data(log_data, file_path=None):
@@ -127,8 +140,8 @@ def parse_log_data(log_data, file_path=None):
 
     GenLogger structure: ``{sub_id: [{agent, system, input, messages, output, usage}, ...]}``
     where `messages` is an ordered trace of single-key dicts
-    (reasoning_content / assistant / tool_call / tool_response). Older logs using
-    user/assistant_think/assistant still render via the fallbacks below.
+    (user / reasoning_content / assistant / tool_call / tool_response). Older logs
+    using user/assistant_think/assistant still render via the fallbacks below.
     """
     run_id = os.path.splitext(os.path.basename(file_path))[0] if file_path else 'run'
     sub_ids = {}
@@ -262,7 +275,15 @@ _USAGE_FIELDS = (
 
 def _sum_usage(items):
     """Sum the token usage fields across a list of entries."""
-    return {field: sum(item['usage'].get(field, 0) for item in items) for field in _USAGE_FIELDS}
+    usage = {field: sum(item['usage'].get(field, 0) for item in items) for field in _USAGE_FIELDS}
+    usage['cost'] = _sum_costs(item['usage'].get('cost') for item in items)
+    return usage
+
+
+def _sum_costs(costs):
+    """Sum known per-entry costs; None only when NO entry is priced."""
+    known = [c for c in costs if c is not None]
+    return sum(known) if known else None
 
 
 def _cache_hit_rate(usage):
@@ -298,6 +319,7 @@ def build_run_outline(run_data, selected_sub_id, selected_agent, subq=''):
 
 def _with_hit_rate(usage):
     usage['cache_hit_rate'] = _cache_hit_rate(usage)
+    usage['cost_str'] = "N/A" if usage.get('cost') is None else f"${usage['cost']:.4f}"
     return usage
 
 def build_usage_summary(run_data, selected_sub_id, selected_agent, subq=''):
@@ -323,10 +345,9 @@ def build_usage_summary(run_data, selected_sub_id, selected_agent, subq=''):
             'total': _with_hit_rate(_sum_usage([item for items in subs.values() for item in items])),
             'subs': {sub_id: _with_hit_rate(_sum_usage(items)) for sub_id, items in subs.items()},
         }
-    overall = _with_hit_rate(
-        {field: sum(g['total'][field] for g in groups.values()) for field in _USAGE_FIELDS}
-    )
-    return groups, overall
+    overall = {field: sum(g['total'][field] for g in groups.values()) for field in _USAGE_FIELDS}
+    overall['cost'] = _sum_costs(g['total']['cost'] for g in groups.values())
+    return groups, _with_hit_rate(overall)
 
 
 # ---------- Routes ----------

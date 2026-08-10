@@ -1,41 +1,40 @@
+import asyncio
 import json
 from dataclasses import dataclass, field
-from datetime import datetime
 from enum import Enum
 from pathlib import Path
-from typing import Any, Dict, List, Literal, Optional
+from typing import Any, Dict, List, Optional
 from uuid import uuid4
 
 from dotenv import load_dotenv
 
-from agents import Agent, Runner, set_tracing_disabled
+from agents import Agent, set_tracing_disabled
 
 from src.gen import Gen, GenConfig
 from src.utils.decorator import retry
-from src.utils.diff import diff_dict
+from src.utils.diff import unified_text_diff
 from src.utils.parser import to_bool
 from src.utils.agent_tools import (
     search, batch_search, extract, get_sub_domains,
     read_sketch,
     write_code, edit_code, read_code,
-    write_test, edit_test,
 )
 from src.gen.env_gen.prompts import (
     RESEARCH_AGENT_USER_PROMPT,
     DRAFT_AGENT_USER_PROMPT,
     CODE_AGENT_PROMPT, CODE_AGENT_USER_PROMPT, CODE_REVISE_PROMPT,
-    BASIC_GUIDELINES,
-    VALIDATE_AGENT_USER_PROMPT,
-    AGENT_JUDGE_USER_PROMPT, AGENT_JUDGE_RECHECK_PROMPT, AGENT_JUDGE_PROMPT,
+    AGENT_JUDGE_USER_PROMPT, AGENT_REJUDGE_USER_PROMPT, AGENT_JUDGE_PROMPT,
     SEED_AGENT_PROMPT, SEED_AGENT_USER_PROMPT, SEED_REJECTED_PROMPT,
 )
 from src.gen.env_gen.instructions import (
     get_research_agent_instructions,
     get_draft_agent_instructions,
-    get_test_agent_instructions,
     get_agent_judge_instructions,
 )
-from src.gen.env_gen.state import Seed, Verdict, DUMP_STATE_DIFF_TOOL, render_guidelines
+from src.gen.env_gen.state import (
+    ChecklistItem, Seed, Verdict,
+    expected_checklist_ids, open_checklist_ids, parse_checklist, render_checklist, render_guidelines,
+)
 from src.tools.tool_manager import ToolManager
 from src.tools.tool_validation import validate_env_file
 from src.utils.mapping import AVAILABLE_DOMAINS
@@ -43,6 +42,8 @@ from src.utils.sketch import load_sketches_from_config
 
 load_dotenv()
 set_tracing_disabled(True)
+
+_REGISTRY_LOCK = asyncio.Lock()
 
 
 class EnvGenState(Enum):
@@ -72,6 +73,8 @@ class EnvGenConfig(GenConfig):
     code_model: str = "deepseek"
     seed_model: str = "deepseek"
     judge_model: str = "deepseek"
+    code_max_tokens: int = 262144
+    judge_max_tokens: int = 65536
 
     # Pipeline Configuration
     max_retries: int = 3
@@ -79,8 +82,11 @@ class EnvGenConfig(GenConfig):
     max_agent_turns: int = 15
     mode: EnvGenMode = EnvGenMode.Real
 
+    # Draft Configuration
+    max_tools: int = 30
+    max_guidelines: int = 15
+
     # Judge Configuration
-    judge_backend: Literal["test", "agent_as_judge"] = "agent_as_judge"
     max_interaction_steps: int = 100
 
     # File Management
@@ -130,11 +136,13 @@ class EnvGenContext:
 
     # Code
     code: str = ""
-    code_revised: bool = False
+    code_prev: str = ""
     tool_calls: Dict[str, int] = field(default_factory=dict)
 
     # Judge
     judge_prompt: str = ""
+    judge_user_prompt: str = ""
+    judge_round: int = 0
     seed: Optional[Seed] = None
 
     @property
@@ -151,11 +159,10 @@ class EnvGen(Gen):
     def load_models(self):
         """Load models and settings through litellm interface."""
         self.research_model = self._load_model(self.config.research_model)
-        self.draft_model = self._load_model(self.config.draft_model)
-        self.code_model = self._load_model(self.config.code_model)
-        self.seed_model = self._load_model(self.config.seed_model)
+        self.draft_model = self._load_model(self.config.draft_model, replay_reasoning=False)
+        self.code_model = self._load_model(self.config.code_model, replay_reasoning=False)
+        self.seed_model = self._load_model(self.config.seed_model, replay_reasoning=False)
         self.judge_model = self._load_model(self.config.judge_model)
-        self.model_settings = self._load_model_setting()
 
     def load_agents(self):
         """Load and initialize agents using OpenAI Agent SDK."""
@@ -175,16 +182,9 @@ class EnvGen(Gen):
         self.code_agent = Agent(
             name="CodeAgent",
             model=self.code_model,
-            model_settings=self.model_settings,
+            model_settings=self._load_model_setting(max_tokens=self.config.code_max_tokens),
             instructions=CODE_AGENT_PROMPT,
             tools=[write_code, edit_code, read_code],
-        )
-        self.test_agent = Agent(
-            name="TestAgent",
-            model=self.judge_model,
-            model_settings=self.model_settings,
-            instructions=get_test_agent_instructions,
-            tools=[write_test, edit_test],
         )
         self.seed_agent = Agent(
             name="SeedAgent",
@@ -195,7 +195,7 @@ class EnvGen(Gen):
         self.judge_agent = Agent(
             name="JudgeAgent",
             model=self.judge_model,
-            model_settings=self.model_settings,
+            model_settings=self._load_model_setting(max_tokens=self.config.judge_max_tokens),
             instructions=get_agent_judge_instructions,
         )
 
@@ -216,7 +216,7 @@ class EnvGen(Gen):
             )
 
         # Run the agent
-        output = await Runner.run(
+        output = await self._run_agent(
             agent, input=prompt, session=session, context=context, max_turns=self.config.max_agent_turns,
         )
         output_json = await self.log(id=context.id, sub_id=sub_id, agent=agent, output=output)
@@ -226,7 +226,7 @@ class EnvGen(Gen):
         config = output_json["state"]
         result = self.tool_manager.validate_config(env_name, config)
         assert result.startswith("Successfully"), result
-        return Seed(scenario=output_json.get("scenario", ""), state=config)
+        return Seed(state=config)
 
     @retry("judge_agent")
     async def _judge_one(self, context: EnvGenContext, *, seed: Seed, sub_id: str) -> Verdict:
@@ -236,70 +236,87 @@ class EnvGen(Gen):
         client_id = f"{env_name}-{context.id}-judge"
 
         def call_tool(tc) -> str:
-            def get_client() -> str:
-                if client_id not in self.tool_manager._clients:
-                    self.tool_manager.get_or_create_client(client_id, seed.state)
-                    seed.init_state = self.tool_manager.get_config(client_id)
-                return client_id
-
-            if tc.name == "reset_state":
-                self.tool_manager.close_client(client_id)
-                get_client()
-                return "The environment state has been reset."
-            if tc.name == "dump_state":
-                return json.dumps(self.tool_manager.get_config(get_client()), ensure_ascii=False)
-            if tc.name == "dump_state_diff":
-                get_client()
-                changes = diff_dict(seed.init_state or {}, self.tool_manager.get_config(client_id))
-                return "\n".join(changes) if changes else "No state changes yet."
-            return self.tool_manager.call_tool(get_client(), tc.name, tc.arguments)
+            if client_id not in self.tool_manager._clients:
+                self.tool_manager.get_or_create_client(client_id, seed.state)
+            return self.tool_manager.call_tool(client_id, tc.name, tc.arguments)
 
         # Prepare session and prompt
         session = self.context_manager.get_session(id=context.id, sub_id=sub_id)
         prompt = self.context_manager.get_prompt(id=context.id, sub_id=sub_id)
         if prompt is None:
-            scenario = seed.scenario.strip() or "None provided — see the Seeded State below for the concrete records."
             prompt = AGENT_JUDGE_USER_PROMPT.format(
-                code=context.code, scenario=scenario,
+                code=context.code,
                 state=json.dumps(seed.state, ensure_ascii=False, indent=2),
                 description=context.sketch.get("description", ""),
                 domain=context.sketch.get("domain", ""),
+                guidelines=context.draft_guidelines,
             )
+            context.judge_user_prompt = prompt
 
         # Start the tool agentic loop
         trajectory = [{"role": "user", "content": prompt}]
         output_json: Dict[str, Any] = {}
         step = 0
-        while step < self.config.max_interaction_steps:
-            output = await Runner.run(
-                agent, input=prompt, session=session, context=context, max_turns=self.config.max_agent_turns,
-            )
-            output_json = await self.log(id=context.id, sub_id=sub_id, agent=agent, output=output)
-            reasoning_content = output_json["reasoning_content"]
-            prompt, _ = self._handle_agent_output(trajectory, output.final_output, reasoning_content, call_tool)
-            if prompt is None:
-                break
-            step += 1
-        else:
-            output_json = await self._finalize(
-                trajectory, agent, prompt,
-                session=session, context=context,
-                sub_id=sub_id, max_turns=self.config.max_agent_turns,
-            )
+        self.logger.reset_run(context.id, sub_id, agent)
+        try:
+            while step < self.config.max_interaction_steps:
+                output = await self._run_agent(
+                    agent, input=prompt, session=session, context=context, max_turns=self.config.max_agent_turns,
+                )
+                output_json = await self.log(
+                    id=context.id, sub_id=sub_id, agent=agent, output=output, aggregate=True,
+                )
+                reasoning_content = output_json["reasoning_content"]
+                prompt, _ = self._handle_agent_output(trajectory, output.final_output, reasoning_content, call_tool)
+                if prompt is None:
+                    break
+                step += 1
+            else:
+                output_json = await self._finalize(
+                    trajectory, agent, prompt,
+                    session=session, context=context,
+                    sub_id=sub_id, max_turns=self.config.max_agent_turns, aggregate=True,
+                )
+        finally:
+            self.logger.flush_run(context.id, sub_id)
 
         # Validate the agent output
         assert "checklist" in output_json, "Your final output must include the XML tag <checklist></checklist>."
         assert "decision" in output_json, "Your final output must include the XML tag <decision></decision>."
         checklist = output_json["checklist"]
-        decision = to_bool(output_json["decision"])
-        if not decision:
-            assert "feedback" in output_json, "Your final output must include the XML tag <feedback></feedback> when decision is false."
+        items = parse_checklist(checklist)
+        assert items, "The <checklist> block must contain `[ID] PASS | FAIL | UNTESTED | N/A — evidence` lines."
 
+        # Auto-fill unreported items as UNTESTED instead of rejecting the whole pass
+        for item_id in expected_checklist_ids(len(context.guidelines)):
+            items.setdefault(item_id, ChecklistItem(item_id, "UNTESTED", "Not reported and tested."))
+
+        # Acceptance requires the reported decision AND an all-PASS/N-A checklist; never trust the tag alone
+        reported = to_bool(output_json["decision"])
+        derived = all(item.status in ("PASS", "N/A") for item in items.values())
+        decision = reported and derived
+        if reported != derived:
+            self.logger.logger.warning(
+                "⚖️ Judge decision mismatch: reported=%s derived=%s (open: %s)",
+                reported, derived, ", ".join(open_checklist_ids(items)),
+            )
+
+        feedback = ""
+        if not decision:
+            feedback = output_json.get("feedback", "")
+            if reported:  # decision overridden, so no judge feedback exists; synthesize it from open items
+                feedback = feedback or "Unresolved checklist items:\n" + render_checklist(
+                    {item_id: items[item_id] for item_id in open_checklist_ids(items)}
+                )
+            assert feedback, "Your final output must include the XML tag <feedback></feedback> when decision is false."
+
+        target = str(output_json.get("target", "code")).strip().lower()
         return Verdict(
             decision=decision,
-            feedback=output_json["feedback"] if not decision else "",
-            target=output_json.get("target", "code").strip().lower(),
+            feedback=feedback,
+            target=target if target == "database" else "code",
             checklist=checklist,
+            items=items,
             trajectory=trajectory,
         )
 
@@ -320,7 +337,7 @@ class EnvGen(Gen):
             )
 
         # Run the agent
-        output = await Runner.run(
+        output = await self._run_agent(
             agent, input=prompt, session=session, context=context, max_turns=self.config.max_agent_turns,
         )
         output_json = await self.log(id=context.id, sub_id=agent.name, agent=agent, output=output)
@@ -345,7 +362,7 @@ class EnvGen(Gen):
             prompt = DRAFT_AGENT_USER_PROMPT.format(research_report=research_report)
 
         # Run the agent
-        output = await Runner.run(
+        output = await self._run_agent(
             agent, input=prompt, session=session, context=context, max_turns=self.config.max_agent_turns,
         )
         output_json = await self.log(id=context.id, sub_id=agent.name, agent=agent, output=output)
@@ -355,9 +372,21 @@ class EnvGen(Gen):
         context.sketch = output_json["sketch"]
         context.env_name = context.sketch["name"]
 
+        tools = context.sketch.get("tools") or []
+        assert len(tools) <= self.config.max_tools * 1.2, (
+            f"Too many tools ({len(tools)} > {self.config.max_tools}). "
+            "Keep the coherent core workflow and cut peripheral endpoints (admin variants, bulk mirrors of single-item tools, thin per-field getters). "
+            "Reissue BOTH the <sketch> and <guidelines> blocks."
+        )
+
         guidelines = output_json.get("guidelines", [])
         assert isinstance(guidelines, list) and all(isinstance(g, str) for g in guidelines), (
             "The guidelines must be a valid JSON array."
+        )
+        assert len(guidelines) <= self.config.max_guidelines * 1.2, (
+            f"Too many guidelines ({len(guidelines)} > {self.config.max_guidelines}). "
+            "Merge behaviors shared by several tools into one family-level statement and keep only the highest-value rules. "
+            "Reissue BOTH the <sketch> and <guidelines> blocks."
         )
         context.guidelines = guidelines
         return EnvGenState.Coding
@@ -381,7 +410,7 @@ class EnvGen(Gen):
         context.tool_calls = {}
 
         # Run the agent
-        output = await Runner.run(
+        output = await self._run_agent(
             agent, input=prompt, session=session, context=context, max_turns=self.config.max_agent_turns,
         )
         await self.log(id=context.id, sub_id=agent.name, agent=agent, output=output)
@@ -394,26 +423,20 @@ class EnvGen(Gen):
         new_code = code_path.read_text(encoding="utf-8")
         if new_code != context.code:
             # Register a live server
-            if self.config.judge_backend == "agent_as_judge":
-                self.tool_manager.register_server(env_name, str(code_path))
+            self.tool_manager.register_server(env_name, str(code_path))
             context.code = new_code
-            context.code_revised = True
 
         return EnvGenState.Judging
 
     async def judge(self, context: EnvGenContext) -> EnvGenState:
-        """Judge the code with the configured backend: test or agent-as-judge."""
-        if self.config.judge_backend == "test":
-            return await self.test(context)
-
+        """Judge the code with the agent-as-judge over a live seeded world."""
         if not context.code:
             return EnvGenState.Coding
 
         # Build the judge system prompt
         env_name = context.env_name
-        tools = self.tool_manager.filter_tools([env_name]) + [DUMP_STATE_DIFF_TOOL]
-        instruction = AGENT_JUDGE_PROMPT.format(guidelines=context.draft_guidelines)
-        context.judge_prompt = self.template.build_system(instruction, tools)
+        tools = self.tool_manager.filter_tools([env_name])
+        context.judge_prompt = self.template.build_system(AGENT_JUDGE_PROMPT, tools)
 
         # Seed the scenario and state
         client_id = f"{env_name}-{context.id}-judge"
@@ -426,23 +449,43 @@ class EnvGen(Gen):
             seed = await self._seed_config(context, sub_id=self.seed_agent.name)
             self.tool_manager.close_client(client_id)
             context.seed = seed
-            self.context_manager.close_session(id=context.id, sub_id=self.judge_agent.name) # refresh judge session after reseeding
 
-        # Set recheck prompt for agent-as-judge
-        recheck = context.code_revised and not reseed
-        context.code_revised = False
-        if recheck:
-            self.context_manager.set_prompt(
-                id=context.id, sub_id=self.judge_agent.name,
-                new_prompt=AGENT_JUDGE_RECHECK_PROMPT.format(
-                    code=context.code, checklist=seed.verdict.checklist if seed.verdict else "None recorded.",
-                ),
+        context.judge_round += 1
+        judge_sub_id = f"{self.judge_agent.name}:r{context.judge_round}"
+
+        # Rejudge: carry the prior verdict into a fresh judge session by prompt (world resets to the seed)
+        rejudge = seed.verdict is not None and not reseed
+        if rejudge:
+            diff = unified_text_diff(context.code_prev, context.code) or "No textual change to the implementation this round."
+            rejudge_prompt = AGENT_REJUDGE_USER_PROMPT.format(
+                domain=context.sketch.get("domain", ""),
+                description=context.sketch.get("description", ""),
+                code=context.code,
+                diff=diff,
+                guidelines=context.draft_guidelines,
+                state=json.dumps(seed.state, ensure_ascii=False, indent=2),
+                checklist=render_checklist(seed.verdict.items) or seed.verdict.checklist,
+                feedback=seed.verdict.feedback or "None recorded.",
             )
+            self.context_manager.set_prompt(
+                id=context.id, sub_id=judge_sub_id, new_prompt=rejudge_prompt,
+            )
+            context.judge_user_prompt = rejudge_prompt
 
         # Run the agent-as-judge
-        verdict = await self._judge_one(context, seed=seed, sub_id=self.judge_agent.name)
+        verdict = await self._judge_one(context, seed=seed, sub_id=judge_sub_id)
+
+        # Log PASS-to-FAIL flips: churn from fresh judge eyes rather than the code revision
+        prior_items = seed.verdict.items if seed.verdict else {}
+        flips = [i for i, item in verdict.items.items() if item.status == "FAIL" and prior_items.get(i) and prior_items[i].status == "PASS"]
+        if flips:
+            self.logger.logger.warning("🔁 PASS→FAIL churn on: %s", ", ".join(flips))
+
         seed.full_trajectory.extend(verdict.trajectory)
         seed.verdict = verdict
+
+        # Refresh the judge session every verdict; findings carry forward only via the rejudge prompt
+        self.context_manager.close_session(id=context.id, sub_id=judge_sub_id)
 
         # Judge pass
         if verdict.decision:
@@ -459,6 +502,9 @@ class EnvGen(Gen):
             return EnvGenState.Judging
 
         # Route to code agent
+        context.code_prev = context.code
+        self.tool_manager.close_client(client_id)
+        self.context_manager.close_session(id=context.id, sub_id=self.code_agent.name)
         self.context_manager.set_prompt(
             id=context.id,
             sub_id=self.code_agent.name,
@@ -468,61 +514,7 @@ class EnvGen(Gen):
                 feedback=verdict.feedback,
             ),
         )
-        self.tool_manager.close_client(client_id)
-        self.context_manager.close_session(id=context.id, sub_id=self.code_agent.name) # refresh code agent after judge feedback
         return EnvGenState.Coding
-
-    @retry("test_agent")
-    async def test(self, context: EnvGenContext) -> EnvGenState:
-        """Test the code against each guideline by generating test script."""
-        code = context.code
-        if not code:
-            return EnvGenState.Coding
-
-        # Check prior test script
-        test_path = self.config.temp_folder / f"{context.env_name}_test.py"
-        test_script = test_path.read_text(encoding="utf-8") if test_path.exists() else None
-
-        # Prepare session and prompt
-        agent = self.test_agent
-        session = self.context_manager.get_session(id=context.id, sub_id=agent.name)
-        prompt = self.context_manager.get_prompt(id=context.id, sub_id=agent.name)
-        if prompt is None:
-            guidelines = BASIC_GUIDELINES + context.guidelines
-            guidelines_text = "\n".join(f"[G{i}] {item}" for i, item in enumerate(guidelines, 1))
-            if test_script:
-                test_script_text = (
-                    "Here is the prior test script. You may rewrite it with `write_test` or adapt it with `edit_test`.\n"
-                    f"```python\n{test_script}\n```"
-                )
-            else:
-                test_script_text = "This is the first validation round. Write a fresh test script with `write_test`."
-            prompt = VALIDATE_AGENT_USER_PROMPT.format(
-                code=code, test_script=test_script_text, guidelines=guidelines_text,
-            )
-
-        # Reset per-round tool-call budgets before running the agent
-        context.tool_calls = {}
-
-        # Run the agent
-        output = await Runner.run(
-            agent, input=prompt, session=session, context=context, max_turns=self.config.max_agent_turns,
-        )
-        output_json = await self.log(id=context.id, sub_id=agent.name, agent=agent, output=output)
-
-        # Validate the agent output and route feedback back to code agent on failure
-        assert "checklist" in output_json, "Your final output must include the XML tag <checklist></checklist>."
-        assert "decision" in output_json, "Your final output must include the XML tag <decision></decision>."
-        if not output_json["decision"]:
-            assert "feedback" in output_json, "Your final output must include the XML tag <feedback></feedback> when decision is false."
-            self.context_manager.set_prompt(id=context.id, sub_id=self.code_agent.name, new_prompt=output_json["feedback"])
-            next_state = EnvGenState.Coding
-        else:
-            next_state = EnvGenState.Terminated
-
-        # Reset so that the next code version is validated fresh
-        self.context_manager.close_session(id=context.id, sub_id=agent.name)
-        return next_state
 
     async def terminate(self, context: EnvGenContext, success: bool = False) -> None:
         """Persist final artifacts, dump the run log, and close sessions."""
@@ -566,6 +558,7 @@ class EnvGen(Gen):
                         "scenario": seed.scenario,
                         "schema": seed.state,
                         "checklist": seed.verdict.checklist if seed.verdict else "",
+                        "checklist_items": [vars(item) for item in seed.verdict.items.values()] if seed.verdict else [],
                         "trajectory": seed.full_trajectory,
                     }
                 ],
@@ -575,45 +568,38 @@ class EnvGen(Gen):
             )
             self.logger.logger.info("✅ Judge artifacts saved to %s", judge_path)
 
-        # 2. On success, register the environment in the config:
+        # 2. On success, register the environment in the config with lock
         if success:
             config_path = self.config.environment_config_path
-            try:
-                registry = json.loads(config_path.read_text(encoding="utf-8"))
-                if not isinstance(registry, dict):
+            async with _REGISTRY_LOCK:
+                try:
+                    registry = json.loads(config_path.read_text(encoding="utf-8"))
+                    if not isinstance(registry, dict):
+                        registry = {}
+                except (json.JSONDecodeError, OSError):
                     registry = {}
-            except (json.JSONDecodeError, OSError):
-                registry = {}
-            registry[env_name] = {
-                "mode": self.config.mode.value,
-                "version": "v1",
-                "path": tool_path.as_posix(),
-            }
-            config_path.write_text(
-                json.dumps(registry, ensure_ascii=False, indent=2), encoding="utf-8"
-            )
+                registry[env_name] = {
+                    "mode": self.config.mode.value,
+                    "version": "v2",
+                    "path": tool_path.as_posix(),
+                }
+                config_path.write_text(
+                    json.dumps(registry, ensure_ascii=False, indent=2), encoding="utf-8"
+                )
             self.logger.logger.info("📒 Registered %s in %s", env_name, config_path)
 
         # 3. Clean up temp files
         self.tool_manager.unregister_server(env_name)
-        paths_to_clean = [
-            self.config.temp_folder / f"{env_name}_code.py",
-            self.config.temp_folder / f"{env_name}_test.py",
-        ]
-        for path in paths_to_clean:
-            path.unlink(missing_ok=True)
+        (self.config.temp_folder / f"{env_name}_code.py").unlink(missing_ok=True)
 
         # 4. Dump log
-        timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-        log_filename = f"{timestamp}_{env_name}.json"
-        await self.logger.dump_log(context.id, log_filename)
-        self.logger.logger.info("💾 Logs dumped to %s", log_filename)
+        await self.dump_log(context.id, env_name)
 
         # 5. Close sessions
         self.context_manager.close_session(context.id)
 
-    async def gen(self):
-        context = EnvGenContext(config=self.config, id=uuid4().hex)
+    async def gen(self, **overrides) -> Optional[str]:
+        context = EnvGenContext(config=self._replace_config(**overrides), id=uuid4().hex)
 
         state = EnvGenState.Researching
         try:
@@ -633,4 +619,6 @@ class EnvGen(Gen):
         except Exception:
             self.logger.logger.exception("❌ Pipeline aborted, saving generated artifacts and logs")
         finally:
-            await self.terminate(context, success=(state == EnvGenState.Terminated))
+            success = state == EnvGenState.Terminated
+            await self.terminate(context, success=success)
+        return (context.env_name or context.id) if success else None

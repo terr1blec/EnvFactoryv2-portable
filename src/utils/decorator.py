@@ -30,14 +30,15 @@ def retry(agent_name: str):
     """
     def decorator(func):
         @wraps(func)
-        async def wrapper(self, context, *args, **kwargs):
+        async def wrapper(self, *args, **kwargs):
             max_retries = self.config.max_retries
             agent = getattr(self, agent_name)
+            keyed = args[0] if args else kwargs["context"]
             sub_id = kwargs.get("sub_id", agent.name)
 
             for attempt in range(max_retries + 1):
                 try:
-                    return await func(self, context, *args, **kwargs)
+                    return await func(self, *args, **kwargs)
                 except Exception as e:
                     traceback.print_exc()
 
@@ -46,9 +47,11 @@ def retry(agent_name: str):
 
                     if isinstance(e, MaxTurnsExceeded):
                         retry_msg = ("⚠️ Maximum turns reached. Stop and finalize your output now.")
+                    elif isinstance(e, AssertionError):
+                        retry_msg = f"{e}\n"
                     else:
-                        retry_msg = f"⚠️ Error attempt: {repr(e)}. Please retry...\n"
-                    self.context_manager.set_prompt(context.id, sub_id, retry_msg)
+                        retry_msg = f"⚠️ Error attempt: {e}. Please retry...\n"
+                    self.context_manager.set_prompt(keyed.id, sub_id, retry_msg)
 
         return wrapper
     return decorator

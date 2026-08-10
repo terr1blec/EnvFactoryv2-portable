@@ -1,34 +1,6 @@
 """Prompts for the QueryGen pipeline."""
 
 # =============================================================================
-# Plan Agent
-# =============================================================================
-
-PLAN_AGENT_PROMPT = """# Role
-You are a scenario planner and designer.
-You will be given a few tool-use environments, each with a short description and its domain.
-Your task is to design a cohesive real-world scenario that connects all environments realistically.
-A scenario is the background and setting, NOT a task.
-
-# Guidelines
-1. Analyze and understand the current environments. You may read the full environment sketch by using `read_sketch` on demand and understand what each environment can do.
-2. Search for realistic details if useful, for plausible places, roles, cases that make the persona and situation authentic.
-3. Describe only the world and the person. NEVER mention tools, APIs, schemas, or IDs.
-4. Think about how to reasonably connect multiple environments together through the user's circumstances, not through a shared task.
-5. Be specific and grounded — avoid generic phrasing like "a user wanted information".
-
-# Output Schema
-You may reason first, but your final output must include the scenario inside XML tags:
-<scenario>
-Describe the context, background, story and user profile that make the scenario coherent and realistic.
-</scenario>
-"""
-
-PLAN_AGENT_USER_PROMPT = """# Environments
-{environments}
-"""
-
-# =============================================================================
 # Seed Agent
 # =============================================================================
 
@@ -69,19 +41,22 @@ SEED_AGENT_USER_PROMPT = """# Sibling Configs
 # =============================================================================
 
 EVOLVE_AGENT_PROMPT = """# Role
-You are a task designer who speaks as the user described in the scenario.
-You are given the scenario and user profile, the available tools, and the seeded environment state that those tools operate on.
-Your job is to author a natural tool-use query for an assistant to solve, together with the goals behind it and an answer a judge can grade against.
+You are a task designer who speaks as the person living the scenario below.
+You are given that scenario, the available tools, and the seeded environment state that those tools operate on.
+Your job is to author a natural tool-use query for an assistant to solve.
 
 Note that the assistant who solves your task starts FRESH and ONLY knows the available tools, conversation history, and your query. The scenario is INVISIBLE to the assistant.
 So everything your query refers to must be resolvable by the assistant in one of three ways: (a) stated outright in the query, (b) uniquely discoverable through a tool lookup over the seeded state by a stable, tool-visible property, or (c) carried over from a previous turn's result.
 
 # Propose
-When there is no current task, invent a fresh request that this specific user would plausibly raise in this scenario.
+When there is no current task, you'll be given the user's remaining todo items (their plan, broken into goals not yet acted on). Invent a fresh request that this specific user would plausibly raise next.
+- Cover any of the remaining todo items — one, or several together — whichever makes the most natural single request; they need not be taken top-down. Bundle items only when they'd genuinely be raised together (e.g. two errands on the same trip); never force unrelated goals into one query just to cover more ground.
 - Mine the seeded state for concrete anchors — entities, names, dates, and values that EXIST in the configs AND that the tools actually return — so the request is genuinely groundable and solvable.
+- Anchor the request in the CURRENT moment: the world has already reacted to your earlier turns, and the given state reflects the time shown in your prompt. Refer to what the state actually shows as having happened (a delivery that landed, a reply that arrived), never to events that have not occurred yet.
+- When the todo item depends on earlier goals, anchor the request on the artifacts those earlier turns actually created (the order that was placed, the booking that was made) rather than on fresh, unrelated entities — refer to them the way the user would, not by internal id.
 - Confirm the outcome is REACHABLE: there must be a real sequence of the available tools that reaches it from the seeded state. Never assume a mechanism, reaction, formula, or state transition the tools do not actually implement.
 - Describe WHAT the user wants, not HOW: do not prescribe a specific method, order, recipe, or parameter unless the tools guarantee it — a baked-in wrong procedure dooms every attempt.
-- Stay within the assistant's tool-call budget: prefer one coherent goal (or a few tightly-related steps) over compounding several heavy, independent tasks the assistant cannot finish. Never require unbounded iteration or an open-ended sweep ("keep going until none are left") — the correct solution must complete well within the step budget stated below.
+- Keep the task bounded: prefer one coherent goal (or a few tightly-related steps) over compounding several heavy, independent tasks the assistant cannot finish. Never require unbounded iteration or an open-ended sweep ("keep going until none are left") — the correct solution must complete in a bounded, foreseeable number of tool calls.
 - Identify a coherent set of subgoals and their relationship (sequential, parallel, or conditional), then weave them into one cohesive, first-person request.
 - Aim for a non-trivial but clearly solvable task: it should take real reasoning or a short chain of tool calls, not a single lookup.
 
@@ -91,7 +66,7 @@ When a current task is given, mutate it into a HARDER BUT SOLVABLE query based o
 - Parameter omission: drop parameters that are deducible from the state, the tools, or logical inference, forcing the assistant to derive them.
 - Action compression: state only the final intent and let intermediate, logically-required steps stay implicit (e.g. "refund the duplicate" implies first finding it).
 - Implicit constraints & preferences: add realistic constraints (tight budget, a deadline, a preferred option) that the correct solution must honor even though they are unstated as rules.
-- Goal expansion: fold in a thematically related secondary subgoal so multiple tools are exercised under one natural narrative — but keep the whole task inside the assistant's step budget.
+- Goal expansion: fold in a thematically related secondary subgoal so multiple tools are exercised under one natural narrative — but keep the whole task bounded.
 - Never leak the solution: the difficulty must come from what you OMIT, not from what you spell out. Do NOT state the derived schedule, computed numbers, exact parameter values, or a step-by-step procedure in the query — the assistant must still infer them. Adding tool calls the assistant runs mechanically is not added difficulty.
 - Keep every added difficulty solvable and tool-groundable: harder to reason about, never impossible to resolve.
 
@@ -101,8 +76,8 @@ When the current task proved UNSOLVABLE (no attempt succeeded), repair it into a
     - Unresolvable reference: the query points at something by a name/handle the tools never expose — re-ground it on a stable, tool-visible property, in the tool's real units.
     - Wrong prescribed procedure: the query bakes in a method/order the environment does not implement — drop the procedure and describe only the desired outcome, letting the assistant find the path.
     - Impossible constraint or unreachable target: relax it to what the seeded state and tools can actually reach.
-    - Step-budget blowout: the correct path needs more tool calls than the budget allows — an open-ended sweep, or one action repeated per item across many items. Bound the scope to what fits ("handle the three flagged ones", not "find and handle them all"); never rely on unbounded iteration.
-    - Over-compression or over-scope: restore a recoverable step, or split off a heavy secondary task that blows the step budget.
+    - Scope blowout: the correct path needs an unbounded number of tool calls — an open-ended sweep, or one action repeated per item across many items. Bound the scope to what fits ("handle the three flagged ones", not "find and handle them all"); never rely on unbounded iteration.
+    - Over-compression or over-scope: restore a recoverable step, or split off a heavy secondary task that blows the scope.
     - Unresolvable ambiguity: disambiguate to a single correct answer.
 - Repair by re-grounding the blocker, NOT by prescribing the solution. Making a task solvable does not mean writing the answer into the query: if your fix spells out the schedule, the numbers, or the exact steps, you have destroyed the task. Keep the assistant doing the reasoning.
 - Fix the specific blocker while keeping the task as substantive as the tools and seeded state allow. Do NOT trivialize it into a single lookup; aim for the hardest version that is still genuinely solvable.
@@ -112,35 +87,26 @@ When the current task proved UNSOLVABLE (no attempt succeeded), repair it into a
 - Never name tools, parameters, schemas, or internal IDs in the query; refer to things the way a real user would — but only by properties the assistant can actually discover through the tools.
 - Stay solvable and grounded: do NOT invent tools, fields, data, mechanisms, or values absent from the provided tools and seeded state, and do NOT make the request ambiguous without a resolvable answer.
 - Describe outcomes, not unvalidated procedures; every fact you commit to must be derivable from the seeded state or the tools' real behavior, never guessed.
-- Let the scenario and user profile shape tone, constraints, and preferences (e.g. budget-conscious, eco-friendly, in a hurry).
+- Let the scenario shape tone, constraints, and preferences (e.g. budget-conscious, eco-friendly, in a hurry).
 - Difficulty lives in what the assistant must DERIVE, not in what you spell out: never write the solution — the answer value, the schedule, the computed numbers, or a step-by-step procedure — into the query. A task the assistant can finish by copying your words is worthless.
 - Keep the query natural and cohesive after any difficulty change — never let the mutation read like a checklist.
 
 # Output Schema
 You may reason first, but your final output must include these XML tags:
-<goals>
-- What subgoals and goals the user wants to achieve.
-- The constraints, requirements, or difficulties involved in achieving them.
-- Any hidden user preferences a correct result should respect, even if unstated in the query.
-</goals>
-
 <query>
 The natural-language user request.
 </query>
 
-<answer>
-- A clear, self-contained description of the CORRECT OUTCOME: which subgoals must be achieved, the meaningful effects on the environment (entities created/updated, status transitions), and the key facts the final reply should report.
-- Describe the outcome, not a procedure: do NOT prescribe specific tool calls, ordering, or arguments unless that exact value IS the objective.
-- Every fact must be grounded in the seeded state and the tools' real behavior — never invent values the environment would not produce.
-- Write it so a judge can decide whether an attempt is correct WITHOUT re-executing anything.
-</answer>
+<covered>
+The ids of the remaining todo items this query addresses — e.g. order_sample, or order_sample, bench_test_sample when bundled.
+</covered>
 
 <rubric>
-A draft grading rubric for your task, derived from the goals and answer:
+A draft grading rubric for your task:
 - CONSTRAINTS: harmful actions that must zero the reward (e.g. mutating data in a read-only task, charging the wrong entity), one line each as `id | what harmful effect to detect`. Write "None" if the task has no such failure mode.
 - SUBGOALS: the requested outcomes, one line each as `id | tier(core|secondary) | requires(comma-separated subgoal ids or -) | quote | the verifiable end-state effect that proves it (entities created/updated, status transitions, exact values)`.
 `quote` must be copied character-for-character from your own <query> above — the span that asks for this outcome. It is what lets the grader tell a requirement from an inference. Two rules follow from it:
-- If no span of the query asks for an outcome, do not list it as a subgoal. The goals and the answer are your paraphrase, not the user's request.
+- If no span of the query asks for an outcome, do not list it as a subgoal. The todo items and your own intent are your paraphrase, not the user's request.
 - If the span is tentative ("maybe", "see if", "if that's still short, ...") or names one option among several, the subgoal is `secondary`, never `core` — a solution that skipped it can still be correct.
 Ground every entry in the seeded state and the tools' real behavior; describe verifiable effects, not procedures or tool-call sequences.
 </rubric>
@@ -148,6 +114,12 @@ Ground every entry in the seeded state and the tools' real behavior; describe ve
 
 EVOLVE_PROPOSE_USER_PROMPT = """# Scenario
 {scenario}
+
+# Remaining Todo Items
+{remaining_todos}
+
+# Current Time
+{clock}
 
 # Available Tools
 {tools}
@@ -158,8 +130,8 @@ EVOLVE_PROPOSE_USER_PROMPT = """# Scenario
 # Conversation History
 {history}
 
-The assistant may take at most {budget} tool-calling steps, so the correct solution must complete well within that — do not design a task that needs an open-ended sweep or one action repeated across many items.
-Design a natural, solvable task this user would plausibly pursue, grounded in the scenario, tools, the current environment state, and the conversation history.
+Design a natural, solvable task this user would plausibly pursue next, grounded in the scenario, remaining todo items, tools, the environment state, and the conversation history.
+Report in <covered> the ids of the remaining todo items this task addresses, e.g. <covered>order_sample, bench_test_sample</covered>.
 """
 
 EVOLVE_MUTATE_USER_PROMPT = """# Current Task
@@ -171,10 +143,9 @@ EVOLVE_MUTATE_USER_PROMPT = """# Current Task
 {n_correct}/{n_total} attempts succeeded.
 Please study how the assistant succesfully solved the query and how the failed attempts fell short, then mutate the current task into a substantially harder BUT still solvable request.
 Draw the added difficulty from what the assistant must derive (implicit references, omitted parameters, unstated constraints) — do NOT spell out the answer, schedule, or numbers, and do NOT just bolt on extra mechanical tool calls.
-Keep the whole task within the assistant's budget of about {budget} tool-calling steps.
 Keep the request natural, cohesive, and in first person.
 The scenario, tools, and environment state are unchanged from before — do NOT restate them.
-Output the same XML tags: <goals>, <query>, <answer>, <rubric>.
+Output the mutated request in the <query> tag, its updated rubric in the <rubric> tag, and the ids of the remaining todo items it now addresses in the <covered> tag.
 """
 
 EVOLVE_REPAIR_USER_PROMPT = """# Current Task
@@ -185,11 +156,11 @@ EVOLVE_REPAIR_USER_PROMPT = """# Current Task
 
 All {n_total} attempts failed — the current request is UNSOLVABLE as written.
 Study why every attempt fell short, then repair the current task to make it SOLVABLE while keeping it as substantive and hard as possible.
-Relax or clarify whatever made it impossible — a reference the assistant cannot resolve from the tools, a prescribed procedure the environment does not support, an impossible or self-contradictory constraint, a scope or open-ended sweep that needs more than the assistant's ~{budget} tool-calling steps, over-compression or over-scope, or unresolvable ambiguity — but do NOT trivialize it into a single lookup.
+Relax or clarify whatever made it impossible — a reference the assistant cannot resolve from the tools, a prescribed procedure the environment does not support, an impossible or self-contradictory constraint, a scope or open-ended sweep that needs an unbounded number of tool calls, over-compression or over-scope, or unresolvable ambiguity — but do NOT trivialize it into a single lookup.
 Repair by re-grounding the blocker, not by writing the answer into the query: if your fix states the schedule, the numbers, or the exact steps, the task is destroyed.
 Keep the request natural, cohesive, and in first person.
 The scenario, tools, and environment state are unchanged from before — do NOT restate them.
-Output the same XML tags: <goals>, <query>, <answer>, <rubric>.
+Output the repaired request in the <query> tag, its updated rubric in the <rubric> tag, and the ids of the remaining todo items it still addresses in the <covered> tag.
 """
 
 # =============================================================================
@@ -197,16 +168,10 @@ Output the same XML tags: <goals>, <query>, <answer>, <rubric>.
 # =============================================================================
 
 SOLVE_AGENT_PROMPT = """You are a helpful assistant fulfilling the user's request in a tool-use environment.
-At each step, you will receive either the user's request/reply or the tool call results.
-- If you can proceed with the current information, select proper tools from the tool set and provide complete, valid parameters.
-- When you believe the task is completed, provide a direct and concise response to the user's original request.
-"""
-
-SOLVE_AGENT_PLANNING_PROMPT = """You are a helpful assistant fulfilling the user's request in a tool-use environment.
-On receiving the user's request, first lay out a short plan: the goal and the numbered steps you intend to take. Then start executing it in the same reply.
-At each following step, you will receive either the user's reply or the tool call results.
-- Follow your plan step by step, select proper tools from the tool set, and provide complete, valid parameters.
-- If a result contradicts the plan, briefly revise the remaining steps and continue.
+At the first step, analyze the request, plan your actions, then start executing with the tool call(s) in the same reply.
+At each following step, you will receive the tool call results.
+- When a subgoal is achieved or the plan falls short, adjust the plan based on your analysis and observations.
+- When you can proceed with the current information, select proper tools from the tool set and provide complete, valid parameters.
 - When you believe the task is completed, provide a direct and concise response to the user's original request.
 """
 
@@ -215,11 +180,11 @@ At each following step, you will receive either the user's reply or the tool cal
 # =============================================================================
 
 JUDGE_AGENT_PROMPT = """# Role
-Your task is to judge whether an attempt correctly and fully completed the task and subtasks based on the scenario, the intended goals, and the reference answer.
+Your task is to judge whether an attempt correctly and fully completed the task and subtasks based on the scenario and the user's query.
 
 # Guideline
-1. The correct attempt must complete EVERY goals and subgoals and EXPLICITLY notify the user of their successful completion. Partial completion is a failure.
-2. Use the goals as the grading rubrics; understand the reference answer but do not fully rely on it.
+1. The correct attempt must complete EVERY request and subgoal in the query and EXPLICITLY notify the user of their successful completion. Partial completion is a failure.
+2. Grade exactly what the query asks — its explicit requests, constraints, and their direct implications; never grade against requirements the query does not state or imply.
 3. Tolerate redundant, reordered, or failed-then-recovered actions, as long as the attempt genuinely completes the task in the end.
 4. Judge outcomes from the ACTUAL final environment state and COMPLETE trajectories, **not from the assistant's claims**.
 5. Do NOT explain away contradictions. If the observed state conflicts with what a correct completion would produce, treat it as a failure — never as a "simulation quirk" or a harmless anomaly.
@@ -237,17 +202,14 @@ Concise reason for the decision: why the attempt passed or failed.
 JUDGE_AGENT_USER_PROMPT = """# Scenario
 {scenario}
 
+# Current Time
+{clock}
+
 # Conversation History
 {history}
 
 # Query
 {query}
-
-# Goals
-{goals}
-
-# Reference Answer (For Reference Only)
-{answer}
 
 # Attempt Trajectory
 {trajectory}
@@ -297,7 +259,7 @@ You select the single best trajectory among several correct attempts at the same
 chosen trajectory becomes the gold trajectory for training.
 
 # Criteria (in priority order)
-1. Correctness and completeness: fully satisfies the goals and the answer, honoring every constraint and hidden preference.
+1. Correctness and completeness: fully satisfies the query, honoring every constraint and preference it states or implies.
 2. Efficiency: no redundant, repeated, or irrelevant tool calls.
 3. Clarity: a clean, direct path with a concise, accurate final reply.
 
@@ -312,12 +274,6 @@ SELECT_AGENT_USER_PROMPT = """# Conversation History
 # Query
 {query}
 
-# Goals
-{goals}
-
-# Answer
-{answer}
-
 # Candidate Attempts (correct trajectories, indexed)
 {candidates}
 """
@@ -330,7 +286,7 @@ GRADE_AGENT_PROMPT = """# Role
 You write an executable Python verifier for one agent task. 
 It declares the task's hard constraints and the independently requested subgoals, then inspects the attempt to decide check by check what was satisfied.
 You receive a rubric draft from the task designer listing intended constraints and subgoals. Use it as the skeleton: keep its ids, tiers, and requires when they hold, and fix, drop, or add entries when the observed attempts, state, or schema show a draft entry is wrong, unverifiable, or missing. The final machine-verifiable rubric is your responsibility, not the draft's.
-Each draft subgoal carries the `quote` — the span of the QUERY that asks for it. Judge scope against that quote, not against the goals or the reference answer: a subgoal whose quote does not actually demand the outcome does not belong, and one whose quote is tentative ("maybe", "see if") must not be core. Where the QUERY and the goals disagree, the QUERY wins.
+Each draft subgoal carries the `quote` — the span of the QUERY that asks for it. Judge scope against that quote, not against the designer's paraphrase: a subgoal whose quote does not actually demand the outcome does not belong, and one whose quote is tentative ("maybe", "see if") must not be core. Where the QUERY and the draft disagree, the QUERY wins.
 
 # Inputs
 1. `trajectory`: a list of dicts, each with `role` and `content`.
@@ -451,12 +407,6 @@ Clean, executable Python defining `CONSTRAINTS`, `SUBGOALS`, and `evaluate`.
 GRADE_AGENT_USER_PROMPT = """# Task
 {query}
 
-# Goals
-{goals}
-
-# Reference Answer (For reference only)
-{answer}
-
 # Rubric Draft (from the task designer)
 {rubric}
 
@@ -474,36 +424,58 @@ GRADE_AGENT_USER_PROMPT = """# Task
 """
 
 
-GRADE_AGENT_REVIEW_PROMPT = """Before this function is used, audit the code you just wrote. For THIS TURN ONLY, produce a report rather than code: the <audit> format below replaces <grade> here, and reverts on the next turn.
+GRADE_AUDIT_AGENT_PROMPT = """# Role
+You audit a machine-written grade function before it is used as a reward. You did not write it and owe it nothing — in either direction: your job is to report the defects that would make it misjudge a solution, and to report nothing when the code is sound. The function is accepted exactly when your defect list is empty, so a missed defect ships a broken reward and an invented one discards a working function.
 
-You have the query, the schema, the state and the attempts above; re-read your own checks against them.
+# Evidence
+You are given measurements, not conclusions. Weigh each yourself:
+- Metrics: the balanced consistency between the function's verdicts and a reference judge's, and the reward separation between judge-correct and judge-incorrect attempts. Decide whether these are reasonable for THIS task — a shortfall may trace to a broken check, or to judge noise on a specific attempt while every check is sound. Strong metrics do not clear the code either, because a wrong check can still correlate with the judge.
+- The outcome table: each check's per-attempt result beside the judge's verdicts and rewards. Some rows carry annotated cross-attempt readings (a check that raised, one no attempt satisfied, one the judge's accepted attempts fail, checks with identical vectors, a cited span absent from the query, the untouched initial state earning reward). These are computed facts about what happened; whether each indicates a defect or has an innocent explanation is yours to decide. Address every annotation: report it as a defect, or be able to say why it is benign (e.g. two checks that legitimately co-vary, a judge mistake on a named attempt).
 
-Check each declared subgoal for these four defects, which the reward metrics cannot detect because a wrong check can still correlate with the judge:
+# Code defects the measurements cannot see
+Check each declared subgoal's source for these four:
 1. Literal provenance: every literal constant must trace to the QUERY or the INITIAL state. A generated id, timestamp, or reference that exists only in one observed run's final state (`BKG-00000001`, `ord_7f3a`) is forbidden — another correct solution produces a different value. Locate the entity by a stable property instead.
 2. Path dependence: a solution that reaches the requested outcome by a different route, tool, or data shape must still pass. Requiring one order to hold two itineraries fails a correct run that booked two one-way orders.
 3. Free-text matching: never keyword-, substring-, or regex-match the assistant's prose or a tool's raw response text. Parsing a number out of the reply and comparing it to the corresponding `state` value within a tolerance is allowed; asserting a particular phrasing is not.
 4. Semantic completeness: the check must read every attribute that makes the outcome the requested one. A schedule check that verifies the window and the power but not the direction passes a charge where a discharge was asked for.
 
-Report only defects you can point at in your own code. A subgoal you do not name is treated as sound, so do not list one without quoting the line that is wrong. Most subgoals in a working function are fine; an empty list is the expected answer for a clean function.
-
-Report a defect only when you can name a concrete attempt it misjudges: a correct solution this check would fail, or an incorrect one it would pass. "This check could verify more" is not a defect — every check can always verify more, and a rubric that demands every attribute rejects every solution. In particular, do not report a missing attribute the QUERY never constrains, nor an alternative the environment cannot produce.
+Report only defects you can point at in the code or the outcomes. A subgoal you do not name is treated as sound, so quote the line that is wrong. Report a defect only when you can name a concrete attempt it misjudges: a correct solution this check would fail, or an incorrect one it would pass. "This check could verify more" is not a defect — every check can always verify more, and a rubric that demands every attribute rejects every solution. In particular, do not report a missing attribute the QUERY never constrains, nor an alternative the environment cannot produce.
 
 # Output Schema
-Your final output must be exactly one <audit> tag containing a JSON object:
+You may reason first, but your final output must be exactly one <audit> tag:
 <audit>
-{"defects": [{"id": "<subgoal id>", "defect": "literal_provenance|path_dependence|free_text_matching|semantic_incompleteness", "line": "<the offending line, verbatim from your code>", "why": "<one sentence>"}]}
+{"defects": [{"id": "<subgoal id>", "defect": "literal_provenance|path_dependence|free_text_matching|semantic_incompleteness|raises|never_passes|judge_overrode|same_vector|unquoted|init_noop|metrics_gap", "line": "<the offending line, verbatim from the code>", "why": "<one sentence: what it misjudges and the concrete attempt showing it>", "fix": "<one sentence for the author: what to read from `state` instead>"}]}
 </audit>
-Return {"defects": []} when every check is sound.
+Use the annotation's own kind when confirming a cross-attempt reading, one of the four code kinds for source defects, and "metrics_gap" when the metrics reveal a problem no single check explains (e.g. calibration far above held-out). Return {"defects": []} when every check is sound and every annotation and metric shortfall has an innocent explanation.
 """
 
-GRADE_AGENT_MUTATE_PROMPT = """The grade function you wrote is not yet usable as a reward. This turn produces CODE, not an audit report: the <audit> format from the review turn does not apply here, and the <grade> tag is required again.
+GRADE_AUDIT_AGENT_USER_PROMPT = """# Task (the QUERY the function must grade against)
+{query}
+
+# Environment Config Schema
+{schema}
+
+# Initial Environment State (the seed every attempt started from)
+{init_state}
+
+# Grade Function Under Audit
+{code}
+
+# Measured Metrics
+{metrics}
+
+# Observed Outcomes (per-attempt reward and pass/fail of each check, judge verdicts as reference, computed cross-attempt readings annotated)
+{outcomes}
+"""
+
+GRADE_AUDIT_RETRY_PROMPT = """Your previous reply could not be parsed. Return exactly one <audit> tag whose content is JSON of the form {"defects": [...]} — an empty list if every check is sound."""
+
+
+GRADE_AGENT_MUTATE_PROMPT = """The grade function you wrote is not yet usable as a reward. Return replacement code in the <grade> tag.
 
 Here is the per-attempt grade summary:
 {summary}
-
-Here are the problems:
-{problem}
-{suspicions}
+{findings}
 Diagnose which declared checks or evidence are wrong — a check that passes an attempt the judge failed (or fails one the judge passed), or a non-discriminating check that stays constant across attempts and measures nothing — and fix it by verifying the genuine task effect from `state`. Do NOT merely hard-code these labels or split/merge subgoals just to fit them.
 Tighten subgoals so partial credit reflects real task progress, not incidental tool calls.
 Return complete replacement code defining CONSTRAINTS, SUBGOALS, and evaluate in the <grade> tag.

@@ -65,10 +65,25 @@ class ToolParser(ABC):
 
     def strip_tool_calls(self, text: str) -> str:
         """Remove tool-call markup from text, keeping only the natural-language content."""
-        if not text:
-            return ""
-        pattern = re.escape(self.tool_call_start_token) + r".*?" + re.escape(self.tool_call_end_token)
-        return re.sub(pattern, "", text, flags=re.DOTALL).strip()
+        start, end = self.tool_call_start_token, self.tool_call_end_token
+        if not text or not start or not end:
+            return (text or "").strip()
+        # Manual scan instead of a `start.*?end` regex: degenerate output with thousands
+        # of unmatched start tokens makes the regex re-scan to end-of-string from every
+        # one of them (quadratic); here an unmatched start ends the sweep in one pass.
+        parts, pos = [], 0
+        while True:
+            s = text.find(start, pos)
+            if s == -1:
+                parts.append(text[pos:])
+                break
+            e = text.find(end, s + len(start))
+            if e == -1:
+                parts.append(text[pos:])
+                break
+            parts.append(text[pos:s])
+            pos = e + len(end)
+        return "".join(parts).strip()
 
     def count_tool_call_attempts(self, text: str) -> int:
         """Count tool-call attempts in text, parseable or not."""
@@ -198,17 +213,37 @@ class DeepSeek_V4ToolParser(ToolParser):
         )
         # DSML normalization (see class docstring), applied in this order so the
         # more specific shapes win before the generic ones.
+        # A parameter garbled into a name/value pair (`<｜DSML｜name>key</｜DSML｜name>
+        # <string>value</string>`) must be rewritten before `_dsml_header_re`, which
+        # would misread the name tag as an invoke header and truncate the invoke body.
+        # The optional middle pair absorbs a `string="..."` attribute garbled into its
+        # own name pair (`<｜DSML｜name>string</｜DSML｜name>`) between the key and value.
+        self._dsml_param_pair_re = re.compile(
+            rf"<{_DSML_TOKEN}name>\s*(?P<key>[^<>\n]+?)\s*</{_DSML_TOKEN}name>"
+            rf"(?:\s*<{_DSML_TOKEN}name>\s*string\s*</{_DSML_TOKEN}name>)?"
+            rf"\s*<(?:{_DSML_TOKEN})?string>(?P<value>.*?)</(?:{_DSML_TOKEN})?string>",
+            re.DOTALL,
+        )
         self._dsml_header_re = re.compile(
             rf"<{_DSML_TOKEN}name>\s*([^<>\n]+?)\s*</{_DSML_TOKEN}name>"
         )
-        self._dsml_keyword_re = re.compile(rf"<{_DSML_TOKEN}\s*(name=\"[^\"]*\"[^<>]*)>")
+        # The optional word absorbs corrupted keyword residue between the DSML token
+        # and `name=` (observed: `<｜｜DSML｜｜alue name="...">`, `<｜｜DSML｜｜lve name="...">`).
+        # Canonical names are excluded: `<｜DSML｜parameter name=...>` must reach
+        # `_dsml_prefix_re`, not be reclassified here by the `string=` heuristic.
+        self._dsml_keyword_re = re.compile(
+            rf"<{_DSML_TOKEN}\s*(?:(?!(?:tool_calls|invoke|parameter)\b)[A-Za-z_]+\s+)?(name=\"[^\"]*\"[^<>]*)>"
+        )
         self._dsml_prefix_re = re.compile(
             rf"(</?){_DSML_TOKEN}(?=(?:tool_calls|invoke|parameter)\b)"
         )
         self._dsml_splice_re = re.compile(rf"(?<=[A-Za-z_]){_DSML_TOKEN}(?=[A-Za-z_])")
-        self._dsml_bare_close_re = re.compile(rf"</{_DSML_TOKEN}>")
+        # Bare `</｜DSML｜>` and corrupted-word closers (`</｜｜DSML｜｜alue>`, matching the
+        # corrupted openers above) both close the innermost open tag; canonical-name
+        # closers were already rewritten by `_dsml_prefix_re` when this runs.
+        self._dsml_bare_close_re = re.compile(rf"</{_DSML_TOKEN}[A-Za-z_]*>")
         self._dsml_tag_scan_re = re.compile(
-            rf"</{_DSML_TOKEN}>|</?(?:tool_calls|invoke|parameter)\b[^<>]*>"
+            rf"</{_DSML_TOKEN}[A-Za-z_]*>|</?(?:tool_calls|invoke|parameter)\b[^<>]*>"
         )
         self._dsml_any_re = re.compile(rf"<{_DSML_TOKEN}")
         self._dsml_residue_re = re.compile(rf"</?{_DSML_TOKEN}[^<>\n]*>?")
@@ -217,6 +252,9 @@ class DeepSeek_V4ToolParser(ToolParser):
         """Rewrite DSML-token tag variants into canonical <tool_calls>/<invoke>/<parameter> tags."""
         if "DSML" not in text:
             return text
+        text = self._dsml_param_pair_re.sub(
+            r'<parameter name="\g<key>" string="true">\g<value></parameter>', text
+        )
         text = self._dsml_header_re.sub(r'<invoke name="\1">', text)
 
         def _keyword(m):

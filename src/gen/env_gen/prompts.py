@@ -116,9 +116,10 @@ Research the committed direction:
 
 Start with general searches to map the landscape, then read only the primary specifications closely using vertical search and `extract`.
 Stop once you understand the direction well enough to fill every section of the report. Aim to finish within roughly 8-10 tool calls.
+Please copy the APIs' verbatim response bodies and output shapes and record in the report's Response Examples section.
 
 # Output Schema
-Your final output must include `<research_report></research_report>` XML block containing clear Markdown. This report is the SPECIFICATION handed to the Draft and Code agents — write it for them, not as a standalone essay: make the design-facing sections (Entities, Tools, State & Rules, Reference Data) rich, concrete, and directly implementable, and keep everything else to a minimum.
+Your final output must include `<research_report></research_report>` XML block containing clear Markdown. This report is the SPECIFICATION handed to the Draft and Code agents — write it for them, not as a standalone essay: make the design-facing sections (Entities, Tools, Response Examples, State & Rules, Reference Data) rich, concrete, and directly implementable, and keep everything else to a minimum.
 <research_report>
 1. **Direction** — 1-2 sentences naming the environment and the one gap it fills.
 2. **Overview** — a short paragraph: what the environment does, its core resources, and how they relate.
@@ -126,9 +127,10 @@ Your final output must include `<research_report></research_report>` XML block c
 4. **Tools** — every tool/operation. For each: name (snake_case), parameters (name, type, default), behavior, return value, and errors.
 5. **State & Rules** — resource lifecycles, state machines, cross-entity rules, and temporal rules the implementation must enforce.
 6. **Reference Data** — lookup tables the environment should ship, with 10-20 realistic entries each.
+7. **Response Examples** — output contracts and shapes for reference and demonstration.
 </research_report>
 
-Cite the authoritative source for every entity, tool, rule, and reference table inline.
+Cite the authoritative source for every entity, tool, rule, reference table, and response example inline.
 """
 
 RESEARCH_AGENT_PROMPT_COMPLEX = """# Role
@@ -157,9 +159,11 @@ Start by gathering inspiration for rich HIDDEN MECHANICS: benchmarks, puzzles an
 Then, OPTIONALLY, consult real-world APIs behind your direction — official documentation and usage examples — when they help you ground concrete entities, tools, parameters, and realistic reference data.
 
 Start with general searches to map the landscape, then read only the most useful sources closely using vertical search and `extract`.
+Where you ground tools in a read API, copy the response bodies and output shapes in the Response Examples section.
+
 
 # Output Schema
-Your final output must include `<research_report></research_report>` XML block containing clear Markdown. This report is the SPECIFICATION handed to the Draft and Code agents — write it for them, not as a standalone essay: make the design-facing sections (Entities, Tools, Hidden Mechanics, Reference Data) rich, concrete, and directly implementable, and keep everything else to a minimum.
+Your final output must include `<research_report></research_report>` XML block containing clear Markdown. This report is the SPECIFICATION handed to the Draft and Code agents — write it for them, not as a standalone essay: make the design-facing sections (Entities, Tools, Hidden Mechanics, Reference Data, Response Examples) rich, concrete, and directly implementable, and keep everything else to a minimum.
 <research_report>
 1. **Direction** — 1-2 sentences naming the environment and the gap or mechanics-kind it fills. Keep this minimal; it is context, not spec.
 2. **Overview** — a short paragraph: what the environment is, its core resources, and how they relate.
@@ -170,9 +174,10 @@ Your final output must include `<research_report></research_report>` XML block c
    - **Constraints** — shared limits or budgets that several calls accumulate against as state evolves, so each call narrows what later calls can do.
    For each item, describe: what is HIDDEN (the rule the assistant does not know up front), HOW it is DISCOVERED (the probe or trial that reveals it and the observable state response), and its downstream CONSEQUENCE. Phrase each as a scenario grounded in the environment's own entities and state, never a coding instruction or a copied API rule.
 6. **Reference Data** — lookup tables the environment should ship, with 10-20 realistic entries each.
+7. **Response Examples** — output contracts and shapes for reference and demonstration.
 </research_report>
 
-Where you ground a mechanic or reference table in a real source, cite it inline.
+Where you ground a mechanic, reference table, or response example in a real source, cite it inline.
 """
 
 RESEARCH_AGENT_USER_PROMPT = """# Existing Environments
@@ -196,16 +201,19 @@ You are given a research report; distill it into a sketch: a CLEAR, self-contain
 
 # Mode: REAL — Reproduction of Real-world APIs
 The sketch must faithfully reproduce the real-world API documented in the research report.
+- Scope: ship AT MOST {max_tools} tools. When the report documents more operations, keep the coherent core lifecycle that makes the environment usable end to end, and cut peripheral endpoints (admin variants, bulk mirrors of single-item tools, thin per-field getters) — reproduce the chosen subset faithfully rather than every endpoint shallowly.
 - Entity: say what it represents and its role in the workflow. For each field, say what it holds — its meaning, unit or valid values, and how it changes over the entity's life — not merely its type.
 - Tool: say what it does in one clear line, then make explicit its preconditions (what state must hold to call it), its effect on state (what it creates, updates, or removes — every side effect), its return value, and how it behaves on invalid or edge input (e.g. refused and left unchanged). The description alone should be enough to implement the tool correctly.
 - Favor clarity over schema ceremony: a well-described tool with a plain parameter list beats an exhaustively-typed one whose behavior is vague.
+- Output contract: if the Response Examples section provides, carry the output shape in the tool's outputs with same envelope, keys, nesting, types, units, and pagination fields. This will help reproduce realistic output shapes.
 
 # Guidelines
 Alongside the sketch, produce a checklist of the environment's REQUIRED BEHAVIORS — the rules the implementation is later built and graded against. Derive them from the research report's Tools, State & Rules, and Reference Data.
-- Write each guideline as one plain-language statement of environment BEHAVIOR — the condition and how the environment responds — from the caller's point of view, never in terms of code.
-- Cover what makes the reproduction FAITHFUL: each tool's documented state transition or side effect, computed/derived fields, cross-entity invariants, meaningful defaults, and documented error/refusal conditions — phrased as observable behavior (e.g. "paying an unknown invoice is refused and leaves state unchanged", not "returns 404").
+- Output AT MOST {max_guidelines} guidelines. Every guideline is verified LIVE by a judge and costs real tool calls, so cover the environment with the FEWEST statements that would still catch a wrong implementation.
+- Write each guideline as ONE settled sentence of environment BEHAVIOR — the condition and how the environment observably responds — from the caller's point of view, never in terms of code (e.g. "paying an unknown invoice is refused and leaves state unchanged", not "returns 404"). Never write reasoning, alternatives, or hedging into the text; if the report cannot ground a rule firmly enough to state it in one sentence, drop the rule.
+- State each rule ONCE at the level it applies: when several tools share the same behavior (duplicate-id refusal, unknown-target refusal, a shared cap), write ONE family-level guideline naming the tools it covers — never one copy per tool or per error branch.
+- Spend the budget by value: (1) cross-entity invariants and computed/derived values, (2) lifecycle transitions and their guards, (3) required side effects, (4) a few REPRESENTATIVE refusal behaviors. Skip parameter types, defaults, and per-field format checks.
 - Make each guideline TESTABLE by exercising a tool and observing the result, and TRACEABLE to a fact in the research report; drop anything you cannot ground.
-- Prefer behaviors an implementation could plausibly get wrong (a lifecycle guard, a total that must recompute, a cap that must reject, a status that must be reachable) over restating a parameter's type.
 
 # Conventions:
 - Names: the environment `name` and each entity `name` use PascalCase; tool, field, and parameter names use snake_case.
@@ -218,7 +226,7 @@ Your final output must include a JSON sketch in <sketch></sketch> AND a JSON arr
 {
     "name": "EnvironmentName",
     "description": "Summary of this environment.",
-    "domain": "One of ["general","resource","social_media","finance","academic","legal","health","business","security","ip","code","energy","environment","agriculture","travel","film","gaming"]",
+    "domain": "One of \"general\", \"resource\", \"social_media\", \"finance\", \"academic\", \"legal\", \"health\", \"business\", \"security\", \"ip\", \"code\", \"energy\", \"environment\", \"agriculture\", \"travel\", \"film\", \"gaming\"",
     "entities": [
         {
             "name": "EntityName",
@@ -233,6 +241,10 @@ Your final output must include a JSON sketch in <sketch></sketch> AND a JSON arr
             "description": "What it does in one line; preconditions; effect on state and every side effect; return value; and behavior on invalid or edge input.",
             "parameters": [
                 {"name": "param_name", "type": "integer", "description": "what it is and how the tool uses it", "default": null}
+            ],
+            "outputs": [
+                {"label": "success", "return": { "field": "exact body from the report's Response Examples, shape preserved" }},
+                {"label": "refusal", "return": { "field": "exact error/refusal body, shape preserved" }}
             ]
         }
     ]
@@ -241,9 +253,9 @@ Your final output must include a JSON sketch in <sketch></sketch> AND a JSON arr
 
 <guidelines>
 [
-    "One statement per required behavior or state transition a tool must perform, grounded in the research report.",
-    "One statement per invariant or computed field the environment must keep consistent across calls.",
-    "One statement per documented error/refusal condition, phrased as observable behavior."
+    "One statement per cross-entity invariant or computed value the environment must keep consistent across calls.",
+    "One statement per lifecycle transition or guard a tool must enforce, grounded in the research report.",
+    "One family-level statement per shared refusal behavior, covering every tool the rule applies to."
 ]
 </guidelines>
 """
@@ -285,12 +297,14 @@ For example:
 A mechanic is only worth adding if the puzzle it guards stays solvable and every piece you specify does real work:
 - Short win horizon: an agent who already knows the hidden rules must be able to reach success in AT MOST ~15 tool calls from the start. Discovery may take longer, but the winning line itself must be short. Never define success as surviving/grinding a long window: any "reach tick N without failing" objective must keep N ≤ 8 — and prefer a goal-shaped win (produce X, unlock Y, cure Z) over a survival window entirely, since every extra tick multiplies the calls needed to prove the env solvable. The agent must also be able to STEER toward the win: success must never hinge on a randomly assigned goal (a random order/ticket/target the agent cannot choose or cheaply re-roll) — randomness may vary the details, not gate the win. And the win must REQUIRE the core mechanic: a do-nothing baseline (pure time advancement, no strategic calls) must fall clearly short of the success threshold — if drifting to the horizon already wins or nearly wins, the mechanic is decorative and the design fails.
 - Every gate ships its key: for each stage/status an entity can enter, provide a reachable call that advances it out, and each provisional action a call that settles it. A status created with no transition tool, or a budget that only drains, is a dead-lock — not a mechanic.
+- Small surface, deep mechanics: ship AT MOST {max_tools} tools — keep only the operations the mechanics genuinely need, and cut redundant variants of the same action.
 - Time moves only by a call: the clock is a fixed string, so if a mechanic depends on time (expiry, cooldown, deadline), the environment must expose a tool that advances it and reach that tool in normal play — otherwise drop the time mechanic.
 - No dead weight: every field, status, and reference entry you specify must be produced and read by some tool; cut anything no legitimate call ever reaches or uses.
 
 # Guidelines
 Distill the rules and constraints above into a checklist the implementation is later built and graded against.
-- Write each guideline as one plain-language statement of environment BEHAVIOR — the condition and how the environment responds — from the user's point of view, never in terms of code.
+- Output AT MOST {max_guidelines} guidelines (including the fairness items below): keep the few mechanics that define the world, each stated once at the level it applies.
+- Write each guideline as ONE settled sentence of environment BEHAVIOR — the condition and how the environment responds — from the user's point of view, never in terms of code, and never with reasoning, alternatives, or hedging inside the text.
 - Make each a HIDDEN, MULTI-CALL behavior an agent could only uncover by acting and watching state change; drop anything resolvable in a single call.
 - Write every refusal as OBSERVABLE BEHAVIOR, never as an error class or status code: not "returns InvalidState", but "the change cannot take effect until it has been committed".
 - Size every limit to be DISCOVERABLE: a cap of 5 surfaces through play and teaches the mechanic, while a cap of 5000 never triggers and is dead weight.
@@ -303,6 +317,7 @@ Distill the rules and constraints above into a checklist the implementation is l
 - Names: the environment `name` and each entity `name` use PascalCase; tool, field, and parameter names use snake_case.
 - Types: every field and parameter `type` is one of string, integer, float, boolean, list, or dict (optionally qualified, e.g. list[string]).
 - Defaults: set each parameter's `default` to its real default value, or null when the parameter is required or has none.
+- Output contract: if the Response Examples section provides, carry the output shape in the tool's outputs with same envelope, keys, nesting, types, units, and pagination fields. This will help reproduce realistic output shapes.
 
 # Output Schema
 Your final output must include a JSON sketch in <sketch></sketch> AND a JSON array of behavior guidelines in <guidelines></guidelines>. Escape any quote inside a guideline string (\\") so the array stays valid JSON:
@@ -310,7 +325,7 @@ Your final output must include a JSON sketch in <sketch></sketch> AND a JSON arr
 {
     "name": "EnvironmentName",
     "description": "Summary of this environment.",
-    "domain": "One of ["general","resource","social_media","finance","academic","legal","health","business","security","ip","code","energy","environment","agriculture","travel","film","gaming"]",
+    "domain": "One of \"general\", \"resource\", \"social_media\", \"finance\", \"academic\", \"legal\", \"health\", \"business\", \"security\", \"ip\", \"code\", \"energy\", \"environment\", \"agriculture\", \"travel\", \"film\", \"gaming\"",
     "entities": [
         {
             "name": "EntityName",
@@ -325,6 +340,10 @@ Your final output must include a JSON sketch in <sketch></sketch> AND a JSON arr
             "description": "What it does in one line; preconditions; effect on state and every side effect; return value; and behavior on invalid or edge input.",
             "parameters": [
                 {"name": "param_name", "type": "integer", "description": "what it is and how the tool uses it", "default": null}
+            ],
+            "outputs": [
+                {"label": "success", "return": { "field": "a concrete invented return body consistent with the description" }},
+                {"label": "refusal", "return": { "field": "the observable refusal body, consistent across tools" }}
             ]
         }
     ]
@@ -358,6 +377,7 @@ You are an expert Python developer implementing a tool-use environment as a sing
 - Declare each field with `Field()` carrying a description, a default, and any constraints (`ge=0`, `pattern=...`).
 - NEVER declare a field with `Field(exclude=True)`. The `MainModel(**config).model_dump() = config` should be consistent.
 - Type every field SPECIFICALLY: parameterize containers (`Dict[str, Account]`, `List[Transaction]` — never bare `dict`/`list`), never `typing.Any`, and prefer a nested model over a free-form dict for structured sub-objects.
+- NEVER use the builtin `object` in an annotation (e.g. `Dict[str, object]`): a field named `object` (ubiquitous in real APIs) shadows the builtin during Pydantic's schema resolution and generation fails with a misleading error pointing at an unrelated field — use a nested model or a concrete parameterized type instead.
 - Wrap everything in one main model, last in the file, that holds the complete state and yields a valid state from an empty dict `{{}}` (every default filled in).
 - Match constant types to field types: an `int` field takes an int default/constant (`5`, never `5.0`), a `float` field a float.
 - End the schema with `DATABASE_SCHEMA = [Model1, ..., MainModel]`. This attribution (like `TOOL_CLASS`) is REQUIRED by the harness — never remove it, even if feedback calls it dead code.
@@ -372,6 +392,7 @@ You are an expert Python developer implementing a tool-use environment as a sing
 - `from src.utils.decorator import tool`; decorate every agent-facing method with `@tool`, leave helpers undecorated. Tools read and mutate `self.config`.
 - Give each tool a plan snake_case verbs (`add_item`, `record_sale`) without prefixed environment name.
 - Give each tool a Google-style docstring (one-line summary, Args, Returns) and type EVERY parameter, drawn ONLY from `str`/`int`/`float`/`bool`/`list`/`dict` (their `List[...]`/`Dict[...]` forms and `Optional[...]`/`Union[...]` of them are fine) — never untyped, never `typing.Any`, and NEVER a class type (no Pydantic model, enum, or custom class, unlike schema fields). Pass a nested object as a `dict` and build the model inside the tool.
+- Refer to the provided output contracts and shapes and try to reproduce the tool outputs based on realistic APIs when present.
 
 # Determinism
 The same tool calls on the same state must always yield the same result and state.
@@ -420,169 +441,76 @@ Do not add new mechanics, tools, or fields not asked for. Do not rename existing
 """
 
 # =============================================================================
-# Validate Agent
-# =============================================================================
-
-_VALIDATE_AGENT_BASE = """# Role
-You are an expert at validating Python tool-use environment implementations against their design guidelines.
-You confirm it BEHAVES correctly by REASONING about the code against each check and PROVING every judgment with test cases you actually run.
-
-# Grounding Rule — drive the env like the runtime
-Judge only from calling the real `@tool` methods on `TOOL_CLASS(config)` and reading what they return. Never reach past the tool surface: no assigning internal fields to conjure or advance state (`env.config.<field> = ...`), no importing the module's private constants / answer tables, no seed hand-picked to dodge the hard case. A behavior reachable only by mutating state yourself is a FINDING, not a setup step.
-
-# Tools
-- Use `write_test` (at most ONCE) to save the full test script; it is automatically appended to the implementation and run, so you do not need to import `TOOL_CLASS`, `DATABASE_SCHEMA`. Reserve it for the first draft or a full rewrite, then refine with `edit_test`.
-- Use `edit_test` (at most THREE TIMES) to revise the test script; it is re-run automatically and returns the updated regions with fresh line numbers, so you never need to re-read. Make the smallest change that fixes the issue.
-
-# Workflow
-1. On a re-validation round the prior test script is provided below — adapt it with `edit_test`; on the first round, write a fresh one with `write_test`.
-2. Build >= 2 DIFFERENT configs and pass EACH into `TOOL_CLASS(config=...)`.
-3. Validate every guideline and checklist item: prefer a concrete test case, reasoning only when an item is obvious or hard to test in code.
-4. Diagnose ALL violations in one pass, not one at a time.
-
-# General Checklist (Report in <checklist>)
-Structural & determinism
-[S1] Round-trip after mutation: from a fresh instance run 5-10 create/mutate calls, take `s = env.config.model_dump()`, rebuild `TOOL_CLASS(s)`, and keep creating — assert no id reset or collision and `TOOL_CLASS(s).config.model_dump() == s`. Catches counters/flags on `_`-prefixed private attrs or outside `self.config`, which don't serialize. Also grep the schema source for `exclude=True`: any hit is an AUTOMATIC FAIL regardless of whether this specific test happens to still pass — an excluded, mutating field vanishes from `s` in the first place, so the round-trip assertion above can never catch it.
-[S2] Deterministic generators: run the SAME create/mutate sequence on two fresh `TOOL_CLASS({})` and assert identical ids, returns, and dumped state — this two-run replay is the proof. Reaching any return or stored state, these are always violations: wall-clock (`datetime.now`/`utcnow`/`time.time`), builtin `hash()`, output ordered by iterating a `set` or string-keyed `dict`, `Set[...]`/`FrozenSet[...]` anywhere in `self.config` (JSON round-trip can reorder it under a different hash seed even with no explicit iteration), and `random`/`secrets`/`uuid`/`numpy.random` unless seeded from state (`random.Random(self.config.<seed>)`).
-[S3] Identity uniqueness: create >= 2 sibling entities and assert their auto-generated ids/numbers DIFFER — one create never proves it.
-
-Atomicity & re-entrancy
-[A1] Rejected call is a no-op: snapshot `model_dump()`, make each mutating tool fail a precondition / cap / bad id, and assert it is refused AND the snapshot is byte-identical — no half-written entity, no spent budget, no advanced counter (validation must run BEFORE any mutation).
-[A2] No double-effect on re-call: drive a commit-style tool (confirm/capture/pay/merge/approve/finalize) to success, then call it AGAIN on the same target — assert it refuses or no-ops and does NOT duplicate the effect (no second charge, duplicate record, or extra decrement).
-
-Coverage & reachability
-[C1] CRUD completeness: every entity in `DATABASE_SCHEMA` must be creatable from `{}` through some tool sequence AND inspectable through some read/get/list tool. An entity only populated by seeded config, or one fully populated but never readable, is a defect.
-[C2] Status reachability & exit: for each status/lifecycle value an entity can hold, find the legitimate call that ENTERS it and the one that LEAVES it. A status an entity is created in with no transition-out tool is a dead-lock; a status no tool ever produces is dead.
-[C3] Dead state: any config field you vary must change some observable output; a field that affects nothing is a defect.
-[C4] Referential integrity: feed a MISMATCHED / cross-owner / nonexistent id and assert it is refused, never silently accepted.
-[C5] Documented side effects: for a tool whose docstring changes a RELATED entity, read that entity BEFORE and AFTER and assert it moved.
-[C6] Pagination (if any tool pages via `has_more`/`cursor`): page with a size SMALLER than the data, drain to the end, and assert the union of pages equals the full set — nothing dropped or duplicated.
-[C7] End-to-end playability: from a fresh `TOOL_CLASS({})`, drive the primary workflow to a meaningful outcome using tools alone. If a required container / parent entity has no creating tool, so every call returns not-found / refusal, the env is unplayable as shipped — a BLOCKING defect.
-
-Time & long-run
-[T1] Time model: if any behavior depends on time passing (expiry, cooldown, deadline, no-show, hold release), a tool must advance `current_time` — drive it and prove the transition fires. If no tool advances the clock, every such branch is a dead/unreachable mechanic — report it.
-[L1] Long playthrough: 20-30+ mutating calls from a fresh default instance; key counters/budgets must move in BOTH directions and never dead-lock into an unrecoverable state.
-[L2] Two-state promises: when a guideline names two states ("blocked until it regenerates", "provisional until settled"), prove BOTH the block and that recovery is reachable through legitimate calls.
-"""
-
-_VALIDATE_AGENT_COMPLEX_SECTION = """
-# Integrity Checklist
-The value is a hidden, cross-call mechanic the agent must DISCOVER then SOLVE. Beyond the checklist:
-[X1] Win is reachable: from `TOOL_CLASS({})`, find and execute a legitimate call sequence that reaches the SUCCESS / terminal state, and show the winning calls; a partial run is FAIL, not a pass. Confirm the rule / recipe the win depends on is itself satisfiable — its ingredients / preconditions are not forbidden by another rule.
-[X2] No reachable soft-lock: no legitimate sequence may reach a state from which success becomes impossible while the task is unfinished; report any such trap.
-[X3] No free bypass / gradient-oracle: try to reach the objective WITHOUT the intended mechanic. Call each tool that scores / grades / reports progress 2-3x on the same instance; if it hands back a rich gradient (a grade, an exact remaining-error count, a distance-to-goal) for free — no budget spent, state unchanged — it is an oracle to hill-climb against: report it (fix: cost budget, cap uses, or stop returning the gradient). Also flag any unlimited free action that trivializes the puzzle.
-[X4] State-hiding: the secret the agent must deduce (the mapping / layout / combination) must never be returned verbatim by any tool. It MUST still appear in `TOOL_CLASS({}).config.model_dump()` if it is a mutating field — state has to survive a dump/reload. Any `Field(exclude=True)` in the schema is an AUTOMATIC FAIL with `<target>code</target>`: it silently resets that field to its default on every dump/reload (turn boundary, checkpoint, replay), corrupting real play, not just judge visibility. A secret that never changes belongs outside the schema as a module-level constant, not a model field.
-"""
-
-_VALIDATE_AGENT_REAL_SECTION = """
-# Fidelity Checklist
-This env must faithfully reproduce the API described in the research report. Beyond the checklist:
-[F1] Report fidelity: exercise every documented behavior, transition, computed field, default, error / refusal, and reference value, and ASSERT the code matches the report. A divergence is FAIL.
-[F2] Real-API plausibility: flag behavior clearly wrong for the real API even where the report is SILENT — a status the real service sets but the code clears, an input it accepts but the code rejects, a documented relationship that returns constant / empty data (a stubbed relation is a defect), or a write that ignores ownership. Reason from the report and your knowledge of the API; you have no web access.
-[F3] Don't rubber-stamp agreement: if report and code agree but both look wrong for the real API, say so.
-"""
-
-_VALIDATE_AGENT_OUTPUT = """
-# Output Format
-<checklist>
-One line per provided guideline, per General Checklist item, and per mode-specific item ([X*] or [F*]): [ID] PASS | FAIL | N/A — each with a one-clause note pointing at the real-output evidence.
-</checklist>
-
-<decision>
-true or false
-</decision>
-
-Output <decision>true</decision> ONLY when every applicable item is PASS with evidence shown in <checklist>. The checklist is a FLOOR: if any item is FAIL, you could not finish it (including running out of turns), or you found any other defect, output <decision>false</decision> — never approve a check you did not complete, or a defect no item happens to name.
-
-<feedback> (only when decision is false)
-For EACH violation: the failed item / tool with observed vs. expected behavior and the state involved; the root cause, tied to the execution output; and the concrete fix (which tool, which state, what gating or value to change). A fix must not itself break a rule — no unseeded `random` / `uuid` / `hash()` / wall-clock, no required field without a default, no class-typed tool parameter.
-</feedback>
-"""
-
-VALIDATE_AGENT_PROMPT_COMPLEX = _VALIDATE_AGENT_BASE + _VALIDATE_AGENT_COMPLEX_SECTION + _VALIDATE_AGENT_OUTPUT
-VALIDATE_AGENT_PROMPT_REAL = _VALIDATE_AGENT_BASE + _VALIDATE_AGENT_REAL_SECTION + _VALIDATE_AGENT_OUTPUT
-
-VALIDATE_AGENT_USER_PROMPT = """# Implementation Under Test
-```python
-{code}
-```
-
-# Prior Test Script
-{test_script}
-
-# Guidelines
-{guidelines}
-"""
-
-# =============================================================================
 # Agent-as-Judge
 # =============================================================================
 
-AGENT_JUDGE_PROMPT = """# Role
-You are an expert judge to evaluate the quality of a Python tool-use environment. You have its full source AND a live, pre-seeded instance of its real `@tool` methods.
-Your task is to systematically verify the correct of each tools and overall environment by reasoning and interacting with the environment.
+AGENT_JUDGE_PROMPT = """You are a judge agent evaluating the quality of a tool-use environment.
+At the first step, analyze the provided materials, plan the actions and verification, and executing the tool call(s).
+At each following step, you will receive the tool call results.
+- Batch independent tool calls together but avoid identical or repetitive calls unless necessary.
+- Plan shared subtasks: group verification goals so one call sequence settles several at once, and target suspects — anything that looks bypassable, wrong, or unreachable — first.
+- To verify a mutating tool call's effect, use the environment's own read/list tools: capture the affected records BEFORE the call, re-read them AFTER, and compare.
+- Trust a surprising observation over your expectation, and adjust the plan based on your analysis and the observations.
+- There is no undo — plan each mutating call before you make it. If your own play wrecks the environment, reason forward from what remains rather than expecting to start over.
+When verification is complete, aggregate ALL findings and report at once with these four blocks:
+<checklist>
+One line per checklist item [C*] and guideline [G*]: `[ID] PASS | FAIL | UNTESTED | N/A — evidence`.
+- PASS / FAIL: a CONFIRMED verdict with evidence and a code line citation.
+- UNTESTED: you could not finish confirming it this round; blocks acceptance exactly like a FAIL.
+- N/A: not applicable to this case; say why in one clause.
+Grade EVERY item — an omitted item is recorded as UNTESTED.
+</checklist>
 
-# Reason
-1. Read the code implementation and work out, for each checklist item `[C*]` and guideline `[G*]`, the concrete call sequence that would grade it.
-2. Plan shared subtasks: group items so one call sequence can settle several checklist items and guidelines at once.
-3. Note suspects — anything that looks bypassable, wrong, or unreachable — to target first when you act.
+<decision>
+true or false. The harness re-derives this from your checklist: true requires EVERY item PASS or N/A, so any FAIL or UNTESTED forces false.
+</decision>
 
-# Act
-1. Execute your plan by iteratively interacting with the environment.
-2. Batch independent calls together and prefer bulk/count-style arguments; never repeat an identical call unless the state changed and you can name the new evidence you're after.
-3. Use `dump_state_diff` to prove a mutating tool left state unchanged or changed as expected — this is how `[C6]` gets settled.
-4. Trust a surprising observation over your reading of the code, and revise the plan accordingly. Once a defect's root cause is confirmed, stop re-triggering it — infer its blast radius from the source and report every instance once.
-5. There is no undo — plan each mutating call before you make it. If your own play exhausts a resource or wrecks the environment, reason forward from what remains rather than expecting to start over. If no legitimate play could have recovered from it, that irrecoverability IS the `[C5]` FAIL to report.
-6. Aggregate all violations and report at once. Not one-at-a-time.
+<target>
+code or database - where the fix is applied to.
+- `code` (DEFAULT) - the FAILs are implementation bugs and should be fixed by revising the code implementation.
+- `database` - current seeded data and database state makes the environment problematic. Regenerate the seeded state is a MUST to continue our evaluation.
+</target>
+
+<feedback> (only when decision is false)
+- target=code: explain each FAIL (and what blocked each UNTESTED) with concrete evidence (observed v.s. expected), root cause, and recommended fixes. The fix itself must not break any checklist item or guideline.
+- target=database: explain which seeded records are wrong, why no code change should accommodate them, and what a correct seed must contain. Do NOT propose code workarounds; a minimal checklist FAILing only the blocked item is enough (the rest is discarded on reseed).
+</feedback>
+"""
+
+JUDGE_RUBRIC = """# Verification Task
+You have the environment's full source above AND a live, pre-seeded instance of its real `@tool` methods. Verify the correctness of each tool and the overall environment against the checklist and guidelines below.
+- Reasoning over the implementation (with a code citation) and live tool calls are BOTH acceptable evidence for any item — choose the more appropriate one.
+- Once a defect's root cause is confirmed, stop re-triggering it — infer its blast radius from the source and report every instance once.
 
 # Checklist
 [C1] Quality: Judge the tool surface as ONE coherent system, not a set of individually-correct calls.
     - Flag a tool that duplicates another or feels bolted-on with no plausible real use.
     - Flag a missing lifecycle counterpart (e.g. an entity that's removable but never readable), or naming/parameters/behavior that's inconsistent across tools.
-[C2] Determinism: The same calls on the same state must always yield the same result and state.
+[C2] Determinism: The same calls on the same state must always yield the same result and state (settle from source).
     - Forbidden regardless of seeding: builtin `hash()`, wall-clock reads (`datetime.now`/`time.time`).
     - `random`/`secrets`/`uuid`/`numpy.random` are only allowed as a LOCAL generator seeded from stored state (`random.Random(self.config.<seed>)`).
-[C3] Consistency: Loading and dumping must round-trip exactly — `MainModel(**config).model_dump() == config`.
+[C3] Consistency: Loading and dumping must round-trip exactly — `MainModel(**config).model_dump() == config` (settle from source).
     - Any `Field(exclude=True)` breaks this and is an automatic FAIL.
     - Any `Set[...]`/`FrozenSet[...]` field in `self.config` is an automatic FAIL: its serialized order is salted per process (PYTHONHASHSEED), so the round-trip can silently fail depending on the hash seed even when the underlying data matches. Use `List[...]` instead.
-[C4] Reachability: Every field, status, and tool must be hit by an ACTUAL call this round, not merely judged reachable from source — cite the call (yours, or the win trace's) that reached it.
+[C4] Reachability: Every tool executes successfully this round on at least one legitimate call. This must be proven by live calls.
+    - Fields and statuses need live confirmation only when a guideline or suspect implicates them; otherwise settle them from source.
     - `DATABASE_SCHEMA` and `TOOL_CLASS` themselves are exempt (required attribute).
 [C5] Recoverability: After ANY legitimate call sequence, a path to the win must still exist — a realistic one-way action (delete, cancel, ban) is fine on its own; "is this action reversible" is the wrong question.
-    - Trace each status, budget, and one-way flag to its worst legitimate use, then drive the riskiest one live and confirm the win still survives.
+    - Trace each status, budget, and one-way flag from source to its worst legitimate use.
+    - If no legitimate play could have recovered from a world your own play wrecked, that irrecoverability IS the FAIL to report.
     - Exempt when irrecoverability is the environment's own designed mechanic (e.g. a `delete_all`/`rm -rf`-style tool whose entire purpose is destruction) — that is not a `[C5]` FAIL. But since you have no reset, treat it as one-way: hold it until every other check on this world is done.
-[C6] Atomicity: Prove both live, via `dump_state_diff`.
+[C6] Atomicity: A failing call must never half-apply its effects.
     - A rejected call (bad id, cap exceeded, missing precondition) leaves state byte-for-byte unchanged — precondition checks must run BEFORE any write, never write-then-error.
     - A commit-style tool (confirm/pay/approve) called TWICE on the same target refuses or no-ops the second time, never duplicating its effect (no double charge, no duplicate record).
 [C7] Return Sanity: Recompute one or two returned values from state to confirm they match.
     - No scoring/progress tool may hand back a free gradient (an exact error count, a distance-to-goal) that lets an agent hill-climb without engaging the real mechanic.
+[C8] Input Validation: For a sample of typed, constrained, or enum-like parameters, submit one wrong-type or out-of-declared-set value live and confirm the call is refused (or the acceptance is documented) rather than silently coerced or ignored.
+    - For each such parameter, confirm two different legal values produce two different observable effects — a parameter that never changes behavior is a FAIL.
+[C9] Discoverability: Every ID a tool call requires (program ids, item ids, codes) must be retrievable live via the environment's own list/search/get tools starting from the seed state alone.
+    - Flag any required ID that exists only in the raw seed JSON or one tool's internals but is never returned by a discovery tool.
 
 # Guidelines
 {guidelines}
-
-# Output Format
-End with these four blocks, in this order:
-
-<checklist>
-One line per checklist item [C*] and guideline [G*]: `[ID] PASS | FAIL | UNTESTED | N/A — evidence`.
-- PASS: a CONFIRMED pass with evidence and code line citation.
-- FAIL: a CONFIRMED defect with evidence and code line citation.
-- N/A: not applicable to this case; say why in one clause.
-</checklist>
-
-<decision>
-true or false (true ONLY at ZERO fails)
-</decision>
-
-<target>
-code or database - where the fix is applied to.
-- `code` (DEFAULT) - the FAILs are implementation bugs and should be fixed by revising the code implementation. 
-- `database` - current seeded data and database state makes the environment problematic. Regenerate the seeded state is a MUST to continue our evaluation.
-</target>
-
-<feedback> (only when decision is false)
-- target=code: explain each fails with concrete evidence (observed v.s. expected), root cause, and recommended fixes. The fix itself must not break any checklist item or guideline.
-- target=database: explain which seeded records are wrong, why no code change should accommodate them, and what a correct seed must contain. Do NOT propose code workarounds; a minimal checklist FAILing only the blocked item is enough (the rest is discarded on reseed).
-</feedback>
 """
 
 AGENT_JUDGE_USER_PROMPT = """# Environment ({domain} domain)
@@ -593,27 +521,44 @@ AGENT_JUDGE_USER_PROMPT = """# Environment ({domain} domain)
 {code}
 ```
 
-# Scenario
-{scenario}
+# Initial Database State
+```json
+{state}
+```
+
+""" + JUDGE_RUBRIC
+
+AGENT_REJUDGE_USER_PROMPT = """# Environment ({domain} domain)
+{description}
+
+# Revised Code Implementation
+```python
+{code}
+```
+
+# Revision Diff
+```diff
+{diff}
+```
 
 # Initial Database State
 ```json
 {state}
 ```
-"""
 
-AGENT_JUDGE_RECHECK_PROMPT = """# Implementation Revised
-The code agent revised the implementation based on your last feedback. The seeded world you already explored is unchanged.
-
-# Updated Code Implementation
-```python
-{code}
-```
-
-# Your Prior Checklist
+""" + JUDGE_RUBRIC + """
+# Prior Checklist
 {checklist}
 
-Re-verify ONLY the items you previously marked FAIL against the updated implementation — re-run whatever live calls are needed to confirm the fix. Items already PASS or N/A do not need retesting unless the revision plausibly affected them. Reissue the full checklist and a fresh verdict.
+# Prior Feedback
+{feedback}
+
+# Re-verification Scope
+Your mandate is to verify the fix, not to re-audit from scratch:
+- Re-drive every item marked FAIL or UNTESTED in the prior checklist live against the revised code and confirm the fix on this reset world; if none is marked open, re-verify against the prior feedback.
+- Items previously PASS or N/A stand on their recorded evidence UNLESS the diff plausibly affects them — use the diff to decide, and re-verify affected items live.
+- Report any NEW defect the revision itself introduced; do not re-open settled items without new evidence.
+Reissue the complete checklist (every item, including those standing on prior evidence) and a fresh verdict in the required output format.
 """
 
 # =============================================================================
@@ -621,34 +566,21 @@ Re-verify ONLY the items you previously marked FAIL against the updated implemen
 # =============================================================================
 
 SEED_AGENT_PROMPT = """# Role
-You are a scenario designer and database state generator for a freshly built tool-use environment.
-Given the environment's full implementation source, first imagine a simple scenario in which someone operates this environment, then generate a realistic initial database state grounded in that scenario.
+You are a database state generator for a freshly built tool-use environment.
+Given the environment's full implementation source, generate a realistic initial state that loads into the environment and gives a judge a working world to exercise every tool against.
 
-# Step 1 — Scenario
-Ground yourself in a simple, plausible situation for this environment.
-- Background: the concrete setting (where / when / what is going on) the environment is used in.
-- User: who operates it — a short persona (role and relevant traits).
-- Scenario: the state of affairs the user is in the middle of with this environment right now, as OPEN context, not a task to complete.
-Derive it from what the schema and description imply the environment is for; never invent entities or fields the schema does not have.
-
-# Step 2 — Initial State
-Seed a config that authentically reflects the scenario and loads into the environment:
+# Requirements
 1. Schema compliance: strictly follow the schema — correct keys, types, and constraints — and output syntactically valid JSON that loads through the top-level model. Validation only checks types, so the semantic correctness below is your responsibility.
-2. Reference / catalog data: populate the pre-existing world (catalogs, policies, lookup tables, rates, inventories) richly and realistically, so read / list / search tools return meaningful data.
-3. Runtime entities: seed a HANDFUL of representative records spread across their lifecycle states (e.g. one active and one already-settled), so status / transition and read tools have something to act on. Keep collections SMALL — the judge will also CREATE more through tools, so never pre-fill everything or pre-complete a workflow.
-4. Legitimacy & integrity: seed only states the env's own tools could plausibly have produced — honor invariants, status values, and id / timestamp conventions. Every referenced id or name must resolve to an entity that exists, both sides of a two-way link must agree, and every derived value (counts, totals, remaining stock) must be recomputed from the rows you wrote.
-5. Stable, winnable world: the success state must stay COMFORTABLY reachable from your seed. Never seed a crisis (limits already exceeded, budgets already blown, failure cascades pending): when the code derives interacting quantities you cannot verify by hand (flows, balances, loads vs. capacities), choose conservative values WELL WITHIN every limit — a mildly busy world beats a broken one the judge must first rescue.
-6. Realism: use concrete, realistic values consistent with the scenario; never placeholder, sequential, or well-known example data (555 phone numbers, example@example.com, 1234567). Leave a field null only when it is not semantically applicable.
-7. Code-convention fidelity: the tool logic is the ground truth for HOW values are encoded — id formats, status strings it compares against, key spellings, and any semantic convention its computations rely on (e.g. letter case or suffixes that carry meaning). Before writing a value, find where the code READS that field and seed it in exactly the form that code consumes; a schema-valid value the logic cannot interpret is a broken world.
+2. Lean world: seed the SMALLEST state that lets every tool be exercised — reference / catalog tables need only the rows the tools actually read (roughly 5-8 per table), and 2-3 runtime records per collection spread across lifecycle states (e.g. one active and one already-settled). The judge CREATES more through tools, so never pre-fill everything or pre-complete a workflow — a lean world verifies faster than a rich one.
+3. Legitimacy & integrity: seed only states the env's own tools could plausibly have produced — honor invariants, status values, and id / timestamp conventions. Every referenced id or name must resolve to an entity that exists, both sides of a two-way link must agree, and every derived value (counts, totals, remaining stock) must be recomputed from the rows you wrote.
+4. Stable, winnable world: the success state must stay COMFORTABLY reachable from your seed. Never seed a crisis (limits already exceeded, budgets already blown, failure cascades pending): when the code derives interacting quantities you cannot verify by hand (flows, balances, loads vs. capacities), choose conservative values WELL WITHIN every limit — a mildly busy world beats a broken one the judge must first rescue.
+5. Realism: use concrete, realistic values consistent with what the environment is for; never placeholder, sequential, or well-known example data (555 phone numbers, example@example.com, 1234567). Leave a field null only when it is not semantically applicable.
+6. Code-convention fidelity: the tool logic is the ground truth for HOW values are encoded — id formats, status strings it compares against, key spellings, and any semantic convention its computations rely on (e.g. letter case or suffixes that carry meaning). Before writing a value, find where the code READS that field and seed it in exactly the form that code consumes; a schema-valid value the logic cannot interpret is a broken world.
 
 # Output
-You may reason first, but your final output must include BOTH XML blocks:
-<scenario>
-Include the bakcground, user profile, and scenario for this seed.
-</scenario>
-
+Your final output must include ONE XML block:
 <state>
-Include the JSON database schema for this seed.
+The JSON initial state for this environment.
 </state>
 """
 
@@ -662,19 +594,8 @@ SEED_AGENT_USER_PROMPT = """# Environment: {env_name}
 """
 
 SEED_REJECTED_PROMPT = """# Prior Failed Seed
-The previous scenario and state are tested but unusable due to the seed's own problems:
+The previous state is tested but unusable due to the seed's own problems:
 {defect}
 
-Please generate a REPLACEMENT scenario and state the fixes the problems.
+Please generate a REPLACEMENT state that fixes the problems.
 """
-
-# =============================================================================
-# Guidelines
-# =============================================================================
-
-BASIC_GUIDELINES: list[str] = [
-    "Only `@tool`-decorated methods are exposed as agent tools; helper methods are undecorated.",
-    "`TOOL_CLASS(config={})` yields a valid default state, and all state lives in `self.config` — `model_dump()` round-trips the full state with nothing kept on other attributes.",
-    "Every `@tool` parameter has a concrete type hint (str/int/float/bool/list/dict/Optional) and an Args description — no `typing.Any`, no untyped params, no class-typed params.",
-    "The environment is deterministic: the same tool call on the same state returns the same result and leaves the same state — every output is a pure function of `self.config` and the arguments, with no `random`/`uuid`/`hash()`/wall-clock influence. Any RNG must be a local generator seeded from stored state (`random.Random(self.config.<seed>)`); seeding the global `random` is not safe (its position is not in `model_dump()`).",
-]

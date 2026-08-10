@@ -1,8 +1,23 @@
-from dataclasses import dataclass, field
-from typing import Dict, List, Optional
+from dataclasses import dataclass, field, fields
+from typing import Dict, List, Literal, Optional
+
+from src.utils.parser import truncate
 
 Message = Dict[str, object]
 State = Dict[str, dict]
+
+
+@dataclass
+class TodoItem:
+    id: str = ""
+    goal: str = ""
+
+    status: Literal["pending", "done", "skipped"] = "pending"
+    skip_reason: str = ""
+
+    matched: Optional[bool] = None
+    envs: List[str] = field(default_factory=list)
+    gap: str = ""
 
 
 @dataclass
@@ -23,7 +38,6 @@ class Attempt:
     final_state: State = field(default_factory=dict)
     state_diff: str = ""
     termination_reason: str = ""
-    plan_nudged: bool = False # Whether the plan-mode agent had to be nudged into executing
     judge: Judge = field(default_factory=Judge)
     grade_score: Optional[float] = None
     grade_success: Optional[bool] = None
@@ -33,12 +47,11 @@ class Attempt:
 @dataclass
 class Task:
     query: str = ""
-    goals: str = ""
-    answer: str = ""
     rubric_draft: str = "" # Draft grading rubric proposed by the EvolveAgent
 
     evolve_step: int = 0
     mode: str = "propose"
+    covered: List[str] = field(default_factory=list) # Ids of the todo items this task addresses
 
     attempts: List[Attempt] = field(default_factory=list)
     best_attempt: Optional[Attempt] = None
@@ -54,6 +67,7 @@ class Task:
     consistency: Optional[float] = None  # Agreement between judge and grade.
     separation: Optional[float] = None # Sepration between judge-correct group and judge-incorrect group
     grade_suspicions: List[str] = field(default_factory=list) # Why the kept grade function is still distrusted
+    grade_trustworthy: Optional[bool] = None # Whether the kept grade function cleared every gate
 
     @property
     def successful_attempts(self) -> List[Attempt]:
@@ -68,7 +82,7 @@ class Task:
 
 @dataclass
 class Turn:
-    init_state: State = field(default_factory=dict)
+    init_state: State = field(default_factory=dict) # Carried state, including the previous advance's world events
     final_state: State = field(default_factory=dict)
 
     tasks: List[Task] = field(default_factory=list)
@@ -83,3 +97,67 @@ class Turn:
     def solvable(self) -> bool:
         """Whether any task is solvable."""
         return self.best_task is not None
+
+
+def pending_todos(todo_list: List[TodoItem]) -> List[TodoItem]:
+    """The todo items still waiting to be turned into a turn, in list order."""
+    return [item for item in todo_list if item.status == "pending"]
+
+
+def mark_covered_done(todo_list: List[TodoItem], covered: List[str]) -> List[TodoItem]:
+    """Mark the given pending todo items done after a turn commits."""
+    by_id = {item.id: item for item in pending_todos(todo_list)}
+    resolved = [by_id[i] for i in covered if i in by_id]
+    for item in resolved:
+        item.status = "done"
+    return resolved
+
+
+def skip_pending(todo_list: List[TodoItem], skip_reason: str, ids: Optional[List[str]] = None) -> Optional[TodoItem]:
+    """Mark the given pending todo items (or the first one) skipped so the chain can move past them."""
+    pending = pending_todos(todo_list)
+    if not pending:
+        return None
+    by_id = {item.id: item for item in pending}
+    targets = [by_id[i] for i in (ids or []) if i in by_id] or pending[:1]
+    for item in targets:
+        item.status = "skipped"
+        item.skip_reason = skip_reason
+    return targets[0]
+
+
+def load_todo_item(data: dict) -> TodoItem:
+    """Build a TodoItem from a saved checkpoint, ignoring fields the schema no longer carries."""
+    names = {f.name for f in fields(TodoItem)}
+    return TodoItem(**{k: v for k, v in data.items() if k in names})
+
+
+def render_todo_status(todo_list: List[TodoItem]) -> str:
+    """Render the whole todo list with per-item ids and status."""
+    if not todo_list:
+        return "No todo items."
+    lines = []
+    for item in todo_list:
+        reason = f" — {item.skip_reason}" if item.status == "skipped" and item.skip_reason else ""
+        lines.append(f"- [{item.status}] {item.id}: {item.goal}{reason}")
+    return "\n".join(lines)
+
+
+def render_progress(turns: List[Turn], max_len: int = 1024) -> str:
+    """Render a compact per-turn summary of what a chain has accomplished so far."""
+    blocks = []
+    for i, turn in enumerate(turns):
+        attempt = turn.best_task.best_attempt if turn.best_task else None
+        reply = next(
+            (step["content"] for step in reversed(attempt.trajectory)
+             if step.get("role") == "assistant" and step.get("content")),
+            "",
+        ) if attempt else ""
+        highlights = "\n".join((attempt.state_diff if attempt else "").splitlines()[:20])
+        blocks.append(
+            f"## Turn {i+1}\n"
+            f"- Request: {turn.best_task.query if turn.best_task else ''}\n"
+            f"- Outcome: {truncate(reply, max_len)}\n"
+            f"- State changes:\n{highlights or 'No environment state changed.'}"
+        )
+    return "\n\n".join(blocks) if blocks else "No turns completed yet."

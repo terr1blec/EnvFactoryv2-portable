@@ -4,19 +4,19 @@ import logging
 import os
 import sys
 
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 
 from src.gen.env_gen import EnvGen, EnvGenConfig
 
 logger = logging.getLogger(__name__)
 
 
-MODE = "complex"
+MODE = "real"
 GUIDANCE = []
 NUM_ENVS = 1
 CONCURRENCY = 1
 
-ENV_CONFIG_PATH = "configs/environment_config_v1.json"
+ENV_CONFIG_PATH = "configs/environment_config_v2.json"
 
 
 def build_config(mode: str, guidance: str | None) -> EnvGenConfig:
@@ -36,14 +36,12 @@ def build_config(mode: str, guidance: str | None) -> EnvGenConfig:
         mode=mode,
 
         # Judge Configuration
-        judge_backend="agent_as_judge",
         max_interaction_steps=100,
 
         # Model Settings
         temperature=1.0,
         top_p=1.0,
         presence_penalty=0,
-        enable_thinking=True,
 
         # Logging
         log_folder="log/EnvGen",

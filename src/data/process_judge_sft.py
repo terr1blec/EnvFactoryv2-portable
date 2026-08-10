@@ -15,7 +15,6 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from src.gen.env_gen.prompts import AGENT_JUDGE_PROMPT as ENVGEN_AGENT_JUDGE_PROMPT
-from src.gen.env_gen.state import DUMP_STATE_TOOL, DUMP_STATE_DIFF_TOOL, RESET_STATE_TOOL, render_guidelines
 from src.gen.query_gen.prompts import AGENT_JUDGE_PROMPT as QUERYGEN_AGENT_JUDGE_PROMPT
 from src.tools.tool_manager import ToolManager
 
@@ -108,7 +107,7 @@ def _extract_target(content: str) -> Optional[str]:
 
 
 def build_envgen_tools(tool_manager: ToolManager, env_name: str) -> List[dict]:
-    return tool_manager.filter_tools([env_name]) + [DUMP_STATE_DIFF_TOOL]
+    return tool_manager.filter_tools([env_name])
 
 
 def convert_envgen_judge_file(
@@ -123,8 +122,8 @@ def convert_envgen_judge_file(
 
     judge_data = json.loads(judge_path.read_text(encoding="utf-8"))
     tools = build_envgen_tools(tool_manager, env_name)
-    guidelines = judge_data.get("guidelines") or []
-    system_prompt = ENVGEN_AGENT_JUDGE_PROMPT.format(guidelines=render_guidelines(guidelines)).strip()
+    # Rubric + guidelines now live in the recorded user turn; the system prompt is general
+    system_prompt = ENVGEN_AGENT_JUDGE_PROMPT.strip()
 
     rows = []
     for scenario_index, scenario in enumerate(judge_data.get("scenarios") or []):

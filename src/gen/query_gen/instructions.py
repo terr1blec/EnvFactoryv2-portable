@@ -10,8 +10,10 @@ def get_seed_agent_instructions(context: RunContextWrapper, agent: Agent) -> str
 
 
 def get_solve_agent_instructions(context: RunContextWrapper, agent: Agent) -> str:
-    """Get the SolveAgent system prompt."""
-    return context.context.assistant_prompt
+    """Get the SolveAgent system prompt, stamped with the simulated clock when there is one."""
+    ctx = context.context
+    clock = getattr(ctx, "clock", "")
+    return f"{ctx.assistant_prompt}\n\nCurrent time: {clock}" if clock else ctx.assistant_prompt
 
 
 def get_judge_agent_instructions(context: RunContextWrapper, agent: Agent) -> str:
