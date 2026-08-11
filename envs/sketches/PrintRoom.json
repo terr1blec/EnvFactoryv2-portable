@@ -1,0 +1,1271 @@
+{
+  "name": "PrintRoom",
+  "description": "Document-preparation and print environment for a community classroom: create and format Google-Docs-style documents, embed images and audio/video media, export to PDF, and submit, monitor, hold, and cancel IPP-style print jobs on networked printers.",
+  "domain": "general",
+  "entities": [
+    {
+      "name": "Document",
+      "fields": [
+        {
+          "name": "document_id",
+          "type": "string",
+          "description": "Server-assigned unique identifier, e.g. 1ChingLessonPlan2024AbC123; stable for the life of the document."
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "description": "Human-readable document title; required when creating; used as the default print job name."
+        },
+        {
+          "name": "revision_id",
+          "type": "string",
+          "description": "Opaque server-assigned revision token; changes on every successful update_document."
+        },
+        {
+          "name": "tabs",
+          "type": "list",
+          "description": "Array of Tab objects. Each tab has tab_properties (tab_id, title, index) and document_tab containing body and document_style; the default environment has one tab."
+        },
+        {
+          "name": "body.content",
+          "type": "list",
+          "description": "Ordered list of StructuralElements: section_break, paragraph, or table. Always begins with a section_break at end_index 1 followed by an empty paragraph; indexes are zero-based UTF-16 code units relative to the body segment start."
+        },
+        {
+          "name": "document_style",
+          "type": "dict",
+          "description": "Page setup: page_size (height/width Dimensions in PT) and margin_top/bottom/left/right (Dimension in PT), plus page_number_start. Defaults to Letter 612x792 and 72 pt margins."
+        },
+        {
+          "name": "named_styles",
+          "type": "dict",
+          "description": "Named style map, including NORMAL_TEXT, HEADING_1..6, TITLE, SUBTITLE and the environment presets DEFAULT, CLEAR_PRINT, LARGE_PRINT, GIANT_PRINT with the font sizes, line spacing, and margins from the report's Reference Data."
+        },
+        {
+          "name": "lists",
+          "type": "dict",
+          "description": "Map of list definitions keyed by list_id (kix.*) with glyph presets; empty by default, populated by create_paragraph_bullets."
+        },
+        {
+          "name": "created_time",
+          "type": "string",
+          "description": "ISO 8601 timestamp of document creation."
+        },
+        {
+          "name": "modified_time",
+          "type": "string",
+          "description": "ISO 8601 timestamp; updated on every successful update_document."
+        }
+      ]
+    },
+    {
+      "name": "MediaFile",
+      "fields": [
+        {
+          "name": "file_id",
+          "type": "string",
+          "description": "Server-assigned unique identifier for the uploaded media file."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "File name including extension, e.g. flood_story_recording.mp3."
+        },
+        {
+          "name": "mime_type",
+          "type": "string",
+          "description": "MIME type from the supported set: image/png, image/jpeg, image/gif, audio/mpeg, audio/wav, video/mp4."
+        },
+        {
+          "name": "kind",
+          "type": "string",
+          "description": "Derived from mime_type at upload and never changes: image for image/*, audio for audio/*, video for video/*."
+        },
+        {
+          "name": "size_bytes",
+          "type": "integer",
+          "description": "File size in bytes; uploaded values are at most 5 MB."
+        },
+        {
+          "name": "duration_seconds",
+          "type": "float",
+          "description": "Playback duration in seconds for audio/video files; absent for images."
+        },
+        {
+          "name": "md5_checksum",
+          "type": "string",
+          "description": "Server-computed MD5 integrity checksum of the uploaded content."
+        },
+        {
+          "name": "created_time",
+          "type": "string",
+          "description": "ISO 8601 timestamp of upload."
+        },
+        {
+          "name": "content_uri",
+          "type": "string",
+          "description": "Server-assigned publicly fetchable URI (at most 2 KB) used by insert_inline_image and insert_media."
+        }
+      ]
+    },
+    {
+      "name": "Printer",
+      "fields": [
+        {
+          "name": "printer_id",
+          "type": "string",
+          "description": "Stable identifier, e.g. printer_front_desk_laserjet."
+        },
+        {
+          "name": "printer_uri",
+          "type": "string",
+          "description": "CUPS-style IPP URI, e.g. ipp://printroom.local/printers/front_desk_laserjet."
+        },
+        {
+          "name": "printer_name",
+          "type": "string",
+          "description": "Human-readable printer name, e.g. Front Desk LaserJet."
+        },
+        {
+          "name": "printer_location",
+          "type": "string",
+          "description": "Optional physical location string."
+        },
+        {
+          "name": "printer_make_and_model",
+          "type": "string",
+          "description": "Printer make and model, e.g. HP LaserJet Pro M404dn."
+        },
+        {
+          "name": "printer_state",
+          "type": "string",
+          "description": "One of idle, processing, or stopped; reflects whether the printer can start and continue jobs."
+        },
+        {
+          "name": "printer_state_reasons",
+          "type": "list",
+          "description": "RFC 8011 reason keywords such as none, media-empty, toner-low, paused, cover-open."
+        },
+        {
+          "name": "printer_is_accepting_jobs",
+          "type": "boolean",
+          "description": "Whether new jobs may be submitted; if false, print_document/create_print_job are refused."
+        },
+        {
+          "name": "queued_job_count",
+          "type": "integer",
+          "description": "Number of non-terminating jobs currently queued or processing on the printer."
+        },
+        {
+          "name": "color_supported",
+          "type": "boolean",
+          "description": "Whether the printer can print in color."
+        },
+        {
+          "name": "document_format_supported",
+          "type": "list",
+          "description": "MIME formats the printer accepts; always includes application/pdf."
+        },
+        {
+          "name": "media_supported",
+          "type": "list",
+          "description": "PWG media names the printer can handle, e.g. na_letter_8.5x11in, iso_a4_210x297mm."
+        },
+        {
+          "name": "media_ready",
+          "type": "list",
+          "description": "Subset of media_supported currently loaded; jobs needing a supported-but-not-ready media become pending-held with media-needed."
+        },
+        {
+          "name": "sides_supported",
+          "type": "list",
+          "description": "Subset of one-sided, two-sided-long-edge, two-sided-short-edge."
+        },
+        {
+          "name": "print_quality_supported",
+          "type": "list",
+          "description": "Subset of draft, normal, high."
+        },
+        {
+          "name": "copies_supported",
+          "type": "string",
+          "description": "rangeOfInteger string, e.g. 1-999, used to validate requested copies."
+        },
+        {
+          "name": "printer_resolution",
+          "type": "string",
+          "description": "Nominal output resolution, e.g. 600dpi."
+        },
+        {
+          "name": "pages_per_minute",
+          "type": "integer",
+          "description": "Throughput used by the simulated processing rate (about 2 seconds per sheet)."
+        },
+        {
+          "name": "multiple_document_jobs_supported",
+          "type": "boolean",
+          "description": "Whether multiple send_document calls may attach more than one document to the same job."
+        }
+      ]
+    },
+    {
+      "name": "PrintJob",
+      "fields": [
+        {
+          "name": "job_id",
+          "type": "integer",
+          "description": "Server-assigned monotonic job number; unique per printer."
+        },
+        {
+          "name": "job_uri",
+          "type": "string",
+          "description": "IPP job URI, e.g. ipp://printroom.local/jobs/42."
+        },
+        {
+          "name": "job_printer_uri",
+          "type": "string",
+          "description": "URI of the printer this job is assigned to."
+        },
+        {
+          "name": "job_name",
+          "type": "string",
+          "description": "Human-readable job name; defaults to the document title for print_document."
+        },
+        {
+          "name": "job_originating_user_name",
+          "type": "string",
+          "description": "User who submitted the job, e.g. ching."
+        },
+        {
+          "name": "number_of_documents",
+          "type": "integer",
+          "description": "Number of documents whose data has been attached; starts at 0 for create_print_job and increments with each send_document."
+        },
+        {
+          "name": "job_state",
+          "type": "string",
+          "description": "Lifecycle state: pending, pending-held, processing, processing-stopped, canceled, aborted, or completed; follows pending -> processing -> completed with hold/release toggling pending/pending-held and cancel/abort as terminal states."
+        },
+        {
+          "name": "job_state_reasons",
+          "type": "list",
+          "description": "RFC 8011 reason keywords such as none, job-hold-until-specified, media-needed, job-canceled-by-user, job-completed-successfully, printer-stopped."
+        },
+        {
+          "name": "job_state_message",
+          "type": "string",
+          "description": "Optional human-readable progress message, e.g. Printing page 2 of 3, 18% complete."
+        },
+        {
+          "name": "document_format",
+          "type": "string",
+          "description": "Job template attribute; the attached document data is application/pdf."
+        },
+        {
+          "name": "copies",
+          "type": "integer",
+          "description": "Number of copies requested; validated against the printer's copies_supported."
+        },
+        {
+          "name": "sides",
+          "type": "string",
+          "description": "Job template sides: one-sided, two-sided-long-edge, or two-sided-short-edge; validated against sides_supported."
+        },
+        {
+          "name": "media",
+          "type": "string",
+          "description": "PWG media name requested, e.g. na_letter_8.5x11in; validated against media_supported."
+        },
+        {
+          "name": "print_quality",
+          "type": "string",
+          "description": "draft, normal, or high; validated against print_quality_supported."
+        },
+        {
+          "name": "orientation_requested",
+          "type": "string",
+          "description": "portrait, landscape, reverse-landscape, or reverse-portrait; default portrait."
+        },
+        {
+          "name": "job_priority",
+          "type": "integer",
+          "description": "1..100 scheduling priority, default 50; higher means sooner."
+        },
+        {
+          "name": "job_k_octets",
+          "type": "integer",
+          "description": "Job size in kilobytes."
+        },
+        {
+          "name": "job_impressions",
+          "type": "integer",
+          "description": "Number of document impressions/sides, counted per copy in the report example (3 for a 3-page one-sided document)."
+        },
+        {
+          "name": "job_media_sheets",
+          "type": "integer",
+          "description": "Physical sheets required for the whole job; for a one-sided job this equals copies times job_impressions."
+        },
+        {
+          "name": "job_impressions_completed",
+          "type": "integer",
+          "description": "Progress counter, starts at 0 and advances during processing; never exceeds job_impressions."
+        },
+        {
+          "name": "job_media_sheets_completed",
+          "type": "integer",
+          "description": "Progress counter, starts at 0 and advances during processing; never exceeds job_media_sheets."
+        },
+        {
+          "name": "time_at_creation",
+          "type": "integer",
+          "description": "Epoch seconds when the job was created."
+        },
+        {
+          "name": "time_at_processing",
+          "type": "integer",
+          "description": "Epoch seconds when processing began; null until then."
+        },
+        {
+          "name": "time_at_completed",
+          "type": "integer",
+          "description": "Epoch seconds when the job completed; null until then."
+        },
+        {
+          "name": "source_document_id",
+          "type": "string",
+          "description": "Document whose exported PDF backs this job; set by print_document and send_document."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "create_document",
+      "description": "Creates a new Document with the given title, default Letter (612x792 pt) page size, 72 pt margins, one leading section_break, and one empty paragraph. If initial_content is provided it is applied as a batch of update requests. Precondition: title must be non-empty. Effect: creates a Document with server-assigned document_id and revision_id. Returns the new document_id. Invalid/edge: empty title is refused with INVALID_ARGUMENT and no document is created.",
+      "parameters": [
+        {
+          "name": "title",
+          "type": "string",
+          "description": "Document title; must be non-empty.",
+          "default": null
+        },
+        {
+          "name": "initial_content",
+          "type": "list",
+          "description": "Optional list of update request objects applied as an initial batch; defaults to empty.",
+          "default": []
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "document_id": "1ChingLessonPlan2024AbC123"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 400,
+              "status": "INVALID_ARGUMENT"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_document",
+      "description": "Returns the full Document JSON for an existing document_id. Precondition: document exists. Effect: none (read-only). Returns the Document object including title, revision_id, document_id, tabs, body.content, document_style, named_styles, lists, and timestamps. Unknown id is refused with NOT_FOUND.",
+      "parameters": [
+        {
+          "name": "document_id",
+          "type": "string",
+          "description": "Identifier of the document to fetch.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "title": "Everyday Tech Without Fear — Lesson Plan",
+            "revision_id": "np_INheZiecEMA",
+            "document_id": "1ChingLessonPlan2024AbC123",
+            "tabs": [
+              {
+                "tab_properties": {
+                  "tab_id": "t.0",
+                  "title": "Lesson Plan",
+                  "index": 0
+                },
+                "document_tab": {
+                  "body": {
+                    "content": [
+                      {
+                        "end_index": 1,
+                        "section_break": {
+                          "section_style": {
+                            "section_type": "CONTINUOUS",
+                            "content_direction": "LEFT_TO_RIGHT"
+                          }
+                        }
+                      },
+                      {
+                        "start_index": 1,
+                        "end_index": 42,
+                        "paragraph": {
+                          "elements": [
+                            {
+                              "start_index": 1,
+                              "end_index": 42,
+                              "text_run": {
+                                "content": "Everyday Tech Without Fear\n",
+                                "text_style": {
+                                  "bold": true,
+                                  "font_size": {
+                                    "magnitude": 22.0,
+                                    "unit": "PT"
+                                  },
+                                  "weighted_font_family": {
+                                    "font_family": "Arial",
+                                    "weight": 700
+                                  }
+                                }
+                              }
+                            }
+                          ],
+                          "paragraph_style": {
+                            "named_style_type": "HEADING_1",
+                            "alignment": "START",
+                            "direction": "LEFT_TO_RIGHT"
+                          }
+                        }
+                      }
+                    ]
+                  },
+                  "document_style": {
+                    "page_size": {
+                      "height": {
+                        "magnitude": 792.0,
+                        "unit": "PT"
+                      },
+                      "width": {
+                        "magnitude": 612.0,
+                        "unit": "PT"
+                      }
+                    },
+                    "margin_top": {
+                      "magnitude": 72.0,
+                      "unit": "PT"
+                    },
+                    "margin_bottom": {
+                      "magnitude": 72.0,
+                      "unit": "PT"
+                    },
+                    "margin_left": {
+                      "magnitude": 72.0,
+                      "unit": "PT"
+                    },
+                    "margin_right": {
+                      "magnitude": 72.0,
+                      "unit": "PT"
+                    },
+                    "page_number_start": 1
+                  }
+                }
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 404,
+              "status": "NOT_FOUND"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_document",
+      "description": "Applies a batch of structural requests to an existing document, sequentially. Precondition: document exists and every request obeys Google index rules. Effect: on success the document content and style are updated, revision_id and modified_time change; inserting a newline creates a new paragraph that copies the paragraph at the insertion index; insert_media on audio/video also appends a caption paragraph. Returns one reply per request in order; insert_inline_image and insert_media replies carry object_id, replace_all_text carries occurrences_changed. Invalid request is refused with INVALID_ARGUMENT; unknown document id with NOT_FOUND.",
+      "parameters": [
+        {
+          "name": "document_id",
+          "type": "string",
+          "description": "Identifier of the document to update.",
+          "default": null
+        },
+        {
+          "name": "requests",
+          "type": "list",
+          "description": "One or more request objects, each with exactly one key among insert_text, update_text_style, update_paragraph_style, update_document_style, insert_inline_image, insert_media, create_paragraph_bullets, insert_page_break, delete_content_range, replace_all_text, and insert_table. Indexes are zero-based UTF-16 code units relative to body segment start.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "document_id": "1ChingLessonPlan2024AbC123",
+            "replies": [
+              {
+                "insert_inline_image": {
+                  "object_id": "kix.floodstory.audio.1"
+                }
+              },
+              {}
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 400,
+              "status": "INVALID_ARGUMENT"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "export_document",
+      "description": "Renders a document to application/pdf (default) or text/plain. Embedded audio/video render as labeled placeholder boxes with caption text because they cannot print. Precondition: document exists. Effect: none on the document; returns export metadata for the generated artifact. Unsupported mime_type is refused with INVALID_ARGUMENT; unknown document with NOT_FOUND.",
+      "parameters": [
+        {
+          "name": "document_id",
+          "type": "string",
+          "description": "Identifier of the document to export.",
+          "default": null
+        },
+        {
+          "name": "mime_type",
+          "type": "string",
+          "description": "Export format; application/pdf or text/plain.",
+          "default": "application/pdf"
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "export_id": "export_1ChingLessonPlan2024AbC123_pdf",
+            "name": "Everyday Tech Without Fear — Lesson Plan.pdf",
+            "mime_type": "application/pdf",
+            "page_count": 3,
+            "size_bytes": 153600
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 400,
+              "status": "INVALID_ARGUMENT"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "upload_media",
+      "description": "Uploads a media asset and creates a MediaFile. Precondition: name present with extension; mime_type in the supported set; size_bytes at most 5 MB. Effect: creates a MediaFile with server-assigned file_id, md5_checksum, content_uri, created_time, and kind derived from mime_type. Returns the MediaFile. Invalid/edge: unsupported mime_type is refused with INVALID_ARGUMENT; size above 5 MB with QUOTA_EXCEEDED; neither creates a MediaFile.",
+      "parameters": [
+        {
+          "name": "name",
+          "type": "string",
+          "description": "File name including extension.",
+          "default": null
+        },
+        {
+          "name": "mime_type",
+          "type": "string",
+          "description": "One of image/png, image/jpeg, image/gif, audio/mpeg, audio/wav, video/mp4.",
+          "default": null
+        },
+        {
+          "name": "size_bytes",
+          "type": "integer",
+          "description": "File size in bytes; must be at most 5 MB.",
+          "default": null
+        },
+        {
+          "name": "duration_seconds",
+          "type": "float",
+          "description": "Playback duration in seconds; required for audio/video, optional for images.",
+          "default": null
+        },
+        {
+          "name": "content",
+          "type": "string",
+          "description": "Optional base64 placeholder content for checksum computation.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "file_id": "media_flood_story",
+            "name": "Flood Story Recording (Ching).mp3",
+            "mime_type": "audio/mpeg",
+            "kind": "audio",
+            "size_bytes": 2147483,
+            "duration_seconds": 134.0,
+            "md5_checksum": "d41d8cd98f00b204e9800998ecf8427e",
+            "created_time": "2024-06-01T14:30:00Z",
+            "content_uri": "https://printroom.local/media/media_flood_story"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 400,
+              "status": "INVALID_ARGUMENT"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_media",
+      "description": "Lists MediaFiles, optionally filtered by kind (image, audio, or video), with pagination. Effect: none (read-only). Returns the files array and next_page_token. Invalid kind is refused with INVALID_ARGUMENT.",
+      "parameters": [
+        {
+          "name": "kind",
+          "type": "string",
+          "description": "Optional filter: image, audio, or video.",
+          "default": null
+        },
+        {
+          "name": "page_size",
+          "type": "integer",
+          "description": "Maximum number of files to return.",
+          "default": 20
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "files": [
+              {
+                "file_id": "media_flood_story",
+                "name": "Flood Story Recording (Ching).mp3",
+                "mime_type": "audio/mpeg",
+                "kind": "audio",
+                "size_bytes": 2147483,
+                "duration_seconds": 134.0,
+                "md5_checksum": "d41d8cd98f00b204e9800998ecf8427e",
+                "created_time": "2024-06-01T14:30:00Z",
+                "content_uri": "https://printroom.local/media/media_flood_story"
+              }
+            ],
+            "next_page_token": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 400,
+              "status": "INVALID_ARGUMENT"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_printers",
+      "description": "Lists known Printer objects. If accepting_jobs_only is true, only printers with printer_is_accepting_jobs true are returned. Effect: none (read-only). Returns a printers array.",
+      "parameters": [
+        {
+          "name": "accepting_jobs_only",
+          "type": "boolean",
+          "description": "If true, filter to printers currently accepting jobs.",
+          "default": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "printers": [
+              {
+                "printer_id": "printer_front_desk_laserjet",
+                "printer_uri": "ipp://printroom.local/printers/front_desk_laserjet",
+                "printer_name": "Front Desk LaserJet",
+                "printer_location": "Community Room, Building 2",
+                "printer_make_and_model": "HP LaserJet Pro M404dn",
+                "printer_state": "idle",
+                "printer_state_reasons": [
+                  "none"
+                ],
+                "printer_is_accepting_jobs": true,
+                "queued_job_count": 0,
+                "color_supported": false,
+                "document_format_supported": [
+                  "application/pdf",
+                  "image/jpeg",
+                  "image/png",
+                  "text/plain"
+                ],
+                "media_supported": [
+                  "na_letter_8.5x11in",
+                  "na_legal_8.5x14in",
+                  "iso_a4_210x297mm"
+                ],
+                "media_ready": [
+                  "na_letter_8.5x11in",
+                  "iso_a4_210x297mm"
+                ],
+                "sides_supported": [
+                  "one-sided",
+                  "two-sided-long-edge"
+                ],
+                "print_quality_supported": [
+                  "draft",
+                  "normal",
+                  "high"
+                ],
+                "copies_supported": "1-999",
+                "printer_resolution": "600dpi",
+                "pages_per_minute": 40,
+                "multiple_document_jobs_supported": true
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_printer",
+      "description": "Returns all attributes of a Printer object. Effect: none (read-only). Unknown printer_id is refused with NOT_FOUND.",
+      "parameters": [
+        {
+          "name": "printer_id",
+          "type": "string",
+          "description": "Identifier of the printer to fetch.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "printer_id": "printer_front_desk_laserjet",
+            "printer_uri": "ipp://printroom.local/printers/front_desk_laserjet",
+            "printer_name": "Front Desk LaserJet",
+            "printer_location": "Community Room, Building 2",
+            "printer_make_and_model": "HP LaserJet Pro M404dn",
+            "printer_state": "idle",
+            "printer_state_reasons": [
+              "none"
+            ],
+            "printer_is_accepting_jobs": true,
+            "queued_job_count": 0,
+            "color_supported": false,
+            "document_format_supported": [
+              "application/pdf",
+              "image/jpeg",
+              "image/png",
+              "text/plain"
+            ],
+            "media_supported": [
+              "na_letter_8.5x11in",
+              "na_legal_8.5x14in",
+              "iso_a4_210x297mm"
+            ],
+            "media_ready": [
+              "na_letter_8.5x11in",
+              "iso_a4_210x297mm"
+            ],
+            "sides_supported": [
+              "one-sided",
+              "two-sided-long-edge"
+            ],
+            "print_quality_supported": [
+              "draft",
+              "normal",
+              "high"
+            ],
+            "copies_supported": "1-999",
+            "printer_resolution": "600dpi",
+            "pages_per_minute": 40,
+            "multiple_document_jobs_supported": true
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 404,
+              "status": "NOT_FOUND"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "validate_print_job",
+      "description": "Validates a job_template against a printer's capabilities without creating a job. Precondition: printer exists. Effect: none (read-only validation). Returns valid true with status_code successful-ok if supported, otherwise refuses with client-error-attributes-or-values-not-supported and identifies offending attributes. Unknown printer is refused with client-error-not-found.",
+      "parameters": [
+        {
+          "name": "printer_id",
+          "type": "string",
+          "description": "Identifier of the target printer.",
+          "default": null
+        },
+        {
+          "name": "job_template",
+          "type": "dict",
+          "description": "Optional job-template attributes: copies, sides, media, print_quality, orientation_requested, job_priority.",
+          "default": {}
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "valid": true,
+            "status_code": "successful-ok"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "valid": false,
+            "status_code": "client-error-attributes-or-values-not-supported",
+            "rejected_attributes": [
+              "media"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "print_document",
+      "description": "One-shot print of a document: exports the document to PDF, validates the job template against a printer, and if acceptable creates a PrintJob in pending (eligible to start processing when the printer is idle and accepting). Precondition: document and printer exist, printer is accepting jobs, and the job-template values are supported. Effect: creates a job, increments the printer queued_job_count, sets source_document_id, and later advances processing counters until completion. Returns the job in pending state with job_id. Refusals without creating a job: unsupported template -> client-error-attributes-or-values-not-supported; printer not accepting -> server-error-not-accepting-jobs; unknown document/printer -> client-error-not-found; unsupported document format -> client-error-document-format-not-supported; busy -> server-error-busy.",
+      "parameters": [
+        {
+          "name": "document_id",
+          "type": "string",
+          "description": "Identifier of the document to print.",
+          "default": null
+        },
+        {
+          "name": "printer_id",
+          "type": "string",
+          "description": "Identifier of the target printer.",
+          "default": null
+        },
+        {
+          "name": "copies",
+          "type": "integer",
+          "description": "Number of copies; must be within the printer copies_supported range.",
+          "default": 1
+        },
+        {
+          "name": "sides",
+          "type": "string",
+          "description": "one-sided, two-sided-long-edge, or two-sided-short-edge; must be in sides_supported.",
+          "default": "one-sided"
+        },
+        {
+          "name": "media",
+          "type": "string",
+          "description": "PWG media name; null means the printer default (na_letter_8.5x11in in seed data).",
+          "default": null
+        },
+        {
+          "name": "print_quality",
+          "type": "string",
+          "description": "draft, normal, or high; must be in print_quality_supported.",
+          "default": "normal"
+        },
+        {
+          "name": "job_name",
+          "type": "string",
+          "description": "Optional job name; defaults to the document title.",
+          "default": null
+        },
+        {
+          "name": "page_ranges",
+          "type": "list",
+          "description": "Optional list of page-range objects with start and end fields to print only selected pages.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "status_code": "successful-ok",
+            "job_id": 42,
+            "job_uri": "ipp://printroom.local/jobs/42",
+            "job_printer_uri": "ipp://printroom.local/printers/front_desk_laserjet",
+            "job_name": "Lesson Plan — Large Print (PDF)",
+            "job_originating_user_name": "ching",
+            "job_state": "pending",
+            "job_state_reasons": [
+              "none"
+            ],
+            "document_format": "application/pdf",
+            "copies": 12,
+            "sides": "one-sided",
+            "media": "na_letter_8.5x11in",
+            "print_quality": "normal",
+            "orientation_requested": "portrait",
+            "job_priority": 50,
+            "job_k_octets": 428,
+            "job_impressions": 3,
+            "job_media_sheets": 36,
+            "job_impressions_completed": 0,
+            "job_media_sheets_completed": 0,
+            "time_at_creation": 1717252200,
+            "source_document_id": "1ChingLessonPlan2024AbC123"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "status_code": "client-error-attributes-or-values-not-supported",
+            "rejected_attributes": [
+              "media"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_print_job",
+      "description": "Two-step print: creates a PrintJob in pending with no document data attached, to be supplied later by send_document. Precondition: printer exists, accepts jobs, and the job-template values are supported. Effect: creates the job with number_of_documents 0. Returns the pending PrintJob. Refusals without creating a job mirror validate_print_job and the not-accepting-jobs rule.",
+      "parameters": [
+        {
+          "name": "printer_id",
+          "type": "string",
+          "description": "Identifier of the target printer.",
+          "default": null
+        },
+        {
+          "name": "job_name",
+          "type": "string",
+          "description": "Optional job name.",
+          "default": null
+        },
+        {
+          "name": "copies",
+          "type": "integer",
+          "description": "Number of copies; must be within copies_supported.",
+          "default": 1
+        },
+        {
+          "name": "sides",
+          "type": "string",
+          "description": "one-sided, two-sided-long-edge, or two-sided-short-edge; must be in sides_supported.",
+          "default": "one-sided"
+        },
+        {
+          "name": "media",
+          "type": "string",
+          "description": "PWG media name; null means printer default.",
+          "default": null
+        },
+        {
+          "name": "print_quality",
+          "type": "string",
+          "description": "draft, normal, or high; must be in print_quality_supported.",
+          "default": "normal"
+        },
+        {
+          "name": "orientation_requested",
+          "type": "string",
+          "description": "portrait, landscape, reverse-landscape, or reverse-portrait.",
+          "default": "portrait"
+        },
+        {
+          "name": "job_priority",
+          "type": "integer",
+          "description": "1..100 scheduling priority.",
+          "default": 50
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "job_id": 43,
+            "job_uri": "ipp://printroom.local/jobs/43",
+            "job_printer_uri": "ipp://printroom.local/printers/front_desk_laserjet",
+            "job_name": "Lesson Plan — Large Print (PDF)",
+            "job_originating_user_name": "ching",
+            "job_state": "pending",
+            "job_state_reasons": [
+              "none"
+            ],
+            "number_of_documents": 0
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "status_code": "client-error-attributes-or-values-not-supported",
+            "rejected_attributes": [
+              "copies"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "send_document",
+      "description": "Attaches the exported PDF of a document to an existing job created by create_print_job. Precondition: the job exists and is in pending or pending-held; the document exists. Effect: attaches the document data, sets document_format to application/pdf and source_document_id, increments number_of_documents; if last_document is true and no further documents are expected, the job becomes eligible for processing. Returns the updated PrintJob. Refusals: unknown job or document -> client-error-not-found; job not in pending/pending-held -> client-error-not-possible.",
+      "parameters": [
+        {
+          "name": "job_id",
+          "type": "integer",
+          "description": "Identifier of the job to receive the document.",
+          "default": null
+        },
+        {
+          "name": "document_id",
+          "type": "string",
+          "description": "Identifier of the document whose exported PDF is attached.",
+          "default": null
+        },
+        {
+          "name": "last_document",
+          "type": "boolean",
+          "description": "If true, marks the last document so the job becomes eligible for processing.",
+          "default": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "job_id": 42,
+            "job_uri": "ipp://printroom.local/jobs/42",
+            "job_printer_uri": "ipp://printroom.local/printers/front_desk_laserjet",
+            "job_name": "Lesson Plan — Large Print (PDF)",
+            "job_state": "pending",
+            "job_state_reasons": [
+              "none"
+            ],
+            "document_format": "application/pdf",
+            "source_document_id": "1ChingLessonPlan2024AbC123",
+            "number_of_documents": 1
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "status_code": "client-error-not-possible"
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_print_job",
+      "description": "Returns all attributes of a PrintJob, including progress counters and state times. Effect: none (read-only). Unknown job_id is refused with client-error-not-found.",
+      "parameters": [
+        {
+          "name": "job_id",
+          "type": "integer",
+          "description": "Identifier of the job to fetch.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "job_id": 42,
+            "job_uri": "ipp://printroom.local/jobs/42",
+            "job_name": "Lesson Plan — Large Print (PDF)",
+            "job_state": "processing",
+            "job_state_reasons": [
+              "none"
+            ],
+            "job_state_message": "Printing page 2 of 3, 18% complete.",
+            "job_impressions_completed": 2,
+            "job_media_sheets_completed": 2,
+            "job_media_sheets": 36,
+            "time_at_creation": 1717252200,
+            "time_at_processing": 1717252210,
+            "time_at_completed": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "status_code": "client-error-not-found"
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_print_jobs",
+      "description": "Lists jobs on a printer, filtered by which_jobs and my_jobs_only, with a limit. Effect: none (read-only). Returns a jobs array of PrintJob objects. Unknown printer_id is refused with client-error-not-found.",
+      "parameters": [
+        {
+          "name": "printer_id",
+          "type": "string",
+          "description": "Identifier of the printer whose jobs are listed.",
+          "default": null
+        },
+        {
+          "name": "which_jobs",
+          "type": "string",
+          "description": "Filter keyword: aborted, all, canceled, completed, not-completed, pending, pending-held, processing, or processing-stopped.",
+          "default": "not-completed"
+        },
+        {
+          "name": "my_jobs_only",
+          "type": "boolean",
+          "description": "If true, only jobs submitted by the current user are returned.",
+          "default": false
+        },
+        {
+          "name": "limit",
+          "type": "integer",
+          "description": "Maximum number of jobs to return.",
+          "default": 100
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "jobs": [
+              {
+                "job_id": 42,
+                "job_uri": "ipp://printroom.local/jobs/42",
+                "job_name": "Lesson Plan — Large Print (PDF)",
+                "job_state": "processing",
+                "job_state_reasons": [
+                  "none"
+                ],
+                "job_originating_user_name": "ching",
+                "job_media_sheets": 36,
+                "job_media_sheets_completed": 2
+              },
+              {
+                "job_id": 41,
+                "job_uri": "ipp://printroom.local/jobs/41",
+                "job_name": "Wi-Fi Router Diagram.png",
+                "job_state": "pending-held",
+                "job_state_reasons": [
+                  "job-hold-until-specified"
+                ],
+                "job_originating_user_name": "ching",
+                "job_media_sheets": 1,
+                "job_media_sheets_completed": 0
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "status_code": "client-error-not-found"
+          }
+        }
+      ]
+    },
+    {
+      "name": "cancel_print_job",
+      "description": "Cancels a job that is not in a terminating state. Precondition: job exists and is pending, pending-held, processing, or processing-stopped. Effect: transitions the job to canceled with job_state_reasons job-canceled-by-user; for a processing job the printer stops after the current sheet. Returns status_code, job_id, and canceled state. Refusal: a job already completed or aborted is refused with client-error-not-possible and remains in its terminating state; unknown job -> client-error-not-found.",
+      "parameters": [
+        {
+          "name": "job_id",
+          "type": "integer",
+          "description": "Identifier of the job to cancel.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "status_code": "successful-ok",
+            "job_id": 42,
+            "job_state": "canceled"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "status_code": "client-error-not-possible"
+          }
+        }
+      ]
+    },
+    {
+      "name": "hold_print_job",
+      "description": "Holds a pending job: moves it to pending-held with hold_until policy and job_state_reasons job-hold-until-specified. Precondition: job exists and is pending. Effect: job_state becomes pending-held. Returns job_id and state. Unknown job -> client-error-not-found.",
+      "parameters": [
+        {
+          "name": "job_id",
+          "type": "integer",
+          "description": "Identifier of the job to hold.",
+          "default": null
+        },
+        {
+          "name": "hold_until",
+          "type": "string",
+          "description": "Hold policy: no-hold, indefinite, day-time, evening, or weekend.",
+          "default": "indefinite"
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "job_id": 42,
+            "job_state": "pending-held"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "status_code": "client-error-not-found"
+          }
+        }
+      ]
+    },
+    {
+      "name": "release_print_job",
+      "description": "Releases a pending-held job back to pending. Precondition: job exists and is pending-held. Effect: job_state becomes pending and job_state_reasons reset to none. Returns job_id and state. Unknown job -> client-error-not-found.",
+      "parameters": [
+        {
+          "name": "job_id",
+          "type": "integer",
+          "description": "Identifier of the job to release.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "job_id": 42,
+            "job_state": "pending"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "status_code": "client-error-not-found"
+          }
+        }
+      ]
+    }
+  ]
+}

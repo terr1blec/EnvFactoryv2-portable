@@ -1,0 +1,1244 @@
+{
+  "name": "MemoirStudio",
+  "description": "A voice-to-draft memoir workspace that reproduces the OpenAI Audio transcriptions API (POST /v1/audio/transcriptions) for voice dictation and the Notion API (pages, data sources, and blocks) for chapter organization. The canonical flow: transcribe a dictation, create or select a Chapter page, append the transcription paragraphs as Note blocks, then set the Chapter Status to Draft.",
+  "domain": "general",
+  "entities": [
+    {
+      "name": "AudioFile",
+      "fields": [
+        {
+          "name": "file",
+          "type": "string",
+          "description": "The binary audio file object to transcribe (an uploaded file reference, not the file name), sent as multipart/form-data; must be one of flac, mp3, mp4, mpeg, mpga, m4a, ogg, wav, webm and be ≤ 25 MB."
+        }
+      ]
+    },
+    {
+      "name": "Transcription",
+      "fields": [
+        {
+          "name": "text",
+          "type": "string",
+          "description": "The transcribed text; present in every response format."
+        },
+        {
+          "name": "language",
+          "type": "string",
+          "description": "Language of the input audio; present only in verbose_json."
+        },
+        {
+          "name": "duration",
+          "type": "float",
+          "description": "Duration of the input audio in seconds; present only in verbose_json."
+        },
+        {
+          "name": "segments",
+          "type": "list",
+          "description": "In verbose_json, segments carry {id, seek, start, end, text, tokens, temperature, avg_logprob, compression_ratio, no_speech_prob}; in diarized_json each segment is {type:'transcript.text.segment', id, start, end, speaker, text}."
+        },
+        {
+          "name": "words",
+          "type": "list",
+          "description": "Extracted words {word, start, end}; present only when timestamp_granularities includes word."
+        },
+        {
+          "name": "usage",
+          "type": "dict",
+          "description": "Usage accounting: {type:'tokens', input_tokens, input_token_details:{audio_tokens, text_tokens}, output_tokens, total_tokens} or {type:'duration', seconds}."
+        }
+      ]
+    },
+    {
+      "name": "Chapter",
+      "fields": [
+        {
+          "name": "object",
+          "type": "string",
+          "description": "Always \"page\"; object type discriminator."
+        },
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Page UUID assigned at creation and never changed."
+        },
+        {
+          "name": "parent",
+          "type": "dict",
+          "description": "Where the page lives: {type:'data_source_id', data_source_id, ...} (also database_id/page_id/workspace allowed); cannot be changed after creation."
+        },
+        {
+          "name": "properties",
+          "type": "dict",
+          "description": "Must match the Chapters schema: Chapter Title (title), Status (select with values Idea/Outline/Draft/Revised/Final), Event Date (date, filterable/sortable), People (rich_text), Notes (rich_text)."
+        },
+        {
+          "name": "created_time",
+          "type": "string",
+          "description": "ISO 8601 UTC creation timestamp; server-managed and not settable via API."
+        },
+        {
+          "name": "last_edited_time",
+          "type": "string",
+          "description": "ISO 8601 UTC timestamp bumped on every update; server-managed and not settable via API."
+        },
+        {
+          "name": "created_by",
+          "type": "dict",
+          "description": "Partial user object for the creator; server-managed."
+        },
+        {
+          "name": "last_edited_by",
+          "type": "dict",
+          "description": "Partial user object for the last editor; server-managed."
+        },
+        {
+          "name": "in_trash",
+          "type": "boolean",
+          "description": "Trash state flag; settable via update_chapter."
+        },
+        {
+          "name": "is_archived",
+          "type": "boolean",
+          "description": "Archive flag; archived pages are excluded from unfiltered list_chapters."
+        },
+        {
+          "name": "is_locked",
+          "type": "boolean",
+          "description": "Lock state flag; settable via update_chapter."
+        },
+        {
+          "name": "url",
+          "type": "string",
+          "description": "Page URL; public_url is null unless the page is published."
+        },
+        {
+          "name": "icon",
+          "type": "dict",
+          "description": "Optional page icon object, e.g., {type:'emoji', emoji:'🌊'}."
+        },
+        {
+          "name": "cover",
+          "type": "dict",
+          "description": "Optional page cover object or null."
+        }
+      ]
+    },
+    {
+      "name": "ChaptersDatabase",
+      "fields": [
+        {
+          "name": "object",
+          "type": "string",
+          "description": "Always \"database\"."
+        },
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Database UUID."
+        },
+        {
+          "name": "data_sources",
+          "type": "list",
+          "description": "Child data sources [{id, name}]; pages are created under a data source via parent.data_source_id."
+        },
+        {
+          "name": "title",
+          "type": "list",
+          "description": "Database name as an array of rich text."
+        },
+        {
+          "name": "description",
+          "type": "list",
+          "description": "Database description as an array of rich text."
+        },
+        {
+          "name": "parent",
+          "type": "dict",
+          "description": "Database's parent page object."
+        },
+        {
+          "name": "created_time",
+          "type": "string",
+          "description": "ISO 8601 UTC creation timestamp; server-managed."
+        },
+        {
+          "name": "last_edited_time",
+          "type": "string",
+          "description": "ISO 8601 UTC timestamp bumped on updates; server-managed."
+        },
+        {
+          "name": "in_trash",
+          "type": "boolean",
+          "description": "Trash state flag."
+        },
+        {
+          "name": "is_inline",
+          "type": "boolean",
+          "description": "Whether the database is displayed inline."
+        },
+        {
+          "name": "url",
+          "type": "string",
+          "description": "Database URL; public_url null unless published."
+        }
+      ]
+    },
+    {
+      "name": "Note",
+      "fields": [
+        {
+          "name": "object",
+          "type": "string",
+          "description": "Always \"block\"."
+        },
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Block UUID assigned at creation and never changed."
+        },
+        {
+          "name": "type",
+          "type": "string",
+          "description": "Block type: paragraph, heading_1..4, bulleted_list_item, numbered_list_item, to_do, quote, callout, toggle, divider, audio, image, child_page, table; unsupported types report \"unsupported\"."
+        },
+        {
+          "name": "type_specific",
+          "type": "dict",
+          "description": "Type-specific content; the field name is the block type (e.g., paragraph) holding {rich_text, color, children}."
+        },
+        {
+          "name": "has_children",
+          "type": "boolean",
+          "description": "Whether the block nests children; nested content is read by recursive get_notes calls."
+        },
+        {
+          "name": "in_trash",
+          "type": "boolean",
+          "description": "Trash state; set true by delete_note."
+        },
+        {
+          "name": "parent",
+          "type": "dict",
+          "description": "Parent object: {type:'page_id', page_id} or {type:'block_id', block_id}."
+        },
+        {
+          "name": "created_time",
+          "type": "string",
+          "description": "ISO 8601 UTC creation timestamp; server-managed."
+        },
+        {
+          "name": "last_edited_time",
+          "type": "string",
+          "description": "ISO 8601 UTC timestamp bumped on updates; server-managed."
+        }
+      ]
+    },
+    {
+      "name": "RichTextObject",
+      "fields": [
+        {
+          "name": "type",
+          "type": "string",
+          "description": "Rich text kind: text, mention, or equation."
+        },
+        {
+          "name": "text",
+          "type": "dict",
+          "description": "Object holding content and link: text.content (plain text, ≤ 2000 characters) and text.link (optional hyperlink object with a url ≤ 2000 characters)."
+        },
+        {
+          "name": "annotations",
+          "type": "dict",
+          "description": "Style object: bold, italic, strikethrough, underline, code booleans and color enum (default, gray, brown, orange, yellow, green, blue, purple, pink, red, plus _background variants)."
+        },
+        {
+          "name": "plain_text",
+          "type": "string",
+          "description": "Read-only unformatted text convenience field."
+        },
+        {
+          "name": "href",
+          "type": "string",
+          "description": "Read-only link URL or null."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "transcribe_audio",
+      "description": "Synchronously and statelessly transcribes one uploaded audio file into a final transcript (no job lifecycle or polling). Preconditions: file exists in the environment's file store, is one of flac/mp3/mp4/mpeg/mpga/m4a/ogg/wav/webm, is ≤ 25 MB, and the model/response_format/timestamp_granularities combination is valid (timestamp_granularities requires response_format=verbose_json and model=whisper-1). Effect: creates no persistent state; the completed transcript (or SSE stream when stream=true) is returned. Returns: a Transcription object for json/verbose_json/diarized_json, plain text for text, subtitle text for srt/vtt. Refusals: over-25 MB file, unsupported format, newline-containing keyword, over-limit prompt, unsupported language code, or invalid format/model combinations return the OpenAI error object {error:{message,type,param,code}} with status 400/401/403/429/5xx and no transcript.",
+      "parameters": [
+        {
+          "name": "file",
+          "type": "string",
+          "description": "The audio file object to transcribe (uploaded file reference, not file name); must be one of flac, mp3, mp4, mpeg, mpga, m4a, ogg, wav, webm and ≤ 25 MB.",
+          "default": null
+        },
+        {
+          "name": "model",
+          "type": "string",
+          "description": "Transcription model: whisper-1, gpt-transcribe, gpt-4o-transcribe, gpt-4o-mini-transcribe, gpt-4o-mini-transcribe-2025-12-15, or gpt-4o-transcribe-diarize.",
+          "default": "whisper-1"
+        },
+        {
+          "name": "language",
+          "type": "string",
+          "description": "ISO-639-1 language hint for the audio; not used with gpt-transcribe.",
+          "default": null
+        },
+        {
+          "name": "prompt",
+          "type": "string",
+          "description": "Spelling/dictation guidance; for whisper-1 limited to 224 tokens; not supported by gpt-4o-transcribe-diarize.",
+          "default": null
+        },
+        {
+          "name": "response_format",
+          "type": "string",
+          "description": "Output format: json, text, srt, verbose_json, vtt, or diarized_json.",
+          "default": "json"
+        },
+        {
+          "name": "temperature",
+          "type": "float",
+          "description": "Sampling temperature, range 0–1.",
+          "default": 0
+        },
+        {
+          "name": "timestamp_granularities",
+          "type": "list",
+          "description": "[\"word\"] and/or [\"segment\"]; requires response_format=verbose_json and model=whisper-1.",
+          "default": null
+        },
+        {
+          "name": "keywords",
+          "type": "list",
+          "description": "Keyword hints for gpt-transcribe; a keyword containing newline/carriage return/line feed rejects the whole request.",
+          "default": null
+        },
+        {
+          "name": "languages",
+          "type": "list",
+          "description": "Languages for gpt-transcribe; replaces language.",
+          "default": null
+        },
+        {
+          "name": "stream",
+          "type": "boolean",
+          "description": "If true, return SSE events; ignored for whisper-1.",
+          "default": false
+        },
+        {
+          "name": "chunking_strategy",
+          "type": "dict",
+          "description": "String \"auto\" or object {type:'server_vad', prefix_padding_ms, silence_duration_ms, threshold}; required for gpt-4o-transcribe-diarize on audio > 30 s.",
+          "default": null
+        },
+        {
+          "name": "known_speaker_names",
+          "type": "list",
+          "description": "Up to 4 speaker names used as labels in diarized_json.",
+          "default": null
+        },
+        {
+          "name": "known_speaker_references",
+          "type": "list",
+          "description": "Data URLs (2–10 s clips) for gpt-4o-transcribe-diarize.",
+          "default": null
+        },
+        {
+          "name": "include",
+          "type": "list",
+          "description": "[\"logprobs\"] for gpt-4o-transcribe family only.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success_json",
+          "return": {
+            "text": "Imagine the wildest idea that you've ever had, and you're curious about how it might scale to something that's a 100, a 1,000 times bigger. This is a place where you can get to do that.",
+            "usage": {
+              "type": "tokens",
+              "input_tokens": 14,
+              "input_token_details": {
+                "text_tokens": 0,
+                "audio_tokens": 14
+              },
+              "output_tokens": 45,
+              "total_tokens": 59
+            }
+          }
+        },
+        {
+          "label": "success_verbose_json",
+          "return": {
+            "task": "transcribe",
+            "language": "english",
+            "duration": 8.470000267028809,
+            "text": "The beach was a popular spot on a hot summer day. People were swimming in the ocean, building sandcastles, and playing beach volleyball.",
+            "words": [
+              {
+                "word": "The",
+                "start": 0.0,
+                "end": 0.23999999463558197
+              },
+              {
+                "word": "volleyball",
+                "start": 7.400000095367432,
+                "end": 7.900000095367432
+              }
+            ],
+            "usage": {
+              "type": "duration",
+              "seconds": 9
+            }
+          }
+        },
+        {
+          "label": "success_diarized_json",
+          "return": {
+            "task": "transcribe",
+            "duration": 27.4,
+            "text": "Agent: Thanks for calling OpenAI support.\nA: Hi, I'm trying to enable diarization.\nAgent: Happy to walk you through the steps.",
+            "segments": [
+              {
+                "type": "transcript.text.segment",
+                "id": "seg_001",
+                "start": 0.0,
+                "end": 4.7,
+                "text": "Thanks for calling OpenAI support.",
+                "speaker": "agent"
+              },
+              {
+                "type": "transcript.text.segment",
+                "id": "seg_002",
+                "start": 4.7,
+                "end": 11.8,
+                "text": "Hi, I'm trying to enable diarization.",
+                "speaker": "A"
+              },
+              {
+                "type": "transcript.text.segment",
+                "id": "seg_003",
+                "start": 12.1,
+                "end": 18.5,
+                "text": "Happy to walk you through the steps.",
+                "speaker": "agent"
+              }
+            ],
+            "usage": {
+              "type": "duration",
+              "seconds": 27
+            }
+          }
+        },
+        {
+          "label": "success_stream",
+          "return": "data: {\"type\":\"transcript.text.delta\",\"delta\":\" I\",\"logprobs\":[...]}\ndata: {\"type\":\"transcript.text.delta\",\"delta\":\" see\",\"logprobs\":[...]}\ndata: {\"type\":\"transcript.text.done\",\"text\":\"I see skies of blue and clouds of white, the bright blessed days, the dark sacred nights, and I think to myself, what a wonderful world.\",\"logprobs\":[...],\"usage\":{...}}"
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "message": "Invalid file format. Supported formats: flac, mp3, mp4, mpeg, mpga, m4a, ogg, wav, webm",
+              "type": "invalid_request_error",
+              "param": "file",
+              "code": null
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_chapter",
+      "description": "Creates a new Chapter page under the given data source and returns the full page object. Preconditions: parent.data_source_id identifies an existing data source (starter id c174b72c-d782-432f-8dc0-b647e1c96df6) and properties conform to the Chapters schema (Chapter Title title, Status select, Event Date date, People rich_text, Notes rich_text). Effect: persists a page with a fresh id, server-managed created_time/last_edited_time, and the supplied icon/cover and properties; optional children (max 100) become the page's first blocks. Returns: the created Chapter (page object). Refusals: unknown parent, malformed properties, >100 children, or >2000-char rich text return the Notion error object (status 400/404) and create nothing.",
+      "parameters": [
+        {
+          "name": "parent",
+          "type": "dict",
+          "description": "Parent object for the new page, e.g., {\"data_source_id\":\"c174b72c-d782-432f-8dc0-b647e1c96df6\"}; may also be page_id or workspace.",
+          "default": null
+        },
+        {
+          "name": "properties",
+          "type": "dict",
+          "description": "Page properties matching the Chapters schema: Chapter Title (title), Status (select), Event Date (date), People (rich_text), Notes (rich_text).",
+          "default": null
+        },
+        {
+          "name": "children",
+          "type": "list",
+          "description": "Up to 100 block objects appended as the page's first blocks.",
+          "default": null
+        },
+        {
+          "name": "icon",
+          "type": "dict",
+          "description": "Page icon object, e.g., {\"type\":\"emoji\",\"emoji\":\"🌊\"}.",
+          "default": null
+        },
+        {
+          "name": "cover",
+          "type": "dict",
+          "description": "Page cover object.",
+          "default": null
+        },
+        {
+          "name": "markdown",
+          "type": "string",
+          "description": "Markdown content for the page; mutually exclusive with children.",
+          "default": null
+        },
+        {
+          "name": "template",
+          "type": "dict",
+          "description": "Template object applied at creation.",
+          "default": null
+        },
+        {
+          "name": "position",
+          "type": "dict",
+          "description": "Placement of the child blocks among existing page children.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "object": "page",
+            "id": "3c90c3cc-0d44-4b50-8888-8dd25736052a",
+            "created_time": "2025-11-07T05:31:56Z",
+            "last_edited_time": "2025-11-07T05:31:56Z",
+            "in_trash": false,
+            "is_archived": false,
+            "is_locked": false,
+            "url": "https://www.notion.so/The-1960-Flood-3c90c3cc0d444b5088888dd25736052a",
+            "public_url": null,
+            "parent": {
+              "type": "data_source_id",
+              "data_source_id": "c174b72c-d782-432f-8dc0-b647e1c96df6"
+            },
+            "properties": {
+              "Chapter Title": {
+                "id": "title",
+                "type": "title",
+                "title": [
+                  {
+                    "type": "text",
+                    "text": {
+                      "content": "The 1960 Flood",
+                      "link": null
+                    },
+                    "plain_text": "The 1960 Flood",
+                    "href": null
+                  }
+                ]
+              },
+              "Status": {
+                "id": "st",
+                "type": "select",
+                "select": {
+                  "name": "Draft",
+                  "color": "yellow"
+                }
+              },
+              "Event Date": {
+                "id": "dt",
+                "type": "date",
+                "date": {
+                  "start": "1960-06-14",
+                  "end": null,
+                  "time_zone": null
+                }
+              },
+              "People": {
+                "id": "pp",
+                "type": "rich_text",
+                "rich_text": []
+              },
+              "Notes": {
+                "id": "nt",
+                "type": "rich_text",
+                "rich_text": []
+              }
+            },
+            "icon": {
+              "type": "emoji",
+              "emoji": "🌊"
+            },
+            "cover": null,
+            "created_by": {
+              "object": "user",
+              "id": "45ee8d13-687b-47ce-a5ca-6e2e45548c4b"
+            },
+            "last_edited_by": {
+              "object": "user",
+              "id": "45ee8d13-687b-47ce-a5ca-6e2e45548c4b"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "object": "error",
+            "message": "body failed validation. Fix one: body.children should be defined, instead was `undefined`.",
+            "status": 400,
+            "code": "validation_error",
+            "additional_data": {}
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_chapter",
+      "description": "Returns the Chapter page with the given page_id, including properties, parent, timestamps, and trash/archive state. Preconditions: the page exists and is not archived/trashed/inaccessible. Effect: none (read-only). Returns: the page object. Refusals: unknown, archived, or inaccessible page id returns the Notion error object with status 404 code object_not_found and no state change.",
+      "parameters": [
+        {
+          "name": "page_id",
+          "type": "string",
+          "description": "UUID of the Chapter page to retrieve.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "object": "page",
+            "id": "3c90c3cc-0d44-4b50-8888-8dd25736052a",
+            "created_time": "2025-11-07T05:31:56Z",
+            "last_edited_time": "2025-11-07T05:31:56Z",
+            "in_trash": false,
+            "is_archived": false,
+            "is_locked": false,
+            "url": "https://www.notion.so/The-1960-Flood-3c90c3cc0d444b5088888dd25736052a",
+            "public_url": null,
+            "parent": {
+              "type": "data_source_id",
+              "data_source_id": "c174b72c-d782-432f-8dc0-b647e1c96df6"
+            },
+            "properties": {
+              "Chapter Title": {
+                "id": "title",
+                "type": "title",
+                "title": [
+                  {
+                    "type": "text",
+                    "text": {
+                      "content": "The 1960 Flood",
+                      "link": null
+                    },
+                    "plain_text": "The 1960 Flood",
+                    "href": null
+                  }
+                ]
+              },
+              "Status": {
+                "id": "st",
+                "type": "select",
+                "select": {
+                  "name": "Draft",
+                  "color": "yellow"
+                }
+              },
+              "Event Date": {
+                "id": "dt",
+                "type": "date",
+                "date": {
+                  "start": "1960-06-14",
+                  "end": null,
+                  "time_zone": null
+                }
+              },
+              "People": {
+                "id": "pp",
+                "type": "rich_text",
+                "rich_text": []
+              },
+              "Notes": {
+                "id": "nt",
+                "type": "rich_text",
+                "rich_text": []
+              }
+            },
+            "icon": {
+              "type": "emoji",
+              "emoji": "🌊"
+            },
+            "cover": null,
+            "created_by": {
+              "object": "user",
+              "id": "45ee8d13-687b-47ce-a5ca-6e2e45548c4b"
+            },
+            "last_edited_by": {
+              "object": "user",
+              "id": "45ee8d13-687b-47ce-a5ca-6e2e45548c4b"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "object": "error",
+            "message": "Could not find page with ID: 3c90c3cc-0d44-4b50-8888-8dd25736052a. Make sure the requested page ID is correct.",
+            "status": 404,
+            "code": "object_not_found",
+            "additional_data": {}
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_chapter",
+      "description": "Updates an existing Chapter page's properties (e.g., Status select to Draft) and flags (is_locked, in_trash, is_archived) and returns the updated page. Preconditions: the page exists and the request does not try to change parent or set rollup/created_by/created_time/last_edited_by/last_edited_time. Effect: applies the supplied fields, bumps last_edited_time, and (if erase_content=true) irreversibly removes the page's child content. Returns: the updated page object. Refusals: changing parent or server-managed properties, or an unknown page id, returns the Notion error object and leaves the page unchanged.",
+      "parameters": [
+        {
+          "name": "page_id",
+          "type": "string",
+          "description": "UUID of the Chapter page to update.",
+          "default": null
+        },
+        {
+          "name": "properties",
+          "type": "dict",
+          "description": "Properties to update, e.g., {\"Status\":{\"select\":{\"name\":\"Draft\"}}}.",
+          "default": null
+        },
+        {
+          "name": "icon",
+          "type": "dict",
+          "description": "New page icon object.",
+          "default": null
+        },
+        {
+          "name": "cover",
+          "type": "dict",
+          "description": "New page cover object.",
+          "default": null
+        },
+        {
+          "name": "is_locked",
+          "type": "boolean",
+          "description": "Lock state to set on the page.",
+          "default": null
+        },
+        {
+          "name": "template",
+          "type": "dict",
+          "description": "Template object applied during update.",
+          "default": null
+        },
+        {
+          "name": "erase_content",
+          "type": "boolean",
+          "description": "If true, destructively removes the page's child content; irreversible via API.",
+          "default": null
+        },
+        {
+          "name": "in_trash",
+          "type": "boolean",
+          "description": "Trash state to set on the page.",
+          "default": null
+        },
+        {
+          "name": "is_archived",
+          "type": "boolean",
+          "description": "Archive state to set on the page.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "object": "page",
+            "id": "3c90c3cc-0d44-4b50-8888-8dd25736052a",
+            "created_time": "2025-11-07T05:31:56Z",
+            "last_edited_time": "2025-11-07T06:12:04Z",
+            "in_trash": false,
+            "is_archived": false,
+            "is_locked": false,
+            "url": "https://www.notion.so/The-1960-Flood-3c90c3cc0d444b5088888dd25736052a",
+            "public_url": null,
+            "parent": {
+              "type": "data_source_id",
+              "data_source_id": "c174b72c-d782-432f-8dc0-b647e1c96df6"
+            },
+            "properties": {
+              "Chapter Title": {
+                "id": "title",
+                "type": "title",
+                "title": [
+                  {
+                    "type": "text",
+                    "text": {
+                      "content": "The 1960 Flood",
+                      "link": null
+                    },
+                    "plain_text": "The 1960 Flood",
+                    "href": null
+                  }
+                ]
+              },
+              "Status": {
+                "id": "st",
+                "type": "select",
+                "select": {
+                  "name": "Draft",
+                  "color": "yellow"
+                }
+              },
+              "Event Date": {
+                "id": "dt",
+                "type": "date",
+                "date": {
+                  "start": "1960-06-14",
+                  "end": null,
+                  "time_zone": null
+                }
+              },
+              "People": {
+                "id": "pp",
+                "type": "rich_text",
+                "rich_text": []
+              },
+              "Notes": {
+                "id": "nt",
+                "type": "rich_text",
+                "rich_text": []
+              }
+            },
+            "icon": {
+              "type": "emoji",
+              "emoji": "🌊"
+            },
+            "cover": null,
+            "created_by": {
+              "object": "user",
+              "id": "45ee8d13-687b-47ce-a5ca-6e2e45548c4b"
+            },
+            "last_edited_by": {
+              "object": "user",
+              "id": "45ee8d13-687b-47ce-a5ca-6e2e45548c4b"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "object": "error",
+            "message": "body failed validation. Fix one: body.properties.parent should not be defined.",
+            "status": 400,
+            "code": "validation_error",
+            "additional_data": {}
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_chapters",
+      "description": "Queries the Chapters data source and returns a paginated list of Chapter pages, optionally filtered and sorted. Preconditions: data_source_id identifies an existing data source. Effect: none (read-only). Returns: {object:'list', results:[Chapter...], has_more, next_cursor} with at most page_size (max 100) results; with no filter, non-archived pages are returned. Refusals: unknown data source returns the Notion error object with status 404 code object_not_found.",
+      "parameters": [
+        {
+          "name": "data_source_id",
+          "type": "string",
+          "description": "The Chapters data source id to query; starter id c174b72c-d782-432f-8dc0-b647e1c96df6.",
+          "default": null
+        },
+        {
+          "name": "filter",
+          "type": "dict",
+          "description": "Property filter object, e.g., {\"property\":\"Status\",\"select\":{\"equals\":\"Draft\"}}; supports and/or compound filters.",
+          "default": null
+        },
+        {
+          "name": "sorts",
+          "type": "list",
+          "description": "Sort instructions for the returned pages.",
+          "default": null
+        },
+        {
+          "name": "start_cursor",
+          "type": "string",
+          "description": "Pagination cursor from a previous response's next_cursor.",
+          "default": null
+        },
+        {
+          "name": "page_size",
+          "type": "integer",
+          "description": "Maximum number of results per page; maximum 100.",
+          "default": 100
+        },
+        {
+          "name": "filter_properties",
+          "type": "list",
+          "description": "Subset of page properties to return.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "object": "list",
+            "results": [
+              {
+                "object": "page",
+                "id": "3c90c3cc-0d44-4b50-8888-8dd25736052a",
+                "created_time": "2025-11-07T05:31:56Z",
+                "last_edited_time": "2025-11-07T05:31:56Z",
+                "in_trash": false,
+                "is_archived": false,
+                "is_locked": false,
+                "url": "https://www.notion.so/The-1960-Flood-3c90c3cc0d444b5088888dd25736052a",
+                "public_url": null,
+                "parent": {
+                  "type": "data_source_id",
+                  "data_source_id": "c174b72c-d782-432f-8dc0-b647e1c96df6"
+                },
+                "properties": {
+                  "Chapter Title": {
+                    "id": "title",
+                    "type": "title",
+                    "title": [
+                      {
+                        "type": "text",
+                        "text": {
+                          "content": "The 1960 Flood",
+                          "link": null
+                        },
+                        "plain_text": "The 1960 Flood",
+                        "href": null
+                      }
+                    ]
+                  },
+                  "Status": {
+                    "id": "st",
+                    "type": "select",
+                    "select": {
+                      "name": "Draft",
+                      "color": "yellow"
+                    }
+                  },
+                  "Event Date": {
+                    "id": "dt",
+                    "type": "date",
+                    "date": {
+                      "start": "1960-06-14",
+                      "end": null,
+                      "time_zone": null
+                    }
+                  },
+                  "People": {
+                    "id": "pp",
+                    "type": "rich_text",
+                    "rich_text": []
+                  },
+                  "Notes": {
+                    "id": "nt",
+                    "type": "rich_text",
+                    "rich_text": []
+                  }
+                },
+                "icon": {
+                  "type": "emoji",
+                  "emoji": "🌊"
+                },
+                "cover": null,
+                "created_by": {
+                  "object": "user",
+                  "id": "45ee8d13-687b-47ce-a5ca-6e2e45548c4b"
+                },
+                "last_edited_by": {
+                  "object": "user",
+                  "id": "45ee8d13-687b-47ce-a5ca-6e2e45548c4b"
+                }
+              }
+            ],
+            "has_more": false,
+            "next_cursor": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "object": "error",
+            "message": "Could not find data source with ID: c174b72c-d782-432f-8dc0-b647e1c96df6. Make sure the requested data source ID is correct.",
+            "status": 404,
+            "code": "object_not_found",
+            "additional_data": {}
+          }
+        }
+      ]
+    },
+    {
+      "name": "append_notes",
+      "description": "Appends up to 100 Note blocks as children of a page or block (a page id is a valid block_id). Preconditions: block_id exists and is accessible; children ≤ 100; each rich text content ≤ 2000 chars. Effect: creates the block objects under the target and returns them; with position inserts after_block or at start, otherwise at the end. Returns: the list of created block objects. Refusals: unknown/trashed target, >100 children, or >2000-char text return the Notion error object (status 400/404) and append nothing.",
+      "parameters": [
+        {
+          "name": "block_id",
+          "type": "string",
+          "description": "Parent page or block UUID; a chapter page id is valid.",
+          "default": null
+        },
+        {
+          "name": "children",
+          "type": "list",
+          "description": "Up to 100 block objects to append, e.g., [{\"paragraph\":{\"rich_text\":[...]}}].",
+          "default": null
+        },
+        {
+          "name": "position",
+          "type": "dict",
+          "description": "Insertion position: {\"after_block\":{\"id\":...}}, {\"type\":\"start\"}, or default end.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "object": "list",
+            "results": [
+              {
+                "object": "block",
+                "id": "380c78c0-e0f5-4565-bdbd-c4ccb079050d",
+                "type": "paragraph",
+                "created_time": "",
+                "last_edited_time": "",
+                "has_children": false,
+                "paragraph": {
+                  "rich_text": [
+                    {
+                      "type": "text",
+                      "text": {
+                        "content": "Grocery List",
+                        "link": null
+                      },
+                      "annotations": {
+                        "bold": false,
+                        "italic": false,
+                        "strikethrough": false,
+                        "underline": false,
+                        "code": false,
+                        "color": "default"
+                      },
+                      "plain_text": "Grocery List",
+                      "href": null
+                    }
+                  ]
+                }
+              }
+            ],
+            "has_more": false,
+            "next_cursor": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "object": "error",
+            "message": "body failed validation. Fix one: body.children should contain at most 100 items.",
+            "status": 400,
+            "code": "validation_error",
+            "additional_data": {}
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_notes",
+      "description": "Lists the child Note blocks of a page or block with pagination. Preconditions: block_id exists and is accessible. Effect: none (read-only). Returns: {object:'list', results:[block...], has_more, next_cursor} with at most page_size (max 100) results; blocks with has_children:true require recursive get_notes calls to read nested content. Refusals: unknown or inaccessible target returns the Notion error object with status 404 code object_not_found.",
+      "parameters": [
+        {
+          "name": "block_id",
+          "type": "string",
+          "description": "Parent page or block UUID whose children to list.",
+          "default": null
+        },
+        {
+          "name": "start_cursor",
+          "type": "string",
+          "description": "Pagination cursor from a previous response's next_cursor.",
+          "default": null
+        },
+        {
+          "name": "page_size",
+          "type": "integer",
+          "description": "Maximum number of results per page; maximum 100.",
+          "default": 100
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "object": "list",
+            "results": [
+              {
+                "object": "block",
+                "id": "380c78c0-e0f5-4565-bdbd-c4ccb079050d",
+                "type": "paragraph",
+                "created_time": "",
+                "last_edited_time": "",
+                "has_children": false,
+                "paragraph": {
+                  "rich_text": [
+                    {
+                      "type": "text",
+                      "text": {
+                        "content": "Grocery List",
+                        "link": null
+                      },
+                      "annotations": {
+                        "bold": false,
+                        "italic": false,
+                        "strikethrough": false,
+                        "underline": false,
+                        "code": false,
+                        "color": "default"
+                      },
+                      "plain_text": "Grocery List",
+                      "href": null
+                    }
+                  ]
+                }
+              }
+            ],
+            "has_more": false,
+            "next_cursor": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "object": "error",
+            "message": "Could not find block with ID: 380c78c0-e0f5-4565-bdbd-c4ccb079050d. Make sure the requested block ID is correct.",
+            "status": 404,
+            "code": "object_not_found",
+            "additional_data": {}
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_note",
+      "description": "Replaces the entire value of the supplied block-type field (e.g., paragraph.rich_text) or the in_trash flag of an existing Note block and returns the updated block. Preconditions: the block exists, is not trashed, the supplied block-type object matches the block's type, and rich text content ≤ 2000 chars. Effect: replaces only the given field, leaves other fields unchanged, bumps last_edited_time; children cannot be updated through this tool. Returns: the updated block object. Refusals: wrong type/input returns status 400; trashed, missing, or inaccessible block returns status 404 code object_not_found; no change is made.",
+      "parameters": [
+        {
+          "name": "block_id",
+          "type": "string",
+          "description": "UUID of the Note block to update.",
+          "default": null
+        },
+        {
+          "name": "block",
+          "type": "dict",
+          "description": "The block-type object whose value entirely replaces the existing one, e.g., {\"paragraph\":{\"rich_text\":[...]}}.",
+          "default": null
+        },
+        {
+          "name": "in_trash",
+          "type": "boolean",
+          "description": "Trash state to set on the block.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "object": "block",
+            "id": "c02fc1d3-db8b-45c5-a222-27595b15aea7",
+            "type": "paragraph",
+            "parent": {
+              "type": "page_id",
+              "page_id": "59833787-2cf9-4fdf-8782-e53db20768a5"
+            },
+            "created_time": "2025-11-07T05:31:56Z",
+            "last_edited_time": "2025-11-07T06:12:04Z",
+            "has_children": false,
+            "in_trash": false,
+            "paragraph": {
+              "rich_text": [
+                {
+                  "type": "text",
+                  "text": {
+                    "content": "The water rose to the second shelf by noon.",
+                    "link": null
+                  }
+                }
+              ],
+              "color": "default"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "object": "error",
+            "message": "Could not find block with ID: c02fc1d3-db8b-45c5-a222-27595b15aea7. Make sure the requested block ID is correct.",
+            "status": 404,
+            "code": "object_not_found",
+            "additional_data": {}
+          }
+        }
+      ]
+    },
+    {
+      "name": "delete_note",
+      "description": "Moves a Note block to trash (equivalent to update_note with in_trash=true). Preconditions: the block exists and is not already trashed. Effect: sets in_trash=true; the block is no longer returned by get_notes and cannot be updated or deleted again. Returns: the block object with in_trash:true. Refusals: unknown or already-trashed block returns the Notion error object with status 404 code object_not_found and leaves state unchanged.",
+      "parameters": [
+        {
+          "name": "block_id",
+          "type": "string",
+          "description": "UUID of the Note block to move to trash.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "object": "block",
+            "id": "c02fc1d3-db8b-45c5-a222-27595b15aea7",
+            "type": "paragraph",
+            "parent": {
+              "type": "page_id",
+              "page_id": "59833787-2cf9-4fdf-8782-e53db20768a5"
+            },
+            "created_time": "2025-11-07T05:31:56Z",
+            "last_edited_time": "2025-11-07T06:12:04Z",
+            "has_children": false,
+            "in_trash": true,
+            "paragraph": {
+              "rich_text": [
+                {
+                  "type": "text",
+                  "text": {
+                    "content": "The water rose to the second shelf by noon.",
+                    "link": null
+                  }
+                }
+              ],
+              "color": "default"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "object": "error",
+            "message": "Could not find block with ID: c02fc1d3-db8b-45c5-a222-27595b15aea7. Make sure the requested block ID is correct.",
+            "status": 404,
+            "code": "object_not_found",
+            "additional_data": {}
+          }
+        }
+      ]
+    }
+  ]
+}

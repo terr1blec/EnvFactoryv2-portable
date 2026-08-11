@@ -1,0 +1,1805 @@
+{
+  "name": "PascApplicationWorkspace",
+  "description": "A workspace that lets a single applicant assemble, track, and submit their Fall 2026 Preliminary Administrative Services Credential (PASC) application to either the CSUN or Cal State LA program. It owns the application record, official transcripts, recommendation letters, versioned personal statement drafts, CalAPA exam registrations, experience verification, and a deadline-driven task list, and exposes a readiness dashboard that applies the same checks as submission.",
+  "domain": "academic",
+  "entities": [
+    {
+      "name": "Program",
+      "fields": [
+        {
+          "name": "program_id",
+          "type": "string",
+          "description": "Campus program key; one of csun_pasc or csula_pasc. Identifies which campus configuration governs validation, fees, deadlines, and readiness."
+        },
+        {
+          "name": "campus",
+          "type": "string",
+          "description": "Campus name: California State University, Northridge or California State University, Los Angeles."
+        },
+        {
+          "name": "program_name",
+          "type": "string",
+          "description": "Display name of the program: Preliminary Administrative Services Credential Program."
+        },
+        {
+          "name": "application_opens",
+          "type": "string",
+          "description": "Date (YYYY-MM-DD) the Cal State Apply filing window opens; 2025-10-01 for Fall 2026."
+        },
+        {
+          "name": "application_deadline_fall_2026",
+          "type": "string",
+          "description": "Hard application deadline for Fall 2026 (YYYY-MM-DD); CSUN 2026-07-01, Cal State LA 2026-04-15. Fixed reference data used by submit_application and the readiness dashboard."
+        },
+        {
+          "name": "application_fee",
+          "type": "float",
+          "description": "Nonrefundable application fee in USD; CSUN 50.00 (plus a 1.38 service fee surfaced in messaging), Cal State LA 70.00."
+        },
+        {
+          "name": "recommendation_count",
+          "type": "integer",
+          "description": "Number of recommendation slots seeded per application; CSUN 2, Cal State LA 3."
+        },
+        {
+          "name": "min_gpa",
+          "type": "float",
+          "description": "Minimum GPA required for readiness; CSUN 2.8, Cal State LA 2.75."
+        },
+        {
+          "name": "min_experience_years",
+          "type": "integer",
+          "description": "Minimum full-time K-12 teaching/service years required; 4 for both programs."
+        },
+        {
+          "name": "statement_type",
+          "type": "string",
+          "description": "Essay format the program requires: letter_of_intent for CSUN, statement_of_purpose for Cal State LA."
+        }
+      ]
+    },
+    {
+      "name": "Application",
+      "fields": [
+        {
+          "name": "application_id",
+          "type": "string",
+          "description": "UUID primary key assigned at creation."
+        },
+        {
+          "name": "program_id",
+          "type": "string",
+          "description": "Foreign key to Program; the campus program the applicant applies to; fixed after creation."
+        },
+        {
+          "name": "term",
+          "type": "string",
+          "description": "Admission term; always Fall 2026."
+        },
+        {
+          "name": "applicant_first_name",
+          "type": "string",
+          "description": "Applicant legal first name; editable until submission."
+        },
+        {
+          "name": "applicant_last_name",
+          "type": "string",
+          "description": "Applicant legal last name; editable until submission."
+        },
+        {
+          "name": "applicant_email",
+          "type": "string",
+          "description": "Email used for official communication; editable until submission."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Lifecycle status: draft, submitted, under_review, admitted, denied, or withdrawn; starts draft, set to submitted by submit_application."
+        },
+        {
+          "name": "application_fee",
+          "type": "float",
+          "description": "USD amount copied from the program at creation; 50.00 for CSUN, 70.00 for Cal State LA."
+        },
+        {
+          "name": "fee_paid",
+          "type": "boolean",
+          "description": "Whether the application fee is paid; starts false, set true by pay_application_fee, required before submit."
+        },
+        {
+          "name": "submitted_at",
+          "type": "string",
+          "description": "Timestamp when submit_application succeeds; null until then."
+        },
+        {
+          "name": "decision",
+          "type": "string",
+          "description": "Admission decision: admitted or denied; null until the campus reports it."
+        },
+        {
+          "name": "decision_at",
+          "type": "string",
+          "description": "Timestamp of the admission decision; null until set."
+        },
+        {
+          "name": "holds_clear_ca_credential",
+          "type": "boolean",
+          "description": "Whether the applicant holds a valid clear California teaching or services credential; editable until submission; surfaces in readiness warnings."
+        },
+        {
+          "name": "has_english_learner_authorization",
+          "type": "boolean",
+          "description": "Whether the applicant has an English Learner authorization (CSUN requirement); editable until submission; surfaces in readiness warnings."
+        },
+        {
+          "name": "gpa_last_60_units",
+          "type": "float",
+          "description": "Applicant GPA on the 0-4.0 scale; null until entered; editable until submission; compared to the program's min_gpa in readiness."
+        },
+        {
+          "name": "writing_proficiency_met",
+          "type": "boolean",
+          "description": "Whether Cal State LA writing proficiency (WPE/UNIV 400 or equivalent) is met; editable until submission."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "Creation timestamp."
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "Timestamp of the last update."
+        }
+      ]
+    },
+    {
+      "name": "Transcript",
+      "fields": [
+        {
+          "name": "transcript_id",
+          "type": "string",
+          "description": "UUID primary key."
+        },
+        {
+          "name": "application_id",
+          "type": "string",
+          "description": "Foreign key to the owning Application."
+        },
+        {
+          "name": "institution_name",
+          "type": "string",
+          "description": "Name of the institution attended; required."
+        },
+        {
+          "name": "city",
+          "type": "string",
+          "description": "City of the institution; optional."
+        },
+        {
+          "name": "state",
+          "type": "string",
+          "description": "State of the institution; optional."
+        },
+        {
+          "name": "degree",
+          "type": "string",
+          "description": "Degree earned, e.g., Bachelor of Arts; optional."
+        },
+        {
+          "name": "major",
+          "type": "string",
+          "description": "Field of study; optional."
+        },
+        {
+          "name": "degree_conferred",
+          "type": "string",
+          "description": "Date the degree was conferred (YYYY-MM-DD); null until known."
+        },
+        {
+          "name": "gpa",
+          "type": "float",
+          "description": "Institutional GPA on the 0-4.0 scale; null until supplied."
+        },
+        {
+          "name": "is_foreign",
+          "type": "boolean",
+          "description": "True for foreign transcripts, which require a CTC-approved evaluation before verification."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Submission status: not_submitted at creation, received by mark_transcript_received, verified by mark_transcript_verified; once verified the record is immutable."
+        },
+        {
+          "name": "evaluation_agency",
+          "type": "string",
+          "description": "CTC-approved evaluation agency for foreign transcripts (e.g., WES, ECE); required before a foreign transcript can be verified."
+        },
+        {
+          "name": "evaluation_status",
+          "type": "string",
+          "description": "not_required for domestic transcripts; pending for a foreign transcript created without an agency; received once the evaluation is in; must be received before foreign verification."
+        },
+        {
+          "name": "official_received_at",
+          "type": "string",
+          "description": "Timestamp when the official transcript was received; null until then."
+        },
+        {
+          "name": "verified_at",
+          "type": "string",
+          "description": "Timestamp when verification completed; null until then."
+        },
+        {
+          "name": "notes",
+          "type": "string",
+          "description": "Free-form notes."
+        }
+      ]
+    },
+    {
+      "name": "RecommendationLetter",
+      "fields": [
+        {
+          "name": "recommendation_id",
+          "type": "string",
+          "description": "UUID primary key."
+        },
+        {
+          "name": "application_id",
+          "type": "string",
+          "description": "Foreign key to the owning Application."
+        },
+        {
+          "name": "recommender_name",
+          "type": "string",
+          "description": "Full name of the recommender; editable until the letter is completed."
+        },
+        {
+          "name": "recommender_email",
+          "type": "string",
+          "description": "Email that receives the secure recommendation request; editable until completion."
+        },
+        {
+          "name": "recommender_title",
+          "type": "string",
+          "description": "Job title, e.g., Principal, Assistant Superintendent."
+        },
+        {
+          "name": "is_practicing_administrator",
+          "type": "boolean",
+          "description": "True when the recommender is a practicing school administrator; required and used to satisfy the at-least-one-administrator program guidance."
+        },
+        {
+          "name": "relationship",
+          "type": "string",
+          "description": "Relationship to the applicant; cannot be family or friend (update_recommender refuses such values)."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Flow pending, requested, accepted, completed; starts pending; once completed the letter is immutable."
+        },
+        {
+          "name": "requested_at",
+          "type": "string",
+          "description": "Timestamp when the request was sent; null until then."
+        },
+        {
+          "name": "accepted_at",
+          "type": "string",
+          "description": "Timestamp when the recommender accepted; null until then."
+        },
+        {
+          "name": "completed_at",
+          "type": "string",
+          "description": "Timestamp when the letter was completed; null until then."
+        },
+        {
+          "name": "recommendation_deadline",
+          "type": "string",
+          "description": "Date by which letters should be completed; defaults to the program application deadline."
+        },
+        {
+          "name": "letter_file_url",
+          "type": "string",
+          "description": "URL of the uploaded letter; set by record_recommendation."
+        },
+        {
+          "name": "notes",
+          "type": "string",
+          "description": "Free-form notes."
+        }
+      ]
+    },
+    {
+      "name": "PersonalStatement",
+      "fields": [
+        {
+          "name": "personal_statement_id",
+          "type": "string",
+          "description": "UUID primary key."
+        },
+        {
+          "name": "application_id",
+          "type": "string",
+          "description": "Foreign key to the owning Application."
+        },
+        {
+          "name": "statement_type",
+          "type": "string",
+          "description": "letter_of_intent or statement_of_purpose; copied from the program at application creation."
+        },
+        {
+          "name": "prompt",
+          "type": "string",
+          "description": "Program-provided prompt text; fixed reference data per program."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "drafting at creation, submitted by submit_personal_statement; after submission the statement and current draft are locked."
+        },
+        {
+          "name": "current_draft_id",
+          "type": "string",
+          "description": "Draft id of the current editable version; null until a draft exists; only the current draft is editable."
+        },
+        {
+          "name": "submitted_at",
+          "type": "string",
+          "description": "Timestamp when the statement was submitted; null until then."
+        },
+        {
+          "name": "formatting_notes",
+          "type": "string",
+          "description": "Upload constraints: 1-2 pages, single-spaced, 12-point font; .doc/.docx/.pdf/.rtf/.txt/.jpg/.jpeg/.png; at most 15MB; no passcode."
+        }
+      ]
+    },
+    {
+      "name": "PersonalStatementDraft",
+      "fields": [
+        {
+          "name": "draft_id",
+          "type": "string",
+          "description": "UUID primary key."
+        },
+        {
+          "name": "personal_statement_id",
+          "type": "string",
+          "description": "Foreign key to the owning PersonalStatement."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Version number starting at 1, unique per statement, incrementing with each new draft."
+        },
+        {
+          "name": "content",
+          "type": "string",
+          "description": "Essay text; the only editable field on the current draft."
+        },
+        {
+          "name": "word_count",
+          "type": "integer",
+          "description": "Computed word count of content, recomputed on create and update."
+        },
+        {
+          "name": "is_current",
+          "type": "boolean",
+          "description": "True for exactly one draft per statement; only the current draft is editable."
+        },
+        {
+          "name": "submitted",
+          "type": "boolean",
+          "description": "True if this draft was the one locked at statement submission."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "Creation timestamp."
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "Timestamp of the last update."
+        }
+      ]
+    },
+    {
+      "name": "CalAPARegistration",
+      "fields": [
+        {
+          "name": "registration_id",
+          "type": "string",
+          "description": "UUID primary key."
+        },
+        {
+          "name": "application_id",
+          "type": "string",
+          "description": "Foreign key to the owning Application."
+        },
+        {
+          "name": "cycle",
+          "type": "integer",
+          "description": "CalAPA leadership cycle: 1, 2, or 3; one cycle per registration."
+        },
+        {
+          "name": "cycle_name",
+          "type": "string",
+          "description": "Derived cycle title: C1 'Analyzing Data to Inform School Improvement and Promote Equity', C2 'Facilitating Communities of Practice', C3 'Supporting Teacher Growth'."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Cycle state machine: not_registered at creation, registered, submitted, then passed, not_passed, or condition_codes; retakes create a new registered registration."
+        },
+        {
+          "name": "registration_date",
+          "type": "string",
+          "description": "Timestamp when the registration was created."
+        },
+        {
+          "name": "confirmation_code",
+          "type": "string",
+          "description": "Generated confirmation code, e.g., CALAPA-2-88412."
+        },
+        {
+          "name": "fee",
+          "type": "float",
+          "description": "Registration fee in USD by cycle: cycle 1 125.00, cycles 2 and 3 150.00."
+        },
+        {
+          "name": "fee_paid",
+          "type": "boolean",
+          "description": "Whether the registration fee is paid; starts false; every retake charges the fee again."
+        },
+        {
+          "name": "materials_version",
+          "type": "string",
+          "description": "Version of CalAPA materials used; V09 for the 2026-27 program year."
+        },
+        {
+          "name": "submission_deadline",
+          "type": "string",
+          "description": "Date by which the cycle must be submitted (YYYY-MM-DD), supplied at registration."
+        },
+        {
+          "name": "reporting_date",
+          "type": "string",
+          "description": "Date scores publish at 10 p.m. Pacific time (YYYY-MM-DD), supplied at registration."
+        },
+        {
+          "name": "rubrics",
+          "type": "integer",
+          "description": "Number of rubrics: cycle 1 has 8, cycles 2 and 3 have 7."
+        },
+        {
+          "name": "passing_cut_score",
+          "type": "integer",
+          "description": "Passing cut score: cycle 1 15, cycle 2 14, cycle 3 14; status becomes passed when score is at least the cut."
+        },
+        {
+          "name": "score",
+          "type": "integer",
+          "description": "Cycle score on 0-28; null until record_calapa_score is called."
+        },
+        {
+          "name": "score_received_at",
+          "type": "string",
+          "description": "Timestamp when the score was recorded; null until then."
+        },
+        {
+          "name": "retake_of",
+          "type": "string",
+          "description": "Registration id of the original registration when this is a retake; null otherwise."
+        },
+        {
+          "name": "submitted_at",
+          "type": "string",
+          "description": "Timestamp when the cycle was marked submitted; null until then."
+        }
+      ]
+    },
+    {
+      "name": "ExperienceVerification",
+      "fields": [
+        {
+          "name": "verification_id",
+          "type": "string",
+          "description": "UUID primary key."
+        },
+        {
+          "name": "application_id",
+          "type": "string",
+          "description": "Foreign key to the owning Application."
+        },
+        {
+          "name": "employer_name",
+          "type": "string",
+          "description": "School district or employing agency; required."
+        },
+        {
+          "name": "employer_contact",
+          "type": "string",
+          "description": "Contact at the employer; optional."
+        },
+        {
+          "name": "years_full_time",
+          "type": "float",
+          "description": "Full-time K-12 teaching/service years, greater than 0; compared to the program minimum (4) at verification."
+        },
+        {
+          "name": "form_type",
+          "type": "string",
+          "description": "ctc_verification_form or district_letterhead_form; defaults to ctc_verification_form."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "pending at creation, verified by verify_experience; a submitted state is intermediate in the full flow."
+        },
+        {
+          "name": "signed_by",
+          "type": "string",
+          "description": "District HR signer, e.g., Director of Human Resources; set at verification."
+        },
+        {
+          "name": "submitted_at",
+          "type": "string",
+          "description": "Timestamp when the form was submitted; null until then."
+        },
+        {
+          "name": "verified_at",
+          "type": "string",
+          "description": "Timestamp when verification completed; null until then."
+        }
+      ]
+    },
+    {
+      "name": "Task",
+      "fields": [
+        {
+          "name": "task_id",
+          "type": "string",
+          "description": "UUID primary key."
+        },
+        {
+          "name": "application_id",
+          "type": "string",
+          "description": "Foreign key to the owning Application."
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "description": "Short deadline reminder, e.g., Submit CalAPA Cycle 2 by deadline."
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "Optional detail for the task."
+        },
+        {
+          "name": "category",
+          "type": "string",
+          "description": "One of application, transcripts, recommendations, statement, calapa, or experience."
+        },
+        {
+          "name": "due_date",
+          "type": "string",
+          "description": "Date the task is due (YYYY-MM-DD); required."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "open at creation, completed by complete_task."
+        },
+        {
+          "name": "completed_at",
+          "type": "string",
+          "description": "Timestamp when the task was completed; null until then."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "create_application",
+      "description": "Creates a Fall 2026 Application for the given program in status draft and returns it. Precondition: program_id is a known program (csun_pasc or csula_pasc). Effect: creates the Application with application_fee copied from the program and fee_paid false; seeds exactly Program.recommendation_count pending RecommendationLetter slots; seeds default open Tasks for the application deadline, statement deadline, and recommendation deadline. Returns the created application including application_deadline, recommendation_slots, and tasks. Invalid input: unknown program_id is refused with PROGRAM_NOT_FOUND and no state is created.",
+      "parameters": [
+        {
+          "name": "program_id",
+          "type": "string",
+          "description": "Campus program key: csun_pasc or csula_pasc.",
+          "default": null
+        },
+        {
+          "name": "applicant_first_name",
+          "type": "string",
+          "description": "Applicant legal first name.",
+          "default": null
+        },
+        {
+          "name": "applicant_last_name",
+          "type": "string",
+          "description": "Applicant legal last name.",
+          "default": null
+        },
+        {
+          "name": "applicant_email",
+          "type": "string",
+          "description": "Email used for official communication.",
+          "default": null
+        },
+        {
+          "name": "term",
+          "type": "string",
+          "description": "Admission term; always Fall 2026.",
+          "default": "Fall 2026"
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "application_id": "a1f9c2e4-7b3d-4f6a-9c1e-2d5b8a0f4e77",
+            "program_id": "csun_pasc",
+            "term": "Fall 2026",
+            "status": "draft",
+            "applicant_first_name": "Marisol",
+            "applicant_last_name": "Garcia",
+            "applicant_email": "marisol.garcia@example.edu",
+            "application_fee": 50.0,
+            "fee_paid": false,
+            "application_deadline": "2026-07-01",
+            "recommendation_slots": [
+              {
+                "recommendation_id": "r1",
+                "status": "pending",
+                "is_practicing_administrator": false
+              },
+              {
+                "recommendation_id": "r2",
+                "status": "pending",
+                "is_practicing_administrator": false
+              }
+            ],
+            "tasks": [
+              {
+                "task_id": "t1",
+                "title": "Submit credential program application",
+                "due_date": "2026-07-01",
+                "status": "open"
+              },
+              {
+                "task_id": "t2",
+                "title": "Submit Letter of Intent",
+                "due_date": "2026-07-01",
+                "status": "open"
+              }
+            ],
+            "created_at": "2026-01-15T18:30:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "PROGRAM_NOT_FOUND",
+              "message": "Unknown program_id; valid values are csun_pasc and csula_pasc."
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_application",
+      "description": "Updates editable fields on an existing draft application: gpa_last_60_units, holds_clear_ca_credential, has_english_learner_authorization, writing_proficiency_met, applicant_first_name, applicant_last_name, and applicant_email. Precondition: the application exists and its status is draft. Effect: applies the supplied fields and returns the updated application. Refusals: APPLICATION_ALREADY_SUBMITTED once the application is submitted (the application is immutable), NOT_FOUND for an unknown id; state is unchanged on refusal.",
+      "parameters": [
+        {
+          "name": "application_id",
+          "type": "string",
+          "description": "UUID of the application to update.",
+          "default": null
+        },
+        {
+          "name": "fields",
+          "type": "dict",
+          "description": "Map of editable field names to new values.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "application_id": "a1f9c2e4-7b3d-4f6a-9c1e-2d5b8a0f4e77",
+            "program_id": "csun_pasc",
+            "term": "Fall 2026",
+            "status": "draft",
+            "applicant_first_name": "Marisol",
+            "applicant_last_name": "Garcia",
+            "applicant_email": "marisol.garcia@example.edu",
+            "application_fee": 50.0,
+            "fee_paid": false,
+            "application_deadline": "2026-07-01",
+            "gpa_last_60_units": 2.9,
+            "holds_clear_ca_credential": true,
+            "has_english_learner_authorization": false,
+            "writing_proficiency_met": false,
+            "created_at": "2026-01-15T18:30:00Z",
+            "updated_at": "2026-03-02T10:00:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "APPLICATION_ALREADY_SUBMITTED",
+              "message": "Your application cannot be changed after submission."
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "submit_application",
+      "description": "Submits the application. Preconditions: fee_paid is true; the current date is at or before Program.application_deadline_fall_2026; every Transcript on the application is verified; at least Program.recommendation_count RecommendationLetters are completed; and the PersonalStatement is submitted. Effect: sets status submitted and submitted_at now; afterward the application is immutable. Refusals: APPLICATION_FEE_REQUIRED, APPLICATION_DEADLINE_PASSED, APPLICATION_ALREADY_SUBMITTED, REQUIRED_DOCUMENTS_MISSING; state is unchanged on refusal.",
+      "parameters": [
+        {
+          "name": "application_id",
+          "type": "string",
+          "description": "UUID of the application to submit.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "application_id": "a1f9c2e4-7b3d-4f6a-9c1e-2d5b8a0f4e77",
+            "program_id": "csun_pasc",
+            "term": "Fall 2026",
+            "status": "submitted",
+            "application_fee": 50.0,
+            "fee_paid": true,
+            "application_deadline": "2026-07-01",
+            "submitted_at": "2026-06-20T09:15:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "REQUIRED_DOCUMENTS_MISSING",
+              "message": "All transcripts must be verified, the required recommendation letters must be completed, and the personal statement must be submitted."
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "pay_application_fee",
+      "description": "Marks the application fee as paid (fee_paid=true) and returns the application. Precondition: the application exists and is not submitted. Effect: sets fee_paid true. Refusals: APPLICATION_ALREADY_SUBMITTED when already submitted, NOT_FOUND for an unknown id; state is unchanged on refusal.",
+      "parameters": [
+        {
+          "name": "application_id",
+          "type": "string",
+          "description": "UUID of the application whose fee is paid.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "application_id": "a1f9c2e4-7b3d-4f6a-9c1e-2d5b8a0f4e77",
+            "program_id": "csun_pasc",
+            "status": "draft",
+            "application_fee": 50.0,
+            "fee_paid": true,
+            "application_deadline": "2026-07-01"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "APPLICATION_ALREADY_SUBMITTED",
+              "message": "Your application cannot be changed after submission."
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_application",
+      "description": "Returns the application with all child records: transcripts, recommendations, personal statement and drafts, calapa registrations, experience verifications, and tasks. Precondition: the application exists. Refusal: NOT_FOUND for an unknown id.",
+      "parameters": [
+        {
+          "name": "application_id",
+          "type": "string",
+          "description": "UUID of the application to fetch.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "application_id": "a1f9c2e4-7b3d-4f6a-9c1e-2d5b8a0f4e77",
+            "program_id": "csun_pasc",
+            "status": "draft",
+            "application_deadline": "2026-07-01",
+            "transcripts": [],
+            "recommendations": [
+              {
+                "recommendation_id": "r1",
+                "status": "pending",
+                "is_practicing_administrator": false
+              }
+            ],
+            "personal_statement": {
+              "status": "drafting",
+              "drafts": []
+            },
+            "calapa_registrations": [],
+            "experience_verifications": [],
+            "tasks": [
+              {
+                "task_id": "t1",
+                "title": "Submit credential program application",
+                "due_date": "2026-07-01",
+                "status": "open"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "NOT_FOUND",
+              "message": "Application not found."
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "add_transcript",
+      "description": "Adds a Transcript for the application in status not_submitted and returns it. Effect: creates the transcript; if is_foreign is true and evaluation_agency is empty, sets evaluation_status pending and adds an open 'Obtain CTC-approved evaluation' Task due at the program deadline. Refusal: NOT_FOUND for an unknown application; state is unchanged on refusal.",
+      "parameters": [
+        {
+          "name": "application_id",
+          "type": "string",
+          "description": "UUID of the owning application.",
+          "default": null
+        },
+        {
+          "name": "institution_name",
+          "type": "string",
+          "description": "Name of the institution attended.",
+          "default": null
+        },
+        {
+          "name": "city",
+          "type": "string",
+          "description": "City of the institution.",
+          "default": null
+        },
+        {
+          "name": "state",
+          "type": "string",
+          "description": "State of the institution.",
+          "default": null
+        },
+        {
+          "name": "degree",
+          "type": "string",
+          "description": "Degree earned, e.g., Bachelor of Arts.",
+          "default": null
+        },
+        {
+          "name": "major",
+          "type": "string",
+          "description": "Field of study.",
+          "default": null
+        },
+        {
+          "name": "degree_conferred",
+          "type": "string",
+          "description": "Date the degree was conferred (YYYY-MM-DD).",
+          "default": null
+        },
+        {
+          "name": "gpa",
+          "type": "float",
+          "description": "Institutional GPA on the 0-4.0 scale.",
+          "default": null
+        },
+        {
+          "name": "is_foreign",
+          "type": "boolean",
+          "description": "True for a foreign transcript requiring a CTC-approved evaluation.",
+          "default": false
+        },
+        {
+          "name": "evaluation_agency",
+          "type": "string",
+          "description": "CTC-approved evaluation agency, e.g., WES or ECE; required later for foreign transcripts.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "transcript_id": "tr-1",
+            "application_id": "a1f9c2e4-7b3d-4f6a-9c1e-2d5b8a0f4e77",
+            "institution_name": "California State University, Northridge",
+            "status": "not_submitted",
+            "is_foreign": false,
+            "evaluation_status": "not_required",
+            "evaluation_agency": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "NOT_FOUND",
+              "message": "Application not found."
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_transcript",
+      "description": "Updates editable fields of a transcript (institution, degree, major, gpa, evaluation_agency, notes, etc.) and returns it. Refusals: TRANSCRIPT_ALREADY_VERIFIED once the transcript is verified (verified transcripts are immutable), NOT_FOUND for an unknown id; state is unchanged on refusal.",
+      "parameters": [
+        {
+          "name": "transcript_id",
+          "type": "string",
+          "description": "UUID of the transcript to update.",
+          "default": null
+        },
+        {
+          "name": "fields",
+          "type": "dict",
+          "description": "Map of editable field names to new values.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "transcript_id": "tr-1",
+            "institution_name": "California State University, Northridge",
+            "gpa": 3.2,
+            "status": "not_submitted",
+            "is_foreign": false,
+            "evaluation_status": "not_required"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "TRANSCRIPT_ALREADY_VERIFIED",
+              "message": "Verified transcripts can no longer be edited."
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "mark_transcript_received",
+      "description": "Marks an official transcript as received: sets status received and official_received_at to the supplied timestamp. Refusals: TRANSCRIPT_ALREADY_RECEIVED if the transcript is already received, NOT_FOUND for an unknown id; state is unchanged on refusal.",
+      "parameters": [
+        {
+          "name": "transcript_id",
+          "type": "string",
+          "description": "UUID of the transcript.",
+          "default": null
+        },
+        {
+          "name": "official_received_at",
+          "type": "string",
+          "description": "Timestamp the official transcript arrived.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "transcript_id": "tr-1",
+            "status": "received",
+            "official_received_at": "2026-05-01T12:00:00Z",
+            "is_foreign": false,
+            "evaluation_status": "not_required"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "TRANSCRIPT_ALREADY_RECEIVED",
+              "message": "This transcript is already marked received."
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "mark_transcript_verified",
+      "description": "Verifies a received transcript: sets status verified and verified_at now. Preconditions: status is received; if the transcript is foreign, evaluation_status must be received. Refusals: TRANSCRIPT_NOT_RECEIVED, FOREIGN_TRANSCRIPT_EVALUATION_REQUIRED, NOT_FOUND; state is unchanged on refusal.",
+      "parameters": [
+        {
+          "name": "transcript_id",
+          "type": "string",
+          "description": "UUID of the transcript.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "transcript_id": "tr-1",
+            "status": "verified",
+            "verified_at": "2026-05-05T09:00:00Z",
+            "is_foreign": false,
+            "evaluation_status": "not_required"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "FOREIGN_TRANSCRIPT_EVALUATION_REQUIRED",
+              "message": "Foreign transcripts must have a detailed evaluation from a CTC-approved agency (e.g., WES, ECE) before verification."
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_recommender",
+      "description": "Updates recommender details (name, email, title, is_practicing_administrator, relationship) on an existing recommendation and returns it. Refusals: RECOMMENDATION_ALREADY_COMPLETED once the letter is completed (completed letters cannot be edited), RECOMMENDER_IS_FAMILY if the relationship indicates a family member or friend, NOT_FOUND for an unknown id; state is unchanged on refusal.",
+      "parameters": [
+        {
+          "name": "recommendation_id",
+          "type": "string",
+          "description": "UUID of the recommendation.",
+          "default": null
+        },
+        {
+          "name": "recommender_name",
+          "type": "string",
+          "description": "Full name of the recommender.",
+          "default": null
+        },
+        {
+          "name": "recommender_email",
+          "type": "string",
+          "description": "Email receiving the secure request.",
+          "default": null
+        },
+        {
+          "name": "recommender_title",
+          "type": "string",
+          "description": "Job title, e.g., Principal.",
+          "default": null
+        },
+        {
+          "name": "is_practicing_administrator",
+          "type": "boolean",
+          "description": "True when the recommender is a practicing school administrator.",
+          "default": null
+        },
+        {
+          "name": "relationship",
+          "type": "string",
+          "description": "Relationship to the applicant; cannot be family or friend.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "recommendation_id": "r1",
+            "recommender_name": "Dr. Elena Ruiz",
+            "recommender_email": "eruiz@example.org",
+            "recommender_title": "Principal",
+            "is_practicing_administrator": true,
+            "relationship": "Supervisor",
+            "status": "pending"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "RECOMMENDER_IS_FAMILY",
+              "message": "Recommendations from family members and friends are not acceptable."
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "send_recommendation_request",
+      "description": "Sends the secure email request to the recommender: sets status requested and requested_at now. Precondition for csun_pasc applications: the application is submitted and fee_paid is true; there is no such gate for csula_pasc applications. Refusals: RECOMMENDATION_REQUEST_REQUIRES_SUBMISSION when the csun_pasc application is not submitted or fee is unpaid, RECOMMENDATION_ALREADY_REQUESTED when the status is no longer pending, NOT_FOUND for an unknown id; state is unchanged on refusal.",
+      "parameters": [
+        {
+          "name": "recommendation_id",
+          "type": "string",
+          "description": "UUID of the recommendation.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "recommendation_id": "r1",
+            "status": "requested",
+            "requested_at": "2026-06-21T08:00:00Z",
+            "is_practicing_administrator": true
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "RECOMMENDATION_REQUEST_REQUIRES_SUBMISSION",
+              "message": "Recommendation requests are sent only after the credential application is submitted and the application fee is paid."
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_recommendation_status",
+      "description": "Advances a recommendation letter status: sets accepted from requested, or completed from accepted, and records the corresponding timestamp. Refusals: INVALID_STATUS_TRANSITION when skipping accepted or moving back from completed, NOT_FOUND for an unknown id; state is unchanged on refusal.",
+      "parameters": [
+        {
+          "name": "recommendation_id",
+          "type": "string",
+          "description": "UUID of the recommendation.",
+          "default": null
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Target status: accepted or completed.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "recommendation_id": "r1",
+            "status": "accepted",
+            "accepted_at": "2026-06-25T14:00:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INVALID_STATUS_TRANSITION",
+              "message": "Recommendation status must advance pending -> requested -> accepted -> completed."
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_recommendation",
+      "description": "Records the completed letter: sets status completed, completed_at now, and letter_file_url to the supplied URL. Refusals: RECOMMENDATION_ALREADY_COMPLETED if the letter is already completed, NOT_FOUND for an unknown id; state is unchanged on refusal.",
+      "parameters": [
+        {
+          "name": "recommendation_id",
+          "type": "string",
+          "description": "UUID of the recommendation.",
+          "default": null
+        },
+        {
+          "name": "letter_file_url",
+          "type": "string",
+          "description": "URL of the uploaded letter.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "recommendation_id": "r1",
+            "status": "completed",
+            "completed_at": "2026-06-28T18:00:00Z",
+            "letter_file_url": "https://files.example.edu/letters/r1.pdf"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "RECOMMENDATION_ALREADY_COMPLETED",
+              "message": "Once completed, the recommendation can no longer be edited."
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_personal_statement_draft",
+      "description": "Creates the next version of a personal statement draft, marks it current, demotes the previously current draft, and computes word_count. Refusals: PERSONAL_STATEMENT_ALREADY_SUBMITTED once the statement is submitted, NOT_FOUND for an unknown statement id; state is unchanged on refusal.",
+      "parameters": [
+        {
+          "name": "personal_statement_id",
+          "type": "string",
+          "description": "UUID of the personal statement.",
+          "default": null
+        },
+        {
+          "name": "content",
+          "type": "string",
+          "description": "Full text of the new draft.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draft_id": "d3",
+            "personal_statement_id": "ps-1",
+            "version": 3,
+            "content": "I aspire to lead...",
+            "word_count": 842,
+            "is_current": true,
+            "submitted": false
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "PERSONAL_STATEMENT_ALREADY_SUBMITTED",
+              "message": "A submitted personal statement is locked and cannot create new drafts."
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_personal_statement_draft",
+      "description": "Updates the content of the current draft and recomputes its word_count. Refusals: DRAFT_NOT_CURRENT if the draft is not the current draft, PERSONAL_STATEMENT_ALREADY_SUBMITTED once the statement is submitted, NOT_FOUND for an unknown draft; state is unchanged on refusal.",
+      "parameters": [
+        {
+          "name": "draft_id",
+          "type": "string",
+          "description": "UUID of the draft to edit.",
+          "default": null
+        },
+        {
+          "name": "content",
+          "type": "string",
+          "description": "New full text of the draft.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draft_id": "d3",
+            "version": 3,
+            "content": "I aspire to lead...",
+            "word_count": 855,
+            "is_current": true,
+            "submitted": false
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "DRAFT_NOT_CURRENT",
+              "message": "Only the current draft is editable."
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "submit_personal_statement",
+      "description": "Submits the personal statement: sets status submitted, submitted_at now, marks the current draft as submitted, and locks the content. Refusals: PERSONAL_STATEMENT_ALREADY_SUBMITTED if already submitted, NO_DRAFT if no current draft exists, NOT_FOUND for an unknown statement id; state is unchanged on refusal.",
+      "parameters": [
+        {
+          "name": "personal_statement_id",
+          "type": "string",
+          "description": "UUID of the personal statement.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "personal_statement_id": "ps-1",
+            "status": "submitted",
+            "submitted_at": "2026-06-10T11:00:00Z",
+            "current_draft_id": "d3"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "NO_DRAFT",
+              "message": "Create a current draft before submitting the personal statement."
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "register_calapa_cycle",
+      "description": "Registers one CalAPA leadership cycle for the application. Effect: creates a registration with status registered, registration_date now, a generated confirmation_code, materials_version V09, cycle-specific fee/rubrics/passing_cut_score/cycle_name, and the supplied submission_deadline and reporting_date. Refusals: CYCLE_ALREADY_REGISTERED if the application already has an active registration for the same cycle, CYCLE_DEADLINE_PASSED if the supplied submission deadline is in the past, NOT_FOUND for an unknown application; state is unchanged on refusal.",
+      "parameters": [
+        {
+          "name": "application_id",
+          "type": "string",
+          "description": "UUID of the owning application.",
+          "default": null
+        },
+        {
+          "name": "cycle",
+          "type": "integer",
+          "description": "CalAPA leadership cycle: 1, 2, or 3.",
+          "default": null
+        },
+        {
+          "name": "submission_deadline",
+          "type": "string",
+          "description": "Date by which the cycle must be submitted (YYYY-MM-DD), taken from the official dates table.",
+          "default": null
+        },
+        {
+          "name": "reporting_date",
+          "type": "string",
+          "description": "Date scores publish (YYYY-MM-DD), taken from the official dates table.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "registration_id": "c5d8e1f2-9a3b-4c7d-8e2f-6a1b9c3d5e77",
+            "application_id": "a1f9c2e4-7b3d-4f6a-9c1e-2d5b8a0f4e77",
+            "cycle": 2,
+            "cycle_name": "Facilitating Communities of Practice",
+            "status": "registered",
+            "fee": 150.0,
+            "fee_paid": false,
+            "materials_version": "V09",
+            "rubrics": 7,
+            "passing_cut_score": 14,
+            "submission_deadline": "2026-11-19",
+            "reporting_date": "2026-12-10",
+            "confirmation_code": "CALAPA-2-88412",
+            "registration_date": "2026-10-02T14:00:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "CYCLE_ALREADY_REGISTERED",
+              "message": "An active registration already exists for this CalAPA cycle."
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "mark_calapa_submitted",
+      "description": "Marks a registered cycle submission complete: sets status submitted and submitted_at now. Refusals: NOT_REGISTERED unless status is registered, CYCLE_DEADLINE_PASSED if the current date is after the registration's submission_deadline, NOT_FOUND for an unknown registration; state is unchanged on refusal.",
+      "parameters": [
+        {
+          "name": "registration_id",
+          "type": "string",
+          "description": "UUID of the registration.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "registration_id": "c5d8e1f2-9a3b-4c7d-8e2f-6a1b9c3d5e77",
+            "cycle": 2,
+            "status": "submitted",
+            "submitted_at": "2026-11-18T23:00:00Z",
+            "submission_deadline": "2026-11-19"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "CYCLE_DEADLINE_PASSED",
+              "message": "The submission deadline for this CalAPA cycle has passed."
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_calapa_score",
+      "description": "Records the CalAPA score: sets score and score_received_at now; sets status passed when score is at least the cycle's passing_cut_score (15/14/14), otherwise not_passed; the condition_codes status is supported for unscorable submissions. Refusals: NOT_SUBMITTED unless status is submitted, SCORE_ALREADY_RECORDED if a score is already set, NOT_FOUND for an unknown registration; state is unchanged on refusal.",
+      "parameters": [
+        {
+          "name": "registration_id",
+          "type": "string",
+          "description": "UUID of the registration.",
+          "default": null
+        },
+        {
+          "name": "score",
+          "type": "integer",
+          "description": "Cycle score on the 0-28 scale.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "registration_id": "c5d8e1f2-9a3b-4c7d-8e2f-6a1b9c3d5e77",
+            "cycle": 2,
+            "status": "passed",
+            "score": 18,
+            "passing_cut_score": 14,
+            "rubrics": 7,
+            "score_received_at": "2026-12-10T22:00:00-08:00",
+            "result_note": "Scores are available at 10 p.m. Pacific time on the results reporting dates"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "NOT_SUBMITTED",
+              "message": "A cycle must be submitted before a score can be recorded."
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "schedule_calapa_retake",
+      "description": "Creates a retake registration for a previously scored cycle: new registration with status registered, retake_of set to the original registration id, fee due again (fee_paid false), and materials_version V09. Precondition: the original registration has a recorded score and its status is not passed. Refusals: RETAKE_BEFORE_SCORE_RECEIVED if the original registration has no recorded score, SCORE_ALREADY_PASSED if the original passed, NOT_FOUND for an unknown registration; state is unchanged on refusal.",
+      "parameters": [
+        {
+          "name": "registration_id",
+          "type": "string",
+          "description": "UUID of the original registration being retaken.",
+          "default": null
+        },
+        {
+          "name": "new_submission_deadline",
+          "type": "string",
+          "description": "Submission deadline for the retake (YYYY-MM-DD), taken from the official dates table.",
+          "default": null
+        },
+        {
+          "name": "new_reporting_date",
+          "type": "string",
+          "description": "Reporting date for the retake (YYYY-MM-DD), taken from the official dates table.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "registration_id": "c5d8e1f2-9a3b-4c7d-8e2f-6a1b9c3d5f88",
+            "application_id": "a1f9c2e4-7b3d-4f6a-9c1e-2d5b8a0f4e77",
+            "cycle": 2,
+            "cycle_name": "Facilitating Communities of Practice",
+            "status": "registered",
+            "fee": 150.0,
+            "fee_paid": false,
+            "materials_version": "V09",
+            "rubrics": 7,
+            "passing_cut_score": 14,
+            "retake_of": "c5d8e1f2-9a3b-4c7d-8e2f-6a1b9c3d5e77",
+            "submission_deadline": "2027-02-18",
+            "reporting_date": "2027-03-11"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "RETAKE_BEFORE_SCORE_RECEIVED",
+              "message": "Candidates must wait to receive scores from the earlier submission before registering to retake a cycle."
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "add_experience_verification",
+      "description": "Adds an ExperienceVerification for the application in status pending and returns it. Refusal: NOT_FOUND for an unknown application; state is unchanged on refusal.",
+      "parameters": [
+        {
+          "name": "application_id",
+          "type": "string",
+          "description": "UUID of the owning application.",
+          "default": null
+        },
+        {
+          "name": "employer_name",
+          "type": "string",
+          "description": "School district or employing agency.",
+          "default": null
+        },
+        {
+          "name": "employer_contact",
+          "type": "string",
+          "description": "Contact at the employer.",
+          "default": null
+        },
+        {
+          "name": "years_full_time",
+          "type": "float",
+          "description": "Full-time K-12 teaching/service years, greater than 0.",
+          "default": null
+        },
+        {
+          "name": "form_type",
+          "type": "string",
+          "description": "ctc_verification_form or district_letterhead_form.",
+          "default": "ctc_verification_form"
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "verification_id": "ev-1",
+            "application_id": "a1f9c2e4-7b3d-4f6a-9c1e-2d5b8a0f4e77",
+            "employer_name": "Los Angeles Unified School District",
+            "years_full_time": 4.0,
+            "form_type": "ctc_verification_form",
+            "status": "pending"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "NOT_FOUND",
+              "message": "Application not found."
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "verify_experience",
+      "description": "Verifies an experience verification from a pending or submitted state: sets status verified, verified_at now, and signed_by to the supplied signer. Refusals: EXPERIENCE_YEARS_BELOW_MINIMUM when years_full_time is below the program minimum (4), EXPERIENCE_NOT_SUBMITTED when the record is not in a verifiable state, NOT_FOUND for an unknown id; state is unchanged on refusal.",
+      "parameters": [
+        {
+          "name": "verification_id",
+          "type": "string",
+          "description": "UUID of the experience verification.",
+          "default": null
+        },
+        {
+          "name": "signed_by",
+          "type": "string",
+          "description": "District HR signer, e.g., Director of Human Resources.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "verification_id": "ev-1",
+            "employer_name": "Los Angeles Unified School District",
+            "years_full_time": 4.0,
+            "status": "verified",
+            "signed_by": "Director of Human Resources",
+            "verified_at": "2026-06-01T10:00:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "EXPERIENCE_YEARS_BELOW_MINIMUM",
+              "message": "A minimum of four years full-time K-12 teaching or service experience is required."
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "add_task",
+      "description": "Adds a custom Task to the application in status open and returns it. Refusal: NOT_FOUND for an unknown application; state is unchanged on refusal.",
+      "parameters": [
+        {
+          "name": "application_id",
+          "type": "string",
+          "description": "UUID of the owning application.",
+          "default": null
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "description": "Short deadline reminder.",
+          "default": null
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "Optional detail.",
+          "default": null
+        },
+        {
+          "name": "category",
+          "type": "string",
+          "description": "One of application, transcripts, recommendations, statement, calapa, or experience.",
+          "default": null
+        },
+        {
+          "name": "due_date",
+          "type": "string",
+          "description": "Date the task is due (YYYY-MM-DD).",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "task_id": "t9",
+            "application_id": "a1f9c2e4-7b3d-4f6a-9c1e-2d5b8a0f4e77",
+            "title": "Bring transcripts to info session",
+            "category": "transcripts",
+            "due_date": "2026-02-24",
+            "status": "open"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "NOT_FOUND",
+              "message": "Application not found."
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "complete_task",
+      "description": "Marks a Task completed: sets status completed and completed_at now, and returns the task. Refusal: NOT_FOUND for an unknown task id; state is unchanged on refusal.",
+      "parameters": [
+        {
+          "name": "task_id",
+          "type": "string",
+          "description": "UUID of the task.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "task_id": "t9",
+            "title": "Bring transcripts to info session",
+            "category": "transcripts",
+            "due_date": "2026-02-24",
+            "status": "completed",
+            "completed_at": "2026-02-24T17:00:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "NOT_FOUND",
+              "message": "Task not found."
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_readiness_dashboard",
+      "description": "Computes the readiness dashboard for the application: days_to_deadline from the program deadline, per-section completeness, ready_to_submit using the same conditions as submit_application, and warnings. Refusal: NOT_FOUND for an unknown application.",
+      "parameters": [
+        {
+          "name": "application_id",
+          "type": "string",
+          "description": "UUID of the application.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "application_id": "a1f9c2e4-7b3d-4f6a-9c1e-2d5b8a0f4e77",
+            "program_id": "csun_pasc",
+            "application_deadline": "2026-07-01",
+            "days_to_deadline": 167,
+            "ready_to_submit": false,
+            "sections": {
+              "application": {
+                "complete": false,
+                "detail": "Application fee not paid ($50.00 + $1.38 service fee)"
+              },
+              "transcripts": {
+                "complete": false,
+                "complete_count": 1,
+                "total": 2,
+                "detail": "CSUN received; UCLA pending; foreign transcript (ITESM) awaiting CTC-approved evaluation"
+              },
+              "recommendations": {
+                "complete": false,
+                "completed_count": 1,
+                "required": 2,
+                "detail": "Principal letter completed; assistant superintendent request not yet sent (submit + pay fee first)"
+              },
+              "statement": {
+                "complete": false,
+                "current_version": 3,
+                "word_count": 842,
+                "detail": "Letter of Intent in draft; submit before July 1, 2026"
+              },
+              "experience": {
+                "complete": true,
+                "detail": "4.0 years verified by district HR on CTC Verification of Experience Form"
+              },
+              "calapa": {
+                "complete": false,
+                "detail": "Cycle 3 registered (submission deadline 2026-08-27); Cycles 1-2 not registered"
+              }
+            },
+            "warnings": [
+              "GPA 2.7 is below the 2.8 program minimum",
+              "Hold valid clear credential: yes; English Learner Authorization: no"
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "NOT_FOUND",
+              "message": "Application not found."
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

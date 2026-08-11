@@ -1,0 +1,1653 @@
+{
+  "name": "SmartHomeShoppingSetup",
+  "description": "A single environment reproducing the real-world journey of shopping for a smart display on Amazon.com (search, compare, read accessibility-focused reviews, cart, Prime checkout, order tracking), then unboxing the delivered Echo Show 8, connecting it to Wi-Fi, linking it to an Alexa account, and configuring its accessibility settings. One shared customer/order/device identity ties the two phases together: only a delivered Echo Show 8 can be unboxed, and only a registered device can hold accessibility settings. Orders advance through shipment statuses over simulated time (observable via get_order) so the device can eventually reach Delivered and be unboxed.",
+  "domain": "general",
+  "entities": [
+    {
+      "name": "Customer",
+      "fields": [
+        {
+          "name": "customer_id",
+          "type": "string",
+          "description": "Unique Amazon account ID, e.g. A1B2C3D4E5F6G7; the identity that owns the cart, orders, addresses, payment methods, and devices."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Display name of the account holder, e.g. Ching."
+        },
+        {
+          "name": "email",
+          "type": "string",
+          "description": "Sign-in identity for the Amazon account; also used during device account sign-in."
+        },
+        {
+          "name": "is_prime",
+          "type": "boolean",
+          "description": "Prime membership status (default true); gates Prime-only delivery options at checkout."
+        },
+        {
+          "name": "addresses",
+          "type": "list",
+          "description": "Shipping addresses with at least one default; fields include name, line1, city, state, postal_code. The postal code (e.g. 98101/98121) drives which delivery options are eligible."
+        },
+        {
+          "name": "payment_methods",
+          "type": "list",
+          "description": "Payment methods with at least one default; displayed masked, e.g. 'Visa ••• 4242'."
+        },
+        {
+          "name": "known_wifi_networks",
+          "type": "list",
+          "description": "Wi-Fi networks previously saved in the Alexa app; used by Frustration-Free Setup to pre-fill account and Wi-Fi during device setup."
+        },
+        {
+          "name": "devices",
+          "type": "list",
+          "description": "Registered Echo devices owned by the account; populated when a delivered order is unboxed (see Device)."
+        }
+      ]
+    },
+    {
+      "name": "Product",
+      "fields": [
+        {
+          "name": "asin",
+          "type": "string",
+          "description": "Unique Amazon Standard Identification Number, 10-char alphanumeric, e.g. B0BLRZTX7Q for the hero Echo Show 8."
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "description": "Full product title, e.g. 'Echo Show 8 | 3rd generation (2023 release), HD smart touchscreen with spatial audio, smart home hub and Alexa, Charcoal'."
+        },
+        {
+          "name": "brand",
+          "type": "string",
+          "description": "Brand from ItemInfo.ByLineInfo, e.g. Amazon."
+        },
+        {
+          "name": "price",
+          "type": "float",
+          "description": "Current buy-box price in USD, greater than 0, e.g. 149.99."
+        },
+        {
+          "name": "list_price",
+          "type": "float",
+          "description": "Strike-through list price in USD, always at least price."
+        },
+        {
+          "name": "rating",
+          "type": "float",
+          "description": "Star rating between 1.0 and 5.0, e.g. 4.3 for Echo Show 8; may be absent for products without ratings."
+        },
+        {
+          "name": "review_count",
+          "type": "integer",
+          "description": "Number of customer reviews, >= 0, e.g. 404."
+        },
+        {
+          "name": "is_prime_eligible",
+          "type": "boolean",
+          "description": "Whether the offer is Prime eligible (Offers.Listings.DeliveryInfo.IsPrimeEligible); true for the catalogue."
+        },
+        {
+          "name": "is_amazon_fulfilled",
+          "type": "boolean",
+          "description": "Whether the offer is fulfilled by Amazon; true for the catalogue."
+        },
+        {
+          "name": "is_free_shipping_eligible",
+          "type": "boolean",
+          "description": "Whether the offer qualifies for free shipping; true for the catalogue."
+        },
+        {
+          "name": "availability",
+          "type": "string",
+          "description": "in_stock or currently_unavailable; only in_stock products can be added to the cart. Page text for unavailable: 'Currently unavailable. We don't know when or if this item will be back in stock.'"
+        },
+        {
+          "name": "features",
+          "type": "list",
+          "description": "Product bullet points, e.g. 'MEET ALEXA: ...', 'BETTER INSIDE AND OUT: ...'."
+        },
+        {
+          "name": "specs",
+          "type": "dict",
+          "description": "Key specs: display_size, resolution, camera_mp, audio, processor, hub_support[], connectivity[], dimensions, weight, power_adapter_watts."
+        },
+        {
+          "name": "colors",
+          "type": "list",
+          "description": "Color variations, e.g. ['Charcoal', 'Glacier White']."
+        },
+        {
+          "name": "browse_node",
+          "type": "integer",
+          "description": "Amazon browse node, e.g. 2102313011 for Amazon Devices."
+        },
+        {
+          "name": "detail_page_url",
+          "type": "string",
+          "description": "Detail page URL, e.g. https://www.amazon.com/dp/B0BLRZTX7Q."
+        }
+      ]
+    },
+    {
+      "name": "Review",
+      "fields": [
+        {
+          "name": "review_id",
+          "type": "string",
+          "description": "Unique identifier for the review."
+        },
+        {
+          "name": "product_asin",
+          "type": "string",
+          "description": "ASIN of the reviewed product (foreign key to Product)."
+        },
+        {
+          "name": "source",
+          "type": "string",
+          "description": "Publication or author site: PCMag, The Verge, TechRadar, Tom's Guide, Reviewed.com, Life of a Blind Girl, RNIB, AFB AccessWorld, The Blind Life."
+        },
+        {
+          "name": "source_type",
+          "type": "string",
+          "description": "professional, accessibility_org, blogger, or video."
+        },
+        {
+          "name": "author",
+          "type": "string",
+          "description": "Review author, e.g. Will Greenwald (PCMag), Holly (Life of a Blind Girl)."
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "description": "Review title."
+        },
+        {
+          "name": "url",
+          "type": "string",
+          "description": "Canonical review URL."
+        },
+        {
+          "name": "rating",
+          "type": "float",
+          "description": "Score 0-5; 0 means no score given (e.g. PCMag gives Echo Show 8 a 4.5)."
+        },
+        {
+          "name": "verdict",
+          "type": "string",
+          "description": "Bottom-line excerpt, e.g. PCMag: 'remains the best Alexa smart display for most homes'."
+        },
+        {
+          "name": "accessibility_highlights",
+          "type": "list",
+          "description": "Accessibility features called out, e.g. ['VoiceView screen reader', 'Screen Magnifier', 'Captions', 'Call Captioning']."
+        },
+        {
+          "name": "excerpt",
+          "type": "string",
+          "description": "One to three sentence quoted excerpt."
+        },
+        {
+          "name": "published_at",
+          "type": "string",
+          "description": "Publication date (ISO date string)."
+        }
+      ]
+    },
+    {
+      "name": "Cart",
+      "fields": [
+        {
+          "name": "cart_id",
+          "type": "string",
+          "description": "Unique identifier for the customer's cart."
+        },
+        {
+          "name": "customer_id",
+          "type": "string",
+          "description": "Owner of the cart (foreign key to Customer)."
+        },
+        {
+          "name": "items",
+          "type": "list",
+          "description": "CartItem lines; adding an ASIN merges into its existing line by increasing quantity. Empty until add_to_cart is called."
+        },
+        {
+          "name": "subtotal",
+          "type": "float",
+          "description": "Computed sum of line_total over items; recomputed after every cart mutation."
+        }
+      ]
+    },
+    {
+      "name": "CartItem",
+      "fields": [
+        {
+          "name": "cart_item_id",
+          "type": "string",
+          "description": "Unique identifier for the cart line."
+        },
+        {
+          "name": "asin",
+          "type": "string",
+          "description": "Product ASIN on the line."
+        },
+        {
+          "name": "quantity",
+          "type": "integer",
+          "description": "Units on the line, between 1 and the product's max_order_qty; setting 0 removes the line."
+        },
+        {
+          "name": "unit_price",
+          "type": "float",
+          "description": "Buy-box price of the product in USD at the time it is added."
+        },
+        {
+          "name": "line_total",
+          "type": "float",
+          "description": "Computed unit_price * quantity."
+        },
+        {
+          "name": "is_prime_eligible",
+          "type": "boolean",
+          "description": "Prime eligibility copied from the product's offer."
+        }
+      ]
+    },
+    {
+      "name": "DeliveryOption",
+      "fields": [
+        {
+          "name": "delivery_option_id",
+          "type": "string",
+          "description": "Short id, e.g. SD, ND, TD, AD, ST."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Display name: Prime Same-Day, Prime Next-Day, Prime Two-Day, Amazon Day, or Standard."
+        },
+        {
+          "name": "speed",
+          "type": "string",
+          "description": "same_day, next_day, two_day, amazon_day, or standard."
+        },
+        {
+          "name": "price",
+          "type": "float",
+          "description": "Shipping cost in USD; 0 for Prime options (free Same-Day over $25, free Next-Day/Two-Day/Amazon Day for Prime, free Standard over $35), $2.99 for same-day under $25, fee for non-Prime Standard under $35."
+        },
+        {
+          "name": "delivery_date",
+          "type": "string",
+          "description": "Delivery promise date, e.g. 'Today, May 1', 'Tomorrow, May 2', 'Thu, May 4'."
+        },
+        {
+          "name": "fastest_delivery_text",
+          "type": "string",
+          "description": "Fastest-promise text, e.g. 'Or fastest delivery Tomorrow, May 1'."
+        },
+        {
+          "name": "requires_prime",
+          "type": "boolean",
+          "description": "True for Same-Day, Next-Day, Two-Day, and Amazon Day; false for Standard."
+        },
+        {
+          "name": "cutoff_time",
+          "type": "string",
+          "description": "Same-day cutoff time; orders placed after the cutoff fall to the next available speed or a $2.99 fee."
+        },
+        {
+          "name": "min_order_value",
+          "type": "float",
+          "description": "Minimum cart subtotal for free delivery, e.g. 25.0 for Same-Day, 35.0 for Standard."
+        },
+        {
+          "name": "eligible",
+          "type": "boolean",
+          "description": "Computed per request from cart total, address/ZIP, Prime membership, and current time vs cutoff."
+        }
+      ]
+    },
+    {
+      "name": "Order",
+      "fields": [
+        {
+          "name": "order_id",
+          "type": "string",
+          "description": "Unique order number matching pattern 111-1111111-1111111, e.g. 112-3456789-0123456."
+        },
+        {
+          "name": "customer_id",
+          "type": "string",
+          "description": "Customer who placed the order (foreign key to Customer)."
+        },
+        {
+          "name": "items",
+          "type": "list",
+          "description": "OrderItem snapshot at checkout: asin, title, quantity, unit_price, line_total; stays fixed afterward."
+        },
+        {
+          "name": "delivery_option",
+          "type": "dict",
+          "description": "Chosen delivery option snapshot, e.g. {name: 'Prime Same-Day', delivery_date: '2026-05-01'}."
+        },
+        {
+          "name": "shipping_address",
+          "type": "dict",
+          "description": "Shipping address snapshot with name, line1, city, state, postal_code."
+        },
+        {
+          "name": "payment_method",
+          "type": "string",
+          "description": "Masked payment method used, e.g. 'Visa ••• 4242'."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Lifecycle: pending -> not_yet_shipped -> preparing_for_shipment -> shipped -> out_for_delivery -> delivered; also cancelled (only while pending/not_yet_shipped) and undeliverable (returned to Amazon). Advances over simulated time; delivered can occur on/after estimated_delivery_date."
+        },
+        {
+          "name": "subtotal",
+          "type": "float",
+          "description": "Sum of line totals in USD."
+        },
+        {
+          "name": "shipping",
+          "type": "float",
+          "description": "Shipping cost in USD from the chosen delivery option."
+        },
+        {
+          "name": "tax",
+          "type": "float",
+          "description": "Sales tax in USD computed at checkout; for a $149.99 order shipped to Seattle this is 13.12."
+        },
+        {
+          "name": "total",
+          "type": "float",
+          "description": "Computed subtotal + shipping + tax; for the hero order this is 163.11."
+        },
+        {
+          "name": "placed_at",
+          "type": "string",
+          "description": "ISO datetime the order was placed, e.g. 2026-05-01T09:41:00Z."
+        },
+        {
+          "name": "estimated_delivery_date",
+          "type": "string",
+          "description": "Delivery estimate from the chosen delivery option, e.g. 2026-05-01 for Same-Day."
+        },
+        {
+          "name": "shipments",
+          "type": "list",
+          "description": "Shipments with shipment_id, carrier (Amazon Logistics, UPS, USPS), tracking_number, shipped_at, delivered_at."
+        },
+        {
+          "name": "status_history",
+          "type": "list",
+          "description": "Timestamped status events: {status, at, tracking_number?, carrier?} appended as the order advances."
+        }
+      ]
+    },
+    {
+      "name": "Device",
+      "fields": [
+        {
+          "name": "device_id",
+          "type": "string",
+          "description": "Unique Echo serial-format id, e.g. G0908A0XXXXXXXXXX; created when a delivered order is unboxed."
+        },
+        {
+          "name": "product_asin",
+          "type": "string",
+          "description": "ASIN of the ordered model, B0BLRZTX7Q for Echo Show 8 3rd Gen."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Device name chosen during setup, e.g. 'Kitchen Show'; assigned by complete_setup."
+        },
+        {
+          "name": "room",
+          "type": "string",
+          "description": "Room chosen during setup, e.g. Kitchen; assigned by complete_setup."
+        },
+        {
+          "name": "serial_number",
+          "type": "string",
+          "description": "Serial printed on the box/device; matches the shipped unit."
+        },
+        {
+          "name": "software_version",
+          "type": "string",
+          "description": "Firmware version, updated during the software-update onboarding step; empty/new until then."
+        },
+        {
+          "name": "wifi_network",
+          "type": "dict",
+          "description": "Connected WiFiNetwork dict; null until a successful connect_wifi."
+        },
+        {
+          "name": "online",
+          "type": "boolean",
+          "description": "False until the device is connected to Wi-Fi and completes setup; true once setup_status is ready."
+        },
+        {
+          "name": "setup_status",
+          "type": "string",
+          "description": "Lifecycle: new_in_box -> unpacked -> powered_on -> wifi_connected -> account_linked -> ready; accessibility settings only become available at ready."
+        },
+        {
+          "name": "accessibility",
+          "type": "dict",
+          "description": "AccessibilitySettings object, defaults all-off; created by complete_setup and mutated by set_accessibility_setting."
+        },
+        {
+          "name": "registered_account",
+          "type": "string",
+          "description": "customer_id of the linked Amazon account, set when the order is unboxed."
+        }
+      ]
+    },
+    {
+      "name": "WiFiNetwork",
+      "fields": [
+        {
+          "name": "ssid",
+          "type": "string",
+          "description": "Network name, e.g. HomeNetwork-5G, XFINITY-7A3K."
+        },
+        {
+          "name": "band",
+          "type": "string",
+          "description": "2.4GHz or 5GHz; Echo devices support 802.11a/b/g/n on either."
+        },
+        {
+          "name": "security",
+          "type": "string",
+          "description": "WPA2, WPA3, WPA2/WPA3, or Open; ad-hoc/peer-to-peer networks are not joinable."
+        },
+        {
+          "name": "signal_strength",
+          "type": "integer",
+          "description": "RSSI-scaled signal 0-100, e.g. 92 for HomeNetwork-5G, 23 for CoffeeShop_Guest."
+        },
+        {
+          "name": "is_known",
+          "type": "boolean",
+          "description": "True if the Alexa app has this network saved (Frustration-Free Setup pre-fill); false otherwise."
+        }
+      ]
+    },
+    {
+      "name": "SetupSession",
+      "fields": [
+        {
+          "name": "setup_id",
+          "type": "string",
+          "description": "Unique identifier of the on-device onboarding session."
+        },
+        {
+          "name": "device_id",
+          "type": "string",
+          "description": "Device being set up (foreign key to Device)."
+        },
+        {
+          "name": "current_step",
+          "type": "string",
+          "description": "Ordered onboarding steps: welcome -> plug_in -> select_language -> connect_wifi -> wifi_entered -> sign_in_account -> verify_otp (if required) -> agree_terms -> time_zone -> confirm_address -> name_device -> select_room -> software_update -> ready."
+        },
+        {
+          "name": "language",
+          "type": "string",
+          "description": "Selected language, default 'English (United States)'."
+        },
+        {
+          "name": "wifi_password_attempts",
+          "type": "integer",
+          "description": "Wrong-password retry counter, 0-3; after 3 failures the device drops back to the network-selection step."
+        },
+        {
+          "name": "otp_required",
+          "type": "boolean",
+          "description": "True when the account requires a two-factor code, sent to the registered mobile phone."
+        },
+        {
+          "name": "completed_at",
+          "type": "string",
+          "description": "ISO datetime when the home screen appears ('This device is ready'); null until complete_setup finishes."
+        }
+      ]
+    },
+    {
+      "name": "AccessibilitySettings",
+      "fields": [
+        {
+          "name": "voiceview",
+          "type": "boolean",
+          "description": "VoiceView screen reader reads items on screen aloud; mutually exclusive with screen_magnifier (enabling one disables the other). Default false."
+        },
+        {
+          "name": "screen_magnifier",
+          "type": "boolean",
+          "description": "Screen Magnifier enlarges on-screen content; triple-tap to zoom, two-finger drag, pinch zoom; the real mechanism for large text. Mutually exclusive with voiceview. Default false."
+        },
+        {
+          "name": "color_inversion",
+          "type": "boolean",
+          "description": "Color Inversion exchanges color values. Default false."
+        },
+        {
+          "name": "color_correction",
+          "type": "string",
+          "description": "off, deuteranomaly, protanomaly, or tritanomaly; modifies the screen to assist color blindness. Default off."
+        },
+        {
+          "name": "closed_captioning",
+          "type": "boolean",
+          "description": "Converts video audio into text; takes precedence over Alexa Captions during video when both are on. Default false."
+        },
+        {
+          "name": "alexa_captions",
+          "type": "boolean",
+          "description": "Displays captions for Alexa's spoken responses. Default false."
+        },
+        {
+          "name": "call_captioning",
+          "type": "boolean",
+          "description": "Shows real-time captions for Alexa calls. Default false."
+        },
+        {
+          "name": "real_time_text",
+          "type": "boolean",
+          "description": "Creates a live chat feed during an Alexa call or Drop In. Default false."
+        },
+        {
+          "name": "caption_preferences",
+          "type": "dict",
+          "description": "Caption styling: text_size (small|medium|large), font, text_color, background_opacity (0-1)."
+        },
+        {
+          "name": "preferred_speaking_rate",
+          "type": "integer",
+          "description": "Alexa's speech speed: -2..+4 where 0 is default, -1/-2 slower, +1..+4 faster; out-of-range values are refused with the already-at-lowest/highest messages."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "search_products",
+      "description": "Searches the smart-display catalogue, matching the query against title, brand, and features, and returns Amazon-style search result cards plus refinements. Preconditions: none. Side effects: none (read-only). Returns matching_product_count (full match count), organic_results (at most max_results cards with position, asin, title, brand, rating, reviews, price, extracted_price, is_prime, fulfillment with delivery promise dates, thumbnail), and refinements (delivery_day, prime_eligible). If nothing matches, refuses with NoResults and returns no products.",
+      "parameters": [
+        {
+          "name": "query",
+          "type": "string",
+          "description": "Free-text search matched against title, brand, and features.",
+          "default": null
+        },
+        {
+          "name": "max_results",
+          "type": "integer",
+          "description": "Maximum number of result cards to return in organic_results.",
+          "default": 10
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "matching_product_count": 12,
+            "organic_results": [
+              {
+                "position": 1,
+                "asin": "B0BLRZTX7Q",
+                "title": "Echo Show 8 | 3rd generation (2023 release), HD smart touchscreen with spatial audio, smart home hub and Alexa, Charcoal",
+                "brand": "Amazon",
+                "rating": 4.3,
+                "reviews": 404,
+                "price": "$149.99",
+                "extracted_price": 149.99,
+                "is_prime": true,
+                "fulfillment": {
+                  "standard_delivery": {
+                    "text": "FREE delivery Mon, May 6",
+                    "type": "FREE delivery",
+                    "date": "Mon, May 6"
+                  },
+                  "fastest_delivery": {
+                    "text": "Or fastest delivery Tomorrow, May 1",
+                    "type": "Or fastest delivery",
+                    "date": "Tomorrow, May 1"
+                  }
+                },
+                "thumbnail": "https://m.media-amazon.com/images/I/61iu+HLbejL._AC_UY218_.jpg"
+              }
+            ],
+            "refinements": {
+              "delivery_day": [
+                {
+                  "displayName": "Get It Today"
+                },
+                {
+                  "displayName": "Get It Tomorrow"
+                }
+              ],
+              "prime_eligible": true
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "NoResults",
+              "message": "No products matched your search."
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_product",
+      "description": "Returns full PA-API GetItems-style detail for one ASIN, including ASIN, DetailPageURL, Images.Primary, ItemInfo.Title, ItemInfo.Features, and Offers.Summaries (LowestPrice amount/currency/display amount), plus the catalogue fields specs, colors, availability, and review summary. Preconditions: none. Side effects: none (read-only). Refuses with ProductNotFound for an unknown ASIN and ItemNotAccessible for an inaccessible item, using the PA-API Errors array shape.",
+      "parameters": [
+        {
+          "name": "asin",
+          "type": "string",
+          "description": "10-character Amazon Standard Identification Number of the product to fetch.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "Errors": [],
+            "ItemResults": {
+              "Items": [
+                {
+                  "ASIN": "B0BLRZTX7Q",
+                  "DetailPageURL": "https://www.amazon.com/dp/B0BLRZTX7Q",
+                  "Images": {
+                    "Primary": {
+                      "Large": {
+                        "Height": 500,
+                        "URL": "https://m.media-amazon.com/images/I/61iu+HLbejL._AC_SL500_.jpg",
+                        "Width": 500
+                      }
+                    }
+                  },
+                  "ItemInfo": {
+                    "Title": {
+                      "DisplayValue": "Echo Show 8 | 3rd generation (2023 release), HD smart touchscreen with spatial audio, smart home hub and Alexa, Charcoal",
+                      "Locale": "en_US"
+                    },
+                    "Features": {
+                      "DisplayValues": [
+                        "MEET ALEXA: Voice-controlled HD smart display with speaker that uses the Alexa voice service to play music, set timers and alarms, make your home smarter with compatible devices, and more.",
+                        "BETTER INSIDE AND OUT: entertainment is more immersive with spatial audio and an 8\" HD touchscreen. Video interactions are crisper with high-quality sound and a 13 MP camera.",
+                        "SMART HOME, SIMPLIFIED: pair and control devices compatible with Zigbee, Matter and Thread without a separate smart home hub.",
+                        "DESIGNED TO PROTECT YOUR PRIVACY: built with multiple layers of privacy control including a Mic/Camera Off button and a built-in camera cover."
+                      ]
+                    }
+                  },
+                  "Offers": {
+                    "Summaries": [
+                      {
+                        "Condition": {
+                          "Value": "New"
+                        },
+                        "LowestPrice": {
+                          "Amount": 149.99,
+                          "Currency": "USD",
+                          "DisplayAmount": "$149.99"
+                        }
+                      }
+                    ]
+                  }
+                }
+              ]
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "Errors": [
+              {
+                "Code": "ProductNotFound",
+                "Message": "The product with the given ASIN was not found."
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "compare_products",
+      "description": "Builds the product-page Compare view for up to three smart displays, aligning title, price, rating, display size, camera, audio, hub support, connectivity, and dimensions. Preconditions: none. Side effects: none (read-only). Returns a products array with the aligned fields. Refuses with TooManyItems if more than 3 ASINs are passed. Only known ASINs are compared.",
+      "parameters": [
+        {
+          "name": "asins",
+          "type": "list",
+          "description": "List of 1-3 ASINs to compare.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "products": [
+              {
+                "asin": "B0BLRZTX7Q",
+                "title": "Echo Show 8 | 3rd generation (2023 release), HD smart touchscreen with spatial audio, smart home hub and Alexa, Charcoal",
+                "price": 149.99,
+                "rating": 4.3,
+                "specs": {
+                  "display_size": "8\"",
+                  "resolution": "1280 x 800",
+                  "camera_mp": 13,
+                  "audio": "Spatial audio, 2x 2\" drivers",
+                  "hub_support": [
+                    "Zigbee",
+                    "Matter",
+                    "Thread"
+                  ],
+                  "connectivity": [
+                    "Wi-Fi 802.11a/b/g/n/ac",
+                    "Bluetooth"
+                  ],
+                  "dimensions": "7.9 x 5.5 x 4.2 in"
+                }
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "TooManyItems",
+              "message": "You can compare up to 3 products at a time."
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_reviews",
+      "description": "Returns the shipped reviews for a product filtered by review_type: professional, accessibility, or all, limited to max_results. Preconditions: none. Side effects: none (read-only). Returns review_count and reviews (review_id, product_asin, source, source_type, author, title, url, rating, verdict, accessibility_highlights, excerpt, published_at). Refuses with NoReviews when the product has no reviews of the requested type.",
+      "parameters": [
+        {
+          "name": "asin",
+          "type": "string",
+          "description": "Product ASIN to fetch reviews for.",
+          "default": null
+        },
+        {
+          "name": "review_type",
+          "type": "string",
+          "description": "professional, accessibility, or all.",
+          "default": "accessibility"
+        },
+        {
+          "name": "max_results",
+          "type": "integer",
+          "description": "Maximum number of reviews to return.",
+          "default": 5
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "review_count": 1,
+            "reviews": [
+              {
+                "review_id": "rev-pcmag-8",
+                "product_asin": "B0BLRZTX7Q",
+                "source": "PCMag",
+                "source_type": "professional",
+                "author": "Will Greenwald",
+                "title": "Echo Show 8 (3rd Generation) Review",
+                "url": "https://www.pcmag.com/reviews/amazon-echo-show-8-3rd-generation",
+                "rating": 4.5,
+                "verdict": "The bottom line: The third-generation Echo Show 8 remains the best Alexa smart display for most homes.",
+                "accessibility_highlights": [
+                  "VoiceView screen reader",
+                  "Screen Magnifier",
+                  "Captions",
+                  "Call Captioning"
+                ],
+                "excerpt": "The Echo Show 8 remains the best Alexa smart display for most homes.",
+                "published_at": "2023-09-20"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "NoReviews",
+              "message": "No reviews found for this product with the requested type."
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "add_to_cart",
+      "description": "Adds quantity units of an in-stock product to the customer's cart and returns the updated Cart (cart_id, items, subtotal). Preconditions: product availability must be in_stock and quantity must be within 1..max_order_qty. Side effects: creates or increments the CartItem line for the ASIN and recomputes subtotal. Refuses with CurrentlyUnavailable for a currently_unavailable product and QuantityExceeded for a quantity above max_order_qty, leaving the cart unchanged in both cases.",
+      "parameters": [
+        {
+          "name": "asin",
+          "type": "string",
+          "description": "Product ASIN to add.",
+          "default": null
+        },
+        {
+          "name": "quantity",
+          "type": "integer",
+          "description": "Number of units to add, between 1 and the product's max order quantity.",
+          "default": 1
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "cart_id": "cart-001",
+            "items": [
+              {
+                "cart_item_id": "ci-1",
+                "asin": "B0BLRZTX7Q",
+                "quantity": 1,
+                "unit_price": 149.99,
+                "line_total": 149.99,
+                "is_prime_eligible": true
+              }
+            ],
+            "subtotal": 149.99
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "CurrentlyUnavailable",
+              "message": "Currently unavailable. We don't know when or if this item will be back in stock."
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "view_cart",
+      "description": "Returns the current cart with its items and computed subtotal. Preconditions: none. Side effects: none (read-only). Refuses with EmptyCart when the cart has no items.",
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "cart_id": "cart-001",
+            "items": [
+              {
+                "cart_item_id": "ci-1",
+                "asin": "B0BLRZTX7Q",
+                "quantity": 1,
+                "unit_price": 149.99,
+                "line_total": 149.99,
+                "is_prime_eligible": true
+              }
+            ],
+            "subtotal": 149.99
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "EmptyCart",
+              "message": "Your cart is empty."
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_cart_item",
+      "description": "Updates the quantity of a cart line; setting quantity to 0 removes the line, and returns the updated Cart with recomputed line_total and subtotal. Preconditions: quantity must be a non-negative integer no greater than the product's max_order_qty. Side effects: mutates the CartItem and recomputes subtotal. Refuses with QuantityExceeded for quantities above max_order_qty; an unknown cart_item_id is refused and the cart is left unchanged.",
+      "parameters": [
+        {
+          "name": "cart_item_id",
+          "type": "string",
+          "description": "Identifier of the cart line to change.",
+          "default": null
+        },
+        {
+          "name": "quantity",
+          "type": "integer",
+          "description": "New quantity; 0 removes the line from the cart.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "cart_id": "cart-001",
+            "items": [
+              {
+                "cart_item_id": "ci-1",
+                "asin": "B0BLRZTX7Q",
+                "quantity": 2,
+                "unit_price": 149.99,
+                "line_total": 299.98,
+                "is_prime_eligible": true
+              }
+            ],
+            "subtotal": 299.98
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "QuantityExceeded",
+              "message": "Quantity exceeds the maximum order quantity."
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_delivery_options",
+      "description": "Computes the eligible delivery choices for the cart to a shipping address, applying Prime membership, cart subtotal, ZIP eligibility, and current time vs same-day cutoff, and returns delivery_options with id, name, price, delivery_date, message, requires_prime, and eligible. Preconditions: cart must have items and the address must exist. Side effects: none (read-only). Refuses with CartEmpty when the cart is empty and AddressRequired when the address does not exist.",
+      "parameters": [
+        {
+          "name": "cart_id",
+          "type": "string",
+          "description": "Cart to ship.",
+          "default": null
+        },
+        {
+          "name": "address_id",
+          "type": "string",
+          "description": "Shipping address id; its ZIP drives eligible options.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "delivery_options": [
+              {
+                "delivery_option_id": "SD",
+                "name": "Prime Same-Day",
+                "price": 0,
+                "delivery_date": "Today, May 1",
+                "message": "FREE Same-Day Delivery on orders over $25. Order within 3 hr 12 min.",
+                "requires_prime": true,
+                "eligible": true
+              },
+              {
+                "delivery_option_id": "ND",
+                "name": "Prime Next-Day",
+                "price": 0,
+                "delivery_date": "Tomorrow, May 2",
+                "message": "FREE delivery Tomorrow",
+                "requires_prime": true,
+                "eligible": true
+              },
+              {
+                "delivery_option_id": "TD",
+                "name": "Prime Two-Day",
+                "price": 0,
+                "delivery_date": "Thu, May 4",
+                "message": "FREE Two-Day Delivery",
+                "requires_prime": true,
+                "eligible": true
+              },
+              {
+                "delivery_option_id": "ST",
+                "name": "Standard",
+                "price": 0,
+                "delivery_date": "Wed, May 10",
+                "message": "FREE delivery May 10 – May 13",
+                "requires_prime": false,
+                "eligible": true
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "CartEmpty",
+              "message": "Your cart is empty."
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "place_order",
+      "description": "Checks out the cart with the chosen delivery option and payment method, creates an Order in pending status with computed totals and the delivery promise, clears the cart, and returns the order confirmation (order_id, status, placed_at, items, delivery_option, shipping_address, payment_method, totals, delivery_promise). Preconditions: cart non-empty; the delivery option must still be eligible; if requires_prime, the customer must be Prime; payment method must be valid. Side effects: creates the Order and its pending status event, empties the cart, and makes the order visible via get_order/list_orders. Refuses with DeliveryOptionChanged if the selected option is no longer eligible, PrimeRequired if a non-Prime customer selects a Prime-only option, or PaymentDeclined if the payment is declined; in every refusal no order is created and the cart is unchanged.",
+      "parameters": [
+        {
+          "name": "cart_id",
+          "type": "string",
+          "description": "Cart to check out.",
+          "default": null
+        },
+        {
+          "name": "address_id",
+          "type": "string",
+          "description": "Shipping address id for the order.",
+          "default": null
+        },
+        {
+          "name": "payment_method_id",
+          "type": "string",
+          "description": "Payment method id to charge.",
+          "default": null
+        },
+        {
+          "name": "delivery_option_id",
+          "type": "string",
+          "description": "Selected delivery option id, e.g. SD.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "order_id": "112-3456789-0123456",
+            "status": "pending",
+            "placed_at": "2026-05-01T09:41:00Z",
+            "items": [
+              {
+                "asin": "B0BLRZTX7Q",
+                "title": "Echo Show 8 | 3rd generation (2023 release)...",
+                "quantity": 1,
+                "unit_price": 149.99,
+                "line_total": 149.99
+              }
+            ],
+            "delivery_option": {
+              "name": "Prime Same-Day",
+              "delivery_date": "2026-05-01"
+            },
+            "shipping_address": {
+              "name": "Ching",
+              "line1": "2101 4th Ave",
+              "city": "Seattle",
+              "state": "WA",
+              "postal_code": "98121"
+            },
+            "payment_method": "Visa ••• 4242",
+            "totals": {
+              "subtotal": 149.99,
+              "shipping": 0,
+              "tax": 13.12,
+              "total": 163.11
+            },
+            "delivery_promise": "FREE Same-Day Delivery — arriving today"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "DeliveryOptionChanged",
+              "message": "The delivery option you selected is no longer available. Please choose again."
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_order",
+      "description": "Returns an order with its current status, timestamped status_history, shipments (carrier and tracking number), totals, and delivery estimate. Orders advance through the shipment lifecycle over simulated time; repeated calls return the updated status. Preconditions: the order must exist for the customer. Side effects: none (read-only). Refuses with OrderNotFound for an unknown order_id.",
+      "parameters": [
+        {
+          "name": "order_id",
+          "type": "string",
+          "description": "Order number to fetch, e.g. 112-3456789-0123456.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "order_id": "112-3456789-0123456",
+            "status": "out_for_delivery",
+            "status_history": [
+              {
+                "status": "pending",
+                "at": "2026-05-01T09:41:00Z"
+              },
+              {
+                "status": "not_yet_shipped",
+                "at": "2026-05-01T09:44:00Z"
+              },
+              {
+                "status": "shipped",
+                "at": "2026-05-01T11:02:00Z",
+                "tracking_number": "TBA123456789012",
+                "carrier": "Amazon Logistics"
+              },
+              {
+                "status": "out_for_delivery",
+                "at": "2026-05-01T14:30:00Z"
+              }
+            ],
+            "estimated_delivery_date": "2026-05-01",
+            "delivery_promise": "FREE Same-Day Delivery — arriving today"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "OrderNotFound",
+              "message": "The order was not found."
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_orders",
+      "description": "Returns the customer's orders with current status and total, in order history. Preconditions: none. Side effects: none (read-only). An account with no orders returns an empty orders list.",
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "orders": [
+              {
+                "order_id": "112-3456789-0123456",
+                "status": "pending",
+                "placed_at": "2026-05-01T09:41:00Z",
+                "total": 163.11
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "open_package",
+      "description": "Unboxes a delivered order: returns the box contents (Echo Show 8 device, 30W power adapter, Quick Start Guide) and registers the ordered Echo Show 8 as a Device in setup_status new_in_box. Preconditions: the order must have status delivered and must not have been opened before. Side effects: creates the Device (device_id and serial_number from the shipped unit, product_asin B0BLRZTX7Q) and marks the order's package as opened. Refuses with NotYetDelivered until the order is delivered and AlreadyOpened if the package was already opened.",
+      "parameters": [
+        {
+          "name": "order_id",
+          "type": "string",
+          "description": "Delivered order whose package to open.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "order_id": "112-3456789-0123456",
+            "box_contents": [
+              "Echo Show 8 (3rd generation) device",
+              "Amazon Echo Power Adapter 30W",
+              "Quick Start Guide"
+            ],
+            "device": {
+              "device_id": "G0908A0XXXXXXXXXX",
+              "product_asin": "B0BLRZTX7Q",
+              "serial_number": "G0908A0XXXXXXXXXX",
+              "setup_status": "new_in_box"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "NotYetDelivered",
+              "message": "The package has not been delivered yet."
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "plug_in_device",
+      "description": "Powers on the unboxed device: the screen shows language selection and a SetupSession is created at current_step select_language. Preconditions: the device must exist with setup_status new_in_box (package opened). Side effects: device setup_status becomes powered_on and a SetupSession is created at select_language. Refuses with RequiresPackageOpened for devices whose package has not been opened; an unrecognized device_id is refused.",
+      "parameters": [
+        {
+          "name": "device_id",
+          "type": "string",
+          "description": "Echo device to power on.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "device_id": "G0908A0XXXXXXXXXX",
+            "step": "select_language",
+            "message": "Select your language on the screen."
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "RequiresPackageOpened",
+              "message": "Open the package before plugging in the device."
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "scan_wifi_networks",
+      "description": "Returns the nearby Wi-Fi networks the Echo can see, each with ssid, band, security, signal_strength (0-100), and is_known. Preconditions: the device must be powered on. Side effects: none (read-only). Refuses with DeviceOffline if the device is not powered on.",
+      "parameters": [
+        {
+          "name": "device_id",
+          "type": "string",
+          "description": "Echo device to scan from.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "networks": [
+              {
+                "ssid": "HomeNetwork-5G",
+                "band": "5GHz",
+                "security": "WPA2",
+                "signal_strength": 92,
+                "is_known": true
+              },
+              {
+                "ssid": "HomeNetwork",
+                "band": "2.4GHz",
+                "security": "WPA2",
+                "signal_strength": 70,
+                "is_known": true
+              },
+              {
+                "ssid": "XFINITY-7A3K",
+                "band": "5GHz",
+                "security": "WPA2/WPA3",
+                "signal_strength": 55,
+                "is_known": false
+              },
+              {
+                "ssid": "ATT-Vn9m4",
+                "band": "2.4GHz",
+                "security": "WPA3",
+                "signal_strength": 41,
+                "is_known": false
+              },
+              {
+                "ssid": "CoffeeShop_Guest",
+                "band": "2.4GHz",
+                "security": "Open",
+                "signal_strength": 23,
+                "is_known": false
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "DeviceOffline",
+              "message": "The device is offline and cannot scan for networks."
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "connect_wifi",
+      "description": "Connects the device to the named Wi-Fi network: on success the device stores the network (wifi_network), setup_status becomes wifi_connected, and the setup step advances to sign_in_account. Preconditions: the device must be powered on. Side effects: on success sets device.wifi_network and advances SetupSession; on failure increments wifi_password_attempts. Refuses with AdHocNetwork for ad-hoc/peer-to-peer SSIDs, OutOfRange for networks not visible in the scan, and IncorrectPassword for a wrong password — after three failed attempts the device drops back to the network-selection step.",
+      "parameters": [
+        {
+          "name": "device_id",
+          "type": "string",
+          "description": "Echo device to connect.",
+          "default": null
+        },
+        {
+          "name": "ssid",
+          "type": "string",
+          "description": "Network name to join, e.g. HomeNetwork-5G.",
+          "default": null
+        },
+        {
+          "name": "password",
+          "type": "string",
+          "description": "Wi-Fi password for the network.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "step": "connect_wifi",
+            "ssid": "HomeNetwork-5G",
+            "band": "5GHz",
+            "security": "WPA2",
+            "result": "connected",
+            "next_step": "sign_in_account",
+            "message": "Your Echo Show 8 is online and ready to use. Now log in to your Amazon account."
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "IncorrectPassword",
+              "message": "Wi-Fi password is incorrect. Please try again."
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "sign_in_alexa",
+      "description": "Signs the device into the Amazon account. If the account uses two-factor authentication, otp_required is set and the next step becomes verify_otp; otherwise the next step becomes agree_terms. Preconditions: the device must have connected to Wi-Fi. Side effects: device setup_status becomes account_linked and SetupSession advances. Refuses with InvalidCredentials for a wrong email/password; calling before Wi-Fi connection is refused and no state changes.",
+      "parameters": [
+        {
+          "name": "device_id",
+          "type": "string",
+          "description": "Echo device to sign in on.",
+          "default": null
+        },
+        {
+          "name": "email",
+          "type": "string",
+          "description": "Amazon account email.",
+          "default": null
+        },
+        {
+          "name": "password",
+          "type": "string",
+          "description": "Amazon account password.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "device_id": "G0908A0XXXXXXXXXX",
+            "step": "sign_in_account",
+            "result": "success",
+            "otp_required": true,
+            "next_step": "verify_otp",
+            "message": "Enter the verification code sent to your mobile phone."
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "InvalidCredentials",
+              "message": "The email or password is incorrect."
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "verify_otp",
+      "description": "Completes the two-factor authentication step using the code sent to the account's mobile phone; on success the setup step advances to agree_terms. Preconditions: otp_required must be true. Side effects: clears otp_required and advances the SetupSession step. Refuses with InvalidOtp for an incorrect code and leaves the step at verify_otp.",
+      "parameters": [
+        {
+          "name": "device_id",
+          "type": "string",
+          "description": "Echo device awaiting the code.",
+          "default": null
+        },
+        {
+          "name": "code",
+          "type": "string",
+          "description": "One-time verification code sent to the account phone.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "device_id": "G0908A0XXXXXXXXXX",
+            "step": "verify_otp",
+            "result": "verified",
+            "next_step": "agree_terms"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "InvalidOtp",
+              "message": "The code you entered is incorrect."
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "complete_setup",
+      "description": "Walks the remaining onboarding steps in order (agree terms -> time zone -> address -> name device -> select room -> software update -> home screen), sets the device to ready, records the chosen name and room, updates software_version, brings the device online, and creates default accessibility settings (all toggles false, color_correction off, preferred_speaking_rate 0). Preconditions: the device must have completed account sign-in (and OTP if required). Side effects: device setup_status becomes ready, online true, SetupSession completed, and accessibility defaults initialized. Refuses with SetupIncomplete if required earlier steps are missing and SoftwareUpdateFailed if the update step fails, leaving the device not ready.",
+      "parameters": [
+        {
+          "name": "device_id",
+          "type": "string",
+          "description": "Echo device finishing setup.",
+          "default": null
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Device name chosen during onboarding, e.g. Kitchen Show.",
+          "default": null
+        },
+        {
+          "name": "room",
+          "type": "string",
+          "description": "Room the device is in, e.g. Kitchen.",
+          "default": null
+        },
+        {
+          "name": "time_zone",
+          "type": "string",
+          "description": "Time zone selected for the device, e.g. America/Los_Angeles.",
+          "default": null
+        },
+        {
+          "name": "address",
+          "type": "string",
+          "description": "Address confirmed during onboarding, e.g. 2101 4th Ave, Seattle, WA 98121.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "device_id": "G0908A0XXXXXXXXXX",
+            "setup_status": "ready",
+            "online": true,
+            "software_version": "6.5.7.3",
+            "name": "Kitchen Show",
+            "room": "Kitchen",
+            "message": "This device is ready."
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "SoftwareUpdateFailed",
+              "message": "The software update failed. The device is not ready."
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_device_status",
+      "description": "Returns the device's online flag, wifi_network, software_version, and setup_status. Preconditions: none. Side effects: none (read-only). Refuses with DeviceNotFound for an unknown device_id.",
+      "parameters": [
+        {
+          "name": "device_id",
+          "type": "string",
+          "description": "Echo device to inspect.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "device_id": "G0908A0XXXXXXXXXX",
+            "online": true,
+            "wifi_network": {
+              "ssid": "HomeNetwork-5G",
+              "band": "5GHz",
+              "security": "WPA2",
+              "signal_strength": 92,
+              "is_known": true
+            },
+            "software_version": "6.5.7.3",
+            "setup_status": "ready"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "DeviceNotFound",
+              "message": "The device was not found."
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "set_accessibility_setting",
+      "description": "Changes one accessibility setting on a ready device, mirroring Settings > Accessibility > {Vision|Hearing|Speech}. Accepted settings and values: voiceview, screen_magnifier, color_inversion (boolean); color_correction ('off'|'deuteranomaly'|'protanomaly'|'tritanomaly'); closed_captioning, alexa_captions, call_captioning, real_time_text (boolean) plus the consolidated 'captions' switch that turns on closed_captioning, alexa_captions, and call_captioning together; caption_preferences (dict with text_size, font, text_color, background_opacity); preferred_speaking_rate (integer -2..+4). Side effects: updates the device's AccessibilitySettings; enabling voiceview disables screen_magnifier and vice versa; enabling consolidated captions sets the three caption toggles; each call returns a confirmation and the menu path. Preconditions: device setup_status must be ready. Refuses with DeviceNotReady before setup is complete, SettingUnavailable for unsupported settings, ConflictingSetting for incompatible combinations, and refuses preferred_speaking_rate below -2 with 'Sorry, I am already at my lowest speaking rate' or above +4 with 'Sorry, I am already at my highest speaking rate', retaining the previous rate.",
+      "parameters": [
+        {
+          "name": "device_id",
+          "type": "string",
+          "description": "Echo device to configure.",
+          "default": null
+        },
+        {
+          "name": "setting",
+          "type": "string",
+          "description": "Accessibility setting name: voiceview, screen_magnifier, color_inversion, color_correction, captions, closed_captioning, alexa_captions, call_captioning, real_time_text, caption_preferences, or preferred_speaking_rate.",
+          "default": null
+        },
+        {
+          "name": "value",
+          "type": "boolean",
+          "description": "Value for the setting: boolean for toggles; for preferred_speaking_rate pass an integer -2..+4; for color_correction pass 'off'|'deuteranomaly'|'protanomaly'|'tritanomaly'; for caption_preferences pass a dict.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "device_id": "G0908A0XXXXXXXXXX",
+            "setting": "screen_magnifier",
+            "value": true,
+            "confirmation": "Screen Magnifier on. Triple-tap the screen to zoom; use two fingers to move around and pinch to zoom.",
+            "menu_path": "Settings > Accessibility > Vision > Screen Magnifier"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "DeviceNotReady",
+              "message": "Accessibility settings are only available after device setup is complete."
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_accessibility_settings",
+      "description": "Returns the full AccessibilitySettings object for a device, grouped under vision, hearing, and speech. Preconditions: none; settings exist with defaults once complete_setup has run. Side effects: none (read-only). Refuses with DeviceNotFound for an unknown device_id.",
+      "parameters": [
+        {
+          "name": "device_id",
+          "type": "string",
+          "description": "Echo device whose accessibility settings to read.",
+          "default": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "device_id": "G0908A0XXXXXXXXXX",
+            "accessibility": {
+              "vision": {
+                "voiceview": false,
+                "screen_magnifier": true,
+                "color_inversion": false,
+                "color_correction": "off"
+              },
+              "hearing": {
+                "closed_captioning": true,
+                "alexa_captions": true,
+                "call_captioning": false,
+                "real_time_text": false,
+                "caption_preferences": {
+                  "text_size": "large",
+                  "font": "Default",
+                  "background_opacity": 0.8
+                }
+              },
+              "speech": {
+                "preferred_speaking_rate": -1
+              }
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "DeviceNotFound",
+              "message": "The device was not found."
+            }
+          }
+        }
+      ]
+    }
+  ]
+}
