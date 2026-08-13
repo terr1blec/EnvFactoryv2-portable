@@ -779,9 +779,17 @@ class QueryGen(Gen):
         session = self.context_manager.get_session(id=context.id, sub_id=sub_id)
         prompt = self.context_manager.get_prompt(id=context.id, sub_id=sub_id)
         if prompt is None:
+            # R10: run unquoted_subgoals before grader to flag invented quotes
+            unquoted = unquoted_subgoals(task.rubric_draft, task.query)
+            unquoted_section = ""
+            if unquoted:
+                unquoted_section = (
+                    "\n# Draft Entries With No Source In The Query (do NOT include these as subgoals)\n"
+                    + "\n".join(f"- {s}" for s in unquoted) + "\n"
+                )
             prompt = GRADE_AGENT_USER_PROMPT.format(
                 attempts=self._render_attempts(task, indices=calibration_indices, show_state_diff=True, tool_view=True),
-            )
+            ) + unquoted_section
 
         # Run the agent
         output = await self._run_agent(
@@ -811,12 +819,26 @@ class QueryGen(Gen):
         judge_decisions = [bool(a.judge.decision) for a in task.attempts]
         pairs = list(zip(judge_decisions, (bool(r.success) for r in grade_reports)))
         total_reward = sum(r.reward for r in grade_reports)
+
+        # R2: detect crashes — if every report has an error, short-circuit without audit
+        crash_errors = [grade_reports[i].error for i in range(len(grade_reports)) if grade_reports[i].error]
+        if len(crash_errors) == len(grade_reports):
+            crash_msg = "\n".join(f"Attempt {i}: {grade_reports[i].error}" for i in range(len(grade_reports)))
+            self.logger.logger.warning("⚠️ Grade function crashed on ALL attempts; skipping audit.")
+            assert False, (
+                f"Your grade function crashed on every attempt. Here are the errors:\n{crash_msg}\n\n"
+                "Fix the crash. You may restructure the code if needed to resolve the error. "
+                "Return complete replacement code in the <grade> tag."
+            )
+
+        # R3: summary over ALL attempts (not just calibration), with crash errors surfaced
         summary = "\n".join(
             f"Attempt {i} | Judge Decision {judge_decisions[i]} | "
             f"Grade Success {grade_reports[i].success} | Grade Reward {grade_reports[i].reward:.3f} | "
             f"Failed Constraints {grade_reports[i].failed_constraint_ids} | "
             f"Failed Subgoals {grade_reports[i].failed_subgoal_ids}"
-            for i in calibration
+            + (f" | Error: {grade_reports[i].error}" if grade_reports[i].error else "")
+            for i in range(len(task.attempts))
         )
 
         # Calculate consistency and reward seperation
@@ -870,12 +892,15 @@ class QueryGen(Gen):
         # so the auditor verifies its earlier defects were fixed instead of re-judging blind
         audit_sub_id = f"{sub_id}:audit"
         audit_session = self.context_manager.get_session(id=context.id, sub_id=audit_sub_id)
+        # R1: render computed signals for audit
+        signals_str = render_for_rewrite(suspicions) or "No computed signals."
         audit_input = GRADE_AUDIT_AGENT_USER_PROMPT.format(
             code=code,
             metrics=metrics,
             outcomes=render_outcome_table(
                 vectors, judge_decisions, rewards=[r.reward for r in grade_reports], heldout=heldout,
             ),
+            signals=signals_str,
         )
 
         defects = None
@@ -950,8 +975,40 @@ class QueryGen(Gen):
         if suspicions:
             self.logger.logger.info("🔎 Computed observations on %d count(s): %s", len(suspicions), "; ".join(s.subgoal_id for s in suspicions))
 
+        # R13: stuck abort — same defect set 3 consecutive rounds
+        defect_history = getattr(task, "_audit_defect_sets", [])
+        if defects is not None:
+            current_set = frozenset((d.get("id"), d.get("defect")) for d in defects) if defects else frozenset()
+            defect_history.append(current_set)
+            task._audit_defect_sets = defect_history
+            if defects and len(defect_history) >= 3 and defect_history[-1] == defect_history[-2] == defect_history[-3]:
+                self.logger.logger.info("⏹️ Stuck defect detected (3 identical rounds); aborting grade retries.")
+                usable = True
+                defects = []
+
+        # R4: build noop warning for grader
+        noop_warning = ""
+        if noop:
+            noop_subgoals = [
+                s["id"] for s in grade_fcn.evaluate(
+                    [{"role": "user", "content": task.query}], context.current_turn.init_state,
+                ).to_dict().get("subgoals", []) if s.get("passed")
+            ]
+            noop_warning = (
+                f"\nWARNING: Your function scores reward on the untouched initial state with zero tool calls. "
+                f"Subgoals that pass without agent action: {noop_subgoals}. "
+                f"These measure the seed environment, not the agent — fix them.\n"
+            )
+
+        # R3: build outcome table for grader mutate prompt
+        outcomes = render_outcome_table(
+            vectors, judge_decisions, rewards=[r.reward for r in grade_reports], heldout=heldout,
+        )
+
         # Rewrites re-enter this same gate, so clearing a defect cannot come at consistency's expense
-        assert usable, GRADE_AGENT_MUTATE_PROMPT.format(summary=summary, findings=findings)
+        assert usable, GRADE_AGENT_MUTATE_PROMPT.format(
+            summary=summary, findings=findings, outcomes=outcomes, noop_warning=noop_warning,
+        )
 
     def _route(self, context: QueryGenContext) -> QueryGenState:
         """Route after finishing the current turn based on the pending todo items."""

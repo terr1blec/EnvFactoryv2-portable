@@ -109,6 +109,7 @@ A draft grading rubric for your task:
 - If no span of the query asks for an outcome, do not list it as a subgoal. The todo items and your own intent are your paraphrase, not the user's request.
 - If the span is tentative ("maybe", "see if", "if that's still short, ...") or names one option among several, the subgoal is `secondary`, never `core` — a solution that skipped it can still be correct.
 Ground every entry in the seeded state and the tools' real behavior; describe verifiable effects, not procedures or tool-call sequences.
+If the outcome leaves no trace in the state (a lookup, a comparison, an explanation), express it as a specific value the assistant must report, or mark it `secondary`. Never write "X is retrieved" — retrieval is a procedure, not a verifiable effect.
 </rubric>
 """
 
@@ -328,7 +329,8 @@ Define all three names exactly
 5. Evidence must expose the decisive observed values — source/path, expected, actual, matched ids, or tool error — never empty prose.
 6. Return every declared id exactly once — never invent, omit, or generate an id at evaluate()-time; every returned `id` must already appear in CONSTRAINTS or SUBGOALS. Keep ids unique across both lists.
 7. Be total and deterministic: standard library only (e.g. `json`, `re`, `math`, `datetime`) — convert missing or unexpected data into a failed check with evidence rather than raising.
-8. Before finalizing, dry-run every check in your reasoning using the state diff. Make sure they fulfill every aforementioned requirements.
+8. Negative control: your function will be executed against the untouched initial state with an empty trajectory (no tool calls). It MUST score exactly 0. Any subgoal that passes on the seed state alone is measuring the environment setup, not the agent's work — verify a CHANGE from the initial state, not the state's existence.
+9. Before finalizing, dry-run every check in your reasoning using the state diff. Make sure they fulfill every aforementioned requirements.
 
 # Example
 <grade>
@@ -473,6 +475,9 @@ Check each declared subgoal's source for these four:
 
 Report only defects you can point at in the code or the outcomes. A subgoal you do not name is treated as sound, so quote the line that is wrong. Report a defect only when you can name a concrete attempt it misjudges: an OBSERVED attempt it scores against the judge's verdict, or a solution this task and environment realistically produce that it would score wrongly. Materiality is part of the bar — a check whose verdict is correct on every observed attempt and whose flaw would only surface on an exotic path no reasonable solver takes is sound; mention it in your reasoning if you wish, but do not list it. Perfection is not the bar; scoring the realistic solution space correctly is. "This check could verify more" is not a defect — every check can always verify more, and a rubric that demands every attribute rejects every solution. In particular, do not report a missing attribute the QUERY never constrains, nor an alternative the environment cannot produce.
 
+# Grader constraints you must respect
+The grader receives only tool calls and results (never the assistant's prose) and is forbidden to keyword-match free-form text quality. Do not propose regex broadening, keyword checks, or substring matching as a fix — the grader cannot implement it. If the only possible check for a subgoal is a text pattern over the assistant's prose, acknowledge in your reasoning that it is outside the grader's scope and do not list it as a defect.
+
 Within that bar, be exhaustive in ONE pass. The author fixes only what you report, so a real defect you noticed but withheld does not make the function more acceptable — it resurfaces next round at the cost of a full rewrite cycle. Never ration findings across rounds: report everything defensible now, even when the list grows long.
 
 # Re-audit rounds
@@ -503,6 +508,9 @@ GRADE_AUDIT_AGENT_USER_PROMPT = """# Grade Function Under Audit
 
 # Observed Outcomes (per-attempt reward and pass/fail of each check, judge verdicts as reference, computed cross-attempt readings annotated)
 {outcomes}
+
+# Computed Signals (code-verified observations — address each one)
+{signals}
 """
 
 GRADE_AUDIT_RETRY_PROMPT = """Your previous reply could not be parsed. Return exactly one <audit> tag whose content is JSON of the form {"defects": [...]} — an empty list if every check is sound."""
@@ -510,9 +518,12 @@ GRADE_AUDIT_RETRY_PROMPT = """Your previous reply could not be parsed. Return ex
 
 GRADE_AGENT_MUTATE_PROMPT = """The grade function you wrote is not yet usable as a reward. Revise it with the SMALLEST change that resolves the findings.
 
-Here is the per-attempt grade summary:
+Here is the per-attempt grade summary (ALL attempts):
 {summary}
-{findings}
+
+Here is the outcome table showing each subgoal's pass/fail per attempt:
+{outcomes}
+{noop_warning}{findings}
 Rules for the revision:
 1. Fix ONLY the checks the findings name. Reproduce every other check verbatim — identical code, identical ids. Do not rename, add, remove, split, or merge any check the findings do not name: an unflagged check whose per-attempt behavior changes is rejected automatically as a regression, without further review.
 2. Re-derive each fixed check from the evidence, not by negating the old rule: the revised check must pass every attempt the judge accepted and fail every attempt the judge rejected in the summary above. Overcorrecting into the opposite failure (an over-strict check made over-permissive, or the reverse) just alternates between two broken poles.
