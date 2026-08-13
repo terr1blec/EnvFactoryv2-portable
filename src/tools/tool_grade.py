@@ -143,6 +143,30 @@ def _normalize_results(value: object, definitions: List[dict], label: str) -> Li
     return results
 
 
+def canonical_trajectory(trajectory: list) -> list:
+    """Reduce a trajectory to its tool calls and results — the only turns generation-time
+    capture and training-time reconstruction from rollout text produce identically, and
+    the only ones a grade function may legitimately read (free-form text is ungradable)."""
+    canonical = []
+    for msg in trajectory or []:
+        if not isinstance(msg, dict):
+            continue
+        tools = [t for t in (msg.get("tools") or []) if isinstance(t, dict)]
+        if not tools:
+            continue
+        if msg.get("role") == "assistant":
+            canonical.append({
+                "role": "assistant",
+                "tools": [{"name": t.get("name", ""), "arguments": t.get("arguments", "")} for t in tools],
+            })
+        elif msg.get("role") == "tool":
+            canonical.append({
+                "role": "tool",
+                "tools": [{"name": t.get("name", ""), "result": t.get("result", "")} for t in tools],
+            })
+    return canonical
+
+
 @dataclass
 class GradeFCN:
     constraints: List[dict]
@@ -151,7 +175,7 @@ class GradeFCN:
 
     def evaluate(self, trajectory: list[dict], state: dict) -> GradeReport:
         try:
-            raw = self.evaluate_fn(trajectory, state)
+            raw = self.evaluate_fn(canonical_trajectory(trajectory), state)
             if not isinstance(raw, dict):
                 raise ValueError("evaluate must return a dictionary")
             constraints = _normalize_results(

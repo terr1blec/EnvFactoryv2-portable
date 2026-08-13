@@ -68,6 +68,9 @@ class Task:
     separation: Optional[float] = None # Sepration between judge-correct group and judge-incorrect group
     grade_suspicions: List[str] = field(default_factory=list) # Why the kept grade function is still distrusted
     grade_trustworthy: Optional[bool] = None # Whether the kept grade function cleared every gate
+    grade_defect_count: Optional[int] = None # Findings against the kept round, for best-round ranking
+    grade_prev_vectors: Dict[str, list] = field(default_factory=dict) # Last audited round's per-subgoal outcome vectors
+    grade_prev_flagged: List[str] = field(default_factory=list) # Check ids the last audit told the writer to change
 
     @property
     def successful_attempts(self) -> List[Attempt]:
