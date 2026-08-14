@@ -328,8 +328,8 @@ async def _generate(args, sample: Sample, sampling_params: dict, evaluation: boo
     # Filter the tool set based on the envs.
     tool_schemas = tool_manager.filter_tools(envs) if envs else []
     tools = {s["function"]["name"] for s in tool_schemas}
-    if not tool_schemas:
-        logger.warning(f"⚠️ No tools resolved for sample {sample.index} with envs={envs}.")
+    if envs and not tool_schemas:
+        return _mark_failed(sample, f"Envs {envs} are registered but expose no tools.")
 
     # Address the router, pinning the sample to one engine so its prefix stays cached. A refine
     # group shares one routing key so its common reference prefix is cached on a single engine.
