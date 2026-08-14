@@ -18,7 +18,7 @@ from agents import Agent, set_tracing_disabled
 from src.gen import Gen, GenConfig
 from src.tools.tool_manager import ToolManager
 from src.tools.tool_template import render_tools
-from src.tools.tool_grade import compile_grade_fcn
+from src.tools.tool_grade import compile_grade_fcn, canonical_trajectory
 from src.tools.grade_signals import (
     inspect_outcomes, noop_suspicion, parse_audit_review, render_defects, render_for_rewrite, render_outcome_table,
     subgoal_vectors, unquoted_subgoals,
@@ -27,6 +27,8 @@ from src.utils.decorator import retry
 from src.utils.diff import diff_dict
 from src.utils.parser import strip_code_fences, to_bool, truncate
 from src.gen.query_gen.instructions import (
+    get_grade_agent_instructions,
+    get_grade_audit_agent_instructions,
     get_judge_agent_instructions,
     get_seed_agent_instructions,
     get_solve_agent_instructions,
@@ -43,8 +45,8 @@ from src.gen.query_gen.prompts import (
     JUDGE_AGENT_USER_PROMPT,
     AGENT_JUDGE_PROMPT, AGENT_JUDGE_USER_PROMPT,
     SELECT_AGENT_PROMPT, SELECT_AGENT_USER_PROMPT,
-    GRADE_AGENT_PROMPT, GRADE_AGENT_USER_PROMPT, GRADE_AGENT_MUTATE_PROMPT,
-    GRADE_AUDIT_AGENT_PROMPT, GRADE_AUDIT_AGENT_USER_PROMPT, GRADE_AUDIT_RETRY_PROMPT,
+    GRADE_AGENT_USER_PROMPT, GRADE_AGENT_MUTATE_PROMPT, GRADE_AGENT_REGRESSION_PROMPT,
+    GRADE_AUDIT_AGENT_USER_PROMPT, GRADE_AUDIT_RETRY_PROMPT,
 )
 
 load_dotenv()
@@ -203,13 +205,13 @@ class QueryGen(Gen):
             name="GradeAgent",
             model=self.grade_model,
             model_settings=self.model_settings,
-            instructions=GRADE_AGENT_PROMPT,
+            instructions=get_grade_agent_instructions,
         )
         self.grade_audit_agent = Agent(
             name="GradeAuditAgent",
             model=self.grade_audit_model,
             model_settings=self.model_settings,
-            instructions=GRADE_AUDIT_AGENT_PROMPT,
+            instructions=get_grade_audit_agent_instructions,
         )
 
     def _prepare_context(self, context: QueryGenContext) -> None:
@@ -241,15 +243,29 @@ class QueryGen(Gen):
 
         return "\n".join(lines)
 
-    def _render_attempts(self, task: Task, max_correct: int = 2, max_failed: int = 2, indices: Optional[List[int]] = None) -> str:
+    def _format_trajectory_tools(self, trajectory: List[dict]) -> str:
+        """Render the canonical tool-call/result turns as raw dicts — the exact input evaluate() receives."""
+        max_len = self.config.max_tool_response_len
+        return "\n".join(
+            json.dumps({"role": msg["role"], "tools": [truncate(t, max_len) for t in msg["tools"]]}, ensure_ascii=False)
+            for msg in canonical_trajectory(trajectory)
+        )
+
+    def _render_attempts(
+        self, task: Task, max_correct: int = 2, max_failed: int = 2,
+        indices: Optional[List[int]] = None, show_state_diff: bool = False,
+        tool_view: bool = False,
+    ) -> str:
         """Render attempts labelled by GLOBAL index, so grade summaries and outcome tables match."""
         blocks = []
         correct = failed = 0
         indices = indices or list(range(len(task.attempts)))
         for index in indices:
             attempt = task.attempts[index]
+            representative = show_state_diff and attempt is task.best_attempt
             if attempt.judge.decision:
-                show_detail = correct < max_correct
+                # The representative attempt is always detailed, so its state evidence is never hidden
+                show_detail = correct < max_correct or representative
                 correct += 1
             else:
                 show_detail = failed < max_failed
@@ -259,10 +275,14 @@ class QueryGen(Gen):
             if evidence and not isinstance(evidence, str):
                 evidence = json.dumps(evidence, ensure_ascii=False)
             evidence_line = f"Judge Evidence: {evidence}\n" if evidence else ""
+            formatter = self._format_trajectory_tools if tool_view else self._format_trajectory
+            body = formatter(attempt.trajectory) if show_detail else "The attempt detail is hidden."
+            if show_detail and show_state_diff:
+                body += f"\n### State Diff of Attempt {index} (Comparing to Initial State)\n{attempt.state_diff}"
             blocks.append(
-                f"## Attempt {index} (Judge: {verdict})\n"
+                f"## Attempt {index} (Judge: {verdict}{', representative' if representative else ''})\n"
                 f"{evidence_line}"
-                f"{self._format_trajectory(attempt.trajectory) if show_detail else "The attempt detail is hidden."}"
+                f"{body}"
             )
         return "\n\n".join(blocks) if blocks else "No trajectories."
 
@@ -760,12 +780,7 @@ class QueryGen(Gen):
         prompt = self.context_manager.get_prompt(id=context.id, sub_id=sub_id)
         if prompt is None:
             prompt = GRADE_AGENT_USER_PROMPT.format(
-                query=task.query,
-                rubric=task.rubric_draft or "No rubric draft provided.",
-                schema=self.tool_manager.get_config_schema(context.envs, mode="Python"),
-                attempts=self._render_attempts(task, indices=calibration_indices),
-                best_final_state=json.dumps(best_attempt.final_state, ensure_ascii=False, indent=2),
-                best_state_diff=best_attempt.state_diff,
+                attempts=self._render_attempts(task, indices=calibration_indices, show_state_diff=True, tool_view=True),
             )
 
         # Run the agent
@@ -836,16 +851,31 @@ class QueryGen(Gen):
         if noop:
             suspicions.append(noop)
 
-        # Run the grade audit agent with retry
+        # Mechanical ratchet: an unflagged check whose outcome vector moved is a regression —
+        # reject it deterministically without spending an audit round
+        prev_flagged = set(task.grade_prev_flagged)
+        regressed = sorted(
+            sid for sid, vec in task.grade_prev_vectors.items()
+            if sid not in prev_flagged and vectors.get(sid) != vec
+        )
+        if regressed:
+            details = "\n".join(
+                f"- {sid}: per-attempt results changed from {task.grade_prev_vectors[sid]}"
+                f" to {vectors.get(sid, 'the check no longer exists')}"
+                for sid in regressed
+            )
+            assert False, GRADE_AGENT_REGRESSION_PROMPT.format(details=details)
+
+        # Run the grade audit agent with retry; the session persists across rewrite rounds
+        # so the auditor verifies its earlier defects were fixed instead of re-judging blind
         audit_sub_id = f"{sub_id}:audit"
-        audit_session = self.context_manager.reset_session(id=context.id, sub_id=audit_sub_id)
+        audit_session = self.context_manager.get_session(id=context.id, sub_id=audit_sub_id)
         audit_input = GRADE_AUDIT_AGENT_USER_PROMPT.format(
-            query=task.query,
-            schema=self.tool_manager.get_config_schema(context.envs, mode="Python"),
-            init_state=json.dumps(context.current_turn.init_state, ensure_ascii=False, indent=2),
             code=code,
             metrics=metrics,
-            outcomes=render_outcome_table(vectors, judge_decisions, rewards=[r.reward for r in grade_reports]),
+            outcomes=render_outcome_table(
+                vectors, judge_decisions, rewards=[r.reward for r in grade_reports], heldout=heldout,
+            ),
         )
 
         defects = None
@@ -861,16 +891,42 @@ class QueryGen(Gen):
             self.logger.logger.warning("⚠️ Grade audit output unparsable; asking the auditor to reformat.")
             audit_input = GRADE_AUDIT_RETRY_PROMPT
 
-        usable = not defects
-        findings = (
-            f"\nAn independent auditor read the code and the outcomes; the defects it reports:\n"
-            f"{render_defects(defects)}\n"
-            if defects else ""
-        )
+        # An unreadable audit must not fail open: the computed observations gate directly
+        if defects is None:
+            usable = not suspicions
+            findings = (
+                f"\nThe audit was unreadable, so these computed observations gate directly:\n"
+                f"{render_for_rewrite(suspicions)}\n"
+                if suspicions else ""
+            )
+        else:
+            usable = not defects
+            findings = (
+                f"\nAn independent auditor read the code and the outcomes; the defects it reports:\n"
+                f"{render_defects(defects)}\n"
+                if defects else ""
+            )
         verdict = "unreadable" if defects is None else ("accept" if not defects else "revise")
 
-        # Record the accepted function, or the highest-consistency rejected one when no round ever passes
-        if usable or not task.grade_fcn or consistency > (task.consistency or 0.0):
+        # Baseline for the next round's ratchet: this round's vectors, and the ids the findings
+        # put in play — only those may change behavior in a revision
+        flagged: set = set()
+        for d in (defects or []):
+            flagged.update(p.strip() for p in d["id"].split(","))
+        if defects is None:
+            for s in suspicions:
+                flagged.update(p.strip() for p in s.subgoal_id.split(","))
+        task.grade_prev_vectors = vectors
+        task.grade_prev_flagged = sorted(flagged)
+
+        # Record the accepted function, or the closest-to-clean rejected one when no round ever
+        # passes: fewest findings first, consistency as the tie-breaker
+        defect_count = len(defects) if defects is not None else len(suspicions)
+        if (
+            usable or not task.grade_fcn or task.grade_defect_count is None
+            or defect_count < task.grade_defect_count
+            or (defect_count == task.grade_defect_count and consistency > (task.consistency or 0.0))
+        ):
             task.grade_fcn = code
             task.grade_acc = total_reward / len(task.attempts)
             for attempt, grade_report in zip(task.attempts, grade_reports):
@@ -884,7 +940,8 @@ class QueryGen(Gen):
             task.grade_suspicions = [str(s) for s in suspicions] + [
                 f"auditor: {d['id']} | {d['defect']} | {d['why']}" for d in (defects or [])
             ]
-            task.grade_trustworthy = usable
+            task.grade_trustworthy = usable and defects is not None
+            task.grade_defect_count = defect_count
 
         self.logger.logger.info(
             "🧮 Grade Score = %.2f | Consistency = %.2f | Calibration = %s | Held-out = %s | Separation = %s | Audit Verdict = %s",

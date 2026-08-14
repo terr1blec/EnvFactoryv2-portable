@@ -162,18 +162,23 @@ def render_outcome_table(
     vectors: Dict[str, List[Optional[bool]]],
     judge_decisions: Sequence[bool],
     rewards: Optional[Sequence[float]] = None,
+    heldout: Optional[set] = None,
 ) -> str:
     """Render every subgoal's per-attempt vector as a markdown table, suspicions annotated.
 
     Unlike `render_for_rewrite`, this shows the sound checks too, so a reader can see what a clean
-    vector looks like beside a suspect one.
+    vector looks like beside a suspect one. Held-out attempts are starred so a disagreement there
+    can be weighed as a generalization gap rather than a calibration one.
     """
     raised = {}
     for s in inspect_outcomes(vectors, judge_decisions):
         for sid in s.subgoal_id.split(", "):
             raised.setdefault(sid, []).append(f"{s.kind}: {s.detail}")
 
-    header = "| subgoal | " + " | ".join(f"a{i}" for i in range(len(judge_decisions))) + " | reading |"
+    heldout = heldout or set()
+    header = "| subgoal | " + " | ".join(
+        f"a{i}*" if i in heldout else f"a{i}" for i in range(len(judge_decisions))
+    ) + " | reading |"
     lines = [header, "|" + "---|" * (len(judge_decisions) + 2),
              "| judge | " + " | ".join("T" if d else "F" for d in judge_decisions) + " | reference verdict |"]
     if rewards is not None:
@@ -181,6 +186,8 @@ def render_outcome_table(
     for sid, vector in vectors.items():
         cells = " | ".join("T" if v else ("F" if v is False else "?") for v in vector)
         lines.append(f"| {sid} | {cells} | {' | '.join(raised.get(sid, ['ok']))} |")
+    if heldout:
+        lines.append("\n`*` = held-out attempt, not shown to the author while writing the function.")
     return "\n".join(lines)
 
 

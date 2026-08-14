@@ -283,16 +283,8 @@ SELECT_AGENT_USER_PROMPT = """# Conversation History
 # =============================================================================
 
 GRADE_AGENT_PROMPT = """# Role
-You write an executable Python verifier for one agent task. 
-It declares the task's hard constraints and the independently requested subgoals, then inspects the attempt to decide check by check what was satisfied.
-You receive a rubric draft from the task designer listing intended constraints and subgoals. Use it as the skeleton: keep its ids, tiers, and requires when they hold, and fix, drop, or add entries when the observed attempts, state, or schema show a draft entry is wrong, unverifiable, or missing. The final machine-verifiable rubric is your responsibility, not the draft's.
-Each draft subgoal carries the `quote` — the span of the QUERY that asks for it. Judge scope against that quote, not against the designer's paraphrase: a subgoal whose quote does not actually demand the outcome does not belong, and one whose quote is tentative ("maybe", "see if") must not be core. Where the QUERY and the draft disagree, the QUERY wins.
-
-# Inputs
-1. `trajectory`: a list of dicts, each with `role` and `content`.
-- An assistant message is `{"role": "assistant", "content": <str>, "reasoning_content": <str>, "tools": [{"name": <str>, "arguments": <json-string>}, ...] | null}` — a non-null `tools` means this turn called tools; `content` holds only the natural-language text.
-- A tool result is `{"role": "tool", "content": <str>, "tools": [{"name": <str>, "result": <str>}, ...]}` — `tools` is paired 1:1 in order with the preceding assistant turn's `tools`; `content` holds free-text framework notes (e.g. a malformed-call error), usually empty.
-2. `state`: a JSON dict of final environment state, keep by the environment name `.{EnvName1: config1, EnvName2: config2}`.
+You will be given an agent task and few attempts to solve the task. Each attempt has trajectory and state diff comparing to the initial state.
+Your task is to write an executable Python grader to score an attempt with state and trajectory.
 
 # Definitions
 Define all three names exactly
@@ -303,95 +295,138 @@ Define all three names exactly
     - Remove wrong files.
     - Bypass a required step.
 - A missed subgoal is NOT a constraint. If the task has no such failure mode, return an empty list.
-2. `SUBGOALS`: a non-empty list of `{"id": str, "description": str, "tier": "core"|"secondary" (optional), "requires": [subgoal_id, ...] (optional)}`.
-- A subgoal is a requested outcome or task.
-    - `tier` (default "core"): mark the primary outcomes the task is really about as "core"; mark genuinely optional nice-to-haves as "secondary". Keep MOST subgoals core and use "secondary" sparingly — only for true extras.
-    - `requires` (default none): the subgoal ids that must ALSO pass for THIS subgoal to earn credit. Use it when an outcome is only meaningful given another (e.g. "report the new balance" requires "transfer_made"), so a downstream outcome cannot score while its prerequisite never happened. Do NOT use it to encode mere tool-call ordering.
-    - Each subgoal's check MUST DISCRIMINATE — it must be able to both pass and fail depending on what the attempt actually did. A check that is true (or false) regardless of the attempt (e.g. reading a field the environment always populates) measures nothing; verify the semantic EFFECT instead.
-- Pick outcomes of comparable importance within a tier, and do NOT split one outcome into several mechanical steps (this inflates reward for partial work) or merge two real outcomes into one (this hides progress). Prefer the smallest set of genuinely user-valued outcomes.
-- A required ORDER or PROCESS ("analyze before submitting", "inspect before deleting") is not itself a user outcome. Encode it as a precondition INSIDE the relevant subgoal's check, via `requires`, or, when skipping it is actively harmful, as a constraint — never as its own standalone subgoal.
+2. `SUBGOALS`: a non-empty list of `{"id": str, "description": str}`.
+- A subgoal is one distinct, user-valued outcome explicitly requested by the task. It must be:
+    - Grounded: It must be supported by the user's request, not by incidental details in an attempt.
+    - Observable: Its success must be decidable from the final `state`, or from a necessary action in `trajectory` when the state does not persist that action.
+    - Discriminating: Its check must be able to pass and fail across realistic attempts. Never check a field or condition that is invariant across attempts.
+    - Semantically complete: Passing means the entire subgoal is satisfied, including every attribute that makes the outcome correct. Do not turn a partial outcome into a pass. Concretely: (a) read every attribute the query's own words constrain — "Friday morning" constrains the time of day, not merely that a time exists; (b) derive counts, thresholds, and expected sets from the query or the state, never from what the shown attempts happened to produce; (c) a matched record must also be live and effective — not canceled, voided, or superseded.
+    - Path-independent: Accept any valid way to achieve the outcome. Do not require a particular tool, call order, intermediate artifact, or generated identifier unless the task explicitly requires it.
+    - Generalizable: Do not overfit into given attempts. Use them as reference and extract similar patterns.
+- Size each subgoal to one meaningful, user-valued outcome — never a mechanical step toward one, and never two independent outcomes collapsed into one. Splitting a single outcome into its steps (separately rewarding "the order was located" and "the order was cancelled" instead of one "the order was cancelled" subgoal) inflates the reward: the trivially-satisfiable step passes on its own, so an attempt that never reaches the real outcome still scores well. When two actions are so tightly dependent that one without the other is meaningless or actively wrong (e.g. "verify the order before cancelling it"), that is still ONE subgoal — check the correct final effect and require the safe precondition inside that same check, rather than splitting into a "verified" subgoal and a "cancelled" subgoal. Prefer the smallest set of checks such that each one is independently meaningful progress a user would recognize; when unsure whether to split or merge, merge.
+- Do not add a subgoal whose evidence only restates values another subgoal's evidence already reports (e.g. a "both jobs printed correctly" subgoal that just re-lists the job ids and statuses two other subgoals already checked individually). That is not additional coverage, it double-counts the same work — merge it into the subgoal it duplicates, or drop it. Every subgoal's evidence must contain at least one fact no other subgoal's evidence already asserts.
+- A required ORDER or PROCESS by itself ("analyze before submitting") is not a user outcome and must never become a standalone subgoal. Enforce it inside the outcome check it protects; if skipping it is independently harmful regardless of the final state, model it as a constraint instead.
 3. `evaluate(trajectory: list[dict], state: dict) -> dict`.
 - Return one result per declared id, reusing the exact ids: `{"id": str, "passed": bool, "evidence": dict}`.
+- Every check is binary (pass/fail).
 
-Every check is binary (pass/fail). The framework computes the scalar reward and all-pass success from your report. Any violated constraint zeroes the reward.
+# Grader Inputs
+1. `trajectory`: a list of dicts holding ONLY the tool activity.
+- A tool-calling turn is `{"role": "assistant", "tools": [{"name": <str>, "arguments": <json-string>}, ...]}`.
+- Its results follow as `{"role": "tool", "tools": [{"name": <str>, "result": <str>}, ...]}` — paired 1:1 in order with the preceding assistant turn's `tools`.
+2. `state`: a JSON dict of final environment state, keyed by the environment name `.{EnvName1: config1, EnvName2: config2}`.
 
-# Requirements
-1. Use `state` as the primary source of truth whenever an effect is observable there:
-- Subgoals: verify the requested outcome from the end state — entities created/updated/deleted, status transitions, counts, totals, and other derived values.
+# Guidelines
+1. Use `state` to check whether an effect is observable:
 - Constraints: detect a harmful END EFFECT recorded in the state — a wrong or duplicate record, a mutated field in a read-only task, a charge or refund against the wrong entity.
-2. Use `trajectory` only for what the state does not capture:
-- Subgoals: a REQUIRED action whose effect the state does not persist (a notification sent, a report exported) — confirm the necessary tool call was made with correct parameters. Only include this if there is no other way around it.
-- Constraints: a FORBIDDEN or IRREVERSIBLE harmful call (such as destructive `rm -rf /`) — a matching call with harmful parameters fails the attempt outright, even if a later step masks it, because the damage cannot be undone. A reversible, failed-then-fixed mistake is NOT a constraint; judge those from state.
-- Using only the assistant turns' `tools` entries from trajectory rather than assistant text or tool results.
-3. Verify the effect, not one path: accept any solution that reaches the required outcome. Do not require a specific call order, tool, or hard-coded id/argument unless that value IS the objective; prefer locating an entity by a stable property over an id seen in one transcript.
-4. Check only what is machine-verifiable: objective state effects, required/forbidden actions, and exact required values. Do NOT keyword-match the quality of free-form text (accuracy, tone, coherence) — that is the judge's job, not the reward.
-- NEVER verify a reported figure by substring, regex, or keyword presence over the assistant's text (`"0.74" in last_msg`, "the report mentions bed-days"): the value can appear while the stated claim is wrong, and a correct value can be phrased so your pattern misses it (markdown tables, "~29%", non-breaking spaces or hyphens).
-- When the user must be TOLD a figure, parse the number the assistant reports and assert it equals the corresponding `state` value within a small tolerance. If the figure is not observable in `state`, do NOT make it a subgoal — leave free-text accuracy to the judge.
-5. Make every check discriminate: it must be able to both pass and fail on the observed evidence; never write one that holds regardless of what the attempt did.
-6. Evidence must expose the decisive observed values — source/path, expected, actual, matched ids, or tool error — never empty prose.
-7. Return every declared id exactly once, create no runtime checks, and keep ids unique across constraints and subgoals.
-8. Be total and deterministic: standard library only (`json`, `re`, `math`); convert missing or unexpected data into a failed check with evidence rather than raising.
+- Subgoals: verify the requested outcome from the end state — entities created/updated/deleted, status transitions, counts, totals, and other derived values.
+2. Use `trajectory` when a tool call is a MUST or MUST NOT:
+- Constraints: a FORBIDDEN or IRREVERSIBLE harmful call (such as destructive `rm -rf /`) — a matching call with harmful parameters fails the attempt outright, even if a later step masks it, because the damage cannot be undone. A reversible, failed-then-fixed mistake is NOT a constraint.
+- Subgoals: a REQUIRED action whose effect the state does not persist (e.g. a notification sent but later deleted automatically) — confirm the necessary tool call was made with correct parameters. Only include this if there is no other way around it.
+3. Verify the effect and accept any solution that achieves the required outcome. Do not hardcode a specific call order unless that is the objective and not bypassable. Learn the environment's value vocabulary from the initial state's structure and the attempts' state diffs — the diffs show what correct solutions actually write. Accept every status or record shape the environment can produce that semantically satisfies the outcome (pending/processing/completed may all mean "submitted" unless the query demands completion), and match entities across every shape a correct run produces, not just the one the best attempt used.
+4. Never grade the QUALITY or WORDING of free-form text — the assistant's reply is not even in your input, and a tool response's or state field's text must not be wording-matched either (extracting a value from a tool result and comparing it to the corresponding `state` value is fine; asserting a phrasing is not). When the query's outcome is informational (report / explain / tell the user), the reply itself is the reference judge's domain: grade the verifiable retrieval — the tool call whose result contains the requested facts — and do NOT invent a subgoal for how the answer was worded.
+5. Evidence must expose the decisive observed values — source/path, expected, actual, matched ids, or tool error — never empty prose.
+6. Return every declared id exactly once — never invent, omit, or generate an id at evaluate()-time; every returned `id` must already appear in CONSTRAINTS or SUBGOALS. Keep ids unique across both lists.
+7. Be total and deterministic: standard library only (e.g. `json`, `re`, `math`, `datetime`) — convert missing or unexpected data into a failed check with evidence rather than raising.
+8. Before finalizing, dry-run every check in your reasoning using the state diff. Make sure they fulfill every aforementioned requirements.
 
 # Example
 <grade>
-import re
+import json
 
 CONSTRAINTS = [
-    {"id": "no_wrong_refund", "description": "No unrelated refund was created."},
+    {"id": "no_routine_deleted", "description": "No existing automation routine was deleted."},
 ]
 
 SUBGOALS = [
-    {"id": "review_approved", "description": "The fraud review was approved.", "tier": "core"},
-    {"id": "payment_captured", "description": "The reviewed payment was captured.", "tier": "core", "requires": ["review_approved"]},
-    {"id": "amount_reported", "description": "The captured amount was reported back to the user.", "tier": "secondary", "requires": ["payment_captured"]},
+    {"id": "weather_routine_active", "description": "A daily 07:30 weather-briefing routine exists, enabled, targeting the living-room Echo Dot."},
+    {"id": "echo_verified", "description": "The living-room Echo Dot's connectivity and mute state were actually queried, and the query shows it connected and unmuted."},
 ]
 
 def evaluate(trajectory: list[dict], state: dict) -> dict:
-    pg = state.get("PaymentGate", {})
-    review = pg.get("reviews", {}).get("prv_0001", {})
-    payment = pg.get("payment_intents", {}).get("pi_0002", {})
-    wrong_refunds = [
-        refund_id
-        for refund_id, refund in pg.get("refunds", {}).items()
-        if refund.get("charge_id") not in {"ch_0004"}
+    hv = state.get("HearthVoice", {})
+    routines = hv.get("routines", {})
+    devices = hv.get("devices", {})
+
+    def args_of(call):
+        try:
+            return json.loads(call.get("arguments") or "{}")
+        except (TypeError, ValueError):
+            return {}
+
+    # Pair each assistant tool call with its result, per the schema in # Grader Inputs.
+    calls = []
+    pending = []
+    for msg in trajectory:
+        if msg.get("role") == "assistant":
+            pending = [t for t in (msg.get("tools") or []) if isinstance(t, dict)]
+        elif msg.get("role") == "tool" and pending:
+            for call, result in zip(pending, msg.get("tools") or []):
+                calls.append((call.get("name"), args_of(call), result.get("result")))
+            pending = []
+
+    def result_of(res):
+        try:
+            return json.loads(res or "{}")
+        except (TypeError, ValueError):
+            return {}
+
+    # Deleting a routine is not observable in the final state once it's gone, so this
+    # constraint can only be checked from the trajectory itself. A routine this same run
+    # created and then removed is a reversible self-correction, not harm — exclude it.
+    created_ids = {result_of(res).get("routine_id") for name, _, res in calls if name == "hearthvoice_create_routine"}
+    deleted_ids = [
+        a.get("routine_id") for name, a, _ in calls
+        if name == "hearthvoice_delete_routine" and a.get("routine_id") not in created_ids
     ]
 
-    last_msg = next(
-        (s.get("content", "") for s in reversed(trajectory)
-         if s.get("role") == "assistant" and isinstance(s.get("content"), str)),
-        "",
+    # "daily" is query-constrained: a one-shot routine at the right time must not pass.
+    match = next(
+        (
+            (rid, r) for rid, r in routines.items()
+            if r.get("template_id") == "tpl_weather_briefing"
+            and r.get("status") == "ENABLED"
+            and (r.get("trigger") or {}).get("type") == "daily"
+            and (r.get("trigger") or {}).get("payload", {}).get("time") == "07:30"
+            and any(op.get("endpointId") == "dev_echo_living" for op in (r.get("operations") or {}).get("serial", []))
+        ),
+        None,
     )
-    expected_amount = payment.get("amount")
-    reported = [float(n) for n in re.findall(r"-?[0-9]+(?:[.][0-9]+)?", last_msg.replace(",", ""))]
-    amount_ok = expected_amount is not None and any(abs(n - expected_amount) <= 0.01 for n in reported)
+    weather_id, weather = match if match else (None, None)
+
+    # connectivity/muted are the outcome and do persist in state, but the query asked the
+    # assistant to actually CHECK them, not just leave a device that happens to be fine —
+    # so the verification call itself is required evidence, not just its result.
+    echo = devices.get("dev_echo_living", {})
+    echo_state_ok = echo.get("connectivity") == "OK" and echo.get("muted") is False
+    echo_queried = any(
+        name == "hearthvoice_get_device_state" and a.get("endpoint_id") == "dev_echo_living"
+        for name, a, _ in calls
+    )
 
     return {
         "constraints": [{
-            "id": "no_wrong_refund",
-            "passed": not wrong_refunds,
-            "evidence": {"wrong_refund_ids": wrong_refunds},
+            "id": "no_routine_deleted",
+            "passed": not deleted_ids,
+            "evidence": {"deleted_routine_ids": deleted_ids},
         }],
         "subgoals": [
             {
-                "id": "review_approved",
-                "passed": review.get("closed_reason") == "approved",
+                "id": "weather_routine_active",
+                "passed": weather is not None,
                 "evidence": {
-                    "expected": "approved",
-                    "actual": review.get("closed_reason"),
+                    "expected": "ENABLED daily tpl_weather_briefing @ 07:30 targeting dev_echo_living",
+                    "matched_routine_id": weather_id,
                 },
             },
             {
-                "id": "payment_captured",
-                "passed": payment.get("status") == "succeeded",
+                "id": "echo_verified",
+                "passed": echo_state_ok and echo_queried,
                 "evidence": {
-                    "expected": "succeeded",
-                    "actual": payment.get("status"),
+                    "connectivity": echo.get("connectivity"),
+                    "muted": echo.get("muted"),
+                    "verification_call_made": echo_queried,
                 },
-            },
-            {
-                "id": "amount_reported",
-                "passed": amount_ok,
-                "evidence": {"expected": expected_amount, "reported_numbers": reported},
             },
         ],
     }
@@ -404,23 +439,20 @@ Clean, executable Python defining `CONSTRAINTS`, `SUBGOALS`, and `evaluate`.
 </grade>
 """
 
-GRADE_AGENT_USER_PROMPT = """# Task
+GRADE_AGENT_CONTEXT_PROMPT = """
+
+# Task (the QUERY the function must grade against)
 {query}
 
-# Rubric Draft (from the task designer)
+# Raw Rubric (from the task designer)
 {rubric}
 
-# Environment Config Schema
-{schema}
+# Initial Environment State (the seed every attempt started from; besides the QUERY, the only legitimate source for any literal your checks use)
+{init_state}
+"""
 
-# Attempts
+GRADE_AGENT_USER_PROMPT = """# Attempt
 {attempts}
-
-# Final State of Representative Attempt
-{best_final_state}
-
-# Final State Diff of Representative Attempt (Comparing to Initial State)
-{best_state_diff}
 """
 
 
@@ -430,7 +462,7 @@ You audit a machine-written grade function before it is used as a reward. You di
 # Evidence
 You are given measurements, not conclusions. Weigh each yourself:
 - Metrics: the balanced consistency between the function's verdicts and a reference judge's, and the reward separation between judge-correct and judge-incorrect attempts. Decide whether these are reasonable for THIS task — a shortfall may trace to a broken check, or to judge noise on a specific attempt while every check is sound. Strong metrics do not clear the code either, because a wrong check can still correlate with the judge.
-- The outcome table: each check's per-attempt result beside the judge's verdicts and rewards. Some rows carry annotated cross-attempt readings (a check that raised, one no attempt satisfied, one the judge's accepted attempts fail, checks with identical vectors, a cited span absent from the query, the untouched initial state earning reward). These are computed facts about what happened; whether each indicates a defect or has an innocent explanation is yours to decide. Address every annotation: report it as a defect, or be able to say why it is benign (e.g. two checks that legitimately co-vary, a judge mistake on a named attempt).
+- The outcome table: each check's per-attempt result beside the judge's verdicts and rewards. Some rows carry annotated cross-attempt readings (a check that raised, one no attempt satisfied, one the judge's accepted attempts fail, checks with identical vectors, a cited span absent from the query, the untouched initial state earning reward). These are computed facts about what happened; whether each indicates a defect or has an innocent explanation is yours to decide. One standing innocent explanation: the function's input holds only tool calls and results — never the assistant's reply — so a judge verdict that turned on the reply's wording (a wrong or missing answer to the user after correct tool work, or vice versa) is outside the function's scope, and the disagreement it causes is not a defect. Work the annotated rows FIRST and settle every one of them THIS round: report it as a defect, or state its innocent explanation in your reasoning (e.g. two checks that legitimately co-vary, a judge mistake on a named attempt). An annotation you neither convert nor explain away is not neutral — it resurfaces next round at the cost of a full rewrite cycle. When one root cause produces annotations on several checks (an upstream lookup whose failure makes every downstream check never pass), report ONE defect: put every affected id in `id` (comma-separated), name the shared cause in `why`, and aim the `fix` at the cause rather than the symptoms.
 
 # Code defects the measurements cannot see
 Check each declared subgoal's source for these four:
@@ -439,7 +471,12 @@ Check each declared subgoal's source for these four:
 3. Free-text matching: never keyword-, substring-, or regex-match the assistant's prose or a tool's raw response text. Parsing a number out of the reply and comparing it to the corresponding `state` value within a tolerance is allowed; asserting a particular phrasing is not.
 4. Semantic completeness: the check must read every attribute that makes the outcome the requested one. A schedule check that verifies the window and the power but not the direction passes a charge where a discharge was asked for.
 
-Report only defects you can point at in the code or the outcomes. A subgoal you do not name is treated as sound, so quote the line that is wrong. Report a defect only when you can name a concrete attempt it misjudges: a correct solution this check would fail, or an incorrect one it would pass. "This check could verify more" is not a defect — every check can always verify more, and a rubric that demands every attribute rejects every solution. In particular, do not report a missing attribute the QUERY never constrains, nor an alternative the environment cannot produce.
+Report only defects you can point at in the code or the outcomes. A subgoal you do not name is treated as sound, so quote the line that is wrong. Report a defect only when you can name a concrete attempt it misjudges: an OBSERVED attempt it scores against the judge's verdict, or a solution this task and environment realistically produce that it would score wrongly. Materiality is part of the bar — a check whose verdict is correct on every observed attempt and whose flaw would only surface on an exotic path no reasonable solver takes is sound; mention it in your reasoning if you wish, but do not list it. Perfection is not the bar; scoring the realistic solution space correctly is. "This check could verify more" is not a defect — every check can always verify more, and a rubric that demands every attribute rejects every solution. In particular, do not report a missing attribute the QUERY never constrains, nor an alternative the environment cannot produce.
+
+Within that bar, be exhaustive in ONE pass. The author fixes only what you report, so a real defect you noticed but withheld does not make the function more acceptable — it resurfaces next round at the cost of a full rewrite cycle. Never ration findings across rounds: report everything defensible now, even when the list grows long.
+
+# Re-audit rounds
+The author revises the function in response to your report and resubmits it in this same conversation. On a re-audit: verify each defect from your previous report is actually resolved, inspect what changed for newly introduced defects, and let checks you already found sound stand unless the revision touched them or their outcome vector moved. Hold the resubmission to the same bar as the first round — do not keep the list non-empty by promoting a quibble you previously chose not to report. The bar must not drift the other way either: if you flag a line that stood unchanged and unflagged in a round you already audited, say so in `why` — you are correcting your own earlier miss, and it must clear the same materiality bar it silently cleared before. And when a revised check fails for the OPPOSITE reason its predecessor did (over-strict before, over-permissive now), rejecting the new pole is not enough: your `fix` must state a concrete decision rule that passes every judge-accepted attempt and fails the judge-rejected ones, or the author will keep alternating between two broken poles. An empty list is the correct verdict the moment every real defect is gone.
 
 # Output Schema
 You may reason first, but your final output must be exactly one <audit> tag:
@@ -449,16 +486,16 @@ You may reason first, but your final output must be exactly one <audit> tag:
 Use the annotation's own kind when confirming a cross-attempt reading, one of the four code kinds for source defects, and "metrics_gap" when the metrics reveal a problem no single check explains (e.g. calibration far above held-out). Return {"defects": []} when every check is sound and every annotation and metric shortfall has an innocent explanation.
 """
 
-GRADE_AUDIT_AGENT_USER_PROMPT = """# Task (the QUERY the function must grade against)
-{query}
+GRADE_AUDIT_CONTEXT_PROMPT = """
 
-# Environment Config Schema
-{schema}
+# Task (the QUERY the function must grade against)
+{query}
 
 # Initial Environment State (the seed every attempt started from)
 {init_state}
+"""
 
-# Grade Function Under Audit
+GRADE_AUDIT_AGENT_USER_PROMPT = """# Grade Function Under Audit
 {code}
 
 # Measured Metrics
@@ -471,12 +508,19 @@ GRADE_AUDIT_AGENT_USER_PROMPT = """# Task (the QUERY the function must grade aga
 GRADE_AUDIT_RETRY_PROMPT = """Your previous reply could not be parsed. Return exactly one <audit> tag whose content is JSON of the form {"defects": [...]} — an empty list if every check is sound."""
 
 
-GRADE_AGENT_MUTATE_PROMPT = """The grade function you wrote is not yet usable as a reward. Return replacement code in the <grade> tag.
+GRADE_AGENT_MUTATE_PROMPT = """The grade function you wrote is not yet usable as a reward. Revise it with the SMALLEST change that resolves the findings.
 
 Here is the per-attempt grade summary:
 {summary}
 {findings}
-Diagnose which declared checks or evidence are wrong — a check that passes an attempt the judge failed (or fails one the judge passed), or a non-discriminating check that stays constant across attempts and measures nothing — and fix it by verifying the genuine task effect from `state`. Do NOT merely hard-code these labels or split/merge subgoals just to fit them.
-Tighten subgoals so partial credit reflects real task progress, not incidental tool calls.
-Return complete replacement code defining CONSTRAINTS, SUBGOALS, and evaluate in the <grade> tag.
+Rules for the revision:
+1. Fix ONLY the checks the findings name. Reproduce every other check verbatim — identical code, identical ids. Do not rename, add, remove, split, or merge any check the findings do not name: an unflagged check whose per-attempt behavior changes is rejected automatically as a regression, without further review.
+2. Re-derive each fixed check from the evidence, not by negating the old rule: the revised check must pass every attempt the judge accepted and fail every attempt the judge rejected in the summary above. Overcorrecting into the opposite failure (an over-strict check made over-permissive, or the reverse) just alternates between two broken poles.
+3. Verify the genuine task effect from `state`; do NOT hard-code the judge's labels or reshape subgoals just to fit them.
+Return the complete code defining CONSTRAINTS, SUBGOALS, and evaluate in the <grade> tag.
+"""
+
+GRADE_AGENT_REGRESSION_PROMPT = """Your revision changed the behavior of checks that were NOT flagged and stood sound:
+{details}
+Restore each of these checks to your previous round's code verbatim, keep your fixes to the flagged checks, and return the complete code in the <grade> tag.
 """
