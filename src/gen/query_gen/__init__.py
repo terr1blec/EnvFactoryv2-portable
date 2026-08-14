@@ -20,8 +20,8 @@ from src.tools.tool_manager import ToolManager
 from src.tools.tool_template import render_tools
 from src.tools.tool_grade import compile_grade_fcn, canonical_trajectory
 from src.tools.grade_signals import (
-    inspect_outcomes, noop_suspicion, parse_audit_review, render_defects, render_for_rewrite, render_outcome_table,
-    subgoal_vectors, unquoted_subgoals,
+    drop_ungrounded_defects, inspect_outcomes, noop_suspicion, parse_audit_review, render_defects,
+    render_for_rewrite, render_outcome_table, subgoal_vectors, unquoted_subgoals,
 )
 from src.utils.decorator import retry
 from src.utils.diff import diff_dict
@@ -863,13 +863,25 @@ class QueryGen(Gen):
 
         # Computed observations: cross-attempt vectors, uncited query spans, init-state negative control
         vectors = subgoal_vectors([r.to_dict() for r in grade_reports], [s["id"] for s in grade_fcn.subgoals])
+
+        # Noop as attempt 0: run grade function on empty trajectory + init_state
+        noop_report = grade_fcn.evaluate(
+            [{"role": "user", "content": task.query}], context.current_turn.init_state,
+        )
+        noop = noop_suspicion(noop_report)
+
+        # Build extended vectors/decisions with noop prepended as attempt "noop"
+        noop_vectors = subgoal_vectors([noop_report.to_dict()], [s["id"] for s in grade_fcn.subgoals])
+        vectors_with_noop = {
+            sid: [noop_vectors[sid][0]] + vec for sid, vec in vectors.items()
+        }
+        judge_with_noop = [False] + list(judge_decisions)
+        rewards_with_noop = [noop_report.reward] + [r.reward for r in grade_reports]
+
         suspicions = (
             inspect_outcomes(vectors, judge_decisions)
             + unquoted_subgoals(task.rubric_draft, task.query)
         )
-        noop = noop_suspicion(grade_fcn.evaluate(
-            [{"role": "user", "content": task.query}], context.current_turn.init_state,
-        ))
         if noop:
             suspicions.append(noop)
 
@@ -894,11 +906,13 @@ class QueryGen(Gen):
         audit_session = self.context_manager.get_session(id=context.id, sub_id=audit_sub_id)
         # R1: render computed signals for audit
         signals_str = render_for_rewrite(suspicions) or "No computed signals."
+        # Outcome table with noop as first column
         audit_input = GRADE_AUDIT_AGENT_USER_PROMPT.format(
             code=code,
             metrics=metrics,
             outcomes=render_outcome_table(
-                vectors, judge_decisions, rewards=[r.reward for r in grade_reports], heldout=heldout,
+                vectors_with_noop, judge_with_noop, rewards=rewards_with_noop,
+                heldout={i + 1 for i in heldout}, noop_index=0,
             ),
             signals=signals_str,
         )
@@ -925,6 +939,15 @@ class QueryGen(Gen):
                 if suspicions else ""
             )
         else:
+            # Evidence filter: drop defects that lack empirical support from the outcome table
+            if defects:
+                kept = drop_ungrounded_defects(defects, vectors, judge_decisions)
+                if len(kept) < len(defects):
+                    self.logger.logger.info(
+                        "🔬 Dropped %d ungrounded defect(s) of %d reported",
+                        len(defects) - len(kept), len(defects),
+                    )
+                defects = kept
             usable = not defects
             findings = (
                 f"\nAn independent auditor read the code and the outcomes; the defects it reports:\n"
@@ -1000,9 +1023,10 @@ class QueryGen(Gen):
                 f"These measure the seed environment, not the agent — fix them.\n"
             )
 
-        # R3: build outcome table for grader mutate prompt
+        # R3: build outcome table for grader mutate prompt (with noop as attempt 0)
         outcomes = render_outcome_table(
-            vectors, judge_decisions, rewards=[r.reward for r in grade_reports], heldout=heldout,
+            vectors_with_noop, judge_with_noop, rewards=rewards_with_noop,
+            heldout={i + 1 for i in heldout}, noop_index=0,
         )
 
         # Rewrites re-enter this same gate, so clearing a defect cannot come at consistency's expense

@@ -27,14 +27,20 @@ import json
 import re
 
 
-#: Defect kinds the audit agent may report: code-reading findings, confirmed computed observations,
-#: and metric anomalies. Anything outside this set is dropped, so a mislabelled finding cannot
-#: invent a failure mode the rewrite prompt has no guidance for.
+#: Defect kinds the audit agent may report: impact-based categories, code-reading findings,
+#: confirmed computed observations, and metric anomalies.
 AUDIT_KINDS = frozenset({
+    # Impact-based (primary)
+    "false_pass",
+    "false_fail",
+    "check_broken",
+    "off_target",
+    # Code-reading findings
     "literal_provenance",
     "path_dependence",
     "free_text_matching",
     "semantic_incompleteness",
+    # Computed observations
     "raises",
     "never_passes",
     "judge_overrode",
@@ -145,6 +151,41 @@ def parse_audit_review(review_json: dict) -> Optional[List[dict]]:
     ]
 
 
+def drop_ungrounded_defects(
+    defects: Sequence[dict],
+    vectors: Dict[str, List[Optional[bool]]],
+    judge_decisions: Sequence[bool],
+) -> List[dict]:
+    """Drop defects that lack empirical support from the outcome table.
+
+    - false_fail / path_dependence: if ALL judge-correct attempts pass the named check, the claim
+      of false rejection has no evidence in the data.
+    - false_pass: if ALL judge-incorrect attempts fail the named check, the claim of false
+      acceptance has no evidence.
+    """
+    correct_set = set(i for i, d in enumerate(judge_decisions) if d)
+    incorrect_set = set(i for i, d in enumerate(judge_decisions) if not d)
+    kept = []
+
+    for defect in defects:
+        kind = defect.get("defect")
+        sid = defect.get("id", "").split(",")[0].strip()
+
+        if kind in ("false_fail", "path_dependence") and correct_set:
+            vec = vectors.get(sid)
+            if vec and all(vec[i] is True for i in correct_set if i < len(vec)):
+                continue
+
+        elif kind == "false_pass" and incorrect_set:
+            vec = vectors.get(sid)
+            if vec and all(vec[i] is False for i in incorrect_set if i < len(vec)):
+                continue
+
+        kept.append(defect)
+
+    return kept
+
+
 def render_defects(defects: Sequence[dict]) -> str:
     """Render the auditor's defects as rewrite feedback, or "" when the list is empty."""
     lines = []
@@ -163,12 +204,14 @@ def render_outcome_table(
     judge_decisions: Sequence[bool],
     rewards: Optional[Sequence[float]] = None,
     heldout: Optional[set] = None,
+    noop_index: Optional[int] = None,
 ) -> str:
     """Render every subgoal's per-attempt vector as a markdown table, suspicions annotated.
 
     Unlike `render_for_rewrite`, this shows the sound checks too, so a reader can see what a clean
     vector looks like beside a suspect one. Held-out attempts are starred so a disagreement there
-    can be weighed as a generalization gap rather than a calibration one.
+    can be weighed as a generalization gap rather than a calibration one. If noop_index is set,
+    that column is labelled 'noop' instead of 'aN'.
     """
     raised = {}
     for s in inspect_outcomes(vectors, judge_decisions):
@@ -176,9 +219,18 @@ def render_outcome_table(
             raised.setdefault(sid, []).append(f"{s.kind}: {s.detail}")
 
     heldout = heldout or set()
-    header = "| subgoal | " + " | ".join(
-        f"a{i}*" if i in heldout else f"a{i}" for i in range(len(judge_decisions))
-    ) + " | reading |"
+
+    def col_label(i):
+        if i == noop_index:
+            return "noop"
+        # Offset real attempt indices when noop is prepended
+        real_i = i - 1 if noop_index == 0 else i
+        label = f"a{real_i}"
+        if i in heldout:
+            label += "*"
+        return label
+
+    header = "| subgoal | " + " | ".join(col_label(i) for i in range(len(judge_decisions))) + " | reading |"
     lines = [header, "|" + "---|" * (len(judge_decisions) + 2),
              "| judge | " + " | ".join("T" if d else "F" for d in judge_decisions) + " | reference verdict |"]
     if rewards is not None:
