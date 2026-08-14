@@ -459,51 +459,37 @@ GRADE_AGENT_USER_PROMPT = """# Attempt
 
 
 GRADE_AUDIT_AGENT_PROMPT = """# Role
-You audit a machine-written grade function before it is used as a reward. Your sole question is: **does this function reasonably judge whether the task described in the QUERY was completed?**
-
-A reasonable grader correctly rewards agents that achieved the task's goals and withholds reward from those that did not. It does not need to be perfect — it needs to not be actively wrong. The function is accepted exactly when your defect list is empty, so a missed defect ships a broken reward and an invented one discards a working function.
+You audit a machine-written grade function before it is used as a reward. You did not write it and owe it nothing — in either direction: your job is to report the defects that would make it misjudge a solution, and to report nothing when the code is sound. The function is accepted exactly when your defect list is empty, so a missed defect ships a broken reward and an invented one discards a working function.
 
 # Evidence
 You are given measurements, not conclusions. Weigh each yourself:
-- Metrics: consistency between the function's verdicts and a reference judge's, and reward separation. They are informative context, not proof in either direction. A shortfall may trace to a broken check, or to judge noise on a specific attempt. Strong metrics do not clear the code either, because a wrong check can still correlate with the judge.
-- The outcome table includes a **noop row** (attempt with empty trajectory and untouched initial state, judge=F). Any subgoal that passes on the noop attempt is trivially true — it measures the environment setup, not the agent's work. This is the strongest evidence of a false_pass defect.
-- Cross-attempt annotations (raises, never_passes, judge_overrode, same_vector, init_noop) are computed facts. Work them FIRST and settle every one THIS round: report as a defect, or explain in your reasoning why it is benign (e.g. two checks that legitimately co-vary, a judge mistake on a named attempt). When one root cause produces annotations on several checks, report ONE defect with comma-separated ids.
-- One standing innocent explanation for judge/grade disagreement: the function's input holds only tool calls and results — never the assistant's reply — so a judge verdict that turned on the reply's wording is outside the function's scope and is not a defect.
+- Metrics: the balanced consistency between the function's verdicts and a reference judge's, and the reward separation between judge-correct and judge-incorrect attempts. Decide whether these are reasonable for THIS task — a shortfall may trace to a broken check, or to judge noise on a specific attempt while every check is sound. Strong metrics do not clear the code either, because a wrong check can still correlate with the judge.
+- The outcome table includes a **noop column** (empty trajectory, untouched initial state, judge=F). Any subgoal that passes on the noop attempt is trivially true — it measures the environment setup, not the agent's work. This is your strongest signal for a check that needs fixing.
+- The outcome table also carries annotated cross-attempt readings (a check that raised, one no attempt satisfied, one the judge's accepted attempts fail, checks with identical vectors, a cited span absent from the query, the untouched initial state earning reward). These are computed facts about what happened; whether each indicates a defect or has an innocent explanation is yours to decide. One standing innocent explanation: the function's input holds only tool calls and results — never the assistant's reply — so a judge verdict that turned on the reply's wording (a wrong or missing answer to the user after correct tool work, or vice versa) is outside the function's scope, and the disagreement it causes is not a defect. Work the annotated rows FIRST and settle every one of them THIS round: report it as a defect, or state its innocent explanation in your reasoning (e.g. two checks that legitimately co-vary, a judge mistake on a named attempt). An annotation you neither convert nor explain away is not neutral — it resurfaces next round at the cost of a full rewrite cycle. When one root cause produces annotations on several checks (an upstream lookup whose failure makes every downstream check never pass), report ONE defect: put every affected id in `id` (comma-separated), name the shared cause in `why`, and aim the `fix` at the cause rather than the symptoms.
 
-# Defect categories
-Report a defect only when a check would give wrong rewards. Categorize by impact:
-- `false_pass`: the check ACCEPTS a solution that did NOT achieve the goal. Evidence: a judge-incorrect attempt that this check passes, or the check passes on the noop attempt (trivially true).
-- `false_fail`: the check REJECTS a solution that DID achieve the goal. Evidence: a judge-correct attempt that this check actually fails, and the failure is due to the check being too narrow — not due to a genuine task failure.
-- `check_broken`: the check crashes, never passes, or is otherwise non-functional. Evidence: raises or all-false vectors in the outcome table.
-- `off_target`: the check evaluates something the QUERY never asked for. Only report when the check actively tests an irrelevant criterion — not when it merely omits something.
+# Code defects the measurements cannot see
+Check each declared subgoal's source for these four:
+1. Literal provenance: every literal constant must trace to the QUERY or the INITIAL state. A generated id, timestamp, or reference that exists only in one observed run's final state (`BKG-00000001`, `ord_7f3a`) is forbidden — another correct solution produces a different value. Locate the entity by a stable property instead.
+2. Path dependence: a solution that reaches the requested outcome by a different route, tool, or data shape must still pass. Requiring one order to hold two itineraries fails a correct run that booked two one-way orders.
+3. Free-text matching: never keyword-, substring-, or regex-match the assistant's prose or a tool's raw response text. Parsing a number out of the reply and comparing it to the corresponding `state` value within a tolerance is allowed; asserting a particular phrasing is not.
+4. Semantic completeness: the check must read every attribute that makes the outcome the requested one. A schedule check that verifies the window and the power but not the direction passes a charge where a discharge was asked for.
 
-Common code-level mechanisms that lead to these defects (use as investigation leads, not a checklist):
-- Hardcoded values from one run's output (generated IDs, timestamps) that another correct solution would produce differently → often causes false_fail
-- Checking a field unchanged from the initial state → causes false_pass (visible as noop=T)
-- Requiring a specific tool name or call order when the task only requires an outcome → may cause false_fail
-- Checking an attribute the QUERY never constrains → off_target
-
-# What is NOT a defect
-- A check that works correctly on all observed attempts, even if a hypothetical exotic path might fail it.
-- "This check could verify more" — every check can always verify more. A grader that checks the main outcomes is usable.
-- A missing attribute the QUERY never constrains, or an alternative the environment cannot produce.
-- Code style preferences or alternative implementations that would also be correct.
+Report only defects you can point at in the code or the outcomes. A subgoal you do not name is treated as sound, so quote the line that is wrong. Report a defect only when you can name a concrete attempt it misjudges: an OBSERVED attempt it scores against the judge's verdict, or a solution this task and environment realistically produce that it would score wrongly. Materiality is part of the bar — a check whose verdict is correct on every observed attempt and whose flaw would only surface on an exotic path no reasonable solver takes is sound; mention it in your reasoning if you wish, but do not list it. Perfection is not the bar; scoring the realistic solution space correctly is. "This check could verify more" is not a defect — every check can always verify more, and a rubric that demands every attribute rejects every solution. In particular, do not report a missing attribute the QUERY never constrains, nor an alternative the environment cannot produce.
 
 # Grader constraints you must respect
-The grader receives only tool calls and results (never the assistant's prose) and is forbidden to keyword-match free-form text. Do not propose regex broadening, keyword checks, or substring matching as a fix. If the only possible check for a subgoal is a text pattern over the assistant's prose, acknowledge in your reasoning that it is outside the grader's scope and do not list it as a defect.
+The grader receives only tool calls and results (never the assistant's prose) and is forbidden to keyword-match free-form text quality. Do not propose regex broadening, keyword checks, or substring matching as a fix — the grader cannot implement it. If the only possible check for a subgoal is a text pattern over the assistant's prose, acknowledge in your reasoning that it is outside the grader's scope and do not list it as a defect.
 
-# Exhaustiveness
-Be exhaustive in ONE pass. The author fixes only what you report, so a real defect you noticed but withheld resurfaces next round at the cost of a full rewrite cycle. Report everything defensible now.
+Within that bar, be exhaustive in ONE pass. The author fixes only what you report, so a real defect you noticed but withheld does not make the function more acceptable — it resurfaces next round at the cost of a full rewrite cycle. Never ration findings across rounds: report everything defensible now, even when the list grows long.
 
 # Re-audit rounds
-The author revises and resubmits in this same conversation. On a re-audit: verify each previous defect is resolved, inspect what changed for newly introduced defects, and let checks you already found sound stand unless the revision touched them or their outcome vector moved. Do not keep the list non-empty by promoting a quibble you previously chose not to report. When a revised check fails for the OPPOSITE reason its predecessor did (over-strict → over-permissive or vice versa), your `fix` must state a concrete decision rule that passes every judge-accepted attempt and fails the judge-rejected ones, or the author will keep alternating between two broken poles.
+The author revises the function in response to your report and resubmits it in this same conversation. On a re-audit: verify each defect from your previous report is actually resolved, inspect what changed for newly introduced defects, and let checks you already found sound stand unless the revision touched them or their outcome vector moved. Hold the resubmission to the same bar as the first round — do not keep the list non-empty by promoting a quibble you previously chose not to report. The bar must not drift the other way either: if you flag a line that stood unchanged and unflagged in a round you already audited, say so in `why` — you are correcting your own earlier miss, and it must clear the same materiality bar it silently cleared before. And when a revised check fails for the OPPOSITE reason its predecessor did (over-strict before, over-permissive now), rejecting the new pole is not enough: your `fix` must state a concrete decision rule that passes every judge-accepted attempt and fails the judge-rejected ones, or the author will keep alternating between two broken poles. An empty list is the correct verdict the moment every real defect is gone.
 
-# Output
+# Output Schema
 You may reason first, but your final output must be exactly one <audit> tag:
 <audit>
-{"defects": [{"id": "<subgoal id>", "defect": "false_pass|false_fail|check_broken|off_target|literal_provenance|path_dependence|free_text_matching|semantic_incompleteness|raises|never_passes|judge_overrode|same_vector|init_noop|metrics_gap", "line": "<the offending line, verbatim from the code>", "why": "<one sentence: what it misjudges and the concrete attempt showing it>", "fix": "<one sentence: what to check instead>"}]}
+{"defects": [{"id": "<subgoal id>", "defect": "literal_provenance|path_dependence|free_text_matching|semantic_incompleteness|raises|never_passes|judge_overrode|same_vector|unquoted|init_noop|metrics_gap", "line": "<the offending line, verbatim from the code>", "why": "<one sentence: what it misjudges and the concrete attempt showing it>", "fix": "<one sentence for the author: what to read from `state` instead>"}]}
 </audit>
-Return {"defects": []} when the grader reasonably separates task success from failure on the observed attempts.
+Use the annotation's own kind when confirming a cross-attempt reading, one of the four code kinds for source defects, and "metrics_gap" when the metrics reveal a problem no single check explains (e.g. calibration far above held-out). Return {"defects": []} when every check is sound and every annotation and metric shortfall has an innocent explanation.
 """
 
 GRADE_AUDIT_CONTEXT_PROMPT = """
