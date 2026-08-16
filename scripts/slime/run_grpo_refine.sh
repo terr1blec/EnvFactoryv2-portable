@@ -40,7 +40,6 @@ MASTER_ADDR=127.0.0.1
 
 # files
 train_files="$PROJECT_DIR/data/rl/toolagent_slime_train.jsonl"
-val_files="$PROJECT_DIR/data/rl/toolagent_slime_val.jsonl"
 custom_config="$PROJECT_DIR/configs/slime/slime_refine_config.yaml"
 
 # bsz
@@ -75,9 +74,6 @@ entropy_coef=0.0
 rollout_temperature=1.0
 rollout_top_p=1.0
 rollout_top_k=-1
-val_temperature=0.7
-val_top_p=0.95
-val_n=4
 
 num_epoch=3
 save_interval=20
@@ -145,12 +141,9 @@ ROLLOUT_ARGS=(
 
 EVAL_ARGS=(
    --eval-interval ${eval_interval}
-   --eval-prompt-data toolagent-val "${val_files}"
-   --n-samples-per-eval-prompt ${val_n}
+   --eval-function-path src.eval.eval_rollout.eval_rollout
    --eval-max-response-len ${max_response_length}
    --eval-max-context-len ${max_context_length}
-   --eval-temperature ${val_temperature}
-   --eval-top-p ${val_top_p}
 )
 
 PERF_ARGS=(
@@ -246,6 +239,7 @@ RUNTIME_ENV_JSON=$(cat <<EOF_JSON
                "/envs/judges", "/envs/research", "/envs/sketches"],
   "env_vars": {
     "PYTHONPATH": "${SLIME_PYTHONPATH}",
+    "BFCL_EVAL_DATA_DIR": "${PROJECT_DIR}/data/bfcl_v3",
     "CUDA_DEVICE_MAX_CONNECTIONS": "1",
     "NCCL_NVLS_ENABLE": "${HAS_NVLINK}",
     "HF_HUB_OFFLINE": "1",

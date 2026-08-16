@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import inspect
 import logging
 import os
 from typing import Any
@@ -10,6 +11,7 @@ from typing import Any
 from slime.utils.types import Sample
 
 from src.rewards.tool_reward_fcn import compute_tool_reward_fcn
+from src.eval.backend import grade_eval_sample
 
 logger = logging.getLogger(__name__)
 logger.setLevel(os.getenv("LOGGING_LEVEL", "INFO"))
@@ -44,10 +46,27 @@ def _extra_info(sample: Sample) -> dict:
     return extra_info
 
 
+def _is_eval_sample(sample: Sample) -> bool:
+    """True for samples marked by the eval rollout."""
+    metadata = sample.metadata if isinstance(sample.metadata, dict) else {}
+    eval_name = metadata.get("eval_name")
+    return isinstance(eval_name, str) and bool(eval_name)
+
+
 async def reward(args, sample: Sample, **kwargs) -> dict:
-    """Grade one tool-agent rollout. Returns the full reward dict."""
+    """Grade one rollout; eval samples go to src.eval.backend."""
     if not isinstance(sample, Sample):
         raise TypeError(f"Expected a slime Sample, got {type(sample).__name__}.")
+
+    if _is_eval_sample(sample):
+        try:
+            result = grade_eval_sample(args, sample)
+            if inspect.isawaitable(result):
+                return await result
+            return result
+        except Exception as e:
+            logger.warning(f"⚠️ Eval reward failed for sample {sample.index}: {e}")
+            return dict(_ZERO_REWARD)
 
     extra_info = _extra_info(sample)
     if not extra_info.get("rollout_state"):

@@ -1,8 +1,8 @@
 """Rollout logging hook: self-refine batch-echo bookkeeping.
 
 Wired via ``--custom-rollout-log-function-path``. It runs in the RolloutManager process after
-every rollout step, when both the conversation messages (``save_messages: true``) and the
-rewards are known -- which is exactly what the self-refine bookkeeping needs. With
+every rollout step, when both the conversation messages and the rewards are known -- which is
+exactly what the self-refine bookkeeping needs. With
 ``enable_refine: true`` it requeues pristine "echo" copies of the just-trained groups (reference
 embedded in metadata) into the data-source buffer, so the very next step re-serves them as
 refine rollouts. It returns False so slime's default rollout logging still runs.
@@ -92,7 +92,7 @@ def _sanitized_reference(args, sample) -> list[dict] | None:
     messages = metadata.get("messages")
     if not isinstance(messages, list) or not messages:
         if not _WARNED_NO_MESSAGES:
-            logger.warning("⚠️ enable_refine needs `save_messages: true`; no messages found on samples.")
+            logger.warning("⚠️ No messages found on samples; the refine echo has no reference to reuse.")
             _WARNED_NO_MESSAGES = True
         return None
 
@@ -110,6 +110,7 @@ def _sanitized_reference(args, sample) -> list[dict] | None:
 _ROLLOUT_METADATA_KEYS = frozenset(
     {
         "messages",
+        "tool_calls",
         "rollout_state",
         "rollout_stats",
         "failure_reason",
