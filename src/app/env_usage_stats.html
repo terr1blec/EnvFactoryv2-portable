@@ -1,0 +1,326 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>Environment usage — toolagent_slime_rl.jsonl</title>
+<style>
+  .viz-root {
+    color-scheme: light;
+    --surface-1:      #fcfcfb;
+    --page:           #f9f9f7;
+    --text-primary:   #0b0b0b;
+    --text-secondary: #52514e;
+    --text-muted:     #898781;
+    --gridline:       #e1e0d9;
+    --baseline:       #c3c2b7;
+    --series-1:       #2a78d6;   /* blue, sequential/primary hue */
+    --series-1-wash:  #cde2fb;   /* step 100, lightest */
+    --border:         rgba(11,11,11,0.10);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:where(:not([data-theme="light"])) .viz-root {
+      color-scheme: dark;
+      --surface-1:      #1a1a19;
+      --page:           #0d0d0d;
+      --text-primary:   #ffffff;
+      --text-secondary: #c3c2b7;
+      --text-muted:     #898781;
+      --gridline:       #2c2c2a;
+      --baseline:       #383835;
+      --series-1:       #3987e5;
+      --series-1-wash:  #184f95;
+      --border:         rgba(255,255,255,0.10);
+    }
+  }
+  :root[data-theme="dark"] .viz-root {
+    color-scheme: dark;
+    --surface-1:      #1a1a19;
+    --page:           #0d0d0d;
+    --text-primary:   #ffffff;
+    --text-secondary: #c3c2b7;
+    --text-muted:     #898781;
+    --gridline:       #2c2c2a;
+    --baseline:       #383835;
+    --series-1:       #3987e5;
+    --series-1-wash:  #184f95;
+    --border:         rgba(255,255,255,0.10);
+  }
+
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; }
+  body {
+    background: var(--page);
+    font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+    color: var(--text-primary);
+  }
+  .page { max-width: 980px; margin: 0 auto; padding: 32px 24px 64px; }
+  .top-row {
+    display: flex; align-items: baseline; justify-content: space-between;
+    margin-bottom: 24px;
+  }
+  h1 { font-size: 20px; margin: 0 0 4px; }
+  .sub { color: var(--text-secondary); font-size: 13px; margin: 0; }
+  button.mode-toggle {
+    font: inherit; font-size: 12px; padding: 6px 12px; border-radius: 6px;
+    border: 1px solid var(--border); background: var(--surface-1); color: var(--text-primary);
+    cursor: pointer;
+  }
+
+  .card {
+    background: var(--surface-1);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 20px 24px 24px;
+    margin-bottom: 28px;
+  }
+  .card-head { display: flex; align-items: baseline; justify-content: space-between; margin-bottom: 4px; }
+  .card h2 { font-size: 15px; margin: 0; }
+  .card .meta { font-size: 12px; color: var(--text-muted); }
+  .card .desc { font-size: 12px; color: var(--text-secondary); margin: 2px 0 16px; }
+
+  .view-toggle { display: flex; gap: 6px; }
+  .view-toggle button {
+    font: inherit; font-size: 11px; padding: 4px 10px; border-radius: 999px;
+    border: 1px solid var(--border); background: transparent; color: var(--text-secondary);
+    cursor: pointer;
+  }
+  .view-toggle button[aria-pressed="true"] {
+    background: var(--series-1-wash); color: var(--text-primary); border-color: transparent;
+  }
+
+  /* ---- horizontal bar chart ---- */
+  .hbar-scroll { max-height: 640px; overflow-y: auto; padding-right: 4px; }
+  .hbar-row {
+    display: grid;
+    grid-template-columns: 190px 1fr 44px;
+    align-items: center;
+    column-gap: 10px;
+    height: 22px;
+    position: relative;
+  }
+  .hbar-row + .hbar-row { margin-top: 6px; }
+  .hbar-label {
+    font-size: 12px; color: var(--text-secondary);
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    text-align: right;
+  }
+  .hbar-track { position: relative; height: 14px; }
+  .hbar-fill {
+    position: absolute; left: 0; top: 0; height: 14px;
+    background: var(--series-1);
+    border-radius: 0 4px 4px 0;
+    transition: filter .1s ease;
+  }
+  .hbar-row:hover .hbar-fill { filter: brightness(1.08); }
+  .hbar-value {
+    font-size: 11px; color: var(--text-muted);
+    font-variant-numeric: tabular-nums;
+  }
+  .hbar-grid {
+    position: absolute; top: 0; bottom: 0;
+    border-left: 1px solid var(--gridline);
+  }
+  .hbar-plot { position: relative; }
+
+  /* ---- version bar chart (small) ---- */
+  .vbar-wrap { display: flex; flex-direction: column; gap: 14px; max-width: 560px; }
+  .vbar-row { display: grid; grid-template-columns: 60px 1fr 64px; align-items: center; column-gap: 12px; }
+  .vbar-label { font-size: 13px; color: var(--text-secondary); text-align: right; }
+  .vbar-track { position: relative; height: 24px; background: transparent; }
+  .vbar-fill {
+    position: absolute; left: 0; top: 0; height: 24px;
+    background: var(--series-1);
+    border-radius: 0 4px 4px 0;
+  }
+  .vbar-value { font-size: 13px; color: var(--text-primary); font-variant-numeric: tabular-nums; }
+
+  /* ---- tooltip ---- */
+  .tooltip {
+    position: fixed; pointer-events: none; z-index: 10;
+    background: var(--surface-1); border: 1px solid var(--border);
+    border-radius: 6px; padding: 6px 10px; font-size: 12px;
+    box-shadow: 0 4px 14px rgba(0,0,0,.14);
+    color: var(--text-primary);
+    opacity: 0; transform: translateY(2px);
+    transition: opacity .08s ease, transform .08s ease;
+  }
+  .tooltip.show { opacity: 1; transform: translateY(0); }
+  .tooltip .tt-title { font-weight: 600; margin-bottom: 2px; }
+  .tooltip .tt-row { color: var(--text-secondary); }
+
+  /* ---- table view ---- */
+  table.data-table { width: 100%; border-collapse: collapse; font-size: 12px; }
+  table.data-table th, table.data-table td {
+    text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--gridline);
+  }
+  table.data-table th { color: var(--text-muted); font-weight: 500; }
+  table.data-table td.num { text-align: right; font-variant-numeric: tabular-nums; }
+  .table-scroll { max-height: 640px; overflow-y: auto; }
+
+  .hidden { display: none !important; }
+</style>
+</head>
+<body>
+<div class="viz-root page">
+
+  <div class="top-row">
+    <div>
+      <h1>Environment usage — data/rl/toolagent_slime_rl.jsonl</h1>
+      <p class="sub">3,172 env references across 1,247 rows · 93 of 135 configured environments used · counts joined against configs/environment_config.json</p>
+    </div>
+    <button class="mode-toggle" id="modeToggle" type="button">Dark mode</button>
+  </div>
+
+  <div class="card">
+    <div class="card-head">
+      <h2>Count vs. environment</h2>
+      <div class="view-toggle" data-target="envChart">
+        <button type="button" data-view="chart" aria-pressed="true">Chart</button>
+        <button type="button" data-view="table" aria-pressed="false">Table</button>
+      </div>
+    </div>
+    <p class="desc">How many rows reference each environment, sorted descending. 93 distinct environments appear.</p>
+
+    <div id="envChart-chart">
+      <div class="hbar-plot">
+        <div id="envGrid"></div>
+        <div class="hbar-scroll"><div id="envBars"></div></div>
+      </div>
+    </div>
+    <div id="envChart-table" class="hidden table-scroll">
+      <table class="data-table">
+        <thead><tr><th>Environment</th><th>Version</th><th class="num">Count</th></tr></thead>
+        <tbody id="envTableBody"></tbody>
+      </table>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="card-head">
+      <h2>Count vs. version</h2>
+      <div class="view-toggle" data-target="verChart">
+        <button type="button" data-view="chart" aria-pressed="true">Chart</button>
+        <button type="button" data-view="table" aria-pressed="false">Table</button>
+      </div>
+    </div>
+    <p class="desc">Env references grouped by the environment's version in environment_config.json.</p>
+
+    <div id="verChart-chart">
+      <div class="vbar-wrap" id="verBars"></div>
+    </div>
+    <div id="verChart-table" class="hidden">
+      <table class="data-table">
+        <thead><tr><th>Version</th><th class="num">Count</th></tr></thead>
+        <tbody id="verTableBody"></tbody>
+      </table>
+    </div>
+  </div>
+
+</div>
+
+<div class="tooltip" id="tooltip"></div>
+
+<script>
+const ENV_COUNTS = [["DealFlow",138,"v1"],["StoreFlow",137,"v1"],["LearnHub",131,"v1"],["StripeInvoicing",107,"v1"],["TMDBAPIv3",86,"v1"],["CarbonLedger",70,"v1"],["GridFlow",70,"v1"],["DeepBlue",69,"v1"],["HealthBridge",66,"v1"],["ActivityBooking",64,"v1"],["FlightHub",62,"v1"],["BucketManager",60,"v1"],["PaymentGateway",60,"v1"],["HotelBooking",59,"v1"],["ContainmentDesk",58,"v1"],["TheHiddenBistro",58,"v1"],["FeedPulse",54,"v1"],["CropCircle",51,"v1"],["MineralVein",47,"v1"],["WildFireDesk",45,"v1"],["PipelinePulse",44,"v1"],["DevPlatform",43,"v1"],["CinemaPro",43,"v1"],["TheFabLattice",41,"v1"],["CloudFrontCDN",39,"v1"],["SubscriptionManagement",39,"v1"],["PlaidFinancialDataAggregation",38,"v1"],["ChokePoint",37,"v1"],["CloudInfrastructure",36,"v1"],["CompostPile",36,"v1"],["PivotChain",35,"v1"],["IAManager",35,"v1"],["ThePowerHub",35,"v1"],["MemoirStudio",35,"v2"],["PrintRoom",35,"v2"],["EveningBookClub",35,"v2"],["MercuryTrading",32,"v1"],["TheBusyFactory",32,"v1"],["TheFlyRoom",32,"v1"],["SmartHomeShoppingSetup",32,"v2"],["BarksdaleEchoShowWorkshop",32,"v2"],["YborCityExcursionPlanner",32,"v2"],["DocketPro",31,"v1"],["MapFlow",29,"v1"],["DnsManager",29,"v1"],["ReagentForge",28,"v1"],["TheLineKitchen",28,"v1"],["BlockDesk",28,"v1"],["BurbankParksRecreation",28,"v2"],["BurbankCommunityArtsGrantWorkspace",28,"v2"],["BurbankFiscalSponsorScout",28,"v2"],["KwanzaaCelebrationOps",28,"v2"],["BelaLegacyStudio",28,"v2"],["TheDarkPool",26,"v1"],["AlchemicalAtelier",26,"v1"],["TheGridWeaver",25,"v1"],["TheCatalyticCascade",25,"v1"],["TidePoolObservatory",25,"v1"],["TrainBooking",25,"v1"],["WortWarden",24,"v1"],["PatternForge",24,"v1"],["ReelDeal",22,"v1"],["FinePrint",22,"v1"],["TravelGuard",21,"v1"],["ClaimCraft",21,"v1"],["CarRental",21,"v1"],["GateKeeper",19,"v1"],["EntombedMaze",19,"v1"],["PascApplicationWorkspace",19,"v2"],["ApogeeControl",18,"v1"],["CreatorStudio",18,"v1"],["SignalBreak",16,"v1"],["LabBench",16,"v1"],["FilmProductionSimulator",15,"v1"],["NetPivot",13,"v1"],["EnvSight",10,"v1"],["GlowDesk",10,"v1"],["GameStore",9,"v1"],["ReactorCore",9,"v1"],["MechArm",9,"v1"],["TheCuttingRoom",9,"v1"],["GlowMetrics",8,"v1"],["FareHarbor",7,"v1"],["LicenceLedger",7,"v1"],["DrownedArchive",5,"v1"],["RemitDesk",4,"v1"],["MentorBench",4,"v1"],["SparkDesk",4,"v1"],["VoiceTree",4,"v1"],["HearthVoice",4,"v1"],["CorporateTravelBooking",3,"v1"],["MixConsole",2,"v1"],["SeismicWatch",1,"v1"]];
+const VERSION_COUNTS = [["v0",0],["v1",2812],["v2",360]];
+
+const envMax = Math.max(...ENV_COUNTS.map(d => d[1]));
+const envBars = document.getElementById('envBars');
+const envGrid = document.getElementById('envGrid');
+const tooltip = document.getElementById('tooltip');
+
+// gridlines at 0/25/50/...
+const gridStep = envMax > 100 ? 25 : 10;
+for (let v = 0; v <= envMax; v += gridStep) {
+  const pct = (v / envMax) * 100;
+  const line = document.createElement('div');
+  line.className = 'hbar-grid';
+  line.style.left = `calc(190px + 10px + ${pct}% * (100% - 234px) / 100)`;
+  envGrid.appendChild(line);
+}
+
+ENV_COUNTS.forEach(([name, count, version]) => {
+  const row = document.createElement('div');
+  row.className = 'hbar-row';
+
+  const label = document.createElement('div');
+  label.className = 'hbar-label';
+  label.textContent = name;
+
+  const track = document.createElement('div');
+  track.className = 'hbar-track';
+  const fill = document.createElement('div');
+  fill.className = 'hbar-fill';
+  fill.style.width = (count / envMax * 100) + '%';
+  track.appendChild(fill);
+
+  const value = document.createElement('div');
+  value.className = 'hbar-value';
+  value.textContent = count;
+
+  row.appendChild(label);
+  row.appendChild(track);
+  row.appendChild(value);
+
+  row.addEventListener('mousemove', (e) => {
+    tooltip.innerHTML = `<div class="tt-title">${name}</div><div class="tt-row">count: ${count}</div><div class="tt-row">version: ${version}</div>`;
+    tooltip.style.left = (e.clientX + 14) + 'px';
+    tooltip.style.top = (e.clientY - 10) + 'px';
+    tooltip.classList.add('show');
+  });
+  row.addEventListener('mouseleave', () => tooltip.classList.remove('show'));
+
+  envBars.appendChild(row);
+});
+
+const envTableBody = document.getElementById('envTableBody');
+ENV_COUNTS.forEach(([name, count, version]) => {
+  const tr = document.createElement('tr');
+  tr.innerHTML = `<td>${name}</td><td>${version}</td><td class="num">${count}</td>`;
+  envTableBody.appendChild(tr);
+});
+
+// version bar chart
+const verMax = Math.max(...VERSION_COUNTS.map(d => d[1]));
+const verBars = document.getElementById('verBars');
+VERSION_COUNTS.forEach(([version, count]) => {
+  const row = document.createElement('div');
+  row.className = 'vbar-row';
+  row.innerHTML = `
+    <div class="vbar-label">${version}</div>
+    <div class="vbar-track"><div class="vbar-fill" style="width:${verMax ? (count / verMax * 100) : 0}%"></div></div>
+    <div class="vbar-value">${count.toLocaleString()}</div>
+  `;
+  verBars.appendChild(row);
+});
+const verTableBody = document.getElementById('verTableBody');
+VERSION_COUNTS.forEach(([version, count]) => {
+  const tr = document.createElement('tr');
+  tr.innerHTML = `<td>${version}</td><td class="num">${count.toLocaleString()}</td>`;
+  verTableBody.appendChild(tr);
+});
+
+// chart/table toggles
+document.querySelectorAll('.view-toggle').forEach(group => {
+  const target = group.dataset.target;
+  group.querySelectorAll('button').forEach(btn => {
+    btn.addEventListener('click', () => {
+      group.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', 'false'));
+      btn.setAttribute('aria-pressed', 'true');
+      document.getElementById(`${target}-chart`).classList.toggle('hidden', btn.dataset.view !== 'chart');
+      document.getElementById(`${target}-table`).classList.toggle('hidden', btn.dataset.view !== 'table');
+    });
+  });
+});
+
+// dark mode toggle
+const modeToggle = document.getElementById('modeToggle');
+modeToggle.addEventListener('click', () => {
+  const root = document.documentElement;
+  const isDark = root.getAttribute('data-theme') === 'dark';
+  root.setAttribute('data-theme', isDark ? 'light' : 'dark');
+  modeToggle.textContent = isDark ? 'Dark mode' : 'Light mode';
+});
+</script>
+</body>
+</html>
