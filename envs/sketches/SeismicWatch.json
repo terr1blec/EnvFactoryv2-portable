@@ -1,0 +1,559 @@
+{
+  "name": "SeismicWatch",
+  "description": "A volcano observatory monitoring simulation where the agent acts as a scientist managing a network of monitoring stations at an active stratovolcano. The volcano has a hidden internal state that progresses through distinct phases (quiescent, deep intrusion, shallow pressurization, seal formation, pre-eruptive, erupting, post-eruptive). The agent must infer the hidden phase from evolving patterns across multiple data streams (seismic, deformation, gas, tilt, webcam) and issue the appropriate alert level (GREEN/YELLOW/ORANGE/RED) at the right times. The environment includes hidden rules (phase-dependent signal patterns, the gas seal paradox, the pre-eruptive reversal) and constraints (seismic station clock drift, operational budget, weather effects). The objective is to maintain alert_correctness above 50 by correctly adjusting the alert level as the volcano evolves, and to return to GREEN after the eruption cycle completes.",
+  "domain": "environment",
+  "entities": [
+    {
+      "name": "Volcano",
+      "fields": [
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Fixed name, 'Mount Thalassa'."
+        },
+        {
+          "name": "alert_level",
+          "type": "string",
+          "description": "Current alert level set by the agent: 'GREEN', 'YELLOW', 'ORANGE', 'RED'."
+        },
+        {
+          "name": "alert_correctness",
+          "type": "float",
+          "description": "Score from 0.0 to 100.0; starts at 100. Decreases by 5 per tick if the alert level does not match the recommended level for the current hidden phase. Increases by 2 per tick if correct (max 100). If below 50, the episode ends in loss."
+        },
+        {
+          "name": "tick",
+          "type": "integer",
+          "description": "Current simulation hour (0–720)."
+        },
+        {
+          "name": "is_active",
+          "type": "boolean",
+          "description": "True until win/loss/call limit (300) is reached."
+        },
+        {
+          "name": "total_calls",
+          "type": "integer",
+          "description": "Total number of tool calls made so far (0–300)."
+        },
+        {
+          "name": "call_limit",
+          "type": "integer",
+          "description": "Maximum allowed tool calls, fixed at 300."
+        },
+        {
+          "name": "operational_budget",
+          "type": "float",
+          "description": "Budget for missions, maintenance, deployments. Starts at 1000.0. Consumed by base operations (5 per tick), flights (50 each), temporary deployments (80 each), maintenance (20 each). Replenished by ~150 every 72 ticks (hidden exact schedule)."
+        },
+        {
+          "name": "hidden_phase",
+          "type": "string",
+          "description": "Hidden internal phase: 'quiescent', 'deep_intrusion', 'shallow_pressurization', 'seal_formation', 'pre_eruptive', 'erupting', 'post_eruptive'. Never returned directly."
+        },
+        {
+          "name": "magma_pressure",
+          "type": "float",
+          "description": "Hidden; 0.0–100.0. Increases during intrusion and pressurization. Drives phase transitions."
+        },
+        {
+          "name": "seal_integrity",
+          "type": "float",
+          "description": "Hidden; 0.0–1.0. Increases during seal_formation, decreases during pre_eruptive. Below 0.3 triggers pre_eruptive."
+        },
+        {
+          "name": "gas_accumulation",
+          "type": "float",
+          "description": "Hidden; 0.0–100.0. Builds below seal. Released during eruption."
+        },
+        {
+          "name": "deformation_rate",
+          "type": "float",
+          "description": "Hidden; inflation rate in mm/day. Positive during intrusion/pressurization, may reverse in pre_eruptive."
+        },
+        {
+          "name": "cumulative_inflation",
+          "type": "float",
+          "description": "Hidden; total inflation in cm since start of episode."
+        },
+        {
+          "name": "last_eruption_day",
+          "type": "integer",
+          "description": "Hidden; day of last eruption (for cooldown)."
+        },
+        {
+          "name": "eruption_forecast_remaining",
+          "type": "integer",
+          "description": "Hidden; countdown ticks until eruption when in pre_eruptive phase (24–48)."
+        },
+        {
+          "name": "volcano_type",
+          "type": "string",
+          "description": "Fixed to 'stratovolcano'."
+        }
+      ]
+    },
+    {
+      "name": "SeismicStation",
+      "fields": [
+        {
+          "name": "station_id",
+          "type": "string",
+          "description": "Unique identifier, e.g., 'THAL-01'."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Descriptive name, e.g., 'North Flank'."
+        },
+        {
+          "name": "type",
+          "type": "string",
+          "description": "'broadband' or 'short_period'."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "'operational', 'degraded', or 'offline'. Degraded by weather, wildlife, or battery."
+        },
+        {
+          "name": "earthquake_rate",
+          "type": "float",
+          "description": "Number of micro-earthquakes per hour in the last tick (visible)."
+        },
+        {
+          "name": "earthquake_rate_trend",
+          "type": "string",
+          "description": "Trend over last 6 ticks: 'stable', 'increasing', 'decreasing', 'surge' (visible)."
+        },
+        {
+          "name": "earthquake_types",
+          "type": "list",
+          "description": "List of strings: 'vt', 'lp', 'hybrid', 'tremor' (visible). Composition shifts with phase."
+        },
+        {
+          "name": "rsam_level",
+          "type": "float",
+          "description": "Real-time seismic amplitude, normalized 0.0–100.0 (visible)."
+        },
+        {
+          "name": "rsam_trend",
+          "type": "string",
+          "description": "Trend: 'stable', 'rising', 'falling', 'erratic' (visible)."
+        },
+        {
+          "name": "tremor_detected",
+          "type": "boolean",
+          "description": "True when continuous tremor signal present (visible)."
+        },
+        {
+          "name": "noise_level",
+          "type": "float",
+          "description": "0.0–1.0, affected by weather; returned as qualitative band (visible)."
+        },
+        {
+          "name": "clock_drift_ms",
+          "type": "float",
+          "description": "Hidden; 0–50 ms. Accumulates over time without GPS sync. Degrades earthquake data accuracy when >20 ms."
+        },
+        {
+          "name": "tremor_frequency_hz",
+          "type": "float",
+          "description": "Hidden; shifts from 2–5 Hz (deep) to 1–2 Hz (shallow) as magma rises."
+        },
+        {
+          "name": "last_gps_sync_tick",
+          "type": "integer",
+          "description": "Hidden; tick of last GPS sync. Only synced once per 24 ticks."
+        },
+        {
+          "name": "x",
+          "type": "float",
+          "description": "Grid coordinate."
+        },
+        {
+          "name": "y",
+          "type": "float",
+          "description": "Grid coordinate."
+        }
+      ]
+    },
+    {
+      "name": "GpsStation",
+      "fields": [
+        {
+          "name": "station_id",
+          "type": "string",
+          "description": "Unique identifier, e.g., 'GPS-01'."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Descriptive name, e.g., 'Summit GPS'."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "'operational', 'degraded', or 'offline'."
+        },
+        {
+          "name": "displacement_north_mm",
+          "type": "float",
+          "description": "Cumulative north displacement since monitoring start (visible)."
+        },
+        {
+          "name": "displacement_east_mm",
+          "type": "float",
+          "description": "Cumulative east displacement (visible)."
+        },
+        {
+          "name": "displacement_vertical_mm",
+          "type": "float",
+          "description": "Cumulative vertical displacement (visible)."
+        },
+        {
+          "name": "inflation_rate_mm_per_day",
+          "type": "float",
+          "description": "Derived from displacement changes (visible)."
+        },
+        {
+          "name": "noise_level",
+          "type": "float",
+          "description": "0.0–1.0, high during storms; returned qualitatively (visible)."
+        },
+        {
+          "name": "is_continuous",
+          "type": "boolean",
+          "description": "If true, streams data every tick; if false, requires campaign measurement."
+        }
+      ]
+    },
+    {
+      "name": "GasSensor",
+      "fields": [
+        {
+          "name": "sensor_id",
+          "type": "string",
+          "description": "Unique identifier, e.g., 'GAS-01'."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Descriptive name, e.g., 'Plume SO2'."
+        },
+        {
+          "name": "type",
+          "type": "string",
+          "description": "'so2', 'co2', or 'h2s'."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "'operational' or 'offline'."
+        },
+        {
+          "name": "reading_ppm",
+          "type": "float",
+          "description": "Current gas concentration in ppm (visible)."
+        },
+        {
+          "name": "reading_trend",
+          "type": "string",
+          "description": "Trend: 'stable', 'rising', 'falling', 'spike' (visible)."
+        },
+        {
+          "name": "is_ground_based",
+          "type": "boolean",
+          "description": "If false, requires a flight mission to collect data."
+        }
+      ]
+    },
+    {
+      "name": "Tiltmeter",
+      "fields": [
+        {
+          "name": "tiltmeter_id",
+          "type": "string",
+          "description": "Unique identifier, e.g., 'TILT-01'."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Descriptive name, e.g., 'Summit Tilt'."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "'operational', 'offline', or 'drifted'."
+        },
+        {
+          "name": "tilt_radial_microradians",
+          "type": "float",
+          "description": "Tilt away from summit in microradians (visible)."
+        },
+        {
+          "name": "tilt_trend",
+          "type": "string",
+          "description": "Trend: 'stable', 'inflating', 'deflating' (visible)."
+        },
+        {
+          "name": "calibration_drift",
+          "type": "float",
+          "description": "Hidden; 0.0–0.05, accumulates over time."
+        }
+      ]
+    },
+    {
+      "name": "Webcam",
+      "fields": [
+        {
+          "name": "webcam_id",
+          "type": "string",
+          "description": "Unique identifier, e.g., 'CAM-01'."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Descriptive name, e.g., 'Summit View'."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "'operational', 'obscured' (by clouds/fog/darkness), or 'offline'."
+        },
+        {
+          "name": "visible_activity",
+          "type": "string",
+          "description": "Null or 'steaming', 'ash_puffs', 'glow', 'eruption_column' (visible)."
+        },
+        {
+          "name": "is_daytime",
+          "type": "boolean",
+          "description": "Derived from tick."
+        }
+      ]
+    },
+    {
+      "name": "Event",
+      "fields": [
+        {
+          "name": "event_id",
+          "type": "string",
+          "description": "Auto-generated unique identifier."
+        },
+        {
+          "name": "tick",
+          "type": "integer",
+          "description": "Simulation hour when the event occurred."
+        },
+        {
+          "name": "type",
+          "type": "string",
+          "description": "One of 'earthquake_swarm', 'tremor_onset', 'tremor_change', 'gas_spike', 'inflation_acceleration', 'deflation', 'ash_emission', 'explosion', 'station_outage', 'station_restored'."
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "Human-readable narrative of the event."
+        },
+        {
+          "name": "stations_involved",
+          "type": "list",
+          "description": "List of station IDs involved."
+        }
+      ]
+    },
+    {
+      "name": "FlightMission",
+      "fields": [
+        {
+          "name": "mission_id",
+          "type": "string",
+          "description": "Auto-generated unique identifier."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "'planned', 'in_progress', 'completed', 'aborted'."
+        },
+        {
+          "name": "gas_measurements",
+          "type": "dict",
+          "description": "Populated on completion with gas readings."
+        },
+        {
+          "name": "cost",
+          "type": "float",
+          "description": "Fixed at 50 budget units."
+        },
+        {
+          "name": "requires_good_weather",
+          "type": "boolean",
+          "description": "If true, mission aborts if weather is bad."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "get_observatory_status",
+      "description": "Returns a summary of the observatory state: current tick, alert_level, alert_correctness, operational_budget, a list of all stations with their status and key metrics (seismic: earthquake_rate, rsam_level, tremor_detected; GPS: inflation_rate_mm_per_day; gas: reading_ppm, reading_trend; tilt: tilt_radial, tilt_trend; webcam: visible_activity), the last 10 events, and webcam status. Always succeeds.",
+      "parameters": []
+    },
+    {
+      "name": "get_station_detail",
+      "description": "Returns full details for a seismic station: earthquake_rate, earthquake_rate_trend, earthquake_types list, rsam_level, rsam_trend, tremor_detected, noise_level, status. Does NOT return hidden fields (clock_drift_ms, tremor_frequency_hz, last_gps_sync_tick). Fails with 'Unknown station' if station_id is invalid.",
+      "parameters": [
+        {
+          "name": "station_id",
+          "type": "string",
+          "description": "The ID of the seismic station, e.g., 'THAL-01'.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "get_gps_detail",
+      "description": "Returns displacements (north, east, vertical), inflation_rate_mm_per_day, noise_level, and status for a GPS station. Does NOT return any hidden fields. Fails with 'Unknown GPS station' if gps_id is invalid.",
+      "parameters": [
+        {
+          "name": "gps_id",
+          "type": "string",
+          "description": "The ID of the GPS station, e.g., 'GPS-01'.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "get_gas_detail",
+      "description": "Returns reading_ppm, reading_trend, status, and whether the sensor is ground_based for a gas sensor. Fails with 'Unknown sensor' if sensor_id is invalid.",
+      "parameters": [
+        {
+          "name": "sensor_id",
+          "type": "string",
+          "description": "The ID of the gas sensor, e.g., 'GAS-01'.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "get_tiltmeter_detail",
+      "description": "Returns tilt_radial_microradians, tilt_trend, and status for a tiltmeter. Does NOT return calibration_drift. Fails with 'Unknown tiltmeter' if tiltmeter_id is invalid.",
+      "parameters": [
+        {
+          "name": "tiltmeter_id",
+          "type": "string",
+          "description": "The ID of the tiltmeter, e.g., 'TILT-01'.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "view_webcam",
+      "description": "Returns a textual description of the webcam view, including visible_activity, status, and whether obscured. Fails with 'Unknown webcam' if webcam_id is invalid, or 'Webcam is offline' if status is offline.",
+      "parameters": [
+        {
+          "name": "webcam_id",
+          "type": "string",
+          "description": "The ID of the webcam, e.g., 'CAM-01'.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "run_mission",
+      "description": "Two modes: 'gas_survey' — costs 50 budget, requires good weather; if weather is bad, returns 'Mission aborted: weather conditions unsafe for flight.' If good, returns updated gas readings for the specified sensor and any others along the flight path. 'deploy_station' — costs 80 budget, deploys a temporary short-period seismic station at the given location (e.g., 'east_flank') that lasts 168 ticks and streams data. Fails if budget insufficient or if a mission is already in progress (for gas_survey) or if max temporary stations (2) already deployed (for deploy_station).",
+      "parameters": [
+        {
+          "name": "mission_type",
+          "type": "string",
+          "description": "'gas_survey' or 'deploy_station'.",
+          "default": null
+        },
+        {
+          "name": "parameter",
+          "type": "string",
+          "description": "For gas_survey: sensor_id string. For deploy_station: location string.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "set_alert_level",
+      "description": "Sets the observatory's alert level to one of 'GREEN', 'YELLOW', 'ORANGE', 'RED'. Costs 0 budget. The environment compares the new level against the recommended level for the current hidden phase after the next advance_time. If correct, alert_correctness increases by 2 (max 100). If incorrect, alert_correctness decreases by 5 each tick until corrected. Returns a confirmation message. Refused if level is not one of the four valid values.",
+      "parameters": [
+        {
+          "name": "level",
+          "type": "string",
+          "description": "One of 'GREEN', 'YELLOW', 'ORANGE', 'RED'.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "advance_time",
+      "description": "Advances simulation by 1–24 hours. Each tick updates hidden phase parameters, generates earthquakes, updates GPS displacements, gas readings, tilt readings, applies station degradation and clock drift, consumes 5 budget for base operations, checks alert_correctness (if below 50 ends episode in loss), checks pre-eruptive countdown to trigger eruption. Returns a narrative summary of key events (earthquake rates, tremor changes, deformation changes, gas changes, station status changes, and ambient descriptions that hint at phase but never the phase name). Fails if hours outside 1–24 or if is_active is false.",
+      "parameters": [
+        {
+          "name": "hours",
+          "type": "integer",
+          "description": "Number of hours to advance (1–24).",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "sync_gps",
+      "description": "Resets clock_drift_ms to 0 for the specified seismic station. Costs 0 budget. Can only be called once per 24 simulated hours per station. Returns a confirmation message that includes a qualitative note about the drift before reset (e.g., 'small', 'moderate', 'large'). Fails if station_id not found, if station already synced within last 24 ticks, or if station is offline.",
+      "parameters": [
+        {
+          "name": "station_id",
+          "type": "string",
+          "description": "The ID of the seismic station to sync, e.g., 'THAL-01'.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "maintain_station",
+      "description": "Restores a degraded or offline seismic station to operational status. Costs 20 budget. Returns confirmation. Fails if station not found, if already operational, or if budget < 20.",
+      "parameters": [
+        {
+          "name": "station_id",
+          "type": "string",
+          "description": "The ID of the seismic station to maintain, e.g., 'THAL-01'.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "get_event_log",
+      "description": "Returns the most recent `count` events (1–50). Each event includes tick, type, description, stations_involved. Always succeeds.",
+      "parameters": [
+        {
+          "name": "count",
+          "type": "integer",
+          "description": "Number of events to retrieve (1–50).",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "get_forecast",
+      "description": "Returns a weather forecast for the next 48 hours: 'clear', 'cloudy', 'rainy', 'stormy'. Weather affects webcam visibility, flight mission success, and seismic noise levels. No cost. Always succeeds.",
+      "parameters": []
+    },
+    {
+      "name": "record_note",
+      "description": "Appends a free-text note to the observatory log. Not interpreted by any tool. Always returns 'Note recorded.'",
+      "parameters": [
+        {
+          "name": "text",
+          "type": "string",
+          "description": "Any text to record.",
+          "default": null
+        }
+      ]
+    }
+  ]
+}

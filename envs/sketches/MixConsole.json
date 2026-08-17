@@ -1,0 +1,616 @@
+{
+  "name": "MixConsole",
+  "description": "A professional audio mixing console environment where the agent acts as a mixing engineer. The session contains 12 tracks routed through 4 group buses to a stereo master bus. The agent must discover and correct hidden audio issues—phase cancellation, gain staging problems, bus compressor pumping, frequency masking, and plugin chain ordering—through systematic probing with meters, soloing, and A/B comparisons, in order to achieve a target mix quality score of 85/100.",
+  "domain": "general",
+  "entities": [
+    {
+      "name": "MixSession",
+      "fields": [
+        {
+          "name": "session_id",
+          "type": "string",
+          "description": "Unique session identifier, auto-generated."
+        },
+        {
+          "name": "phase",
+          "type": "string",
+          "description": "Current session phase: \"mixing\" or \"complete\". Set to \"complete\" by declare_mix_complete."
+        },
+        {
+          "name": "is_active",
+          "type": "boolean",
+          "description": "True until win, loss, or call limit (250) is reached."
+        },
+        {
+          "name": "total_calls",
+          "type": "integer",
+          "description": "Monotonically increasing tool call counter."
+        },
+        {
+          "name": "mix_quality_score",
+          "type": "float",
+          "description": "Composite score 0–100, computed only when declare_mix_complete is called. Null before finalization."
+        },
+        {
+          "name": "call_limit",
+          "type": "integer",
+          "description": "Maximum tool calls before episode loss, default 250."
+        }
+      ]
+    },
+    {
+      "name": "Track",
+      "fields": [
+        {
+          "name": "track_id",
+          "type": "string",
+          "description": "Unique identifier: one of kick_in, kick_out, snare_top, snare_bottom, oh_l, oh_r, room_l, room_r, bass_di, bass_amp, guitar_l, guitar_r, keys, vox_lead, vox_bg."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Display name (e.g., \"Kick In\", \"Snare Top\")."
+        },
+        {
+          "name": "category",
+          "type": "string",
+          "description": "One of \"drum\", \"bass\", \"guitar\", \"keys\", \"vocal\"."
+        },
+        {
+          "name": "fader_level",
+          "type": "float",
+          "description": "Channel fader level in dB, range −∞ to +12. 0.0 = unity."
+        },
+        {
+          "name": "pan",
+          "type": "integer",
+          "description": "Pan position from −100 (hard left) to +100 (hard right). 0 = center."
+        },
+        {
+          "name": "is_muted",
+          "type": "boolean",
+          "description": "When true, track produces no signal to its bus or master."
+        },
+        {
+          "name": "is_soloed",
+          "type": "boolean",
+          "description": "When true, only soloed tracks are summed to the master bus."
+        },
+        {
+          "name": "polarity_inverted",
+          "type": "boolean",
+          "description": "When true, the audio signal's polarity is flipped 180°."
+        },
+        {
+          "name": "output_bus",
+          "type": "string",
+          "description": "The bus this track routes to: \"drums_bus\", \"bass_bus\", \"instruments_bus\", \"vocals_bus\", or \"master\"."
+        },
+        {
+          "name": "clip_gain",
+          "type": "float",
+          "description": "Pre-plugin gain trim in dB, range −24 to +24. Default 0."
+        },
+        {
+          "name": "insert_chain",
+          "type": "list",
+          "description": "Ordered list of Plugin objects inserted on this track. Maximum 6."
+        },
+        {
+          "name": "send_levels",
+          "type": "dict",
+          "description": "Maps aux_send_id (string) to send level in dB (−∞ to 0). Default all −∞ (off)."
+        },
+        {
+          "name": "send_prefader",
+          "type": "dict",
+          "description": "Maps aux_send_id to boolean. True = pre-fader, False = post-fader. Default all False."
+        },
+        {
+          "name": "peak_meter_dbfs",
+          "type": "float",
+          "description": "Read-only: current peak level in dBFS, updated after each listen or run_analysis."
+        },
+        {
+          "name": "rms_meter_dbfs",
+          "type": "float",
+          "description": "Read-only: current RMS level in dBFS."
+        },
+        {
+          "name": "has_clip_history",
+          "type": "boolean",
+          "description": "True if the track has clipped at any point since last reset."
+        }
+      ]
+    },
+    {
+      "name": "Bus",
+      "fields": [
+        {
+          "name": "bus_id",
+          "type": "string",
+          "description": "One of \"drums_bus\", \"bass_bus\", \"instruments_bus\", \"vocals_bus\", \"reverb_send\", \"delay_send\", \"master\"."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Display name (e.g., \"Drums Bus\", \"Master Bus\")."
+        },
+        {
+          "name": "bus_type",
+          "type": "string",
+          "description": "\"group\", \"aux\", or \"master\"."
+        },
+        {
+          "name": "fader_level",
+          "type": "float",
+          "description": "Bus fader level in dB, range −∞ to +12. 0.0 = unity."
+        },
+        {
+          "name": "insert_chain",
+          "type": "list",
+          "description": "Ordered list of Plugin objects. Maximum 6."
+        },
+        {
+          "name": "output",
+          "type": "string",
+          "description": "Where this bus routes to (typically \"master\")."
+        },
+        {
+          "name": "receives_from",
+          "type": "list",
+          "description": "For aux buses, list of bus_ids that send to this bus."
+        },
+        {
+          "name": "peak_meter_dbfs",
+          "type": "float",
+          "description": "Read-only: current peak level in dBFS."
+        },
+        {
+          "name": "rms_meter_dbfs",
+          "type": "float",
+          "description": "Read-only: current RMS level in dBFS."
+        },
+        {
+          "name": "gain_reduction_db",
+          "type": "float",
+          "description": "Read-only: current gain reduction in dB from any compressor on this bus."
+        }
+      ]
+    },
+    {
+      "name": "Plugin",
+      "fields": [
+        {
+          "name": "plugin_id",
+          "type": "string",
+          "description": "Unique ID, auto-generated."
+        },
+        {
+          "name": "plugin_type",
+          "type": "string",
+          "description": "One of \"eq\", \"compressor\", \"saturator\", \"gate\", \"limiter\", \"reverb\", \"delay\"."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Display name (e.g., \"SSL Channel Comp\", \"API 550 EQ\")."
+        },
+        {
+          "name": "slot_index",
+          "type": "integer",
+          "description": "Position in the insert chain (0-based). Determines processing order."
+        },
+        {
+          "name": "is_bypassed",
+          "type": "boolean",
+          "description": "When true, the plugin is inactive in the chain."
+        },
+        {
+          "name": "parameters",
+          "type": "dict",
+          "description": "Plugin-specific parameters. See environment description for schemas per type."
+        },
+        {
+          "name": "input_meter_dbfs",
+          "type": "float",
+          "description": "Read-only: signal level entering the plugin."
+        },
+        {
+          "name": "output_meter_dbfs",
+          "type": "float",
+          "description": "Read-only: signal level leaving the plugin."
+        },
+        {
+          "name": "gain_reduction_db",
+          "type": "float",
+          "description": "Read-only: for compressors, the current gain reduction in dB."
+        }
+      ]
+    },
+    {
+      "name": "Meter",
+      "fields": [
+        {
+          "name": "meter_id",
+          "type": "string",
+          "description": "\"master_meter\"."
+        },
+        {
+          "name": "phase_correlation",
+          "type": "float",
+          "description": "Phase correlation value: −1.0 (out of phase) to +1.0 (in phase). Read-only after run_analysis."
+        },
+        {
+          "name": "spectrum_bands",
+          "type": "dict",
+          "description": "Mapping from frequency band labels (\"sub_20-60\", \"low_60-250\", \"low_mid_250-2000\", \"high_mid_2000-6000\", \"high_6000-20000\") to dBFS level. Read-only."
+        },
+        {
+          "name": "lufs_integrated",
+          "type": "float",
+          "description": "Integrated loudness in LUFS. Read-only."
+        },
+        {
+          "name": "lufs_short_term",
+          "type": "float",
+          "description": "Short-term loudness in LUFS. Read-only."
+        },
+        {
+          "name": "true_peak_dbfs",
+          "type": "float",
+          "description": "True peak level in dBFS. Read-only."
+        }
+      ]
+    },
+    {
+      "name": "AuxSend",
+      "fields": [
+        {
+          "name": "send_id",
+          "type": "string",
+          "description": "\"reverb_send\" or \"delay_send\"."
+        },
+        {
+          "name": "bus_id",
+          "type": "string",
+          "description": "The aux bus this send routes to."
+        },
+        {
+          "name": "return_plugin",
+          "type": "Plugin",
+          "description": "The reverb or delay plugin on the return bus."
+        },
+        {
+          "name": "return_fader",
+          "type": "float",
+          "description": "Return level in dB, range −∞ to +12."
+        }
+      ]
+    },
+    {
+      "name": "MixIssue",
+      "fields": [
+        {
+          "name": "issue_id",
+          "type": "string",
+          "description": "Unique identifier: \"phase_snare\", \"phase_kick\", \"phase_oh\", \"gain_staging_kick\", \"gain_staging_bass\", \"bus_pumping\", \"masking_kick_bass\", \"masking_guitar_keys\", \"send_prefader_vox\", \"eq_before_comp\"."
+        },
+        {
+          "name": "issue_type",
+          "type": "string",
+          "description": "One of \"phase\", \"gain_staging\", \"bus_interaction\", \"masking\", \"routing\", \"chain_order\"."
+        },
+        {
+          "name": "is_resolved",
+          "type": "boolean",
+          "description": "Set to true when the agent applies the correct corrective action."
+        },
+        {
+          "name": "severity",
+          "type": "string",
+          "description": "\"minor\", \"moderate\", or \"critical\" — determines how much quality score is reduced."
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "Human-readable description of what's wrong, revealed gradually through investigation."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "listen",
+      "description": "Returns a qualitative description of the current mix. If any tracks are soloed, only those tracks are heard. Otherwise the full mix is heard. Description changes as the agent adjusts faders, toggles polarity, tweaks plugins, etc. Returns master peak, RMS, gain reduction, and phase correlation. Never fails when is_active is true.",
+      "parameters": []
+    },
+    {
+      "name": "solo_track",
+      "description": "Soloes a track. When any track is soloed, only soloed tracks are audible in listen. Multiple tracks can be soloed simultaneously. Fails with \"Unknown track.\" if track_id not found.",
+      "parameters": [
+        {
+          "name": "track_id",
+          "type": "string",
+          "description": "The track to solo.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "unsolo_track",
+      "description": "Unsoloes a track. Fails with \"Unknown track.\" if track_id not found.",
+      "parameters": [
+        {
+          "name": "track_id",
+          "type": "string",
+          "description": "The track to unsolo.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "adjust_fader",
+      "description": "Sets a track or bus fader to the specified level in dB. Fails with \"Unknown target.\" if target_id not found; \"Level must be between −∞ and +12 dB.\" if out of range.",
+      "parameters": [
+        {
+          "name": "target_id",
+          "type": "string",
+          "description": "Track ID or bus ID.",
+          "default": null
+        },
+        {
+          "name": "level_db",
+          "type": "float",
+          "description": "Fader level in dB, range −∞ to +12.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "toggle_polarity",
+      "description": "Flips the polarity of a track (inverts waveform). Fails with \"Unknown track.\" if track_id not found.",
+      "parameters": [
+        {
+          "name": "track_id",
+          "type": "string",
+          "description": "The track whose polarity to flip.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "set_pan",
+      "description": "Sets the pan position of a track. Fails with \"Unknown track.\" or \"Pan must be between −100 and +100.\"",
+      "parameters": [
+        {
+          "name": "track_id",
+          "type": "string",
+          "description": "The track to pan.",
+          "default": null
+        },
+        {
+          "name": "pan",
+          "type": "integer",
+          "description": "Pan value, −100 to +100.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "mute_track",
+      "description": "Mutes a track. Fails with \"Unknown track.\" if track_id not found.",
+      "parameters": [
+        {
+          "name": "track_id",
+          "type": "string",
+          "description": "The track to mute.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "unmute_track",
+      "description": "Unmutes a track. Fails with \"Unknown track.\" if track_id not found.",
+      "parameters": [
+        {
+          "name": "track_id",
+          "type": "string",
+          "description": "The track to unmute.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "set_clip_gain",
+      "description": "Adjusts the pre-plugin gain trim on a track. This is the gain before any plugins process the signal. Fails with \"Unknown track.\" or \"Gain must be between −24 and +24 dB.\"",
+      "parameters": [
+        {
+          "name": "track_id",
+          "type": "string",
+          "description": "The track to adjust.",
+          "default": null
+        },
+        {
+          "name": "gain_db",
+          "type": "float",
+          "description": "Gain trim in dB, range −24 to +24.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "adjust_plugin_parameter",
+      "description": "Sets a specific parameter on a plugin. Returns updated input/output meters and gain reduction (for compressors). Fails with \"Unknown plugin.\", \"Unknown parameter [name] for plugin type [type].\", or \"Value out of range.\"",
+      "parameters": [
+        {
+          "name": "plugin_id",
+          "type": "string",
+          "description": "The plugin to adjust.",
+          "default": null
+        },
+        {
+          "name": "parameter_name",
+          "type": "string",
+          "description": "The parameter name to set.",
+          "default": null
+        },
+        {
+          "name": "value",
+          "type": "float",
+          "description": "The new value for the parameter.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "bypass_plugin",
+      "description": "Bypasses a plugin in the insert chain. Fails with \"Unknown plugin.\"",
+      "parameters": [
+        {
+          "name": "plugin_id",
+          "type": "string",
+          "description": "The plugin to bypass.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "unbypass_plugin",
+      "description": "Unbypasses a plugin. Fails with \"Unknown plugin.\"",
+      "parameters": [
+        {
+          "name": "plugin_id",
+          "type": "string",
+          "description": "The plugin to unbypass.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "move_plugin",
+      "description": "Moves a plugin to a different slot position in the insert chain, changing the processing order. Fails with \"Unknown plugin.\" or \"Slot index out of range (0–5).\"",
+      "parameters": [
+        {
+          "name": "plugin_id",
+          "type": "string",
+          "description": "The plugin to move.",
+          "default": null
+        },
+        {
+          "name": "new_slot_index",
+          "type": "integer",
+          "description": "New slot position (0-based), range 0–5.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "set_send",
+      "description": "Sets the send level from a track to an aux bus. Fails with \"Unknown track, send, or combination.\"",
+      "parameters": [
+        {
+          "name": "track_id",
+          "type": "string",
+          "description": "The track sending.",
+          "default": null
+        },
+        {
+          "name": "send_id",
+          "type": "string",
+          "description": "The aux send ID: \"reverb_send\" or \"delay_send\".",
+          "default": null
+        },
+        {
+          "name": "level_db",
+          "type": "float",
+          "description": "Send level in dB, range −∞ to 0.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "set_send_mode",
+      "description": "Sets whether a send is pre-fader or post-fader. Fails with \"Unknown track, send, or combination.\"",
+      "parameters": [
+        {
+          "name": "track_id",
+          "type": "string",
+          "description": "The track sending.",
+          "default": null
+        },
+        {
+          "name": "send_id",
+          "type": "string",
+          "description": "The aux send ID.",
+          "default": null
+        },
+        {
+          "name": "prefader",
+          "type": "boolean",
+          "description": "True for pre-fader, False for post-fader.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "route_track",
+      "description": "Changes which bus a track outputs to. Fails with \"Unknown track or bus.\" or \"Track category [cat] cannot be routed to bus [bus].\"",
+      "parameters": [
+        {
+          "name": "track_id",
+          "type": "string",
+          "description": "The track to reroute.",
+          "default": null
+        },
+        {
+          "name": "bus_id",
+          "type": "string",
+          "description": "The target bus ID.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "run_analysis",
+      "description": "Runs comprehensive analysis on the current mix state. Returns spectrum, phase correlation, loudness, per-track/bus meters, and a list of issue hints. Optional target parameter limits analysis to a specific track, bus, or master. Costs 1 call. Never fails.",
+      "parameters": [
+        {
+          "name": "target",
+          "type": "string",
+          "description": "Optional: one of \"master\", a bus_id, or a track_id. If omitted, runs full session analysis.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "inspect_chain",
+      "description": "Returns the full plugin insert chain for a track or bus, showing each plugin's type, name, slot, bypass state, parameters, and meters. Fails with \"Unknown target.\"",
+      "parameters": [
+        {
+          "name": "target_id",
+          "type": "string",
+          "description": "Track ID or bus ID.",
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "inspect_session",
+      "description": "Returns a high-level overview of the session: list of tracks (with fader, pan, mute, solo, polarity, output_bus, clip_gain), list of buses (with fader, insert count), and aux sends. Never fails.",
+      "parameters": []
+    },
+    {
+      "name": "declare_mix_complete",
+      "description": "Finalizes the mix. Computes the composite Mix Quality Score from all resolved/unresolved issues and penalties. If score >= 85, returns success message and sets is_active=false. If score < 85, returns the score and a breakdown of remaining issues without ending the episode. Fails if phase is already \"complete\".",
+      "parameters": [
+        {
+          "name": "notes",
+          "type": "string",
+          "description": "Optional free-text mix notes.",
+          "default": null
+        }
+      ]
+    }
+  ]
+}
