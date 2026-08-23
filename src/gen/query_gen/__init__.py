@@ -83,7 +83,7 @@ class QueryGenConfig(GenConfig):
     max_interaction_steps: int = 30
 
     # Judge
-    judge_backend: Literal["llm", "agent"] = "llm"
+    judge_backend: Literal["llm", "agent"] = "agent"
 
     # Difficulty evolution
     max_evolve: int = 3
