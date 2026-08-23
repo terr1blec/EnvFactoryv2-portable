@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# PPO (actor + critic, GAE) | Qwen3.5 (Dense + MoE) | slime + Megatron + SGLang | multi-turn tool agent.
+# PPO | Qwen3.5 (Dense + MoE) | slime + Megatron + SGLang | multi-turn tool agent.
 
 set -xeuo pipefail
 
@@ -25,77 +25,83 @@ rm -rf "$TRITON_CACHE_DIR"; mkdir -p "$TRITON_CACHE_DIR"
 module load gcc/11.5 || true
 
 ########################### user-adjustable ###########################
-# 1. Set slime and Megatron-LM dir
+# Project paths
 PROJECT_DIR="$PWD"
 SLIME_DIR="$PROJECT_DIR/slime"
-MEGATRON_LM_DIR=/data/user/mxubh/slime_build/Megatron-LM
+MEGATRON_LM_DIR=/mnt/public/dengheyuan/project/Megatron-LM
 
-# 2. Set model size with support for Qwen3.5-0.8B, 4B, 9B, 27B (dense) and 35B-A3B (MoE)
-MODEL_SIZE=4B
-MODEL_PATH=/data/user/mxubh/models/Qwen3.5/Qwen3.5-${MODEL_SIZE}
+# Experiment and model
+MODEL_SIZE=35B-A3B
+MODEL_PATH=/mnt/public/dengheyuan/models/Qwen3.5-${MODEL_SIZE}
 project_name=ToolAgent3.5-${MODEL_SIZE}
 experiment_name=${project_name}-slime-ppo-exp7
 ckpt_dir="$PROJECT_DIR/slime_checkpoints"
 
+# Cluster
 NNODES=1
 NGPUS_PER_NODE=8
 MASTER_ADDR=127.0.0.1
 
-# 3. Set train, eval, and config files
-train_files="$PROJECT_DIR/data/rl/toolagent_slime_rl.jsonl"
-custom_config="$PROJECT_DIR/configs/slime/slime_config.yaml"
-megatron_config="$PROJECT_DIR/configs/slime/megatron_roles.yaml"
-
-# 4. Set batch size and rollout n
-rollout_batch_size=64
-n_samples_per_prompt=4
-num_steps_per_rollout=2
-global_batch_size=$((rollout_batch_size * n_samples_per_prompt / num_steps_per_rollout)) # rollouts per optimizer step
-
-# 5. Set tp & cp & ep size for different model size
+# Model parallelism and memory
 OFFLOAD_OPTIMIZER=0
 case ${MODEL_SIZE} in
     0.8B) TP_SIZE=1; CP_SIZE=2; EP_SIZE=1; ETP_SIZE=1; MAX_TOKENS_PER_GPU=24576; ROLLOUT_GPUS_PER_ENGINE=1; MEM_FRACTION=0.80 ;;
     4B)   TP_SIZE=2; CP_SIZE=2; EP_SIZE=1; ETP_SIZE=1; MAX_TOKENS_PER_GPU=20480; ROLLOUT_GPUS_PER_ENGINE=1; MEM_FRACTION=0.60 ;;
     9B)   TP_SIZE=4; CP_SIZE=2; EP_SIZE=1; ETP_SIZE=1; MAX_TOKENS_PER_GPU=20480; ROLLOUT_GPUS_PER_ENGINE=2; MEM_FRACTION=0.55 ;;
     27B)  TP_SIZE=8; CP_SIZE=2; EP_SIZE=1; ETP_SIZE=1; MAX_TOKENS_PER_GPU=24576; ROLLOUT_GPUS_PER_ENGINE=4; MEM_FRACTION=0.55; OFFLOAD_OPTIMIZER=1 ;;
-    35B)  TP_SIZE=2; CP_SIZE=2; EP_SIZE=8; ETP_SIZE=1; MAX_TOKENS_PER_GPU=20480; ROLLOUT_GPUS_PER_ENGINE=4; MEM_FRACTION=0.50; OFFLOAD_OPTIMIZER=1 ;;
+    35B-A3B) TP_SIZE=2; CP_SIZE=2; EP_SIZE=8; ETP_SIZE=1; MAX_TOKENS_PER_GPU=20480; ROLLOUT_GPUS_PER_ENGINE=4; MEM_FRACTION=0.50; OFFLOAD_OPTIMIZER=1 ;;
     *) echo "Unknown MODEL_SIZE: ${MODEL_SIZE}" >&2; exit 1 ;;
 esac
 
-# 6. Set context, response, and prompt length
+# Data and configs
+train_files="$PROJECT_DIR/data/rl/toolagent_slime_rl.jsonl"
+custom_config="$PROJECT_DIR/configs/slime/slime_config.yaml"
+megatron_config="$PROJECT_DIR/configs/slime/megatron_roles.yaml"
+
+# Rollout and batching
+rollout_batch_size=64
+n_samples_per_prompt=4
+num_steps_per_rollout=2
+global_batch_size=$((rollout_batch_size * n_samples_per_prompt / num_steps_per_rollout)) # rollouts per optimizer step
+
+# Sequence lengths
 max_context_length=40960
 max_response_length=16384
 max_prompt_length=$((max_context_length - max_response_length))
 
-# 7. Set training parameters
+# Optimizer
 actor_lr=3e-6
+actor_lr_warmup_iters=20
 weight_decay=0.01
 clip_grad=1.0
 
+# PPO objective
+gamma=1.0
+lambd=1.0
 eps_clip=0.2
 value_clip=1.0
+entropy_coef=0.0
+
+# KL regularization
 kl_coef=0.0
 kl_loss_coef=0.01
 kl_loss_type=low_var_kl
-entropy_coef=0.0
 
-gamma=1.0
-lambd=1.0
-
-actor_lr_warmup_iters=20
+# Training schedule
 num_critic_only_steps=20
-
-rollout_temperature=1.0
-rollout_top_p=1.0
-rollout_top_k=-1
-
 num_rollout=80
 save_interval=20
 eval_interval=10
 
-# 8. Set rollout log for debugging
+# Rollout sampling
+rollout_temperature=1.0
+rollout_top_p=1.0
+rollout_top_k=-1
+
+# Debug dumps
 debug_rollout_data_path="$PROJECT_DIR/log_rollout/${experiment_name}/rollout_data/{rollout_id}.pt"
+debug_train_data_path="$PROJECT_DIR/log_rollout/${experiment_name}/train_data/{rollout_id}.pt"
+########################### end user-adjustable ###########################
 
 ############################### validation ###############################
 # Read-only: nothing is created on disk until every check below has passed.
@@ -105,23 +111,16 @@ WORLD_SIZE=$((NNODES * NGPUS_PER_NODE))
 base_save="${ckpt_dir}/${experiment_name}"
 model_script="${SLIME_DIR}/scripts/models/qwen3.5-${MODEL_SIZE}.sh"
 
-# slime submodule must be checked out.
 [ -f "${SLIME_DIR}/train.py" ] || die "slime submodule missing at ${SLIME_DIR}; run: git submodule update --init --recursive"
-# Model definition script for this MODEL_SIZE must exist.
 [ -f "${model_script}" ] || {
    echo "Available MODEL_SIZE values:" >&2
    ls "${SLIME_DIR}/scripts/models/" | grep '^qwen3\.5-' | sed 's/^qwen3\.5-/  /; s/\.sh$//' >&2 || true
    die "no slime model definition for MODEL_SIZE=${MODEL_SIZE} at ${model_script}"
 }
-# HF checkpoint dir must exist.
 [ -d "${MODEL_PATH}" ] || die "HF checkpoint not found at ${MODEL_PATH}"
-# torch_dist checkpoint (--ref-load) must exist.
 [ -d "${MODEL_PATH}_torch_dist" ] || die "torch_dist checkpoint not found at ${MODEL_PATH}_torch_dist (--ref-load); convert it first, see scripts/slime/convert/"
-# Train file must exist.
 [ -f "${train_files}" ] || die "train file not found at ${train_files}"
-# Custom (tool/reward/eval) config must exist.
 [ -f "${custom_config}" ] || die "custom config not found at ${custom_config}"
-# Megatron role-override config must exist.
 [ -f "${megatron_config}" ] || die "megatron role config not found at ${megatron_config}"
 
 # Megatron needs WORLD_SIZE divisible by TP*CP*PP.
@@ -151,7 +150,6 @@ for key in save load; do
    [ "${critic_path%/}" != "${base_save%/}" ] || die "critic ${key} '${critic_path}' collides with the actor's --${key}"
    # Path must be scoped to this experiment, not a stale name reused from a previous run.
    case "${critic_path}" in *"${experiment_name}"*) ;; *) die "critic ${key} '${critic_path}' does not contain '${experiment_name}'; use the __RUN_DIR__ placeholder" ;; esac
-   printf -v "critic_${key}_path" '%s' "${critic_path}"
 done
 
 # num_critic_only_steps (rollouts) must outlast the critic's lr warmup (optimizer steps), or the actor unfreezes against an untrained critic and EOS gets suppressed.
@@ -175,8 +173,7 @@ launch_stamp="$(date -u +%Y%m%dT%H%M%SZ)"
 config_dump_dir="${base_save}/run_config/${launch_stamp}"
 mkdir -p "${config_dump_dir}"
 
-# Point slime at the rendered copy (validated above), keeping the source for the dump.
-megatron_config_src="${megatron_config}"
+# Point slime at the rendered copy validated above.
 megatron_config="${config_dump_dir}/megatron_roles.rendered.yaml"
 printf '%s\n' "${critic_yaml}" > "${megatron_config}"
 
@@ -206,6 +203,7 @@ ROLLOUT_ARGS=(
    --rollout-temperature ${rollout_temperature}
    --rollout-top-p ${rollout_top_p}
    --rollout-top-k ${rollout_top_k}
+   --log-multi-turn
    --balance-data
    --router-policy consistent_hashing
 )
@@ -255,7 +253,6 @@ PPO_ARGS=(
    --kl-loss-type ${kl_loss_type}
    --entropy-coef ${entropy_coef}
    --num-critic-only-steps ${num_critic_only_steps}
-   # Decoupled GAE (advantages at args.lambd, critic targets at MC returns) with shift-only centering over DP+CP.
    --custom-advantage-function-path src.rollout.slime.advantage.compute_decoupled_gae
    --megatron-config-path "${megatron_config}"
 )
@@ -268,7 +265,6 @@ OPTIMIZER_ARGS=(
    --weight-decay ${weight_decay}
    --clip-grad ${clip_grad}
    --adam-beta1 0.9
-   # 0.98, not Megatron's 0.999 -- with clipped critic steps, 0.999 keeps second moments stale for ~1000 steps.
    --adam-beta2 0.98
 )
 
@@ -302,8 +298,13 @@ CUSTOM_ARGS=(
 
 DUMP_ARGS=()
 if [ -n "${debug_rollout_data_path}" ]; then
-   DUMP_ARGS=(
+   DUMP_ARGS+=(
       --save-debug-rollout-data "${debug_rollout_data_path}"
+   )
+fi
+if [ -n "${debug_train_data_path}" ]; then
+   DUMP_ARGS+=(
+      --save-debug-train-data "${debug_train_data_path}"
    )
 fi
 
@@ -350,118 +351,10 @@ RUNTIME_ENV_JSON=$(cat <<EOF_JSON
 EOF_JSON
 )
 
-############################ training-config dump ############################
-cp "$0" "${config_dump_dir}/run_ppo.sh"
-cp "${megatron_config_src}" "${config_dump_dir}/megatron_roles.yaml"
-cp "${custom_config}" "${config_dump_dir}/slime_config.yaml"
-env_config_rel=$(grep -oP '^\s*environment_config_path:\s*\K\S+' "${custom_config}" || true)
-if [ -n "${env_config_rel}" ] && [ -f "${PROJECT_DIR}/${env_config_rel}" ]; then
-   cp "${PROJECT_DIR}/${env_config_rel}" "${config_dump_dir}/$(basename "${env_config_rel}")"
-fi
-
+############################ config dump ############################
 printf '%s\n' "${TRAIN_ARGS[@]}" > "${config_dump_dir}/train_args.txt"
-{
-   echo "#!/usr/bin/env bash"
-   echo "# Resolved slime invocation for ${experiment_name} (launched ${launch_stamp})."
-   echo "# Reference only: it does not recreate the ray cluster or the runtime env."
-   printf 'python3 %q \\\n' "${SLIME_DIR}/train.py"
-   printf '   %q \\\n' "${TRAIN_ARGS[@]}"
-   echo '   "$@"'
-} > "${config_dump_dir}/train_command.sh"
-chmod +x "${config_dump_dir}/train_command.sh"
-
-printf '%s\n' "${RUNTIME_ENV_JSON}" > "${config_dump_dir}/ray_runtime_env.json"
-
-git_rev=$(git -C "${PROJECT_DIR}" rev-parse HEAD 2>/dev/null || echo unknown)
-git_dirty=$(git -C "${PROJECT_DIR}" status --porcelain 2>/dev/null | head -c 1)
-slime_rev=$(git -C "${SLIME_DIR}" rev-parse HEAD 2>/dev/null || echo unknown)
-# Record the diff itself -- the working tree is almost always dirty mid-experiment, so the sha alone can't identify what ran.
-git -C "${PROJECT_DIR}" diff HEAD > "${config_dump_dir}/repo.diff" 2>/dev/null || true
-
-cat > "${config_dump_dir}/run_meta.json" <<EOF_META
-{
-  "experiment_name": "${experiment_name}",
-  "project_name": "${project_name}",
-  "algorithm": "ppo",
-  "launched_at_utc": "${launch_stamp}",
-  "launched_by": "$(whoami)",
-  "launch_host": "$(hostname)",
-  "launcher": "$0",
-  "code": {
-    "toolagent_commit": "${git_rev}",
-    "toolagent_dirty": $( [ -n "${git_dirty}" ] && echo true || echo false ),
-    "slime_commit": "${slime_rev}",
-    "megatron_lm_dir": "${MEGATRON_LM_DIR}"
-  },
-  "model": {
-    "model_size": "${MODEL_SIZE}",
-    "hf_checkpoint": "${MODEL_PATH}",
-    "ref_load": "${MODEL_PATH}_torch_dist",
-    "model_script": "${model_script}"
-  },
-  "paths": {
-    "save": "${base_save}",
-    "load": "${base_save}",
-    "critic_save": "${critic_save_path}",
-    "critic_load": "${critic_load_path}",
-    "megatron_config": "${megatron_config}",
-    "train_files": "${train_files}",
-    "tensorboard_dir": "${TENSORBOARD_DIR}",
-    "rollout_dump": "${debug_rollout_data_path}"
-  },
-  "parallelism": {
-    "nnodes": ${NNODES},
-    "ngpus_per_node": ${NGPUS_PER_NODE},
-    "world_size": ${WORLD_SIZE},
-    "tensor_model_parallel_size": ${TP_SIZE},
-    "context_parallel_size": ${CP_SIZE},
-    "pipeline_model_parallel_size": 1,
-    "expert_model_parallel_size": ${EP_SIZE},
-    "expert_tensor_parallel_size": ${ETP_SIZE},
-    "max_tokens_per_gpu": ${MAX_TOKENS_PER_GPU},
-    "rollout_gpus_per_engine": ${ROLLOUT_GPUS_PER_ENGINE},
-    "sglang_mem_fraction_static": ${MEM_FRACTION},
-    "optimizer_cpu_offload": $( [ "${OFFLOAD_OPTIMIZER}" = "1" ] && echo true || echo false )
-  },
-  "batching": {
-    "rollout_batch_size": ${rollout_batch_size},
-    "n_samples_per_prompt": ${n_samples_per_prompt},
-    "num_steps_per_rollout": ${num_steps_per_rollout},
-    "global_batch_size": ${global_batch_size},
-    "num_rollout": ${num_rollout},
-    "save_interval": ${save_interval},
-    "eval_interval": ${eval_interval}
-  },
-  "lengths": {
-    "max_context_length": ${max_context_length},
-    "max_prompt_length": ${max_prompt_length},
-    "max_response_length": ${max_response_length}
-  },
-  "ppo": {
-    "actor_lr": ${actor_lr},
-    "weight_decay": ${weight_decay},
-    "clip_grad": ${clip_grad},
-    "actor_lr_warmup_iters": ${actor_lr_warmup_iters},
-    "num_critic_only_steps": ${num_critic_only_steps},
-    "eps_clip": ${eps_clip},
-    "value_clip": ${value_clip},
-    "kl_coef": ${kl_coef},
-    "kl_loss_coef": ${kl_loss_coef},
-    "kl_loss_type": "${kl_loss_type}",
-    "entropy_coef": ${entropy_coef},
-    "gamma": ${gamma},
-    "lambd": ${lambd}
-  },
-  "sampling": {
-    "temperature": ${rollout_temperature},
-    "top_p": ${rollout_top_p},
-    "top_k": ${rollout_top_k}
-  }
-}
-EOF_META
-
-echo "Training configuration dumped to ${config_dump_dir}"
-########################### end training-config dump ###########################
+echo "Training arguments dumped to ${config_dump_dir}/train_args.txt"
+########################### end config dump ###########################
 
 ray start --head --node-ip-address "${MASTER_ADDR}" \
     --num-gpus "${NGPUS_PER_NODE}" --disable-usage-stats \

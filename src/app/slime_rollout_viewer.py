@@ -27,6 +27,7 @@ _BASE_DIR = os.path.dirname(os.path.dirname(os.path.dirname(__file__)))
 # src.tools.tool_parser is imported from.
 if _BASE_DIR not in sys.path:
     sys.path.insert(0, _BASE_DIR)
+from src.app import slime_critic_viewer  # noqa: E402
 _ROLLOUT_ROOT = os.environ.get('ROLLOUT_LOG_ROOT') or os.path.join(_BASE_DIR, 'log_rollout')
 
 DUMP_FILE_EXTENSION = '.pt'
@@ -128,6 +129,9 @@ def get_runs(kind, force_refresh=False):
 
     runs = []
     for dirpath, _dirs, names in os.walk(_ROLLOUT_ROOT):
+        # train_data dumps have a different schema and get their own /critic tab.
+        if os.path.basename(dirpath) == slime_critic_viewer.TRAIN_DATA_DIR:
+            continue
         if any(n.endswith(DUMP_FILE_EXTENSION) and _is_kind(n, kind) for n in names):
             runs.append(os.path.relpath(dirpath, _ROLLOUT_ROOT))
     runs.sort()
@@ -947,6 +951,8 @@ def create_app():
     app = Flask(__name__)
     app.register_blueprint(train_bp, url_prefix='/train')
     app.register_blueprint(eval_bp, url_prefix='/eval')
+    app.config['CRITIC_ROLLOUT_ROOT'] = _ROLLOUT_ROOT
+    app.register_blueprint(slime_critic_viewer.critic_bp, url_prefix='/critic')
     app.after_request(_gzip_response)
 
     @app.route('/')
