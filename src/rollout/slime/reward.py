@@ -81,7 +81,7 @@ async def reward(args, sample: Sample, **kwargs) -> dict:
     }
 
     try:
-        return await asyncio.to_thread(
+        result = await asyncio.to_thread(
             compute_tool_reward_fcn,
             _cfg(args, "reward_data_source", DEFAULT_DATA_SOURCE),
             sample.response,
@@ -92,6 +92,11 @@ async def reward(args, sample: Sample, **kwargs) -> dict:
     except Exception as e:
         logger.warning(f"⚠️ Reward failed for sample {sample.index}: {e}")
         return dict(_ZERO_REWARD)
+
+    # Truncation will zero the reward
+    if sample.status is Sample.Status.TRUNCATED:
+        return {**result, "score": 0.0, "success": 0.0}
+    return result
 
 
 async def batched_reward(args, samples: list[Sample], **kwargs) -> list[dict]:
