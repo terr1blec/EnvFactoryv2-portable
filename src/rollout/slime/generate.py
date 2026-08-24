@@ -15,7 +15,7 @@ from typing import Any
 
 from slime.rollout.sglang_rollout import GenerateState
 from slime.utils.http_utils import post
-from slime.utils.trace_utils import build_sglang_meta_trace_attrs, trace_span
+from slime.observability.trace_utils import build_sglang_meta_trace_attrs, trace_span
 from slime.utils.types import Sample
 
 from src.tools.tool_manager import get_tool_manager
